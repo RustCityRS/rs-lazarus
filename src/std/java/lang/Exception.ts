@@ -1,0 +1,10 @@
+// Copied by rs-lazarus from its std/src/java/lang/Exception.ts into the RuneScape 2 Beta (rev 194)
+// client (built 2004-01-07), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating the
+// client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+import { Throwable } from './Throwable';
+
+// java.lang.Exception
+export class Exception extends Throwable {
+}
