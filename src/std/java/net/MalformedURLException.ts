@@ -1,0 +1,15 @@
+// Copied by rs-lazarus from its std/src/java/net/MalformedURLException.ts into the RuneScape
+// Classic (rev 141) client (built 2002-07-03), decompiled to TypeScript on 2026-12-09. Do not edit:
+// regenerating the client overwrites this file. To fix a problem, push the change to rs-lazarus's
+// main branch: https://github.com/RustCityRS/rs-lazarus
+
+import { IOException } from '../io/IOException';
+
+// java.net.MalformedURLException
+export class MalformedURLException extends IOException {
+    // java.net.MalformedURLException.<init>(Ljava/lang/String;)V
+    constructor(message?: string | null) {
+        super(message);
+        this.name = 'MalformedURLException';
+    }
+}
