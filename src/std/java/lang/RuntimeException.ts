@@ -1,0 +1,10 @@
+// Copied by rs-lazarus from its std/src/java/lang/RuntimeException.ts into the RuneScape 289 client
+// (built 2005-01-17), decompiled to TypeScript on 2026-12-05. Do not edit: regenerating the client
+// overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+import { Exception } from './Exception';
+
+// java.lang.RuntimeException
+export class RuntimeException extends Exception {
+}
