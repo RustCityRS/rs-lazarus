@@ -1,0 +1,13 @@
+// Copied by rs-lazarus from its std/src/jvm/index.ts into the RuneScape 2 (rev 339) client (built
+// 2005-10-03), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating the client
+// overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+export * from './arrays';
+export * from './class-initialization';
+export * from './exceptions';
+export * from './interfaces';
+export * from './math';
+export * from './object';
+export * from './string';
+export * from './suspension';
