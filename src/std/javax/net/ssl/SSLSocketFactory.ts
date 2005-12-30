@@ -1,0 +1,8 @@
+// Copied by rs-lazarus from its std/src/javax/net/ssl/SSLSocketFactory.ts into the RuneScape 2 (rev
+// 350) client (built 2005-12-30), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating
+// the client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+// javax.net.ssl.SSLSocketFactory
+export abstract class SSLSocketFactory {
+}
