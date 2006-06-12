@@ -1,0 +1,34 @@
+// Copied by rs-lazarus from its std/src/java/io/PrintWriter.ts into the RuneScape 2 (rev 414)
+// client (built 2006-06-12), decompiled to TypeScript on 2026-12-25. Do not edit: regenerating the
+// client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+import { Writer } from './Writer';
+
+// java.io.PrintWriter
+export class PrintWriter extends Writer {
+    // java.io.PrintWriter.<init>(Ljava/io/Writer;)V
+    constructor(private readonly out: Writer | null) {
+        super();
+    }
+
+    // java.io.PrintWriter.write(Ljava/lang/String;)V
+    override writeText(text: string): void {
+        this.out?.writeText(text);
+    }
+
+    // java.io.PrintWriter.println(Ljava/lang/String;)V
+    println(text?: string | null): void {
+        this.out?.writeText((text ?? '') + '\n');
+    }
+
+    // java.io.PrintWriter.flush()V
+    override flush(): void {
+        this.out?.flush();
+    }
+
+    // java.io.PrintWriter.close()V
+    override close(): void {
+        this.out?.close();
+    }
+}
