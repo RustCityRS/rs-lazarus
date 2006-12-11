@@ -1,0 +1,13 @@
+// Copied by rs-lazarus from its std/src/javax/sound/midi/Sequence.ts into the RuneScape 2 (rev 443)
+// client (built 2006-12-11), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating the
+// client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+// javax.sound.midi.Sequence
+export class Sequence {
+    readonly bytes: Uint8Array;
+
+    constructor(bytes: Uint8Array) {
+        this.bytes = bytes;
+    }
+}
