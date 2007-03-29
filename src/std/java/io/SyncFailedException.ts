@@ -1,0 +1,10 @@
+// Copied by rs-lazarus from its std/src/java/io/SyncFailedException.ts into the RuneScape 2 (rev
+// 455) client (built 2007-03-29), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating
+// the client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+import { IOException } from './IOException';
+
+// java.io.SyncFailedException
+export class SyncFailedException extends IOException {
+}
