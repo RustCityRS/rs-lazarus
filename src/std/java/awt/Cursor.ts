@@ -1,0 +1,28 @@
+// Copied by rs-lazarus from its std/src/java/awt/Cursor.ts into the RuneScape 2 (rev 455) client
+// (built 2007-03-29), decompiled to TypeScript on 2026-12-25. Do not edit: regenerating the client
+// overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+/** A custom cursor's PNG and RGBA pixels, with dimensions and hotspot in the client's original pixels. */
+export interface CursorImage {
+    readonly url: string;
+    readonly pixels: Uint8ClampedArray;
+    readonly width: number;
+    readonly height: number;
+    readonly hotX: number;
+    readonly hotY: number;
+}
+
+// java.awt.Cursor
+export class Cursor {
+    /** The CSS `cursor` value this stands for; null for the platform's default cursor. */
+    readonly $css: string | null;
+    /** Pixels and hotspot for the browser's native custom cursor. */
+    readonly $image: CursorImage | null;
+
+    // Constructs a java.awt.Cursor from its name and browser cursor image.
+    constructor(public readonly name: string | null = null, css: string | null = null, image: CursorImage | null = null) {
+        this.$css = css;
+        this.$image = image;
+    }
+}
