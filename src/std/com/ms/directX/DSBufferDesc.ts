@@ -1,0 +1,12 @@
+// Copied by rs-lazarus from its std/src/com/ms/directX/DSBufferDesc.ts into the RuneScape 2 (rev
+// 647) client (built 2011-05-12), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating
+// the client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+// com.ms.directX.DSBufferDesc
+export class DSBufferDesc {
+    // com.ms.directX.DSBufferDesc.flags:I
+    flags = 0;
+    // com.ms.directX.DSBufferDesc.bufferBytes:I
+    bufferBytes = 0;
+}
