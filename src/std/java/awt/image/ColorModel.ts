@@ -1,0 +1,12 @@
+// Copied by rs-lazarus from its std/src/java/awt/image/ColorModel.ts into the RuneScape 647 client
+// (built 2011-05-12), decompiled to TypeScript on 2026-12-05. Do not edit: regenerating the client
+// overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+// java.awt.image.ColorModel
+export class ColorModel {
+    // java.awt.image.ColorModel.getRGB(I)I
+    getRGB(pixel: number): number {
+        return 0xff000000 | (pixel & 0xffffff);
+    }
+}
