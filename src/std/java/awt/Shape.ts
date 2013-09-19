@@ -1,0 +1,9 @@
+// Copied by rs-lazarus from its std/src/java/awt/Shape.ts into the Old School RuneScape (rev 21)
+// client (built 2013-09-19), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating the
+// client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+import type { Rectangle } from './Rectangle';
+
+// java.awt.Shape
+export type Shape = Rectangle | null;
