@@ -1,0 +1,8 @@
+// Copied by rs-lazarus from its std/src/java/awt/event/WindowEvent.ts into the RuneScape 3 (rev
+// 834) client (built 2015-01-28), decompiled to TypeScript on 2026-12-09. Do not edit: regenerating
+// the client overwrites this file. To fix a problem, push the change to rs-lazarus's main branch:
+// https://github.com/RustCityRS/rs-lazarus
+
+// java.awt.event.WindowEvent
+export class WindowEvent {
+}
