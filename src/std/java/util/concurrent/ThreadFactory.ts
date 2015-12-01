@@ -1,0 +1,13 @@
+// Copied by rs-lazarus from its std/src/java/util/concurrent/ThreadFactory.ts into the RuneScape 3
+// (rev 860) client (built 2015-12-01), decompiled to TypeScript on 2026-12-09. Do not edit:
+// regenerating the client overwrites this file. To fix a problem, push the change to rs-lazarus's
+// main branch: https://github.com/RustCityRS/rs-lazarus
+
+import type { Runnable } from '../../lang/Runnable';
+import type { Thread } from '../../lang/Thread';
+
+// java.util.concurrent.ThreadFactory
+export interface ThreadFactory {
+    // java.util.concurrent.ThreadFactory.newThread(Ljava/lang/Runnable;)Ljava/lang/Thread;
+    newThread(target: Runnable | null): Thread | null;
+}
