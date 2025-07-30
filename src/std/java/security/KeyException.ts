@@ -1,0 +1,10 @@
+// Copied by rs-lazarus from its std/src/java/security/KeyException.ts into the Old School RuneScape
+// (rev 232) client (built 2025-07-30), decompiled to TypeScript on 2026-12-09. Do not edit:
+// regenerating the client overwrites this file. To fix a problem, push the change to rs-lazarus's
+// main branch: https://github.com/RustCityRS/rs-lazarus
+
+import { GeneralSecurityException } from './GeneralSecurityException';
+
+// java.security.KeyException
+export class KeyException extends GeneralSecurityException {
+}
