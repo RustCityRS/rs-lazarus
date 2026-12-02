@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use lazarus_classfile::load_archive;
 use lazarus_hierarchy::{AuditReport, audit_archive, summarize_corpus};
 use lazarus_mapping::{MappingSet, NameResolver};
-use lazarus_ts::{EmitOptions, analyze_project_statics, emit_project};
+use lazarus_ts::{EmitOptions, analyze_project_statics, discover_applet_parameters, emit_project};
 
 #[derive(Parser)]
 #[command(
@@ -54,6 +54,10 @@ enum Commands {
         #[arg(short, long)]
         mapping: Option<PathBuf>,
 
+        /// Original launcher config (default: jav_config.ws beside the input JAR, if present)
+        #[arg(long)]
+        jav_config: Option<PathBuf>,
+
         /// Optional revision label for provenance comments (e.g. `225`, `647`)
         #[arg(long)]
         rev: Option<String>,
@@ -84,7 +88,7 @@ enum Commands {
         ffmpeg: Option<String>,
     },
 
-    /// Generate a skeleton mapping file (.tsv) with pure Fernflower default names
+    /// Generate a skeleton mapping file (.tsv) with Fernflower names and the applet parameters
     InitMapping {
         /// Path to the input `.jar` file
         input: PathBuf,
@@ -92,6 +96,10 @@ enum Commands {
         /// Output `.tsv` file path
         #[arg(short, long)]
         out: PathBuf,
+
+        /// Original launcher config (default: jav_config.ws beside the input JAR, if present)
+        #[arg(long)]
+        jav_config: Option<PathBuf>,
     },
 
     /// Dry-run static-member affinity analysis to inspect scattered statics and recovered owners
@@ -136,6 +144,7 @@ fn main() -> ExitCode {
                 out,
                 overlay,
                 mapping,
+                jav_config,
                 rev,
                 std_path,
                 built,
@@ -148,6 +157,7 @@ fn main() -> ExitCode {
                 out,
                 overlay,
                 mapping,
+                jav_config,
                 rev,
                 std_path,
                 built,
@@ -156,7 +166,11 @@ fn main() -> ExitCode {
                 soundfont,
                 ffmpeg,
             ),
-            Commands::InitMapping { input, out } => run_init_mapping(input, out),
+            Commands::InitMapping {
+                input,
+                out,
+                jav_config,
+            } => run_init_mapping(input, out, jav_config),
             Commands::AnalyzeStatics {
                 input,
                 overlay,
@@ -494,12 +508,29 @@ fn apply_overlay_archive(
     (replaced_names, added_helpers)
 }
 
+fn read_jav_config(input: &Path, explicit: Option<PathBuf>) -> Result<Option<Vec<u8>>, ExitCode> {
+    let required = explicit.is_some();
+    let path = explicit.unwrap_or_else(|| input.with_file_name("jav_config.ws"));
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            println!("Using applet configuration from {}", path.display());
+            Ok(Some(bytes))
+        }
+        Err(err) if !required && err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => {
+            eprintln!("error reading {}: {err}", path.display());
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_decompile(
     input: PathBuf,
     out: PathBuf,
     overlay_path: Option<PathBuf>,
     mapping_path: Option<PathBuf>,
+    jav_config_path: Option<PathBuf>,
     rev: Option<String>,
     std_path: Option<String>,
     built: Option<String>,
@@ -565,6 +596,10 @@ fn run_decompile(
         None => MappingSet::empty(),
     };
 
+    let jav_config = match read_jav_config(&input, jav_config_path) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
     let options = EmitOptions {
         revision_label: rev,
         runtime_package: "@lazarus/rt".to_string(),
@@ -573,6 +608,7 @@ fn run_decompile(
         zig_path,
         soundfont_path,
         ffmpeg_path,
+        jav_config,
         client_built: built.or_else(|| archive.built.clone()),
     };
 
@@ -761,7 +797,7 @@ fn run_analyze_statics(
     }
 }
 
-fn run_init_mapping(input: PathBuf, out: PathBuf) -> ExitCode {
+fn run_init_mapping(input: PathBuf, out: PathBuf, jav_config_path: Option<PathBuf>) -> ExitCode {
     let archive = match load_archive(&input) {
         Ok(a) => a,
         Err(err) => {
@@ -770,7 +806,21 @@ fn run_init_mapping(input: PathBuf, out: PathBuf) -> ExitCode {
         }
     };
     let resolver = NameResolver::build(&archive.classes, &MappingSet::empty());
-    let skeleton = resolver.export_skeleton(&archive.classes);
+    let mut skeleton = resolver.export_skeleton(&archive.classes);
+    let jav_config = match read_jav_config(&input, jav_config_path) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    skeleton.applet = match discover_applet_parameters(&archive.classes, jav_config.as_deref()) {
+        Ok(params) => params,
+        Err(err) => {
+            eprintln!(
+                "error reading applet parameters from {}: {err}",
+                input.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let tsv = skeleton.to_tsv();
     if let Some(parent) = out.parent()
         && !parent.as_os_str().is_empty()

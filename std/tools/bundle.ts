@@ -116,7 +116,7 @@ for (const line of fs.readFileSync(entrypoint, 'utf8').split(/\r?\n/)) {
 }
 const banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
 fs.writeFileSync(resolve(distDir, 'client.js'), banner + source);
-// the client's parameters (from its mapping), which the server serves next to the page
+// The server serves the generated applet configuration next to the page.
 const configPath = resolve(clientDir, 'jav_config.ws');
 if (fs.existsSync(configPath)) {
     fs.copyFileSync(configPath, resolve(distDir, 'jav_config.ws'));

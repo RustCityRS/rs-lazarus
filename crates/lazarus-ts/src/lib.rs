@@ -1,3 +1,4 @@
+mod applet;
 mod assign;
 mod bounds;
 mod cleanup;
@@ -10,6 +11,8 @@ mod notice;
 mod null_args;
 pub mod unscatter;
 pub mod vendor;
+
+pub use applet::discover_applet_parameters;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -70,6 +73,8 @@ pub struct EmitOptions {
     pub soundfont_path: Option<String>,
     /// Optional explicit path to `ffmpeg` used to Opus-encode `--soundfont`.
     pub ffmpeg_path: Option<String>,
+    /// Original jav_config.ws to ship verbatim in place of a generated configuration.
+    pub jav_config: Option<Vec<u8>>,
     /// When the client was built (`YYYY-MM-DD`), which the generated files' notice states.
     pub client_built: Option<String>,
 }
@@ -84,6 +89,7 @@ impl Default for EmitOptions {
             zig_path: None,
             soundfont_path: None,
             ffmpeg_path: None,
+            jav_config: None,
             client_built: None,
         }
     }
@@ -253,6 +259,12 @@ pub fn emit_project(
     }
     decode_jagstring_literals(classes, &mut lifted_by_class);
     resolve_constant_class_instantiation(classes, &mut lifted_by_class);
+    let applet_params = applet::from_ir(
+        &lifted_by_class,
+        &hierarchy,
+        &mappings.applet,
+        options.jav_config.as_deref(),
+    );
     // A native method's body cannot be read, and its JNI symbol takes every parameter, so no
     // override family containing one may lose parameters.
     let mut keep_all_params: BTreeSet<MethodKey> = wasm_kernels
@@ -887,46 +899,17 @@ pub fn emit_project(
     let dev_deps = vendor::vendor_tools(out_dir, options.runtime_local_path.as_deref())?;
     write_project_configs(out_dir, &dev_deps)?;
     // every file says it is generated, and where to change it
-    // the client's jav_config.ws: the values of the mapping's `applet` rows
-    let values: Vec<(String, String)> = mappings
-        .applet
-        .iter()
-        .filter_map(|(name, p)| Some((name.clone(), p.value.clone()?)))
-        .collect();
-    let params = notice::Parameters {
-        described: mappings
-            .applet
-            .iter()
-            .map(|(name, p)| (name.clone(), p.comment.clone()))
-            .collect(),
-        read: notice::parameters_read(&lifted_by_class),
-        config: (!values.is_empty()).then(|| values.clone()),
-    };
-    for name in &params.read {
-        if !params.described.contains_key(name) {
-            eprintln!(
-                "warning: the client reads applet parameter `{name}`, which has no `applet` row in the mapping"
-            );
-        }
+    let config_path = out_dir.join("jav_config.ws");
+    match &options.jav_config {
+        Some(original) => std::fs::write(config_path, original)?,
+        None => std::fs::write(config_path, applet::config(&applet_params))?,
     }
     let about = notice::About::new(
         options.revision_label.as_deref(),
         options.client_built.as_deref(),
-        params,
+        applet_params,
     );
     about.stamp(out_dir)?;
-    // the client's parameters, which a server serves next to the page: the bundler copies them
-    // into dist/, as it does client.html
-    let config_path = out_dir.join("jav_config.ws");
-    if values.is_empty() {
-        let _ = std::fs::remove_file(&config_path);
-    } else {
-        let text: String = values
-            .iter()
-            .map(|(name, value)| format!("param={name}={value}\n"))
-            .collect();
-        std::fs::write(&config_path, text)?;
-    }
     if src_dir.join("boot.ts").is_file() {
         vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
     }

@@ -56,6 +56,16 @@ The binary is `target/release/lazarus`.
 ### Decompile a client
 
 ```sh
+lazarus decompile path/to/client.jar -o out/client
+```
+
+This writes `dist/`, including `jav_config.ws`. If a launcher config sits beside the JAR, Lazarus copies it verbatim. Use `--jav-config path/to/jav_config.ws` when it lives elsewhere. This preserves the site's values, including parameters the client looks up by a name calculated at runtime.
+
+With just a JAR, Lazarus finds fixed names passed to `Applet.getParameter` and supplies starter values for familiar settings. Other detected names appear as commented `# param=name=` lines. Set your world's values in the generated config before bundling.
+
+Use a revision mapping for readable names and to override the starter settings.
+
+```sh
 lazarus decompile path/to/647/client.jar -o out/647 --rev 647 -m mappings/647.tsv
 ```
 
@@ -66,20 +76,21 @@ lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loade
     -o out/530 --rev 530 -m mappings/530.tsv
 ```
 
-| Option                   | Meaning                                                                      |
-|--------------------------|------------------------------------------------------------------------------|
-| `-o, --out <dir>`        | where to write the TypeScript project (required)                             |
-| `-m, --mapping <file>`   | mapping file (`.tsv`) with names for classes, members, parameters and locals |
-| `--rev <label>`          | revision label used in provenance comments, e.g. `647`                       |
-| `--overlay <jar>`        | loader JAR whose matching classes replace stub versions in the main JAR      |
-| `--zig <path>`           | the `zig` compiler for the WASM kernels                                      |
-| `--std-path <path>`      | path from the output directory to `std/` (default `../../std`)               |
-| `--no-unscatter`         | leave scattered statics where the obfuscator put them                        |
-| `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                        |
-| `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                    |
-| `--built <YYYY-MM-DD>`   | when the client was built, for its notices (default: the jar's newest entry) |
+| Option                   | Meaning                                                                                      |
+|--------------------------|----------------------------------------------------------------------------------------------|
+| `-o, --out <dir>`        | where to write the TypeScript project (required)                                             |
+| `-m, --mapping <file>`   | mapping file (`.tsv`) with names for classes, members, parameters and locals                 |
+| `--jav-config <file>`    | original launcher config to copy (default: `jav_config.ws` beside the input JAR, if present) |
+| `--rev <label>`          | revision label used in provenance comments, e.g. `647`                                       |
+| `--overlay <jar>`        | loader JAR whose matching classes replace stub versions in the main JAR                      |
+| `--zig <path>`           | the `zig` compiler for the WASM kernels                                                      |
+| `--std-path <path>`      | path from the output directory to `std/` (default `../../std`)                               |
+| `--no-unscatter`         | leave scattered statics where the obfuscator put them                                        |
+| `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                                        |
+| `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                                    |
+| `--built <YYYY-MM-DD>`   | when the client was built, for its notices (default: the jar's newest entry)                 |
 
-The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws` (from the mapping's `applet` rows), `tools/` (the bundler, so `bun install && bun run build` rebuilds `dist/` there), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client takes its applet parameters only from the `jav_config.ws` its server serves next to the page, overridable in the page's query string, and does not start without one; each output's README lists the parameters (from the mapping's `applet` rows). To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
+The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws`, `tools/` (the bundler, so `bun install && bun run build` rebuilds `dist/` there), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client reads the `jav_config.ws` served next to the page. The page's query string can override its values. Each output's README lists the parameters. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
 
 ```sh
 (cd out/647 && bun install)
@@ -93,7 +104,7 @@ node std/node_modules/typescript/bin/tsc --noEmit -p out/647
 # output, --show-apis for the full list of referenced external methods and fields)
 lazarus audit path/to/client.jar [more.jar ...]
 
-# Write a mapping file that gives every name its Fernflower-style default, to fill in by hand
+# Generate a mapping with Fernflower-style names and the detected applet parameters
 lazarus init-mapping path/to/client.jar -o mappings/new.tsv
 
 # Show which scattered statics would move and where, without decompiling

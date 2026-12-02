@@ -1,0 +1,15 @@
+kind	class	member	desc	slot	start	name	comment
+applet						colourid=0	Loading bar colour index.
+applet						demoid=1	Startup lobby number.
+applet						fl_icon	Alternate login flame icons. The client chooses its usual icons when omitted.
+applet						free=0	Set to `1` for a free-to-play world.
+applet						lobbyaddress=127.0.0.1	Lobby hostname.
+applet						lobbyid=1	Lobby number.
+applet						lowmem=0	Set to `1` for low memory mode.
+applet						modewhat=0	Build type. `0` selects the live build.
+applet						modewhere=0	Connection mode. `0` selects the live ports.
+applet						music	Login music track ID.
+applet						nodeid=10	World number used by the early clients.
+applet						portoff=0	Offset added to the client's standard ports.
+applet						sitesettings_member=1	Set to `1` for a members' account.
+applet						worldid=1	World number.

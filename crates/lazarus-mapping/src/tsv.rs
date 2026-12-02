@@ -48,8 +48,9 @@
 //!
 //! An `applet` row documents an applet parameter the client reads (`Applet.getParameter`): `name`
 //! is the parameter, or `parameter=value` for one the client's `jav_config.ws` sets, and `comment`
-//! says what it does. The decompiler writes the values to the client's `dist/jav_config.ws`, lists
-//! the parameters in its README, and warns about a parameter the client reads that has no row.
+//! says what it does. The decompiler detects named lookups automatically. A row overrides the
+//! starter setting in `dist/jav_config.ws`, including leaving that name unset, and documents it
+//! in the client's README.
 //!
 //! A `field`, `method`, `jni` or `sync` row needs a `class` row for its class, and a `param` or
 //! `local` row needs the `method` row for its method.
