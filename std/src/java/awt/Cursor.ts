@@ -1,4 +1,4 @@
-/** A custom cursor's picture: a PNG data URL and its RGBA pixels, its size in CSS pixels and its hotspot. */
+/** A custom cursor's PNG and RGBA pixels, with dimensions and hotspot in the client's original pixels. */
 export interface CursorImage {
     readonly url: string;
     readonly pixels: Uint8ClampedArray;

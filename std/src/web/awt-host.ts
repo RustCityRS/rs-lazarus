@@ -1,3 +1,4 @@
+import { refreshCanvasCursor } from './canvas-cursor';
 import { pageLink } from './page-link';
 import type { Dimension } from '../java/awt/Dimension';
 
@@ -61,6 +62,7 @@ export function notifyCanvasPresented(ctx: CanvasRenderingContext2D | null, resi
 export function notifyCanvasResized(canvas: HTMLCanvasElement): void {
     canvasDrawnStrings.delete(canvas);
     canvasPresenters.get(canvas)?.(true);
+    refreshCanvasCursor(canvas);
 }
 
 /** Primary browser host `<canvas>` registered by `Applet.configureHost`, shared with fullscreen `Frame`s. */

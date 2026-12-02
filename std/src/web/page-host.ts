@@ -6,7 +6,7 @@
 
 import { Cursor } from '../java/awt/Cursor';
 import { setSuppressFocusLostUntil } from './awt-host';
-import { applyCanvasCursor, cursorImageUrl } from './canvas-cursor';
+import { applyCanvasCursor, cursorImageUrl, refreshCanvasCursor } from './canvas-cursor';
 import { PageAudio } from './page-audio';
 import { attachPageInput } from './page-input';
 import type { FromPage, PageInit, PageState, ToPage } from './page-link';
@@ -147,7 +147,7 @@ export function startPageHost(config: PageHostConfig): Worker {
                     }
                     cursor = new Cursor(m.cursor.name, css, image);
                 }
-                applyCanvasCursor(canvas, cursor);
+                applyCanvasCursor(canvas, cursor, size);
                 return;
             }
             case 'clipboard-write':
@@ -174,6 +174,7 @@ export function startPageHost(config: PageHostConfig): Worker {
                 size.width = m.width;
                 size.height = m.height;
                 layout();
+                refreshCanvasCursor(canvas);
                 sendState();
                 return;
             case 'visible':

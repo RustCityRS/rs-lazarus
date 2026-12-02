@@ -273,17 +273,12 @@ impl<'a> About<'a> {
         out.push_str(
             "## Parameters\n\
              \n\
-             The client takes its applet parameters as the desktop client does: from the `param=` \
-             lines of the `jav_config.ws` the server serves next to the page",
-        );
-        if params.config.is_some() {
-            out.push_str(" (`dist/jav_config.ws` is an example)");
-        }
-        out.push_str(
-            ". The page's query string can override any of them, e.g. `client.html?lowmem=1`. \
-             There are no defaults: a parameter neither sets is missing, as it would be for the \
-             Java client, and the client does not start without one marked required. Without \
-             `jav_config.ws` the client does not start at all.\n\
+             Whether or not the original client and server used a `jav_config.ws`, every \
+             rs-lazarus client ships with one (`dist/jav_config.ws`) and needs it, served next to \
+             the page, to fill in its world and applet details: its `param=` lines are the \
+             applet's parameters. The page's query string can override any of them, e.g. \
+             `client.html?lowmem=1`. There are no defaults: without `jav_config.ws`, or a \
+             parameter marked required, the client does not start.\n\
              \n",
         );
         let names: BTreeSet<&str> = params
