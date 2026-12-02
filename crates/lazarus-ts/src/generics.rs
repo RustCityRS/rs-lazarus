@@ -1,0 +1,1843 @@
+//! Generic containers.
+//!
+//! The clients predate Java generics: a linked list, hash table or cache stores values of one
+//! base class and hands them back as that class, and its users cast what they get back to the
+//! class they put in (`(Model) cache.find(id)`). Written by hand, such a container is a generic
+//! class, `LruCache<T extends Linkable2 = Linkable2>`, its holders say what they hold
+//! (`LruCache<Model>`) and the casts go. This pass finds both:
+//!
+//! - A *container* is a class with no subclasses (and no superclass but `Object`) whose instance
+//!   methods take and return one *node* class (a class with subclasses), or `Object` (a cache of
+//!   anything): those parameters and returns are its type parameter `T`. So is a *view*, a class
+//!   that holds a container and hands out what is in it (an iterator).
+//! - A container's own fields, parameters and returns that hold containers of what it holds are
+//!   `T` containers too (`history: LinkList2<T>`, `spliceFrom(other: SharedPtrList<T>)`, an
+//!   iterator's `deque: SharedPtrList<T>`). Through an instance they hold what that instance's
+//!   argument says: `new Iterator(list)` iterates over what `list` holds.
+//! - Every place that holds containers (a field, local, parameter, return value, or array of
+//!   them) is grouped with every place its value moves to or comes from, and each group has a type
+//!   variable, shared with the groups an instance ties it to. A type variable whose containers
+//!   never go where they are not typed as containers gets a type argument when everything put
+//!   into them is of one narrower class (or the `T` of the container class it lives in). What is
+//!   put in counts by the type the emitted code gives it: a value taken out of a typed container
+//!   is of its type argument.
+//!
+//! The emitter then declares the holders with their argument, a cast of what a typed container
+//! hands out to a class its argument already is disappears, and a container's own code says `T`.
+//! A container whose own code puts something that is not its `T` into one of its `T` containers
+//! keeps those as plain containers.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use lazarus_classfile::{ClassFile, FieldType, ReturnType, parse_field_descriptor, parse_method_descriptor};
+use lazarus_ir::{
+    ArrayElemType, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalVar, StackReg,
+    find_readonly_params,
+};
+
+type MethodKey = (String, String, String);
+
+pub const OBJECT: &str = "java/lang/Object";
+
+/// A place that holds a value.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Loc {
+    /// declaring class, name, descriptor
+    Field(String, String, String),
+    Local(MethodKey, LocalVar),
+    Temp(MethodKey, u32),
+    Stack(MethodKey, StackReg),
+    Return(MethodKey),
+}
+
+/// The type argument of the containers a place holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arg {
+    Class(String),
+    /// the type parameter of the container class the place is in
+    Var,
+}
+
+#[derive(Default)]
+pub struct Generics {
+    /// container class -> what it holds (the bound of its `T`; `java/lang/Object` for anything)
+    pub bound: HashMap<String, String>,
+    elem_params: HashMap<MethodKey, BTreeSet<usize>>,
+    elem_returns: HashSet<MethodKey>,
+    args: HashMap<Loc, Arg>,
+    /// locals of a container's methods that only ever hold its `T` (and parameters that are `T`
+    /// and never assigned)
+    var_locals: HashSet<Loc>,
+    /// instance fields and method returns that are their class's `T` containers
+    parametric_fields: HashSet<(String, String, String)>,
+    parametric_returns: HashSet<MethodKey>,
+    supers: HashMap<String, String>,
+    fields: HashSet<(String, String, String)>,
+    methods: HashSet<MethodKey>,
+}
+
+/// What a value put into a container is, in terms the fixpoint resolves.
+#[derive(Clone, Debug)]
+enum Put {
+    Class(String),
+    Var(String),
+    /// what a container of this node's type variable hands out
+    Elem(usize),
+    /// a cast: what the value is when that is the class, else the class
+    Cast(Box<Put>, String),
+    /// a local: `T` when it only ever holds `T`, else its declared class (if a class)
+    Local(Loc, Option<String>),
+    Join(Box<Put>, Box<Put>),
+    Top,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ty {
+    Class(String),
+    Var(String),
+    Top,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Scope {
+    Any,
+    In(String),
+    Out,
+}
+
+impl Scope {
+    fn meet(&self, o: &Scope) -> Scope {
+        match (self, o) {
+            (Scope::Any, x) | (x, Scope::Any) => x.clone(),
+            (Scope::In(a), Scope::In(b)) if a == b => Scope::In(a.clone()),
+            _ => Scope::Out,
+        }
+    }
+}
+
+struct Node {
+    class: String,
+    tv: usize,
+}
+
+/// A type variable: the type argument some groups of containers share.
+#[derive(Default)]
+struct TVar {
+    escaped: bool,
+    scope: Option<Scope>,
+    /// the `T` of this container class, inside it
+    theta: Option<String>,
+    /// two classes' `T`s met
+    conflict: bool,
+    classes: BTreeSet<String>,
+    puts: Vec<Put>,
+}
+
+/// Method names whose `Object` parameters or returns are not what a container holds.
+const OBJECT_METHODS: &[&str] = &["equals", "hashCode", "toString", "clone", "finalize", "compareTo"];
+
+pub fn find_generics(
+    classes: &[ClassFile],
+    lifted_by_class: &[Vec<IrMethod>],
+    internal: &BTreeSet<String>,
+) -> Generics {
+    let supers: HashMap<String, String> = classes
+        .iter()
+        .filter_map(|c| c.super_class.clone().map(|s| (c.this_class.clone(), s)))
+        .collect();
+    let with_subclasses: HashSet<&str> = classes
+        .iter()
+        .filter_map(|c| c.super_class.as_deref())
+        .filter(|s| internal.contains(*s))
+        .collect();
+    let mut g = Generics {
+        supers,
+        fields: classes
+            .iter()
+            .flat_map(|c| c.fields.iter().map(|f| (c.this_class.clone(), f.name.clone(), f.descriptor.clone())))
+            .collect(),
+        methods: lifted_by_class
+            .iter()
+            .flatten()
+            .map(|m| (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone()))
+            .collect(),
+        ..Generics::default()
+    };
+    let eligible = |cf: &ClassFile| {
+        !(cf.access_flags.is_interface()
+            || cf.access_flags.is_abstract()
+            || with_subclasses.contains(cf.this_class.as_str())
+            || cf.super_class.as_deref().is_some_and(|s| internal.contains(s)))
+    };
+    let instance_methods = |cf: &ClassFile| -> Vec<lazarus_classfile::MethodDescriptor> {
+        cf.methods
+            .iter()
+            .filter(|m| {
+                !m.access_flags.is_static() && !m.name.starts_with('<') && !OBJECT_METHODS.contains(&m.name.as_str())
+            })
+            .filter_map(|m| parse_method_descriptor(&m.descriptor).ok())
+            .collect()
+    };
+
+    // containers: instance methods taking and returning one node class (or `Object`)
+    let mut containers: HashMap<String, String> = HashMap::new();
+    for cf in classes.iter().filter(|c| eligible(c)) {
+        let c = cf.this_class.as_str();
+        let mut takes: HashSet<String> = HashSet::new();
+        let mut gives: HashSet<String> = HashSet::new();
+        for md in instance_methods(cf) {
+            for p in &md.params {
+                if let FieldType::Object(n) = p {
+                    takes.insert(n.clone());
+                }
+            }
+            if let ReturnType::Type(FieldType::Object(n)) = &md.ret {
+                gives.insert(n.clone());
+            }
+        }
+        let nodes: Vec<&String> = takes
+            .intersection(&gives)
+            .filter(|b| {
+                internal.contains(*b)
+                    && with_subclasses.contains(b.as_str())
+                    && b.as_str() != c
+                    && !g.is_sub(c, b)
+                    && !g.is_sub(b, c)
+            })
+            .collect();
+        match nodes.as_slice() {
+            [b] => {
+                containers.insert(c.to_string(), (*b).clone());
+            }
+            [] if takes.contains(OBJECT) && gives.contains(OBJECT) => {
+                containers.insert(c.to_string(), OBJECT.to_string());
+            }
+            _ => {}
+        }
+    }
+    // views: hand out nodes and hold a container of them
+    let mut views: HashMap<String, String> = HashMap::new();
+    for cf in classes.iter().filter(|c| eligible(c) && !containers.contains_key(&c.this_class)) {
+        let gives: HashSet<String> = instance_methods(cf)
+            .into_iter()
+            .filter_map(|md| match md.ret {
+                ReturnType::Type(FieldType::Object(n)) => Some(n),
+                _ => None,
+            })
+            .filter(|b| internal.contains(b) && with_subclasses.contains(b.as_str()))
+            .collect();
+        let held: Vec<&String> = cf
+            .fields
+            .iter()
+            .filter(|f| !f.access_flags.is_static())
+            .filter_map(|f| match parse_field_descriptor(&f.descriptor) {
+                Ok(FieldType::Object(c)) => containers.get(&c),
+                _ => None,
+            })
+            .collect();
+        let nodes: Vec<&String> = gives
+            .iter()
+            .filter(|b| held.iter().any(|h| *h == *b || g.is_sub(b, h)))
+            .collect();
+        if let [b] = nodes.as_slice() {
+            views.insert(cf.this_class.clone(), (*b).clone());
+        }
+    }
+    containers.extend(views.iter().map(|(c, b)| (c.clone(), b.clone())));
+
+    let mut off: HashSet<String> = HashSet::new();
+    for round in 0..10 {
+        let r = analyse(&g, &containers, &off, classes, lifted_by_class, internal);
+        let last = round == 9;
+        if !r.broken.is_subset(&off) && !last {
+            off.extend(r.broken);
+            continue;
+        }
+        let kept: HashSet<String> =
+            r.kept.into_iter().filter(|c| !(views.contains_key(c) && off.contains(c))).collect();
+        if kept.len() == containers.len() || last {
+            g.args = r.args;
+            g.var_locals = r.var_locals;
+            break;
+        }
+        containers.retain(|c, _| kept.contains(c));
+    }
+    let shape = Shape::of(&g, &containers, &off, classes);
+    g.elem_params = shape.elem_params;
+    g.elem_returns = shape.elem_returns;
+    g.parametric_fields = shape.fields;
+    g.parametric_returns = shape.returns;
+    g.bound = containers;
+    g
+}
+
+/// Where the containers' `T`s are, for a set of containers.
+struct Shape {
+    elem_params: HashMap<MethodKey, BTreeSet<usize>>,
+    elem_returns: HashSet<MethodKey>,
+    /// the `T` containers of each class: fields, method parameters (as locals) and returns
+    fields: HashSet<(String, String, String)>,
+    params: HashMap<Loc, String>,
+    returns: HashSet<MethodKey>,
+}
+
+impl Shape {
+    fn of(g: &Generics, containers: &HashMap<String, String>, off: &HashSet<String>, classes: &[ClassFile]) -> Shape {
+        let mut s = Shape {
+            elem_params: HashMap::new(),
+            elem_returns: HashSet::new(),
+            fields: HashSet::new(),
+            params: HashMap::new(),
+            returns: HashSet::new(),
+        };
+        // a container of what `of` holds: `T` holds what those do
+        let parametric = |of: &str, ft: &FieldType| -> bool {
+            fn inner(ft: &FieldType) -> Option<&String> {
+                match ft {
+                    FieldType::Object(c) => Some(c),
+                    FieldType::Array(x) => inner(x),
+                    _ => None,
+                }
+            }
+            let (Some(c), Some(b)) = (inner(ft), containers.get(of)) else { return false };
+            let Some(cb) = containers.get(c) else { return false };
+            if cb == OBJECT || b == OBJECT {
+                return cb == b;
+            }
+            cb == b || g.is_sub(b, cb)
+        };
+        for cf in classes {
+            let c = &cf.this_class;
+            let Some(b) = containers.get(c) else { continue };
+            let typed = !off.contains(c);
+            for f in cf.fields.iter().filter(|f| !f.access_flags.is_static()) {
+                if typed
+                    && let Ok(ft) = parse_field_descriptor(&f.descriptor)
+                    && parametric(c, &ft)
+                {
+                    s.fields.insert((c.clone(), f.name.clone(), f.descriptor.clone()));
+                }
+            }
+            for m in cf.methods.iter().filter(|m| !m.access_flags.is_static() && m.name != "<clinit>") {
+                let Ok(md) = parse_method_descriptor(&m.descriptor) else { continue };
+                let key = (c.clone(), m.name.clone(), m.descriptor.clone());
+                let plain = !m.name.starts_with('<') && !OBJECT_METHODS.contains(&m.name.as_str());
+                if plain {
+                    let elem: BTreeSet<usize> = md
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| matches!(p, FieldType::Object(n) if n == b))
+                        .map(|(i, _)| i)
+                        .collect();
+                    if !elem.is_empty() {
+                        s.elem_params.insert(key.clone(), elem);
+                    }
+                    if matches!(&md.ret, ReturnType::Type(FieldType::Object(n)) if n == b) {
+                        s.elem_returns.insert(key.clone());
+                    }
+                }
+                if !typed {
+                    continue;
+                }
+                // parameter slots: `this` first, then a long or double takes two
+                let mut slot = 1u16;
+                for p in &md.params {
+                    if parametric(c, p) {
+                        let ty = IrType::from_field_type(p);
+                        s.params.insert(
+                            Loc::Local(key.clone(), LocalVar { slot, bucket: ty.bucket() }),
+                            c.clone(),
+                        );
+                    }
+                    slot += if matches!(p, FieldType::Base(lazarus_classfile::BaseType::Long | lazarus_classfile::BaseType::Double)) { 2 } else { 1 };
+                }
+                if m.name != "<init>"
+                    && let ReturnType::Type(ft) = &md.ret
+                    && parametric(c, ft)
+                {
+                    s.returns.insert(key);
+                }
+            }
+        }
+        s
+    }
+}
+
+struct Outcome {
+    kept: HashSet<String>,
+    broken: HashSet<String>,
+    args: HashMap<Loc, Arg>,
+    var_locals: HashSet<Loc>,
+}
+
+/// One round over the program with `containers` (with `off` keeping their `T` containers plain).
+fn analyse(
+    g: &Generics,
+    containers: &HashMap<String, String>,
+    off: &HashSet<String>,
+    classes: &[ClassFile],
+    lifted_by_class: &[Vec<IrMethod>],
+    internal: &BTreeSet<String>,
+) -> Outcome {
+    let shape = Shape::of(g, containers, off, classes);
+    let statics: HashSet<MethodKey> = classes
+        .iter()
+        .flat_map(|c| {
+            c.methods
+                .iter()
+                .filter(|m| m.access_flags.is_static())
+                .map(|m| (c.this_class.clone(), m.name.clone(), m.descriptor.clone()))
+        })
+        .collect();
+    let static_fields: HashSet<(String, String, String)> = classes
+        .iter()
+        .flat_map(|c| {
+            c.fields
+                .iter()
+                .filter(|f| f.access_flags.is_static())
+                .map(|f| (c.this_class.clone(), f.name.clone(), f.descriptor.clone()))
+        })
+        .collect();
+    let methods: HashMap<MethodKey, &IrMethod> = lifted_by_class
+        .iter()
+        .flatten()
+        .map(|m| ((m.class_name.clone(), m.method_name.clone(), m.descriptor.clone()), m))
+        .collect();
+    let mut a = Walk {
+        g,
+        containers,
+        shape: &shape,
+        statics: &statics,
+        static_fields: &static_fields,
+        methods: &methods,
+        parent: Vec::new(),
+        nodes: Vec::new(),
+        tparent: Vec::new(),
+        tvars: Vec::new(),
+        thetas: HashMap::new(),
+        at: HashMap::new(),
+        assigns: Vec::new(),
+        cur: None,
+        readonly: BTreeMap::new(),
+    };
+
+    // an override shares what it takes and returns with what it overrides
+    let interfaces: HashMap<&str, &Vec<String>> =
+        classes.iter().map(|c| (c.this_class.as_str(), &c.interfaces)).collect();
+    for m in lifted_by_class.iter().flatten() {
+        let key = (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone());
+        if m.method_name.starts_with('<') || statics.contains(&key) {
+            continue;
+        }
+        let mut ancestors: Vec<String> = Vec::new();
+        let mut todo: Vec<String> = vec![m.class_name.clone()];
+        while let Some(c) = todo.pop() {
+            if let Some(s) = g.supers.get(&c)
+                && internal.contains(s)
+            {
+                ancestors.push(s.clone());
+                todo.push(s.clone());
+            }
+            for i in interfaces.get(c.as_str()).into_iter().flat_map(|v| v.iter()) {
+                if internal.contains(i) {
+                    ancestors.push(i.clone());
+                    todo.push(i.clone());
+                }
+            }
+        }
+        for anc in ancestors {
+            let akey = (anc, m.method_name.clone(), m.descriptor.clone());
+            if let Some(am) = methods.get(&akey)
+                && !statics.contains(&akey)
+            {
+                a.link_methods(m, &key, am, &akey);
+            }
+        }
+    }
+
+    for m in lifted_by_class.iter().flatten() {
+        a.method(m);
+    }
+
+    // what each type variable and each local of a container's methods holds
+    let tv_roots: Vec<usize> = (0..a.tvars.len()).filter(|&t| a.find_tv_ro(t) == t).collect();
+    let mut arg: HashMap<usize, Option<Ty>> = tv_roots.iter().map(|&t| (t, None)).collect();
+    let mut ety: HashMap<Loc, Option<Ty>> = a.assigns.iter().map(|(l, _)| (l.clone(), None)).collect();
+    let fx = Fix { g, a: &a };
+    for pessimistic in [false, true] {
+        for _ in 0..50 {
+            let mut changed = false;
+            for (loc, put) in &a.assigns {
+                let t = fx.resolve(put, &arg, &ety, pessimistic);
+                let cur = ety[loc].clone();
+                let next = join_opt(g, cur.clone(), t);
+                if next != cur {
+                    ety.insert(loc.clone(), next);
+                    changed = true;
+                }
+            }
+            for &t in &tv_roots {
+                if a.tvars[t].theta.is_some() {
+                    continue;
+                }
+                let mut acc = arg[&t].clone();
+                for p in &a.tvars[t].puts {
+                    acc = join_opt(g, acc, fx.resolve(p, &arg, &ety, pessimistic));
+                }
+                if acc != arg[&t] {
+                    arg.insert(t, acc);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    // a class's own code that puts something else into its `T` containers keeps them plain
+    let mut broken: HashSet<String> = HashSet::new();
+    for &t in &tv_roots {
+        let tv = &a.tvars[t];
+        let Some(c) = &tv.theta else { continue };
+        let bad = tv.conflict
+            || tv.escaped
+            || tv.scope.as_ref().is_some_and(|s| *s != Scope::In(c.clone()))
+            || tv.puts.iter().any(|p| {
+                fx.resolve(p, &arg, &ety, true).is_some_and(|r| r != Ty::Var(c.clone()))
+            });
+        if bad {
+            broken.insert(c.clone());
+            if tv.conflict {
+                // which other `T` it met is not kept: give up on every class in it
+                broken.extend(tv.classes.iter().cloned());
+            }
+        }
+    }
+    broken.retain(|c| containers.contains_key(c));
+
+    if let Ok(filter) = std::env::var("LAZARUS_DEBUG_GENERIC_GROUPS") {
+        for &t in &tv_roots {
+            let locs: Vec<String> = a
+                .at
+                .iter()
+                .filter(|(_, i)| a.find_tv_ro(a.nodes[a.find_ro(**i)].tv) == t)
+                .map(|(l, _)| format!("{l:?}"))
+                .collect();
+            if locs.iter().any(|l| l.contains(&filter)) {
+                let tv = &a.tvars[t];
+                eprintln!(
+                    "TVAR {:?} escaped={} scope={:?} theta={:?} arg={:?}",
+                    tv.classes, tv.escaped, tv.scope, tv.theta, arg[&t]
+                );
+                for p in &tv.puts {
+                    eprintln!("  put {p:?} = {:?}", fx.resolve(p, &arg, &ety, true));
+                }
+                for l in locs.iter().take(16) {
+                    eprintln!("  at {l}");
+                }
+            }
+        }
+    }
+
+    let mut args: HashMap<Loc, Arg> = HashMap::new();
+    // classes some typed type variable gives an argument (directly, or as a `T` container)
+    let mut typed: HashSet<String> = HashSet::new();
+    let mut theta_classes: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (loc, &i) in &a.at {
+        let t = a.find_tv_ro(a.nodes[a.find_ro(i)].tv);
+        let tv = &a.tvars[t];
+        if let Some(c) = &tv.theta {
+            if !broken.contains(c) {
+                args.insert(loc.clone(), Arg::Var);
+                theta_classes.entry(c.clone()).or_default().extend(tv.classes.iter().cloned());
+            }
+            continue;
+        }
+        match arg[&t].as_ref().filter(|ty| fx.valid(t, ty)) {
+            Some(Ty::Class(x)) => {
+                typed.extend(tv.classes.iter().cloned());
+                args.insert(loc.clone(), Arg::Class(x.clone()));
+            }
+            Some(Ty::Var(_)) => {
+                typed.extend(tv.classes.iter().cloned());
+                args.insert(loc.clone(), Arg::Var);
+            }
+            _ => {}
+        }
+    }
+    // a typed class's `T` containers need theirs
+    loop {
+        let before = typed.len();
+        for (c, cs) in &theta_classes {
+            if typed.contains(c) {
+                typed.extend(cs.iter().cloned());
+            }
+        }
+        if typed.len() == before {
+            break;
+        }
+    }
+
+    let mut var_locals: HashSet<Loc> = HashSet::new();
+    for (loc, t) in &ety {
+        if let Some(Ty::Var(c)) = t
+            && fx.var_local(loc, c)
+        {
+            var_locals.insert(loc.clone());
+        }
+    }
+    for (key, ro) in &a.readonly {
+        if let Some(elem) = shape.elem_params.get(key)
+            && let Some(m) = methods.get(key)
+        {
+            for &i in elem {
+                if let Some(p) = m.params.get(i) {
+                    let lv = LocalVar { slot: p.slot, bucket: p.ir_type.bucket() };
+                    if ro.contains(&lv) {
+                        var_locals.insert(Loc::Local(key.clone(), lv));
+                    }
+                }
+            }
+        }
+    }
+    Outcome { kept: typed, broken, args, var_locals }
+}
+
+struct Fix<'a> {
+    g: &'a Generics,
+    a: &'a Walk<'a>,
+}
+
+impl Fix<'_> {
+    /// Whether a type variable may be given `t`.
+    fn valid(&self, t: usize, ty: &Ty) -> bool {
+        let tv = &self.a.tvars[t];
+        let bounds: Vec<&String> = tv.classes.iter().filter_map(|c| self.a.containers.get(c)).collect();
+        !tv.escaped
+            && !tv.conflict
+            && !bounds.is_empty()
+            && match ty {
+                Ty::Class(x) => {
+                    self.g.supers.contains_key(x)
+                        && bounds.iter().all(|b| *b == x || b.as_str() == OBJECT || self.g.is_sub(x, b))
+                        && bounds.iter().any(|b| *b != x)
+                }
+                Ty::Var(c) => {
+                    tv.scope.as_ref().is_none_or(|s| *s == Scope::In(c.clone()))
+                        && self.a.containers.get(c).is_some_and(|cb| {
+                            bounds.iter().all(|b| {
+                                if cb == OBJECT || b.as_str() == OBJECT { *b == cb } else { *b == cb || self.g.is_sub(cb, b) }
+                            })
+                        })
+                }
+                Ty::Top => false,
+            }
+    }
+
+    fn var_local(&self, loc: &Loc, c: &str) -> bool {
+        match loc {
+            Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) => k.0 == c && self.a.containers.contains_key(c),
+            _ => false,
+        }
+    }
+
+    /// What a value put in is (`None`: not known yet, before the pessimistic round).
+    fn resolve(
+        &self,
+        p: &Put,
+        arg: &HashMap<usize, Option<Ty>>,
+        ety: &HashMap<Loc, Option<Ty>>,
+        pessimistic: bool,
+    ) -> Option<Ty> {
+        match p {
+            Put::Class(x) => Some(Ty::Class(x.clone())),
+            Put::Var(c) => Some(Ty::Var(c.clone())),
+            Put::Top => Some(Ty::Top),
+            Put::Elem(n) => {
+                let node = &self.a.nodes[self.a.find_ro(*n)];
+                let t = self.a.find_tv_ro(node.tv);
+                if let Some(c) = &self.a.tvars[t].theta {
+                    return Some(Ty::Var(c.clone()));
+                }
+                let bound = Ty::Class(self.a.containers[&node.class].clone());
+                match &arg[&t] {
+                    None if !pessimistic => None,
+                    Some(ty) if self.valid(t, ty) => Some(ty.clone()),
+                    _ => Some(bound),
+                }
+            }
+            Put::Cast(inner, x) => match self.resolve(inner, arg, ety, pessimistic) {
+                None if !pessimistic => None,
+                Some(t) if self.le(&t, x) => Some(t),
+                _ => Some(Ty::Class(x.clone())),
+            },
+            Put::Local(loc, declared) => match ety.get(loc) {
+                Some(Some(Ty::Var(c))) if self.var_local(loc, c) => Some(Ty::Var(c.clone())),
+                Some(None) if !pessimistic => None,
+                _ => Some(declared.clone().map_or(Ty::Top, Ty::Class)),
+            },
+            Put::Join(x, y) => {
+                let a = self.resolve(x, arg, ety, pessimistic);
+                let b = self.resolve(y, arg, ety, pessimistic);
+                match (a, b) {
+                    (Some(a), Some(b)) => Some(join(self.g, a, b)),
+                    (a, None) | (None, a) => a,
+                }
+            }
+        }
+    }
+
+    fn le(&self, t: &Ty, x: &str) -> bool {
+        match t {
+            Ty::Class(y) => y == x || x == OBJECT || self.g.is_sub(y, x),
+            Ty::Var(c) => self.a.containers.get(c).is_some_and(|b| b == x || x == OBJECT || self.g.is_sub(b, x)),
+            Ty::Top => false,
+        }
+    }
+}
+
+fn join(g: &Generics, a: Ty, b: Ty) -> Ty {
+    match (a, b) {
+        (Ty::Class(x), Ty::Class(y)) => g.common_class(&x, &y).map_or(Ty::Top, Ty::Class),
+        (Ty::Var(x), Ty::Var(y)) if x == y => Ty::Var(x),
+        _ => Ty::Top,
+    }
+}
+
+fn join_opt(g: &Generics, a: Option<Ty>, b: Option<Ty>) -> Option<Ty> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(join(g, a, b)),
+        (a, None) | (None, a) => a,
+    }
+}
+
+struct Walk<'a> {
+    g: &'a Generics,
+    containers: &'a HashMap<String, String>,
+    shape: &'a Shape,
+    statics: &'a HashSet<MethodKey>,
+    static_fields: &'a HashSet<(String, String, String)>,
+    methods: &'a HashMap<MethodKey, &'a IrMethod>,
+    parent: Vec<usize>,
+    nodes: Vec<Node>,
+    tparent: Vec<usize>,
+    tvars: Vec<TVar>,
+    /// each class's own `T`
+    thetas: HashMap<String, usize>,
+    at: HashMap<Loc, usize>,
+    /// assignments to the locals of a container's instance methods
+    assigns: Vec<(Loc, Put)>,
+    cur: Option<MethodKey>,
+    readonly: BTreeMap<MethodKey, BTreeSet<LocalVar>>,
+}
+
+impl Walk<'_> {
+    /// The container class of a value of this type (or of the arrays of them).
+    fn holder(&self, ty: &IrType) -> Option<String> {
+        fn inner(e: &ArrayElemType) -> Option<&String> {
+            match e {
+                ArrayElemType::Ref(c) => Some(c),
+                ArrayElemType::Array(x) => inner(x),
+                _ => None,
+            }
+        }
+        let c = match ty {
+            IrType::Ref(c) => c,
+            IrType::Array(e) => inner(e)?,
+            _ => return None,
+        };
+        self.containers.contains_key(c).then(|| c.clone())
+    }
+
+    fn find_ro(&self, mut i: usize) -> usize {
+        while self.parent[i] != i {
+            i = self.parent[i];
+        }
+        i
+    }
+
+    fn find(&mut self, i: usize) -> usize {
+        let r = self.find_ro(i);
+        let mut j = i;
+        while self.parent[j] != r {
+            let next = self.parent[j];
+            self.parent[j] = r;
+            j = next;
+        }
+        r
+    }
+
+    fn find_tv_ro(&self, mut t: usize) -> usize {
+        while self.tparent[t] != t {
+            t = self.tparent[t];
+        }
+        t
+    }
+
+    fn tv_of(&self, n: usize) -> usize {
+        self.find_tv_ro(self.nodes[self.find_ro(n)].tv)
+    }
+
+    fn new_tv(&mut self, class: &str, scope: Option<Scope>) -> usize {
+        self.tparent.push(self.tvars.len());
+        self.tvars.push(TVar { scope, classes: BTreeSet::from([class.to_string()]), ..TVar::default() });
+        self.tvars.len() - 1
+    }
+
+    fn theta(&mut self, class: &str) -> usize {
+        if let Some(&t) = self.thetas.get(class) {
+            return self.find_tv_ro(t);
+        }
+        let t = self.new_tv(class, Some(Scope::In(class.to_string())));
+        self.tvars[t].theta = Some(class.to_string());
+        self.thetas.insert(class.to_string(), t);
+        t
+    }
+
+    fn unify_tv(&mut self, x: usize, y: usize) {
+        let (rx, ry) = (self.find_tv_ro(x), self.find_tv_ro(y));
+        if rx == ry {
+            return;
+        }
+        let moved = std::mem::take(&mut self.tvars[ry]);
+        let into = &mut self.tvars[rx];
+        into.escaped |= moved.escaped;
+        into.conflict |= moved.conflict;
+        into.scope = match (into.scope.take(), moved.scope) {
+            (Some(a), Some(b)) => Some(a.meet(&b)),
+            (a, b) => a.or(b),
+        };
+        into.theta = match (into.theta.take(), moved.theta) {
+            (Some(a), Some(b)) if a != b => {
+                into.conflict = true;
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        };
+        into.classes.extend(moved.classes);
+        into.puts.extend(moved.puts);
+        self.tparent[ry] = rx;
+    }
+
+    /// Two places hold the same containers.
+    fn unify(&mut self, a: usize, b: usize) -> usize {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra != rb {
+            let (ta, tb) = (self.nodes[ra].tv, self.nodes[rb].tv);
+            if self.nodes[ra].class != self.nodes[rb].class {
+                // two kinds of container meet (through code this pass does not follow)
+                self.escape(ra);
+                self.escape(rb);
+            }
+            self.parent[rb] = ra;
+            self.unify_tv(ta, tb);
+        }
+        ra
+    }
+
+    /// Two places' containers hold the same things (an instance and one of its `T` containers).
+    fn tie(&mut self, a: usize, b: usize) {
+        let (ta, tb) = (self.tv_of(a), self.tv_of(b));
+        self.unify_tv(ta, tb);
+    }
+
+    fn fresh(&mut self, class: String, scope: Option<Scope>) -> usize {
+        let tv = self.new_tv(&class, scope);
+        self.parent.push(self.nodes.len());
+        self.nodes.push(Node { class, tv });
+        self.nodes.len() - 1
+    }
+
+    fn escape(&mut self, n: usize) {
+        let t = self.tv_of(n);
+        self.tvars[t].escaped = true;
+    }
+
+    fn method_scope(&self, key: &MethodKey) -> Scope {
+        if self.statics.contains(key) {
+            Scope::Out
+        } else {
+            Scope::In(key.0.clone())
+        }
+    }
+
+    /// The `T` class a place is a `T` container of.
+    fn parametric_of(&self, loc: &Loc) -> Option<String> {
+        match loc {
+            Loc::Field(o, n, d) => {
+                self.shape.fields.contains(&(o.clone(), n.clone(), d.clone())).then(|| o.clone())
+            }
+            Loc::Local(..) => self.shape.params.get(loc).cloned(),
+            Loc::Return(k) => self.shape.returns.contains(k).then(|| k.0.clone()),
+            _ => None,
+        }
+    }
+
+    fn loc(&mut self, loc: Loc, class: String) -> usize {
+        if let Some(&n) = self.at.get(&loc) {
+            return n;
+        }
+        let n = if let Some(owner) = self.parametric_of(&loc) {
+            let t = self.theta(&owner);
+            self.tvars[t].classes.insert(class.clone());
+            self.parent.push(self.nodes.len());
+            self.nodes.push(Node { class, tv: t });
+            self.nodes.len() - 1
+        } else {
+            let scope = match &loc {
+                Loc::Field(o, n, d) => {
+                    if self.static_fields.contains(&(o.clone(), n.clone(), d.clone())) {
+                        Scope::Out
+                    } else {
+                        Scope::In(o.clone())
+                    }
+                }
+                Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) | Loc::Return(k) => self.method_scope(k),
+            };
+            self.fresh(class, Some(scope))
+        };
+        self.at.insert(loc, n);
+        n
+    }
+
+    fn param_loc(m: &IrMethod, key: &MethodKey, i: usize) -> Option<(Loc, IrType)> {
+        let p = m.params.get(i)?;
+        Some((Loc::Local(key.clone(), LocalVar { slot: p.slot, bucket: p.ir_type.bucket() }), p.ir_type.clone()))
+    }
+
+    fn link_methods(&mut self, m: &IrMethod, key: &MethodKey, am: &IrMethod, akey: &MethodKey) {
+        for i in 0..m.params.len() {
+            if let (Some((l1, t)), Some((l2, _))) = (Self::param_loc(m, key, i), Self::param_loc(am, akey, i))
+                && let Some(c) = self.holder(&t)
+            {
+                let (a, b) = (self.loc(l1, c.clone()), self.loc(l2, c));
+                self.unify(a, b);
+            }
+        }
+        if let Ok(md) = parse_method_descriptor(&key.2)
+            && let ReturnType::Type(ft) = &md.ret
+            && let Some(c) = self.holder(&IrType::from_field_type(ft))
+        {
+            let (a, b) = (self.loc(Loc::Return(key.clone()), c.clone()), self.loc(Loc::Return(akey.clone()), c));
+            self.unify(a, b);
+        }
+    }
+
+    fn field_key(&self, owner: &str, name: &str, desc: &str) -> (String, String, String) {
+        self.g.resolve_field(owner, name, desc)
+    }
+
+    fn method(&mut self, m: &IrMethod) {
+        let key = (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone());
+        self.cur = Some(key.clone());
+        let ro: BTreeSet<LocalVar> = find_readonly_params(m).keys().copied().collect();
+        self.readonly.insert(key.clone(), ro);
+        // a `T` container parameter holds the class's `T` containers
+        for i in 0..m.params.len() {
+            if let Some((loc, ty)) = Self::param_loc(m, &key, i)
+                && let Some(c) = self.holder(&ty)
+                && self.shape.params.contains_key(&loc)
+            {
+                self.loc(loc, c);
+            }
+        }
+        for b in &m.blocks {
+            for s in &b.stmts {
+                self.stmt(s, m);
+            }
+            match &b.terminator {
+                IrTerminator::CondBranch { cond, .. } => self.cond(cond, m),
+                IrTerminator::Switch { expr, .. } | IrTerminator::Throw(expr) => {
+                    if let Some(n) = self.eval(expr, m) {
+                        self.escape(n);
+                    }
+                }
+                IrTerminator::Return(Some(e)) => {
+                    let v = self.eval(e, m);
+                    let ret = match parse_method_descriptor(&m.descriptor).map(|d| d.ret) {
+                        Ok(ReturnType::Type(ft)) => self.holder(&IrType::from_field_type(&ft)),
+                        _ => None,
+                    };
+                    match (ret, v) {
+                        (Some(c), Some(v)) => {
+                            let r = self.loc(Loc::Return(key.clone()), c);
+                            self.unify(r, v);
+                        }
+                        (None, Some(v)) => self.escape(v),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        // a container's own methods: what their locals hold
+        if self.containers.contains_key(&m.class_name) && !self.statics.contains(&key) {
+            let params: HashSet<LocalVar> =
+                m.params.iter().map(|p| LocalVar { slot: p.slot, bucket: p.ir_type.bucket() }).collect();
+            for b in &m.blocks {
+                for s in &b.stmts {
+                    let (loc, value, declared) = match s {
+                        IrStmt::AssignLocal { dst, value } if !params.contains(dst) => {
+                            (Loc::Local(key.clone(), *dst), value, m.locals.get(dst).cloned())
+                        }
+                        IrStmt::AssignTemp { id, value, ty } => (Loc::Temp(key.clone(), *id), value, Some(ty.clone())),
+                        IrStmt::AssignStackReg { reg, value, .. } => {
+                            (Loc::Stack(key.clone(), *reg), value, m.stack_regs.get(reg).cloned())
+                        }
+                        _ => continue,
+                    };
+                    if matches!(declared, Some(IrType::Ref(_))) && !matches!(value, IrExpr::Null) {
+                        let p = self.put(value, m);
+                        self.assigns.push((loc, p));
+                    }
+                }
+            }
+        }
+    }
+
+    fn assign(&mut self, loc: Loc, ty: Option<&IrType>, value: &IrExpr, m: &IrMethod) {
+        let v = self.eval(value, m);
+        match (ty.and_then(|t| self.holder(t)), v) {
+            (Some(c), Some(v)) => {
+                let d = self.loc(loc, c);
+                self.unify(d, v);
+            }
+            (Some(c), None) => {
+                self.loc(loc, c);
+            }
+            (None, Some(v)) => self.escape(v),
+            (None, None) => {}
+        }
+    }
+
+    fn is_parametric_field(&self, owner: &str, name: &str, desc: &str) -> bool {
+        self.shape.fields.contains(&self.field_key(owner, name, desc))
+    }
+
+    fn stmt(&mut self, s: &IrStmt, m: &IrMethod) {
+        let key = self.cur.clone().expect("in a method");
+        match s {
+            IrStmt::AssignLocal { dst, value } => {
+                let ty = m.locals.get(dst).cloned().or_else(|| {
+                    m.params
+                        .iter()
+                        .find(|p| p.slot == dst.slot && p.ir_type.bucket() == dst.bucket)
+                        .map(|p| p.ir_type.clone())
+                });
+                self.assign(Loc::Local(key, *dst), ty.as_ref(), value, m);
+            }
+            IrStmt::AssignTemp { id, value, ty } => self.assign(Loc::Temp(key, *id), Some(ty), value, m),
+            IrStmt::AssignStackReg { reg, value, .. } => {
+                let ty = m.stack_regs.get(reg).cloned().unwrap_or_else(|| value.ty());
+                self.assign(Loc::Stack(key, *reg), Some(&ty), value, m);
+            }
+            IrStmt::PutField { receiver, field, value } => {
+                let r = self.eval(receiver, m);
+                let ty = parse_field_descriptor(&field.descriptor).ok().map(|ft| IrType::from_field_type(&ft));
+                if self.is_parametric_field(&field.owner, &field.name, &field.descriptor)
+                    && !matches!(receiver, IrExpr::This(_))
+                {
+                    // into an instance's `T` container: what that instance holds
+                    if let Some(v) = self.eval(value, m) {
+                        match r {
+                            Some(r) => self.tie(v, r),
+                            None => self.escape(v),
+                        }
+                    }
+                    return;
+                }
+                let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
+                self.assign(Loc::Field(o, n, d), ty.as_ref(), value, m);
+            }
+            IrStmt::PutStatic { field, value } => {
+                let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
+                let ty = parse_field_descriptor(&field.descriptor).ok().map(|ft| IrType::from_field_type(&ft));
+                self.assign(Loc::Field(o, n, d), ty.as_ref(), value, m);
+            }
+            IrStmt::ArrayStore { array, index, value, .. } => {
+                let a = self.eval(array, m);
+                self.eval(index, m);
+                let v = self.eval(value, m);
+                match (a, v) {
+                    (Some(a), Some(v)) => {
+                        self.unify(a, v);
+                    }
+                    (None, Some(v)) => self.escape(v),
+                    _ => {}
+                }
+            }
+            IrStmt::Expr(e) | IrStmt::MonitorEnter(e) | IrStmt::MonitorExit(e) => {
+                self.eval(e, m);
+            }
+        }
+    }
+
+    fn cond(&mut self, c: &IrCondition, m: &IrMethod) {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+                self.eval(lhs, m);
+                self.eval(rhs, m);
+            }
+            IrCondition::IsNull { expr, .. } => {
+                self.eval(expr, m);
+            }
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                self.cond(a, m);
+                self.cond(b, m);
+            }
+        }
+    }
+
+    fn resolve_method(&self, owner: &str, name: &str, desc: &str) -> Option<MethodKey> {
+        let mut c = owner.to_string();
+        for _ in 0..64 {
+            let key = (c.clone(), name.to_string(), desc.to_string());
+            if self.methods.contains_key(&key) {
+                return Some(key);
+            }
+            c = self.g.supers.get(&c)?.clone();
+        }
+        None
+    }
+
+    /// Passes values to a method's parameters (`None`: code this pass cannot see); `instance`:
+    /// the group of the instance a call through it is on, for its `T` container parameters.
+    fn pass_args(&mut self, callee: Option<&MethodKey>, args: &[IrExpr], instance: Option<Option<usize>>, m: &IrMethod) {
+        for (i, arg) in args.iter().enumerate() {
+            let Some(v) = self.eval(arg, m) else { continue };
+            let param = callee.and_then(|k| {
+                let cm = self.methods.get(k)?;
+                let (loc, ty) = Self::param_loc(cm, k, i)?;
+                Some((loc, self.holder(&ty)?))
+            });
+            match param {
+                Some((loc, _)) if instance.is_some() && self.shape.params.contains_key(&loc) => {
+                    match instance.flatten() {
+                        Some(r) => self.tie(v, r),
+                        None => self.escape(v),
+                    }
+                }
+                Some((loc, c)) => {
+                    let p = self.loc(loc, c);
+                    self.unify(p, v);
+                }
+                None => self.escape(v),
+            }
+        }
+    }
+
+    /// Processes an expression; returns its group when it is a container (or an array of them).
+    fn eval(&mut self, e: &IrExpr, m: &IrMethod) -> Option<usize> {
+        let key = self.cur.clone().expect("in a method");
+        let holder = self.holder(&e.ty());
+        match e {
+            IrExpr::Local(lv, _) => holder.map(|c| self.loc(Loc::Local(key, *lv), c)),
+            IrExpr::Temp(id, _) => holder.map(|c| self.loc(Loc::Temp(key, *id), c)),
+            IrExpr::StackReg(r, _) => holder.map(|c| self.loc(Loc::Stack(key, *r), c)),
+            IrExpr::GetStatic { field, .. } => {
+                let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
+                holder.map(|c| self.loc(Loc::Field(o, n, d), c))
+            }
+            IrExpr::GetField { field, receiver, .. } => {
+                let r = self.eval(receiver, m);
+                let c = holder?;
+                if self.is_parametric_field(&field.owner, &field.name, &field.descriptor)
+                    && !matches!(receiver.as_ref(), IrExpr::This(_))
+                {
+                    // an instance's `T` container: holds what that instance holds
+                    let n = self.fresh(c, Some(Scope::Any));
+                    match r {
+                        Some(r) => self.tie(n, r),
+                        None => self.escape(n),
+                    }
+                    return Some(n);
+                }
+                let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
+                Some(self.loc(Loc::Field(o, n, d), c))
+            }
+            IrExpr::ArrayLoad { array, index, .. } => {
+                let a = self.eval(array, m);
+                self.eval(index, m);
+                if holder.is_some() { a } else { None }
+            }
+            IrExpr::Invoke { method, receiver, args, .. } => {
+                let through_this = receiver.as_ref().is_some_and(|r| matches!(r.as_ref(), IrExpr::This(_)));
+                let r = receiver.as_ref().and_then(|r| self.eval(r, m));
+                if let (Some(r), Some(class)) = (r, receiver.as_ref().and_then(|x| self.holder(&x.ty()))) {
+                    let mk = (class, method.name.clone(), method.descriptor.clone());
+                    if let Some(elem) = self.shape.elem_params.get(&mk) {
+                        for &i in elem {
+                            if let Some(a) = args.get(i)
+                                && !matches!(a, IrExpr::Null)
+                            {
+                                let p = self.put(a, m);
+                                let t = self.tv_of(r);
+                                self.tvars[t].puts.push(p);
+                            }
+                        }
+                    }
+                }
+                let callee = self.resolve_method(&method.owner, &method.name, &method.descriptor);
+                let instance = (receiver.is_some() && !through_this).then_some(r);
+                self.pass_args(callee.as_ref(), args, instance, m);
+                let c = holder?;
+                Some(match &callee {
+                    Some(k) if !through_this && receiver.is_some() && self.shape.returns.contains(k) => {
+                        let n = self.fresh(c, Some(Scope::Any));
+                        match r {
+                            Some(r) => self.tie(n, r),
+                            None => self.escape(n),
+                        }
+                        n
+                    }
+                    Some(k) => self.loc(Loc::Return(k.clone()), c),
+                    None => {
+                        let n = self.fresh(c, Some(Scope::Any));
+                        self.escape(n);
+                        n
+                    }
+                })
+            }
+            IrExpr::NewObject { class, ctor_desc, args } => {
+                let callee = self.resolve_method(class, "<init>", ctor_desc);
+                let n = holder.map(|c| self.fresh(c, Some(Scope::Any)));
+                self.pass_args(callee.as_ref(), args, Some(n), m);
+                n
+            }
+            IrExpr::NewExternal { args, .. } => {
+                for a in args {
+                    if let Some(v) = self.eval(a, m) {
+                        self.escape(v);
+                    }
+                }
+                None
+            }
+            IrExpr::NewArray { length, .. } => {
+                self.eval(length, m);
+                holder.map(|c| self.fresh(c, Some(Scope::Any)))
+            }
+            IrExpr::MultiANewArray { dims, .. } => {
+                for d in dims {
+                    self.eval(d, m);
+                }
+                holder.map(|c| self.fresh(c, Some(Scope::Any)))
+            }
+            IrExpr::ArrayInit { elements, .. } => {
+                let n = holder.map(|c| self.fresh(c, Some(Scope::Any)));
+                for el in elements {
+                    if let Some(v) = self.eval(el, m) {
+                        match n {
+                            Some(n) => {
+                                self.unify(n, v);
+                            }
+                            None => self.escape(v),
+                        }
+                    }
+                }
+                n
+            }
+            IrExpr::CheckCast { expr, .. } => {
+                let inner = self.eval(expr, m);
+                match (holder, inner) {
+                    (Some(_), Some(i)) => Some(i),
+                    (Some(c), None) => {
+                        let n = self.fresh(c, Some(Scope::Any));
+                        self.escape(n);
+                        Some(n)
+                    }
+                    (None, Some(i)) => {
+                        self.escape(i);
+                        None
+                    }
+                    (None, None) => None,
+                }
+            }
+            IrExpr::Ternary { cond, then_expr, else_expr, .. } => {
+                self.cond(cond, m);
+                let a = self.eval(then_expr, m);
+                let b = self.eval(else_expr, m);
+                match (a, b) {
+                    (Some(a), Some(b)) => Some(self.unify(a, b)),
+                    (x, None) | (None, x) => x,
+                }
+            }
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                self.eval(lhs, m);
+                self.eval(rhs, m);
+                None
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::ArrayLength(operand)
+            | IrExpr::InstanceOf { expr: operand, .. }
+            | IrExpr::PostIncField { receiver: operand, .. } => {
+                self.eval(operand, m);
+                None
+            }
+            IrExpr::StringConcat(parts) => {
+                for p in parts {
+                    self.eval(p, m);
+                }
+                None
+            }
+            _ => holder.map(|c| {
+                let n = self.fresh(c, Some(Scope::Any));
+                self.escape(n);
+                n
+            }),
+        }
+    }
+
+    /// The group of a container expression already processed (no new groups); for an
+    /// instance's `T` container, the instance's (which holds the same).
+    fn group_of(&self, e: &IrExpr) -> Option<usize> {
+        let key = self.cur.as_ref()?;
+        let loc = match e {
+            IrExpr::Local(lv, _) => Loc::Local(key.clone(), *lv),
+            IrExpr::Temp(id, _) => Loc::Temp(key.clone(), *id),
+            IrExpr::StackReg(r, _) => Loc::Stack(key.clone(), *r),
+            IrExpr::GetField { field, receiver, .. }
+                if !matches!(receiver.as_ref(), IrExpr::This(_))
+                    && self.is_parametric_field(&field.owner, &field.name, &field.descriptor) =>
+            {
+                return self.group_of(receiver);
+            }
+            IrExpr::GetStatic { field, .. } | IrExpr::GetField { field, .. } => {
+                let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
+                Loc::Field(o, n, d)
+            }
+            IrExpr::ArrayLoad { array, .. } | IrExpr::CheckCast { expr: array, .. } => {
+                return self.group_of(array);
+            }
+            IrExpr::Invoke { method, receiver, .. } => {
+                let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
+                if let Some(r) = receiver
+                    && !matches!(r.as_ref(), IrExpr::This(_))
+                    && self.shape.returns.contains(&k)
+                {
+                    return self.group_of(r);
+                }
+                Loc::Return(k)
+            }
+            _ => return None,
+        };
+        self.at.get(&loc).copied()
+    }
+
+    /// What a value put into a container is.
+    fn put(&self, e: &IrExpr, m: &IrMethod) -> Put {
+        let key = self.cur.clone().expect("in a method");
+        let declared = |t: &IrType| match t {
+            IrType::Ref(c) => Some(c.clone()),
+            _ => None,
+        };
+        match e {
+            IrExpr::CheckCast { expr, target: IrType::Ref(x) } => Put::Cast(Box::new(self.put(expr, m)), x.clone()),
+            IrExpr::NewObject { class, .. } => Put::Class(class.clone()),
+            IrExpr::Invoke { method, receiver: Some(r), ret_ty, .. } => {
+                if let Some(class) = self.holder(&r.ty()) {
+                    let mk = (class, method.name.clone(), method.descriptor.clone());
+                    if self.shape.elem_returns.contains(&mk) {
+                        if matches!(r.as_ref(), IrExpr::This(_)) {
+                            return Put::Var(key.0.clone());
+                        }
+                        if let Some(n) = self.group_of(r) {
+                            return Put::Elem(n);
+                        }
+                    }
+                }
+                declared(ret_ty).map_or(Put::Top, Put::Class)
+            }
+            IrExpr::Local(lv, ty) => {
+                let idx = m.params.iter().position(|p| p.slot == lv.slot && p.ir_type.bucket() == lv.bucket);
+                if let Some(i) = idx {
+                    let elem = self.shape.elem_params.get(&key).is_some_and(|s| s.contains(&i));
+                    let ro = self.readonly.get(&key).is_some_and(|s| s.contains(lv));
+                    if elem && ro {
+                        return Put::Var(key.0.clone());
+                    }
+                    return declared(ty).map_or(Put::Top, Put::Class);
+                }
+                let d = m.locals.get(lv).and_then(declared).or_else(|| declared(ty));
+                Put::Local(Loc::Local(key, *lv), d)
+            }
+            IrExpr::Temp(id, ty) => Put::Local(Loc::Temp(key, *id), declared(ty)),
+            IrExpr::StackReg(r, ty) => {
+                let d = m.stack_regs.get(r).and_then(declared).or_else(|| declared(ty));
+                Put::Local(Loc::Stack(key, *r), d)
+            }
+            IrExpr::Ternary { then_expr, else_expr, .. } => {
+                let a = self.put(then_expr, m);
+                if matches!(else_expr.as_ref(), IrExpr::Null) {
+                    return a;
+                }
+                if matches!(then_expr.as_ref(), IrExpr::Null) {
+                    return self.put(else_expr, m);
+                }
+                Put::Join(Box::new(a), Box::new(self.put(else_expr, m)))
+            }
+            _ => declared(&e.ty()).map_or(Put::Top, Put::Class),
+        }
+    }
+}
+
+impl Generics {
+    /// What was found, for debugging (`LAZARUS_DEBUG_GENERICS`).
+    pub fn describe(&self) -> String {
+        let mut out = String::new();
+        let mut bound: Vec<_> = self.bound.iter().collect();
+        bound.sort();
+        for (c, b) in bound {
+            out.push_str(&format!("container {c}<T extends {b}>\n"));
+        }
+        let mut args: Vec<String> = self.args.iter().map(|(l, a)| format!("  {l:?} = {a:?}\n")).collect();
+        args.sort();
+        out.extend(args);
+        let mut vars: Vec<String> = self.var_locals.iter().map(|l| format!("  var {l:?}\n")).collect();
+        vars.sort();
+        out.extend(vars);
+        out
+    }
+
+    fn is_sub(&self, a: &str, b: &str) -> bool {
+        let mut c = a;
+        for _ in 0..64 {
+            match self.supers.get(c) {
+                Some(s) if s == b => return true,
+                Some(s) => c = s,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    fn common_class(&self, a: &str, b: &str) -> Option<String> {
+        let mut chain: Vec<&str> = vec![a];
+        let mut c = a;
+        while let Some(s) = self.supers.get(c) {
+            chain.push(s);
+            c = s;
+        }
+        let mut d = b;
+        loop {
+            if chain.contains(&d) {
+                return (d != OBJECT).then(|| d.to_string());
+            }
+            d = self.supers.get(d)?;
+        }
+    }
+
+    fn resolve_field(&self, owner: &str, name: &str, desc: &str) -> (String, String, String) {
+        let mut c = owner.to_string();
+        for _ in 0..64 {
+            if self.fields.contains(&(c.clone(), name.to_string(), desc.to_string())) {
+                return (c, name.to_string(), desc.to_string());
+            }
+            match self.supers.get(&c) {
+                Some(s) => c = s.clone(),
+                None => break,
+            }
+        }
+        (owner.to_string(), name.to_string(), desc.to_string())
+    }
+
+    fn resolve_method(&self, owner: &str, name: &str, desc: &str) -> Option<MethodKey> {
+        let mut c = owner.to_string();
+        for _ in 0..64 {
+            let key = (c.clone(), name.to_string(), desc.to_string());
+            if self.methods.contains(&key) {
+                return Some(key);
+            }
+            c = self.supers.get(&c)?.clone();
+        }
+        None
+    }
+
+    pub fn is_elem_param(&self, key: &MethodKey, i: usize) -> bool {
+        self.elem_params.get(key).is_some_and(|s| s.contains(&i))
+    }
+
+    pub fn is_elem_return(&self, key: &MethodKey) -> bool {
+        self.elem_returns.contains(key)
+    }
+
+    pub fn arg(&self, loc: &Loc) -> Option<&Arg> {
+        self.args.get(loc)
+    }
+
+    pub fn field_arg(&self, owner: &str, name: &str, desc: &str) -> Option<&Arg> {
+        let (o, n, d) = self.resolve_field(owner, name, desc);
+        self.args.get(&Loc::Field(o, n, d))
+    }
+
+    pub fn is_var_local(&self, loc: &Loc) -> bool {
+        self.var_locals.contains(loc)
+    }
+
+    /// The container class a value of this type holds (directly or in arrays).
+    pub fn container_of(&self, ty: &IrType) -> Option<&str> {
+        fn inner(e: &ArrayElemType) -> Option<&String> {
+            match e {
+                ArrayElemType::Ref(c) => Some(c),
+                ArrayElemType::Array(x) => inner(x),
+                _ => None,
+            }
+        }
+        let c = match ty {
+            IrType::Ref(c) => c,
+            IrType::Array(e) => inner(e)?,
+            _ => return None,
+        };
+        self.bound.get_key_value(c).map(|(k, _)| k.as_str())
+    }
+
+    /// The type argument of the containers an expression of method `key` evaluates to;
+    /// `temps` are extra temps of the emitted body.
+    pub fn expr_arg<'a>(&'a self, key: &MethodKey, e: &IrExpr, temps: &'a HashMap<u32, Arg>) -> Option<&'a Arg> {
+        match e {
+            IrExpr::Local(lv, _) => self.args.get(&Loc::Local(key.clone(), *lv)),
+            IrExpr::Temp(id, _) => self.args.get(&Loc::Temp(key.clone(), *id)).or_else(|| temps.get(id)),
+            IrExpr::StackReg(r, _) => self.args.get(&Loc::Stack(key.clone(), *r)),
+            IrExpr::GetField { field, receiver, .. }
+                if !matches!(receiver.as_ref(), IrExpr::This(_))
+                    && self.parametric_fields.contains(&self.resolve_field(&field.owner, &field.name, &field.descriptor)) =>
+            {
+                self.expr_arg(key, receiver, temps)
+            }
+            IrExpr::GetStatic { field, .. } | IrExpr::GetField { field, .. } => {
+                self.field_arg(&field.owner, &field.name, &field.descriptor)
+            }
+            IrExpr::ArrayLoad { array, .. } | IrExpr::CheckCast { expr: array, .. } => self.expr_arg(key, array, temps),
+            IrExpr::Invoke { method, receiver, .. } => {
+                let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
+                if let Some(r) = receiver
+                    && !matches!(r.as_ref(), IrExpr::This(_))
+                    && self.parametric_returns.contains(&k)
+                {
+                    return self.expr_arg(key, r, temps);
+                }
+                self.args.get(&Loc::Return(k))
+            }
+            IrExpr::Ternary { then_expr, else_expr, .. } => {
+                self.expr_arg(key, then_expr, temps).or_else(|| self.expr_arg(key, else_expr, temps))
+            }
+            _ => None,
+        }
+    }
+
+    /// What an element a container hands out is, when the call is to one of its methods
+    /// returning `T`: `Some(None)` for the `T` of the method's own class, `Some(Some(x))` for a
+    /// class `x`; `None` when it is not such a call or the container has no argument.
+    pub fn elem_of<'a>(&'a self, key: &MethodKey, e: &IrExpr, temps: &'a HashMap<u32, Arg>) -> Option<Option<&'a str>> {
+        let IrExpr::Invoke { method, receiver: Some(r), .. } = e else { return None };
+        let class = self.container_of(&r.ty())?;
+        if !self.elem_returns.contains(&(class.to_string(), method.name.clone(), method.descriptor.clone())) {
+            return None;
+        }
+        if matches!(r.as_ref(), IrExpr::This(_)) {
+            return Some(None);
+        }
+        match self.expr_arg(key, r, temps)? {
+            Arg::Class(x) => Some(Some(x.as_str())),
+            Arg::Var => Some(None),
+        }
+    }
+
+    /// Whether the emitted code types an expression of method `key` (in a container class) as
+    /// the class's `T`.
+    pub fn is_var_expr(&self, key: &MethodKey, e: &IrExpr, temps: &HashMap<u32, Arg>) -> bool {
+        match e {
+            IrExpr::Null => true,
+            IrExpr::Local(lv, _) => self.var_locals.contains(&Loc::Local(key.clone(), *lv)),
+            IrExpr::Temp(id, _) => self.var_locals.contains(&Loc::Temp(key.clone(), *id)),
+            IrExpr::StackReg(r, _) => self.var_locals.contains(&Loc::Stack(key.clone(), *r)),
+            IrExpr::Invoke { .. } => matches!(self.elem_of(key, e, temps), Some(None)),
+            IrExpr::CheckCast { expr, target: IrType::Ref(x) } => {
+                self.is_var_expr(key, expr, temps)
+                    && self.bound.get(&key.0).is_some_and(|b| b == x || x == OBJECT || self.is_sub(b, x))
+            }
+            IrExpr::Ternary { then_expr, else_expr, .. } => {
+                self.is_var_expr(key, then_expr, temps) && self.is_var_expr(key, else_expr, temps)
+            }
+            _ => false,
+        }
+    }
+
+    /// The class an element expression is to TypeScript, when narrower than its IR type.
+    pub fn narrowed_type(&self, key: &MethodKey, e: &IrExpr, temps: &HashMap<u32, Arg>) -> Option<IrType> {
+        match self.elem_of(key, e, temps)? {
+            Some(x) => Some(IrType::Ref(x.to_string())),
+            None => {
+                let IrExpr::Invoke { receiver: Some(r), .. } = e else { return None };
+                if matches!(r.as_ref(), IrExpr::This(_)) {
+                    return None;
+                }
+                // the `T` of the class the method is in
+                self.bound.get(&key.0).filter(|b| b.as_str() != OBJECT).map(|b| IrType::Ref(b.clone()))
+            }
+        }
+    }
+}
+
+/// `C` in a rendered type (as a whole word, not a member access) with its argument.
+pub fn apply_arg(ts: &str, class_ts: &str, arg_ts: &str) -> String {
+    replace_word(ts, class_ts, &format!("{class_ts}<{arg_ts}>"), true)
+}
+
+/// Replaces `word` (whole identifier) in `ts`; with `types_only`, not where a `.` follows (a
+/// static member) or `<` (already given an argument).
+pub fn replace_word(ts: &str, word: &str, with: &str, types_only: bool) -> String {
+    let bytes = ts.as_bytes();
+    let w = word.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
+    let mut out = String::with_capacity(ts.len() + 8);
+    let (mut i, mut copied) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i..].starts_with(w)
+            && (i == 0 || !ident(bytes[i - 1]) && bytes[i - 1] != b'.')
+            && bytes.get(i + w.len()).is_none_or(|&c| !ident(c))
+            && !(types_only && matches!(bytes.get(i + w.len()), Some(b'.') | Some(b'<')))
+        {
+            out.push_str(&ts[copied..i]);
+            out.push_str(with);
+            i += w.len();
+            copied = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&ts[copied..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lazarus_classfile::{AccessFlags, ConstantPool, FieldInfo, MemberRef, MethodInfo};
+    use lazarus_ir::{InvokeKind, IrBlock, IrParam, TypeBucket};
+
+    fn class(name: &str, sup: &str, fields: &[(&str, &str, bool)], methods: &[(&str, &str, bool)]) -> ClassFile {
+        ClassFile {
+            minor_version: 0,
+            major_version: 49,
+            constant_pool: ConstantPool { entries: Vec::new() },
+            access_flags: AccessFlags(AccessFlags::PUBLIC),
+            this_class: name.to_string(),
+            super_class: Some(sup.to_string()),
+            interfaces: Vec::new(),
+            fields: fields
+                .iter()
+                .map(|(n, d, st)| FieldInfo {
+                    access_flags: AccessFlags(if *st { AccessFlags::STATIC } else { 0 }),
+                    name: n.to_string(),
+                    descriptor: d.to_string(),
+                    constant_value: None,
+                    signature: None,
+                })
+                .collect(),
+            methods: methods
+                .iter()
+                .map(|(n, d, st)| MethodInfo {
+                    access_flags: AccessFlags(if *st { AccessFlags::STATIC } else { 0 }),
+                    name: n.to_string(),
+                    descriptor: d.to_string(),
+                    code: None,
+                    exceptions: Vec::new(),
+                    signature: None,
+                })
+                .collect(),
+            source_file: None,
+            signature: None,
+            inner_classes: Vec::new(),
+        }
+    }
+
+    fn method(class: &str, name: &str, desc: &str, is_static: bool, stmts: Vec<IrStmt>, ret: Option<IrExpr>) -> IrMethod {
+        let md = parse_method_descriptor(desc).unwrap();
+        let mut slot = if is_static { 0 } else { 1 };
+        let params = md
+            .params
+            .iter()
+            .map(|ft| {
+                let p = IrParam { slot, field_type: ft.clone(), ir_type: IrType::from_field_type(ft) };
+                slot += 1;
+                p
+            })
+            .collect();
+        IrMethod {
+            class_name: class.to_string(),
+            method_name: name.to_string(),
+            descriptor: desc.to_string(),
+            is_static,
+            params,
+            return_type: md.ret.clone(),
+            blocks: vec![IrBlock {
+                id: 0,
+                start_pc: 0,
+                stmts,
+                terminator: IrTerminator::Return(ret),
+                exception_edges: Vec::new(),
+                is_handler_entry: false,
+                handler_catch_type: None,
+            }],
+            locals: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        }
+    }
+
+    fn r(c: &str) -> IrType {
+        IrType::Ref(c.to_string())
+    }
+
+    fn member(owner: &str, name: &str, desc: &str) -> MemberRef {
+        MemberRef { owner: owner.to_string(), name: name.to_string(), descriptor: desc.to_string(), is_interface: false }
+    }
+
+    fn get(owner: &str, name: &str, desc: &str) -> IrExpr {
+        IrExpr::GetStatic { field: member(owner, name, desc), ty: r(&desc[1..desc.len() - 1]) }
+    }
+
+    fn put(owner: &str, name: &str, desc: &str, value: IrExpr) -> IrStmt {
+        IrStmt::PutStatic { field: member(owner, name, desc), value }
+    }
+
+    fn new(c: &str, desc: &str, args: Vec<IrExpr>) -> IrExpr {
+        IrExpr::NewObject { class: c.to_string(), ctor_desc: desc.to_string(), args }
+    }
+
+    fn invoke(recv: IrExpr, owner: &str, name: &str, desc: &str, args: Vec<IrExpr>, ret: IrType) -> IrExpr {
+        IrExpr::Invoke {
+            kind: InvokeKind::Virtual,
+            method: member(owner, name, desc),
+            receiver: Some(Box::new(recv)),
+            args,
+            ret_ty: ret,
+        }
+    }
+
+    fn call(recv: IrExpr, owner: &str, name: &str, desc: &str, args: Vec<IrExpr>) -> IrStmt {
+        IrStmt::Expr(invoke(recv, owner, name, desc, args, IrType::Void))
+    }
+
+    /// A node class `N` (with subclasses `X` and `Y`), a list `L` of them with a method moving
+    /// its nodes to another list, an iterator `I` over a list, and statics holding lists of `X`
+    /// (`a`, `c`) and of `Y` (`b`) and an iterator over `a`.
+    fn program(move_between: bool) -> (Vec<ClassFile>, Vec<Vec<IrMethod>>) {
+        let obj = "java/lang/Object";
+        let classes = vec![
+            class("N", obj, &[], &[]),
+            class("X", "N", &[], &[]),
+            class("Y", "N", &[], &[]),
+            class(
+                "L",
+                obj,
+                &[("s", "LN;", false)],
+                &[("push", "(LN;)V", false), ("pop", "()LN;", false), ("moveTo", "(LL;)V", false), ("<init>", "()V", false)],
+            ),
+            class("I", obj, &[("l", "LL;", false)], &[("<init>", "(LL;)V", false), ("next", "()LN;", false)]),
+            class(
+                "H",
+                obj,
+                &[("a", "LL;", true), ("b", "LL;", true), ("c", "LL;", true), ("it", "LI;", true)],
+                &[("<clinit>", "()V", true)],
+            ),
+        ];
+        let other = IrExpr::Local(LocalVar { slot: 1, bucket: TypeBucket::Ref }, r("L"));
+        let list = vec![
+            method("L", "push", "(LN;)V", false, Vec::new(), None),
+            method("L", "pop", "()LN;", false, Vec::new(), Some(IrExpr::Null)),
+            // moveTo(other): other.push(this.pop())
+            method(
+                "L",
+                "moveTo",
+                "(LL;)V",
+                false,
+                vec![call(
+                    other.clone(),
+                    "L",
+                    "push",
+                    "(LN;)V",
+                    vec![invoke(IrExpr::This("L".to_string()), "L", "pop", "()LN;", Vec::new(), r("N"))],
+                )],
+                None,
+            ),
+            method("L", "<init>", "()V", false, Vec::new(), None),
+        ];
+        let iter = vec![
+            method(
+                "I",
+                "<init>",
+                "(LL;)V",
+                false,
+                vec![IrStmt::PutField { receiver: IrExpr::This("I".to_string()), field: member("I", "l", "LL;"), value: other }],
+                None,
+            ),
+            method("I", "next", "()LN;", false, Vec::new(), Some(IrExpr::Null)),
+        ];
+        let mut init = vec![
+            put("H", "a", "LL;", new("L", "()V", Vec::new())),
+            put("H", "b", "LL;", new("L", "()V", Vec::new())),
+            put("H", "c", "LL;", new("L", "()V", Vec::new())),
+            call(get("H", "a", "LL;"), "L", "push", "(LN;)V", vec![new("X", "()V", Vec::new())]),
+            call(get("H", "b", "LL;"), "L", "push", "(LN;)V", vec![new("Y", "()V", Vec::new())]),
+            call(get("H", "c", "LL;"), "L", "push", "(LN;)V", vec![new("X", "()V", Vec::new())]),
+            put("H", "it", "LI;", new("I", "(LL;)V", vec![get("H", "a", "LL;")])),
+            call(get("H", "a", "LL;"), "L", "moveTo", "(LL;)V", vec![get("H", "c", "LL;")]),
+        ];
+        if move_between {
+            init.push(call(get("H", "a", "LL;"), "L", "moveTo", "(LL;)V", vec![get("H", "b", "LL;")]));
+        }
+        let methods = vec![
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            list,
+            iter,
+            vec![method("H", "<clinit>", "()V", true, init, None)],
+        ];
+        (classes, methods)
+    }
+
+    fn analyse_program(move_between: bool) -> Generics {
+        let (classes, methods) = program(move_between);
+        let internal: BTreeSet<String> = classes.iter().map(|c| c.this_class.clone()).collect();
+        find_generics(&classes, &methods, &internal)
+    }
+
+    fn field(g: &Generics, owner: &str, name: &str) -> Option<Arg> {
+        let desc = if name == "it" { "LI;" } else { "LL;" };
+        g.field_arg(owner, name, desc).cloned()
+    }
+
+    fn class_arg(c: &str) -> Option<Arg> {
+        Some(Arg::Class(c.to_string()))
+    }
+
+    #[test]
+    fn each_list_holds_what_is_put_in_it_and_an_iterator_what_its_list_holds() {
+        let g = analyse_program(false);
+        assert_eq!(g.bound.get("L").map(String::as_str), Some("N"));
+        assert_eq!(g.bound.get("I").map(String::as_str), Some("N"));
+        assert_eq!(field(&g, "H", "a"), class_arg("X"));
+        assert_eq!(field(&g, "H", "b"), class_arg("Y"));
+        // moving the nodes of `a` into `c` ties the two, which both hold `X`
+        assert_eq!(field(&g, "H", "c"), class_arg("X"));
+        assert_eq!(field(&g, "H", "it"), class_arg("X"));
+        // inside the classes, their own `T`
+        assert_eq!(field(&g, "I", "l"), Some(Arg::Var));
+        let move_to = ("L".to_string(), "moveTo".to_string(), "(LL;)V".to_string());
+        let param = Loc::Local(move_to, LocalVar { slot: 1, bucket: TypeBucket::Ref });
+        assert_eq!(g.arg(&param), Some(&Arg::Var));
+    }
+
+    #[test]
+    fn moving_nodes_between_lists_of_different_classes_types_neither() {
+        let g = analyse_program(true);
+        assert_eq!(field(&g, "H", "a"), None);
+        assert_eq!(field(&g, "H", "b"), None);
+        assert_eq!(field(&g, "H", "it"), None);
+    }
+}

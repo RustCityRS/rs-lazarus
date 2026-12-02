@@ -1,0 +1,14 @@
+[package]
+name = "lazarus-ts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lazarus-classfile.workspace = true
+lazarus-cfg.workspace = true
+lazarus-hierarchy.workspace = true
+lazarus-ir.workspace = true
+lazarus-mapping.workspace = true
+flate2.workspace = true
+thiserror.workspace = true

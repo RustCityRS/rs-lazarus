@@ -1,0 +1,4595 @@
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+use lazarus_ir::{
+    BlockExceptionEdge, CmpOp, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator,
+    LocalVar, StackReg,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DispatchCase {
+    pub block_id: u32,
+    pub stmts: Vec<IrStmt>,
+    pub terminator: IrTerminator,
+    pub exception_edges: Vec<BlockExceptionEdge>,
+    pub is_handler_entry: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructuredCatch {
+    /// JVM internal class name of caught exception, or `None` for catch-all.
+    pub catch_type: Option<String>,
+    pub body: Vec<StructuredStmt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum StructuredStmt {
+    Ir(IrStmt),
+    If {
+        cond: IrCondition,
+        then_body: Vec<StructuredStmt>,
+        else_body: Vec<StructuredStmt>,
+    },
+    While {
+        cond: IrCondition,
+        body: Vec<StructuredStmt>,
+    },
+    For {
+        init: Option<Box<IrStmt>>,
+        cond: IrCondition,
+        step: Option<Box<IrStmt>>,
+        body: Vec<StructuredStmt>,
+    },
+    DoWhile {
+        body: Vec<StructuredStmt>,
+        cond: IrCondition,
+    },
+    Loop {
+        body: Vec<StructuredStmt>,
+    },
+    Switch {
+        expr: IrExpr,
+        cases: Vec<(Vec<i32>, Vec<StructuredStmt>)>,
+        default: Vec<StructuredStmt>,
+    },
+    TryCatch {
+        try_body: Vec<StructuredStmt>,
+        catches: Vec<StructuredCatch>,
+    },
+    Labeled {
+        label: u32,
+        body: Box<StructuredStmt>,
+    },
+    Break,
+    BreakLabel(u32),
+    Continue,
+    ContinueLabel(u32),
+    Return(Option<IrExpr>),
+    ReturnBool(IrCondition),
+    Throw(IrExpr),
+    /// Sound state-machine dispatcher fallback for irreducible CFGs or overlapping exception tables.
+    Dispatch {
+        entry_block: u32,
+        cases: Vec<DispatchCase>,
+    },
+}
+
+thread_local! {
+    static STRUCT_DEBUG: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reports where structuring gave up, for `LAZARUS_STRUCT_DEBUG=<class>.<method>`.
+fn struct_debug_fail(line: u32) {
+    if STRUCT_DEBUG.with(|d| d.get()) {
+        eprintln!("[struct] gave up at lazarus-cfg/src/lib.rs:{line}");
+    }
+}
+
+/// Structure an `IrMethod`'s CFG into high-level control-flow statements (`if`/`else`, `while`,
+/// `do-while`, `switch`, and `try`/`catch`). Falls back to a sound `$pc` switch-loop dispatcher
+/// only for genuinely irreducible CFGs or complex overlapping exception ranges.
+pub fn structure_method(method: &IrMethod) -> Vec<StructuredStmt> {
+    if method.blocks.is_empty() {
+        return Vec::new();
+    }
+    let debug = std::env::var("LAZARUS_STRUCT_DEBUG")
+        .is_ok_and(|m| m == format!("{}.{}", method.class_name, method.method_name));
+    STRUCT_DEBUG.with(|d| d.set(debug));
+
+    let has_exceptions = method
+        .blocks
+        .iter()
+        .any(|b| !b.exception_edges.is_empty() || b.is_handler_entry);
+
+    // Fast path: single basic block without exception handlers
+    if method.blocks.len() == 1 && !has_exceptions {
+        let b = &method.blocks[0];
+        let mut out: Vec<StructuredStmt> = b.stmts.iter().cloned().map(StructuredStmt::Ir).collect();
+        match &b.terminator {
+            IrTerminator::Return(v) => out.push(StructuredStmt::Return(v.clone())),
+            IrTerminator::Throw(e) => out.push(StructuredStmt::Throw(e.clone())),
+            IrTerminator::Goto(t) if *t == b.id => {
+                return vec![StructuredStmt::Loop { body: out }];
+            }
+            _ => {}
+        }
+        return out;
+    }
+
+    if let Some(mut structured) = try_structure_reducible(method) {
+        polish_structured(&mut structured);
+        return structured;
+    }
+
+    build_dispatch(method)
+}
+
+fn build_dispatch(method: &IrMethod) -> Vec<StructuredStmt> {
+    let entry_block = method.blocks[0].id;
+    let cases = method
+        .blocks
+        .iter()
+        .map(|b| DispatchCase {
+            block_id: b.id,
+            stmts: b.stmts.clone(),
+            terminator: b.terminator.clone(),
+            exception_edges: b.exception_edges.clone(),
+            is_handler_entry: b.is_handler_entry,
+        })
+        .collect();
+
+    vec![StructuredStmt::Dispatch { entry_block, cases }]
+}
+
+/// Attempt to cleanly structure a reducible CFG (including cleanly nested `try`/`catch` regions)
+/// into `if`/`else`, `while`, `do-while`, `switch`, and `try`/`catch`.
+fn try_structure_reducible(method: &IrMethod) -> Option<Vec<StructuredStmt>> {
+    let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
+    let entry = method.blocks[0].id;
+
+    // Normalize nested catch-all exception tables: when a `synchronized` (or `finally`) block is
+    // nested inside an outer `try { ... } catch`, `javac` often omits the outer handler from the
+    // inner block's table because the inner catch-all handler itself sits inside the outer `try`.
+    // Appending the catch-all handler's own exception edges after the inner catch-all edge is
+    // 100% semantically identical (a catch-all catches everything before any later edge can run)
+    // and makes the lexical nesting suffix explicit for `structure_try_catch`.
+    let mut norm_ex_edges: HashMap<u32, Vec<BlockExceptionEdge>> = method
+        .blocks
+        .iter()
+        .map(|b| (b.id, b.exception_edges.clone()))
+        .collect();
+    for _ in 0..4 {
+        let mut changed = false;
+        let snapshot = norm_ex_edges.clone();
+        for (id, edges) in norm_ex_edges.iter_mut() {
+            if let Some(last) = edges.last()
+                && matches!(
+                    last.catch_type.as_deref(),
+                    None | Some("java/lang/Throwable")
+                )
+                && let Some(outer) = snapshot.get(&last.handler_block)
+                && !outer.is_empty()
+                && outer
+                    .iter()
+                    .all(|oe| oe.handler_block != *id && !edges.iter().any(|be| be == oe))
+            {
+                edges.extend(outer.iter().cloned());
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Build full CFG (including exception edges for dominators & post-dominators) and normal CFG
+    let mut full_succs: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut full_preds: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut norm_succs: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut norm_preds: HashMap<u32, Vec<u32>> = HashMap::new();
+
+    for b in &method.blocks {
+        let ns = b.terminator.successors();
+        let mut fs = ns.clone();
+        for &t in &ns {
+            norm_preds.entry(t).or_default().push(b.id);
+        }
+        for e in &b.exception_edges {
+            if !fs.contains(&e.handler_block) {
+                fs.push(e.handler_block);
+            }
+        }
+        for &t in &fs {
+            full_preds.entry(t).or_default().push(b.id);
+        }
+        norm_succs.insert(b.id, ns);
+        full_succs.insert(b.id, fs);
+    }
+
+    let rpo = compute_rpo(entry, &full_succs);
+    let rpo_set: HashSet<u32> = rpo.iter().copied().collect();
+    let doms = compute_dominators(entry, &rpo, &full_preds, &rpo_set);
+
+    // Find natural loop back-edges on normal control flow (u -> h where h dominates u)
+    let mut back_edges: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &u in &rpo {
+        if let Some(s_list) = norm_succs.get(&u) {
+            for &v in s_list {
+                if dominates(&doms, v, u) {
+                    back_edges.entry(v).or_default().push(u);
+                }
+            }
+        }
+    }
+
+    // Verify reducibility on full CFG
+    if has_non_backedge_cycle(&rpo, &full_succs, &doms) {
+        { struct_debug_fail(214); return None; }
+    }
+
+    // Compute post-dominators separately on normal CFG (for `if`/`switch`/loop merges inside
+    // `try` blocks) and full CFG (for `try`/`catch` post-merge).
+    let norm_post_doms = compute_post_dominators(&rpo, &norm_succs);
+    let full_post_doms = compute_post_dominators(&rpo, &full_succs);
+
+    // Build natural loop bodies for each loop header (using normal preds + exception handlers inside loop)
+    let mut loop_bodies: HashMap<u32, BTreeSet<u32>> = HashMap::new();
+    for (&header, latches) in &back_edges {
+        let mut body = BTreeSet::new();
+        body.insert(header);
+        let mut stack: Vec<u32> = latches.clone();
+        while let Some(n) = stack.pop() {
+            if body.insert(n)
+                && let Some(ps) = full_preds.get(&n)
+            {
+                for &p in ps {
+                    if rpo_set.contains(&p) {
+                        stack.push(p);
+                    }
+                }
+            }
+        }
+        loop_bodies.insert(header, body);
+    }
+
+    // Identify pure terminal blocks (reachable subgraph only ends in Return/Throw and never loops)
+    let terminal_only = compute_terminal_only_blocks(&rpo, &full_succs, &block_map);
+
+    let ctx = StructCtx {
+        block_map: &block_map,
+        norm_ex_edges: &norm_ex_edges,
+        norm_succs: &norm_succs,
+        doms: &doms,
+        norm_post_doms: &norm_post_doms,
+        full_post_doms: &full_post_doms,
+        back_edges: &back_edges,
+        loop_bodies: &loop_bodies,
+        terminal_only: &terminal_only,
+        next_label: Cell::new(0),
+        used_labels: RefCell::new(HashSet::new()),
+        node_budget: Cell::new((method.blocks.len() * 24).max(512)),
+    };
+
+    let mut visited = HashSet::new();
+    let stmts = ctx.structure_region(entry, None, &[], &[], &mut visited, 0)?;
+    Some(stmts)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreBreakOutcome {
+    /// At least one path reaches `target` (and all other paths exit cleanly); inner loops allowed.
+    ReachesTarget,
+    /// Never reaches `target`, but is a small acyclic early-return / outer-loop exit tail.
+    AcyclicEarlyExit,
+    /// Cannot be treated as a pre-break tail for `target`.
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LoopFrame {
+    label: u32,
+    header: u32,
+    exit: Option<u32>,
+    /// Optional single straight-line latch block (`i = i + 1; goto header;`) for `for`-loop
+    /// outer `continue` targets from inner loops.
+    latch: Option<u32>,
+}
+
+struct StructCtx<'a> {
+    block_map: &'a HashMap<u32, &'a IrBlock>,
+    norm_ex_edges: &'a HashMap<u32, Vec<BlockExceptionEdge>>,
+    norm_succs: &'a HashMap<u32, Vec<u32>>,
+    doms: &'a HashMap<u32, u32>,
+    norm_post_doms: &'a HashMap<u32, Option<u32>>,
+    full_post_doms: &'a HashMap<u32, Option<u32>>,
+    back_edges: &'a HashMap<u32, Vec<u32>>,
+    loop_bodies: &'a HashMap<u32, BTreeSet<u32>>,
+    terminal_only: &'a HashSet<u32>,
+    next_label: Cell<u32>,
+    used_labels: RefCell<HashSet<u32>>,
+    node_budget: Cell<usize>,
+}
+
+impl<'a> StructCtx<'a> {
+    fn ex_edges(&self, id: u32) -> &[BlockExceptionEdge] {
+        self.norm_ex_edges
+            .get(&id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    fn alloc_label(&self) -> u32 {
+        let id = self.next_label.get();
+        self.next_label.set(id + 1);
+        id
+    }
+
+    fn is_loop_target(&self, target: u32, loop_stack: &[LoopFrame]) -> bool {
+        let last_idx = loop_stack.len().saturating_sub(1);
+        loop_stack.iter().enumerate().any(|(i, f)| {
+            f.header == target
+                || f.exit == Some(target)
+                || (i < last_idx && f.latch == Some(target))
+        })
+    }
+
+    /// True if `target` is a loop target for a NEW child loop being created inside `loop_stack`
+    /// (every frame currently in `loop_stack` will become an outer loop for that child).
+    fn is_enclosing_loop_target(&self, target: u32, loop_stack: &[LoopFrame]) -> bool {
+        loop_stack
+            .iter()
+            .any(|f| f.header == target || f.exit == Some(target) || f.latch == Some(target))
+    }
+
+    /// If `target` is the header, exit, or outer latch of the innermost or any enclosing loop,
+    /// returns the corresponding jump statements (`Continue`/`Break`, labeled variants, or
+    /// `[latch_stmts..., ContinueLabel(label)]` for outer `for`-loop latches) and marks the outer
+    /// label as used.
+    fn loop_jump(
+        &self,
+        target: u32,
+        loop_stack: &[LoopFrame],
+        allow_innermost_header: bool,
+    ) -> Option<Vec<StructuredStmt>> {
+        let last_idx = loop_stack.len().checked_sub(1)?;
+        for (i, frame) in loop_stack.iter().enumerate().rev() {
+            if frame.header == target {
+                if i == last_idx {
+                    if allow_innermost_header {
+                        return Some(vec![StructuredStmt::Continue]);
+                    }
+                    { struct_debug_fail(348); return None; }
+                }
+                self.used_labels.borrow_mut().insert(frame.label);
+                return Some(vec![StructuredStmt::ContinueLabel(frame.label)]);
+            }
+            if frame.exit == Some(target) {
+                if i == last_idx {
+                    return Some(vec![StructuredStmt::Break]);
+                }
+                self.used_labels.borrow_mut().insert(frame.label);
+                return Some(vec![StructuredStmt::BreakLabel(frame.label)]);
+            }
+            if i < last_idx
+                && frame.latch == Some(target)
+                && let Some(lb) = self.block_map.get(&target)
+            {
+                self.used_labels.borrow_mut().insert(frame.label);
+                let mut stmts: Vec<StructuredStmt> = lb
+                    .stmts
+                    .iter()
+                    .map(|s| StructuredStmt::Ir(s.clone()))
+                    .collect();
+                stmts.push(StructuredStmt::ContinueLabel(frame.label));
+                return Some(stmts);
+            }
+        }
+        None
+    }
+
+    /// A short straight run of blocks that cannot throw (releasing a monitor, variable copies)
+    /// ending in a `continue`/`break` of an enclosing loop or in a `return` of a variable: how a
+    /// `synchronized` body's `continue`/`break`/`return` leaves once the lock is released. Nothing
+    /// in it can throw, so it can be emitted inside the `try` it leaves (as `javac` covers it
+    /// anyway) without changing which handler sees an exception.
+    fn is_jump_tail(&self, start: u32, loop_stack: &[LoopFrame]) -> bool {
+        let mut cur = start;
+        for _ in 0..4 {
+            let Some(b) = self.block_map.get(&cur) else {
+                return false;
+            };
+            if !block_cannot_throw(b) {
+                return false;
+            }
+            let IrTerminator::Goto(t) = b.terminator else {
+                // `block_cannot_throw` only admits `return` here.
+                return true;
+            };
+            for (i, f) in loop_stack.iter().enumerate().rev() {
+                if f.header == t || f.exit == Some(t) {
+                    return true;
+                }
+                if i + 1 < loop_stack.len() && f.latch == Some(t) {
+                    // `continue outer` re-runs the latch's statements here: they must not throw either.
+                    return self.block_map.get(&t).is_some_and(|l| block_cannot_throw(l));
+                }
+            }
+            cur = t;
+        }
+        false
+    }
+
+    fn normal_merge(&self, cur: u32, active_ex_edges: &[BlockExceptionEdge]) -> Option<u32> {
+        self.norm_post_doms
+            .get(&cur)
+            .copied()
+            .flatten()
+            .or_else(|| {
+                self.full_post_doms
+                    .get(&cur)
+                    .copied()
+                    .flatten()
+                    .filter(|&m| self.ex_edges(m) == active_ex_edges)
+            })
+    }
+
+    /// Finds the tightest sound merge block `M` for a `CondBranch (true_target, false_target)`.
+    ///
+    /// Classic post-dominance misses local merges whenever one branch has an early `continue`,
+    /// `break`, `return`, or `throw` (causing exponential duplication of the post-branch tail).
+    /// A candidate `M` is sound iff every path from `true_target` and `false_target` either
+    /// reaches `M` or exits via `return`/`throw`/`break`/`continue`.
+    fn find_branch_merge(
+        &self,
+        cur: u32,
+        true_target: u32,
+        false_target: u32,
+        stop_at: Option<u32>,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+    ) -> Option<u32> {
+        let pdom = self.normal_merge(cur, active_ex_edges);
+        let reach_t = self.bfs_branch_reach(true_target, stop_at, pdom, loop_stack, active_ex_edges);
+        let reach_f = self.bfs_branch_reach(false_target, stop_at, pdom, loop_stack, active_ex_edges);
+
+        let mut common: Vec<(usize, u32)> = Vec::new();
+        for (&b, &dt) in &reach_t {
+            if b == cur
+                || self.is_loop_target(b, loop_stack)
+                || self.terminal_only.contains(&b)
+            {
+                continue;
+            }
+            if let Some(&df) = reach_f.get(&b) {
+                if self.ex_edges(b) == active_ex_edges {
+                    common.push((dt + df, b));
+                }
+            }
+        }
+        common.sort_unstable();
+
+        for (_, cand) in common {
+            if self.all_paths_reach_or_exit(
+                true_target,
+                cand,
+                stop_at,
+                loop_stack,
+                active_ex_edges,
+            ) && self.all_paths_reach_or_exit(
+                false_target,
+                cand,
+                stop_at,
+                loop_stack,
+                active_ex_edges,
+            ) {
+                return Some(cand);
+            }
+        }
+
+        // If no interior merge exists, check whether `stop_at` itself is a sound merge (e.g. one
+        // branch hits `stop_at` while the other does an early `continue`/`break`/`return`). This
+        // prevents `pdom` (which may lie past `stop_at`, such as the enclosing loop header) from
+        // blowing past `stop_at` and duplicating the post-`stop_at` tail!
+        if let Some(s) = stop_at
+            && (reach_t.contains_key(&s) || reach_f.contains_key(&s))
+            && self.all_paths_reach_or_exit(true_target, s, stop_at, loop_stack, active_ex_edges)
+            && self.all_paths_reach_or_exit(false_target, s, stop_at, loop_stack, active_ex_edges)
+        {
+            return Some(s);
+        }
+
+        pdom
+    }
+
+    fn bfs_branch_reach(
+        &self,
+        start: u32,
+        stop_at: Option<u32>,
+        pdom: Option<u32>,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+    ) -> HashMap<u32, usize> {
+        let mut dist: HashMap<u32, usize> = HashMap::new();
+        let mut q: VecDeque<(u32, usize)> = VecDeque::new();
+        dist.insert(start, 0);
+        q.push_back((start, 0));
+        while let Some((u, d)) = q.pop_front() {
+            if stop_at == Some(u)
+                || pdom == Some(u)
+                || self.is_loop_target(u, loop_stack)
+                || self.terminal_only.contains(&u)
+            {
+                continue;
+            }
+            if !self.block_map.contains_key(&u) {
+                continue;
+            }
+            if !is_edge_suffix(active_ex_edges, self.ex_edges(u)) {
+                continue;
+            }
+            if let Some(succs) = self.norm_succs.get(&u) {
+                for &s in succs {
+                    if !dist.contains_key(&s) {
+                        dist.insert(s, d + 1);
+                        q.push_back((s, d + 1));
+                    }
+                }
+            }
+        }
+        dist
+    }
+
+    fn all_paths_reach_or_exit(
+        &self,
+        start: u32,
+        merge: u32,
+        stop_at: Option<u32>,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+    ) -> bool {
+        let mut visited: HashSet<u32> = HashSet::new();
+        let mut stack = vec![start];
+        while let Some(u) = stack.pop() {
+            if u == merge
+                || self.is_loop_target(u, loop_stack)
+                || self.terminal_only.contains(&u)
+            {
+                continue;
+            }
+            if stop_at == Some(u) {
+                return false;
+            }
+            if !visited.insert(u) {
+                continue;
+            }
+            let Some(b) = self.block_map.get(&u) else {
+                return false;
+            };
+            let b_edges = self.ex_edges(u);
+            if !is_edge_suffix(active_ex_edges, b_edges) {
+                if self.is_jump_tail(u, loop_stack) {
+                    continue;
+                }
+                return false;
+            }
+            if b_edges.len() > active_ex_edges.len() {
+                let extra = &b_edges[..b_edges.len() - active_ex_edges.len()];
+                for e in extra {
+                    stack.push(e.handler_block);
+                }
+            }
+            match &b.terminator {
+                IrTerminator::Return(_) | IrTerminator::Throw(_) | IrTerminator::Unreachable => {}
+                _ => {
+                    let Some(s_list) = self.norm_succs.get(&u) else {
+                        return false;
+                    };
+                    if s_list.is_empty() {
+                        return false;
+                    }
+                    for &v in s_list {
+                        stack.push(v);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn structure_region(
+        &self,
+        start: u32,
+        stop_at: Option<u32>,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+        visited: &mut HashSet<u32>,
+        depth: usize,
+    ) -> Option<Vec<StructuredStmt>> {
+        if depth > 200 {
+            { struct_debug_fail(562); return None; }
+        }
+        let mut out = Vec::new();
+        let mut cur = start;
+        let cur_loop_header = loop_stack.last().map(|f| f.header);
+
+        loop {
+            if stop_at == Some(cur) {
+                break;
+            }
+            if let Some(jmps) = self.loop_jump(cur, loop_stack, !out.is_empty()) {
+                out.extend(jmps);
+                break;
+            }
+            if !visited.insert(cur) {
+                { struct_debug_fail(577); return None; }
+            }
+            let rem = self.node_budget.get();
+            if rem == 0 {
+                { struct_debug_fail(581); return None; }
+            }
+            self.node_budget.set(rem - 1);
+
+            let block = *self.block_map.get(&cur)?;
+            let block_ex_edges = self.ex_edges(cur);
+
+            // If `cur` is BOTH a natural loop header AND enters a nested `try` region, check
+            // whether the loop body contains blocks at `active_ex_edges` (e.g. a `catch` handler
+            // that loops back to `cur`, as in `while (true) { try { ...; break; } catch { ... } }`).
+            // In that case the loop wraps the `try/catch`, so emit the loop first!
+            let loop_wraps_try = cur_loop_header != Some(cur)
+                && block_ex_edges != active_ex_edges
+                && self.loop_bodies.get(&cur).is_some_and(|loop_set| {
+                    loop_set
+                        .iter()
+                        .any(|&n| self.ex_edges(n) == active_ex_edges)
+                });
+
+            // 1. Check if `cur` enters a nested `try { ... } catch` region (more exception edges than active)
+            if block_ex_edges != active_ex_edges && !loop_wraps_try {
+                // If we stepped out of a `try` block straight into a pure terminal Return/Throw
+                // block, emit that terminal block directly and finish this branch!
+                if !is_edge_suffix(active_ex_edges, block_ex_edges) {
+                    if self.terminal_only.contains(&cur) || self.is_jump_tail(cur, loop_stack) {
+                        let mut t_vis = HashSet::new();
+                        let tail = self.structure_region(
+                            cur,
+                            stop_at,
+                            loop_stack,
+                            block_ex_edges,
+                            &mut t_vis,
+                            depth + 1,
+                        )?;
+                        out.extend(tail);
+                        break;
+                    }
+                    { struct_debug_fail(618); return None; }
+                }
+                let new_edges =
+                    &block_ex_edges[..block_ex_edges.len() - active_ex_edges.len()];
+                let (try_body, catches, next_block) = self.structure_try_catch(
+                    cur,
+                    block_ex_edges,
+                    new_edges,
+                    stop_at,
+                    loop_stack,
+                    active_ex_edges,
+                    depth + 1,
+                )?;
+                out.push(StructuredStmt::TryCatch { try_body, catches });
+                match next_block {
+                    Some(n) => {
+                        if stop_at == Some(n) {
+                            break;
+                        }
+                        if let Some(jmps) = self.loop_jump(n, loop_stack, true) {
+                            out.extend(jmps);
+                            break;
+                        }
+                        cur = n;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+
+            // 2. Check if `cur` is a natural loop header (and not the loop we are already inside)
+            if cur_loop_header != Some(cur)
+                && let Some(loop_set) = self.loop_bodies.get(&cur)
+            {
+                // Find loop exits outside `loop_set`; ignore pure Return/Throw terminal exits AND
+                // exits that directly target an enclosing outer loop (`break $Ln` / `continue $Ln`,
+                // including an enclosing `for` loop's single straight-line latch block).
+                let mut non_terminal_exits: BTreeSet<u32> = BTreeSet::new();
+                for &n in loop_set {
+                    if let Some(s_list) = self.norm_succs.get(&n) {
+                        for &s in s_list {
+                            if !loop_set.contains(&s)
+                                && !self.terminal_only.contains(&s)
+                                && !self.is_enclosing_loop_target(s, loop_stack)
+                            {
+                                non_terminal_exits.insert(s);
+                            }
+                        }
+                    }
+                }
+                let mut exit_block = if non_terminal_exits.len() <= 1 {
+                    non_terminal_exits.into_iter().next()
+                } else {
+                    // Handle pre-`break` tail blocks (e.g. `found = true; break;` or
+                    // `found = true; break $L0;`) converging to a single post-loop target `M`
+                    // (or to enclosing loop targets / terminals).
+                    self.resolve_single_loop_exit(
+                        cur,
+                        loop_set,
+                        &non_terminal_exits,
+                        active_ex_edges,
+                        loop_stack,
+                    )?
+                };
+                // If the single exit block `e` sits inside a deeper nested `try`/`synchronized`
+                // region than the loop itself (e.g. `monitorExit(lock); goto after_loop;` on a
+                // `break` out of `synchronized` inside a `while` loop), keep `e` inside the inner
+                // `try` as a pre-break tail and advance `exit_block` to its post-`try` target!
+                while let Some(ex) = exit_block {
+                    let ex_edges = self.ex_edges(ex);
+                    if ex_edges.len() > active_ex_edges.len()
+                        && let Some(ex_blk) = self.block_map.get(&ex)
+                        && let IrTerminator::Goto(next) = ex_blk.terminator
+                        && !loop_set.contains(&next)
+                        && !is_edge_suffix(ex_edges, self.ex_edges(next))
+                    {
+                        exit_block = if self.terminal_only.contains(&next)
+                            || self.is_enclosing_loop_target(next, loop_stack)
+                        {
+                            None
+                        } else {
+                            Some(next)
+                        };
+                    } else {
+                        break;
+                    }
+                }
+
+                // Detect a single straight-line `for`-loop latch block (`i = i + 1; goto header;`)
+                // so inner loops that execute `continue outer;` (jumping to the latch) can emit
+                // `[latch_stmts..., continue $Ln]` cleanly.
+                let latch_block = self.back_edges.get(&cur).and_then(|latches| {
+                    if let [l] = latches.as_slice()
+                        && *l != cur
+                        && !self.loop_bodies.contains_key(l)
+                        && let Some(lb) = self.block_map.get(l)
+                        && matches!(lb.terminator, IrTerminator::Goto(t) if t == cur)
+                        && self.ex_edges(*l) == active_ex_edges
+                        && !lb.stmts.is_empty()
+                        && lb.stmts.len() <= 4
+                    {
+                        Some(*l)
+                    } else {
+                        None
+                    }
+                });
+
+                let label = self.alloc_label();
+                let mut child_loops = loop_stack.to_vec();
+                child_loops.push(LoopFrame {
+                    label,
+                    header: cur,
+                    exit: exit_block,
+                    latch: latch_block,
+                });
+
+                // Clean `while (cond)` when header has empty stmts, same active exception edges,
+                // and CondBranch with one branch exiting the loop
+                let loop_stmt = if block.stmts.is_empty()
+                    && block_ex_edges == active_ex_edges
+                    && let IrTerminator::CondBranch {
+                        cond,
+                        true_target,
+                        false_target,
+                    } = &block.terminator
+                    && ((Some(*false_target) == exit_block && loop_set.contains(true_target))
+                        || (Some(*true_target) == exit_block && loop_set.contains(false_target)))
+                {
+                    let (while_cond, body_entry) = if Some(*false_target) == exit_block {
+                        (cond.clone(), *true_target)
+                    } else {
+                        (cond.clone().invert(), *false_target)
+                    };
+
+                    let mut inner_visited = HashSet::new();
+                    let body = self.structure_region(
+                        body_entry,
+                        Some(cur),
+                        &child_loops,
+                        active_ex_edges,
+                        &mut inner_visited,
+                        depth + 1,
+                    )?;
+                    StructuredStmt::While {
+                        cond: while_cond,
+                        body,
+                    }
+                } else {
+                    // General single-non-terminal-exit loop: `while (true) { ... }` (later polished to `while`/`do-while`)
+                    let mut inner_visited = HashSet::new();
+                    let body = self.structure_region(
+                        cur,
+                        None,
+                        &child_loops,
+                        active_ex_edges,
+                        &mut inner_visited,
+                        depth + 1,
+                    )?;
+                    StructuredStmt::Loop { body }
+                };
+
+                if self.used_labels.borrow().contains(&label) {
+                    out.push(StructuredStmt::Labeled {
+                        label,
+                        body: Box::new(loop_stmt),
+                    });
+                } else {
+                    out.push(loop_stmt);
+                }
+
+                if let Some(ex) = exit_block {
+                    cur = ex;
+                    continue;
+                } else {
+                    break;
+                }
+            }
+
+            // 3. Emit block's statements
+            for st in &block.stmts {
+                out.push(StructuredStmt::Ir(st.clone()));
+            }
+
+            match &block.terminator {
+                IrTerminator::Return(v) => {
+                    out.push(StructuredStmt::Return(v.clone()));
+                    break;
+                }
+                IrTerminator::Throw(e) => {
+                    out.push(StructuredStmt::Throw(e.clone()));
+                    break;
+                }
+                IrTerminator::Unreachable => break,
+                IrTerminator::Goto(t) => {
+                    if let Some(jmps) = self.loop_jump(*t, loop_stack, true) {
+                        out.extend(jmps);
+                        break;
+                    }
+                    cur = *t;
+                }
+                IrTerminator::CondBranch {
+                    cond,
+                    true_target,
+                    false_target,
+                } => {
+                    let merge = self.find_branch_merge(
+                        cur,
+                        *true_target,
+                        *false_target,
+                        stop_at,
+                        loop_stack,
+                        active_ex_edges,
+                    );
+                    // Don't let `merge` escape past `stop_at` if we're in an inner region
+                    let effective_stop = merge.or(stop_at);
+
+                    let mut then_vis = HashSet::new();
+                    let then_body = if Some(*true_target) == effective_stop {
+                        Vec::new()
+                    } else if let Some(jmps) = self.loop_jump(*true_target, loop_stack, true) {
+                        jmps
+                    } else {
+                        self.structure_region(
+                            *true_target,
+                            effective_stop,
+                            loop_stack,
+                            active_ex_edges,
+                            &mut then_vis,
+                            depth + 1,
+                        )?
+                    };
+
+                    let mut else_vis = HashSet::new();
+                    let else_body = if Some(*false_target) == effective_stop {
+                        Vec::new()
+                    } else if let Some(jmps) = self.loop_jump(*false_target, loop_stack, true) {
+                        jmps
+                    } else {
+                        self.structure_region(
+                            *false_target,
+                            effective_stop,
+                            loop_stack,
+                            active_ex_edges,
+                            &mut else_vis,
+                            depth + 1,
+                        )?
+                    };
+
+                    if then_body.is_empty() && !else_body.is_empty() {
+                        out.push(StructuredStmt::If {
+                            cond: cond.clone().invert(),
+                            then_body: else_body,
+                            else_body: Vec::new(),
+                        });
+                    } else {
+                        out.push(StructuredStmt::If {
+                            cond: cond.clone(),
+                            then_body,
+                            else_body,
+                        });
+                    }
+
+                    if let Some(m) = merge {
+                        if stop_at == Some(m) {
+                            break;
+                        }
+                        if let Some(jmps) = self.loop_jump(m, loop_stack, true) {
+                            out.extend(jmps);
+                            break;
+                        }
+                        cur = m;
+                    } else {
+                        break;
+                    }
+                }
+                IrTerminator::Switch {
+                    expr,
+                    cases,
+                    default_target,
+                } => {
+                    let merge = self.normal_merge(cur, active_ex_edges);
+                    let effective_stop = merge.or(stop_at);
+
+                    let mut target_to_keys: BTreeMap<u32, Vec<i32>> = BTreeMap::new();
+                    for &(k, t) in cases {
+                        if t != *default_target {
+                            target_to_keys.entry(t).or_default().push(k);
+                        }
+                    }
+
+                    let mut structured_cases = Vec::new();
+                    for (t, keys) in target_to_keys {
+                        let mut c_vis = HashSet::new();
+                        let body = if Some(t) == effective_stop {
+                            Vec::new()
+                        } else if let Some(jmps) = self.loop_jump(t, loop_stack, true) {
+                            jmps
+                        } else {
+                            self.structure_region(
+                                t,
+                                effective_stop,
+                                loop_stack,
+                                active_ex_edges,
+                                &mut c_vis,
+                                depth + 1,
+                            )?
+                        };
+                        structured_cases.push((keys, body));
+                    }
+
+                    let mut d_vis = HashSet::new();
+                    let default_body = if Some(*default_target) == effective_stop {
+                        Vec::new()
+                    } else if let Some(jmps) = self.loop_jump(*default_target, loop_stack, true) {
+                        jmps
+                    } else {
+                        self.structure_region(
+                            *default_target,
+                            effective_stop,
+                            loop_stack,
+                            active_ex_edges,
+                            &mut d_vis,
+                            depth + 1,
+                        )?
+                    };
+
+                    out.push(StructuredStmt::Switch {
+                        expr: expr.clone(),
+                        cases: structured_cases,
+                        default: default_body,
+                    });
+
+                    if let Some(m) = merge {
+                        if stop_at == Some(m) {
+                            break;
+                        }
+                        if let Some(jmps) = self.loop_jump(m, loop_stack, true) {
+                            out.extend(jmps);
+                            break;
+                        }
+                        cur = m;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Some(out)
+    }
+
+    /// Resolves a single post-loop continuation `M` (or `None` if all exits are pre-`break`/terminal
+    /// tails reaching enclosing loops or `return`/`throw`) when a loop has multiple direct
+    /// non-terminal exit targets.
+    fn resolve_single_loop_exit(
+        &self,
+        header: u32,
+        loop_set: &BTreeSet<u32>,
+        exits: &BTreeSet<u32>,
+        active_ex_edges: &[BlockExceptionEdge],
+        loop_stack: &[LoopFrame],
+    ) -> Option<Option<u32>> {
+        // Candidate merge targets: `norm_post_doms[header]` first, then every exit in `exits`,
+        // then BFS-reachable blocks from `exits` outside `loop_set` (handles multi-hop pre-break
+        // tails like `if (x) a(); else b(); break;`).
+        let mut candidates: Vec<u32> = Vec::new();
+        if let Some(Some(pd)) = self.norm_post_doms.get(&header)
+            && !loop_set.contains(pd)
+            && !self.is_loop_target(*pd, loop_stack)
+        {
+            candidates.push(*pd);
+        }
+        for &e in exits {
+            if !candidates.contains(&e) {
+                candidates.push(e);
+            }
+        }
+        let mut bfs_seen: HashSet<u32> = exits.iter().copied().collect();
+        let mut bfs_q: VecDeque<u32> = exits.iter().copied().collect();
+        while let Some(u) = bfs_q.pop_front() {
+            if candidates.len() >= 48 {
+                break;
+            }
+            if let Some(succs) = self.norm_succs.get(&u) {
+                for &s in succs {
+                    if !loop_set.contains(&s)
+                        && !self.terminal_only.contains(&s)
+                        && !self.is_loop_target(s, loop_stack)
+                        && bfs_seen.insert(s)
+                    {
+                        if !candidates.contains(&s) {
+                            candidates.push(s);
+                        }
+                        bfs_q.push_back(s);
+                    }
+                }
+            }
+        }
+
+        // Prefer candidates reached by more exits (true merge points like `case 8 -> loop 9 -> 13`),
+        // and break ties in favor of non-trivial continuations over tiny early-return tails.
+        let reach_count = |cand: u32| -> usize {
+            exits
+                .iter()
+                .filter(|&&e| {
+                    e == cand
+                        || self.pre_break_converges_to(
+                            header,
+                            e,
+                            Some(cand),
+                            loop_set,
+                            active_ex_edges,
+                            loop_stack,
+                        ) == PreBreakOutcome::ReachesTarget
+                })
+                .count()
+        };
+        candidates.sort_by(|&a, &b| reach_count(b).cmp(&reach_count(a)));
+
+        for cand in candidates {
+            if exits.iter().all(|&e| {
+                if e == cand {
+                    return true;
+                }
+                if !dominates(self.doms, header, e) {
+                    return false;
+                }
+                match self.pre_break_converges_to(
+                    header,
+                    e,
+                    Some(cand),
+                    loop_set,
+                    active_ex_edges,
+                    loop_stack,
+                ) {
+                    PreBreakOutcome::ReachesTarget | PreBreakOutcome::AcyclicEarlyExit => true,
+                    PreBreakOutcome::Invalid => false,
+                }
+            }) {
+                return Some(Some(cand));
+            }
+        }
+
+        // All exits may be pre-break tails that jump to enclosing loops or terminals (no local exit).
+        if exits.iter().all(|&e| {
+            dominates(self.doms, header, e)
+                && self.pre_break_converges_to(
+                    header,
+                    e,
+                    None,
+                    loop_set,
+                    active_ex_edges,
+                    loop_stack,
+                ) != PreBreakOutcome::Invalid
+        }) {
+            return Some(None);
+        }
+
+        None
+    }
+
+    fn pre_break_converges_to(
+        &self,
+        header: u32,
+        start: u32,
+        target: Option<u32>,
+        loop_set: &BTreeSet<u32>,
+        active_ex_edges: &[BlockExceptionEdge],
+        loop_stack: &[LoopFrame],
+    ) -> PreBreakOutcome {
+        let mut visited = HashSet::new();
+        let mut stack = vec![start];
+        let mut reached_target = false;
+        let mut saw_inner_loop = false;
+        while let Some(u) = stack.pop() {
+            if target == Some(u) {
+                reached_target = true;
+                continue;
+            }
+            // The loop being resolved nests inside every frame of `loop_stack`, so the innermost
+            // frame's `for` latch is a `continue outer` target from it as well.
+            if self.terminal_only.contains(&u) || self.is_enclosing_loop_target(u, loop_stack) {
+                continue;
+            }
+            if loop_set.contains(&u) || !dominates(self.doms, header, u) {
+                return PreBreakOutcome::Invalid;
+            }
+            if self.loop_bodies.contains_key(&u) {
+                saw_inner_loop = true;
+            }
+            if !visited.insert(u) {
+                continue;
+            }
+            if visited.len() > 64 {
+                return PreBreakOutcome::Invalid;
+            }
+            let Some(b) = self.block_map.get(&u) else {
+                return PreBreakOutcome::Invalid;
+            };
+            if !is_edge_suffix(active_ex_edges, self.ex_edges(u)) {
+                return PreBreakOutcome::Invalid;
+            }
+            match &b.terminator {
+                IrTerminator::Return(_) | IrTerminator::Throw(_) | IrTerminator::Unreachable => {}
+                _ => {
+                    let Some(s_list) = self.norm_succs.get(&u) else {
+                        return PreBreakOutcome::Invalid;
+                    };
+                    if s_list.is_empty() {
+                        return PreBreakOutcome::Invalid;
+                    }
+                    for &v in s_list {
+                        stack.push(v);
+                    }
+                }
+            }
+        }
+        if reached_target {
+            PreBreakOutcome::ReachesTarget
+        } else if !saw_inner_loop {
+            PreBreakOutcome::AcyclicEarlyExit
+        } else {
+            // Never swallow a post-loop continuation that contains its own loop when it does not
+            // even reach `target` (prevents picking an early `return` tail over the real post-loop body).
+            PreBreakOutcome::Invalid
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn structure_try_catch(
+        &self,
+        try_entry: u32,
+        full_try_edges: &[BlockExceptionEdge],
+        new_edges: &[BlockExceptionEdge],
+        outer_stop: Option<u32>,
+        loop_stack: &[LoopFrame],
+        outer_active_edges: &[BlockExceptionEdge],
+        depth: usize,
+    ) -> Option<(Vec<StructuredStmt>, Vec<StructuredCatch>, Option<u32>)> {
+        if depth > 200 {
+            { struct_debug_fail(1156); return None; }
+        }
+
+        // Collect all blocks belonging to this try region (those whose exception_edges end with `full_try_edges`)
+        let mut try_blocks: HashSet<u32> = HashSet::new();
+        let mut try_exits: BTreeSet<u32> = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        queue.push_back(try_entry);
+
+        while let Some(id) = queue.pop_front() {
+            if !try_blocks.insert(id) {
+                continue;
+            }
+            let Some(b) = self.block_map.get(&id) else {
+                continue;
+            };
+            for s in b.terminator.successors() {
+                if self.block_map.contains_key(&s)
+                    && is_edge_suffix(full_try_edges, self.ex_edges(s))
+                    && outer_stop != Some(s)
+                {
+                    queue.push_back(s);
+                } else {
+                    try_exits.insert(s);
+                }
+            }
+        }
+
+        // Ignore pure Return/Throw terminal exits and enclosing loop headers/exits (`continue`/`break`)
+        // when determining the single post-try continuation.
+        let mut non_term_try_exits: Vec<u32> = try_exits
+            .iter()
+            .copied()
+            .filter(|&e| !self.terminal_only.contains(&e) && !self.is_loop_target(e, loop_stack))
+            .collect();
+        if non_term_try_exits.len() > 1 {
+            // A `continue`/`break` leaving through a non-throwing tail (`monitorExit(lock);
+            // continue;`) is not where the `try` continues: it stays inside the `try` body.
+            let kept: Vec<u32> = non_term_try_exits
+                .iter()
+                .copied()
+                .filter(|&e| !self.is_jump_tail(e, loop_stack))
+                .collect();
+            if kept.len() == 1 {
+                non_term_try_exits = kept;
+            }
+        }
+        if non_term_try_exits.len() > 1 {
+            if STRUCT_DEBUG.with(|d| d.get()) {
+                eprintln!("[struct] try entry {try_entry}: blocks {:?}", try_blocks);
+                for e in &try_exits {
+                    let b = self.block_map.get(e);
+                    eprintln!(
+                        "[struct]   exit {e}: terminal={} loop_target={} stmts={:?} term={:?} edges={:?}",
+                        self.terminal_only.contains(e),
+                        self.is_loop_target(*e, loop_stack),
+                        b.map(|b| b.stmts.len()),
+                        b.map(|b| &b.terminator),
+                        self.ex_edges(*e).iter().map(|x| (x.handler_block, x.catch_type.clone())).collect::<Vec<_>>()
+                    );
+                }
+            }
+            { struct_debug_fail(1192); return None; }
+        }
+        let try_normal_exit = non_term_try_exits
+            .first()
+            .copied()
+            .or_else(|| (try_exits.len() == 1).then(|| *try_exits.iter().next().unwrap()));
+
+        // Determine merge point after both try and all catch handlers:
+        // Use the full-CFG post-dominator of `try_entry` (which accounts for both normal and catch
+        // paths), or fall back to `try_normal_exit` / `outer_stop`.
+        let pdom = self.full_post_doms.get(&try_entry).copied().flatten();
+        let post_try = match (try_normal_exit, pdom) {
+            (Some(te), Some(pd)) if te == pd => Some(te),
+            (Some(te), _) => Some(te),
+            (None, Some(pd)) if !try_blocks.contains(&pd) => Some(pd),
+            _ => outer_stop,
+        };
+
+        let mut try_vis = HashSet::new();
+        let try_body = self.structure_region(
+            try_entry,
+            try_normal_exit.or(outer_stop),
+            loop_stack,
+            full_try_edges,
+            &mut try_vis,
+            depth + 1,
+        )?;
+
+        let mut catches = Vec::with_capacity(new_edges.len());
+        for edge in new_edges {
+            let mut c_vis = HashSet::new();
+            let body = if Some(edge.handler_block) == post_try {
+                Vec::new()
+            } else {
+                self.structure_region(
+                    edge.handler_block,
+                    post_try.or(outer_stop),
+                    loop_stack,
+                    outer_active_edges,
+                    &mut c_vis,
+                    depth + 1,
+                )?
+            };
+            catches.push(StructuredCatch {
+                catch_type: edge.catch_type.clone(),
+                body,
+            });
+        }
+
+        Some((try_body, catches, post_try))
+    }
+}
+
+/// Returns true if `outer` is a suffix of `inner` (i.e. `inner` has all of `outer`'s handlers
+/// plus zero or more inner handlers at the front).
+fn is_edge_suffix(outer: &[BlockExceptionEdge], inner: &[BlockExceptionEdge]) -> bool {
+    inner.len() >= outer.len() && &inner[inner.len() - outer.len()..] == outer
+}
+
+/// Clean up structured AST for human readability:
+/// - Flatten guard clauses (`if (c) { return/throw/break/continue; } else { rest }` -> `if (c) { ... } rest`)
+/// - Flip inverted `if/else` staircases (`if (c) { if (...) ... } else { action }` -> `if (!c) { action } else if (...)`)
+/// - Fold `if (a) { if (b) { X } }` -> `if (a && b) { X }`
+/// - Fold consecutive identical guards `if (a) { return X; } if (b) { return X; }` -> `if (a || b) { return X; }`
+/// - Strip redundant trailing `Continue` at the bottom of loops (including inside tail branches & try/catch)
+/// - Lift loop-exit tails (`while (true) { if (c) { body } return x; }` -> `while (c) { body } return x;`)
+/// - Convert `while (true) { if (c) break; body... }` -> `while (!c) { body... }` and `do { ... } while (c)`
+/// - Recover classic `for (init; cond; step)` loops
+/// - Fold `if (c) return false; return true;` -> `return !c;`
+fn polish_structured(stmts: &mut Vec<StructuredStmt>) {
+    // Run to fixed point (capped at 12 iterations) so deep negative guard staircases and
+    // cascading cleanups (branch pruning -> staircase unwind -> while -> for -> &&/||) all finish.
+    for _ in 0..12 {
+        let before = stmts.clone();
+        let mut known = HashMap::new();
+        propagate_known_int_locals(stmts, &mut known);
+        polish_pass(stmts);
+        if *stmts == before {
+            break;
+        }
+    }
+    // Final readability pass: convert trailing `if (...) { ... continue; }` chains inside loops
+    // into idiomatic `if / else if / else` chains, flatten disjoint negated-guard staircases
+    // (`if (x != C) { if (x == K) { ... } else { ... } }`), and recover `v >= lo && v < hi` ranges.
+    fold_loop_else_if_chains(stmts);
+    flatten_disjoint_ne_guards_in_stmts(stmts);
+    normalize_else_if_ranges_in_stmts(stmts);
+    merge_duplicated_branch_tails(stmts);
+    sink_tails_into_sole_catch(stmts);
+    drop_unreachable_tails(stmts);
+    unwrap_nonthrowing_trys(stmts);
+    // Last: the catch it turns into a `finally` would mean something else to the passes above.
+    fold_synchronized_finally(stmts);
+}
+
+/// `try { return; } catch (e) { ... }` → `return;`: a handler around statements that cannot throw
+/// never runs. javac's `synchronized` catch-all covers its own `monitorexit; return` this way.
+fn unwrap_nonthrowing_trys(stmts: &mut Vec<StructuredStmt>) {
+    fn atom(e: &IrExpr) -> bool {
+        matches!(
+            e,
+            IrExpr::Local(..)
+                | IrExpr::Temp(..)
+                | IrExpr::StackReg(..)
+                | IrExpr::This(_)
+                | IrExpr::Null
+                | IrExpr::IntConst(_)
+                | IrExpr::LongConst(_)
+                | IrExpr::FloatConst(_)
+                | IrExpr::DoubleConst(_)
+                | IrExpr::StringConst(_)
+        )
+    }
+    fn cannot_throw(s: &StructuredStmt) -> bool {
+        match s {
+            StructuredStmt::Return(None)
+            | StructuredStmt::Break
+            | StructuredStmt::Continue
+            | StructuredStmt::BreakLabel(_)
+            | StructuredStmt::ContinueLabel(_) => true,
+            StructuredStmt::Return(Some(e)) => atom(e),
+            StructuredStmt::Ir(
+                IrStmt::AssignLocal { value, .. }
+                | IrStmt::AssignTemp { value, .. }
+                | IrStmt::AssignStackReg { value, .. },
+            ) => atom(value),
+            _ => false,
+        }
+    }
+    for s in stmts.iter_mut() {
+        for_each_child_body(s, &mut unwrap_nonthrowing_trys);
+    }
+    let mut i = 0;
+    while i < stmts.len() {
+        if let StructuredStmt::TryCatch { try_body, .. } = &stmts[i]
+            && try_body.iter().all(cannot_throw)
+        {
+            let body = try_body.clone();
+            let n = body.len();
+            stmts.splice(i..=i, body);
+            i += n;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Structuring copies a shared tail into each path that reaches it. Undoes the copies that leave
+/// it written twice in a row: `if (c) { A; T } T` → `if (c) { A } T` when `T` is everything after
+/// the `if`, and `if (c) { A; T } else { B; T }` → `if (c) { A } else { B } T`.
+fn merge_duplicated_branch_tails(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        for_each_child_body(s, &mut merge_duplicated_branch_tails);
+    }
+    let mut i = 0;
+    while i < stmts.len() {
+        let rest_len = stmts.len() - i - 1;
+        let (head, rest) = stmts.split_at_mut(i + 1);
+        if let StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } = &mut head[i]
+        {
+            if else_body.is_empty()
+                && rest_len > 0
+                && then_body.len() > rest_len
+                && then_body[then_body.len() - rest_len..] == *rest
+            {
+                then_body.truncate(then_body.len() - rest_len);
+            } else if !else_body.is_empty() {
+                let common = then_body
+                    .iter()
+                    .rev()
+                    .zip(else_body.iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                if common > 0 && common < then_body.len() && common < else_body.len() {
+                    let tail: Vec<StructuredStmt> = then_body.drain(then_body.len() - common..).collect();
+                    else_body.truncate(else_body.len() - common);
+                    stmts.splice(i + 1..i + 1, tail);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+/// `try { ...exits } catch (e) { ... } tail` → `try { ...exits } catch (e) { ...; tail }` when the
+/// `try` body never falls through: the tail is then reached only from the catch, which is where
+/// it belongs (and where it can use the caught exception without carrying it in a stack slot).
+fn sink_tails_into_sole_catch(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        for_each_child_body(s, &mut sink_tails_into_sole_catch);
+    }
+    let mut i = 0;
+    while i < stmts.len() {
+        if let StructuredStmt::TryCatch { try_body, catches } = &stmts[i]
+            && catches.len() == 1
+            && i + 1 < stmts.len()
+            && definitely_exits_or_continues(try_body)
+            && !definitely_exits_or_continues(&catches[0].body)
+        {
+            let tail: Vec<StructuredStmt> = stmts.drain(i + 1..).collect();
+            if let StructuredStmt::TryCatch { catches, .. } = &mut stmts[i] {
+                catches[0].body.extend(tail);
+                sink_tails_into_sole_catch(&mut catches[0].body);
+            }
+            break;
+        }
+        i += 1;
+    }
+}
+
+/// The `catch_type` of a [`StructuredCatch`] that is really a `finally` block: its body runs on
+/// every way out of the `try` (see `fold_synchronized_finally`).
+pub const FINALLY_CATCH: &str = "\u{0}finally";
+
+/// The variable an expression names, ignoring its static type.
+#[derive(PartialEq)]
+enum VarRef {
+    Local(LocalVar),
+    Temp(u32),
+    Stack(StackReg),
+}
+
+fn var_ref(e: &IrExpr) -> Option<VarRef> {
+    match e {
+        IrExpr::Local(lv, _) => Some(VarRef::Local(*lv)),
+        IrExpr::Temp(id, _) => Some(VarRef::Temp(*id)),
+        IrExpr::StackReg(r, _) => Some(VarRef::Stack(*r)),
+        _ => None,
+    }
+}
+
+fn is_release_of(s: &StructuredStmt, lock: &IrExpr) -> bool {
+    matches!(s, StructuredStmt::Ir(IrStmt::MonitorExit(l)) if l == lock)
+}
+
+/// `[e = caught;] monitorExit(lock); throw caught;`: a `synchronized` block's catch-all.
+fn releases_and_rethrows(body: &[StructuredStmt], lock: &IrExpr) -> bool {
+    let [prefix @ .., StructuredStmt::Ir(IrStmt::MonitorExit(l)), StructuredStmt::Throw(thrown)] = body
+    else {
+        return false;
+    };
+    if l != lock {
+        return false;
+    }
+    let mut holders = vec![VarRef::Stack(StackReg {
+        slot: 0,
+        bucket: lazarus_ir::types::TypeBucket::Ref,
+    })];
+    let holds = |e: &IrExpr, holders: &[VarRef]| var_ref(e).is_some_and(|v| holders.contains(&v));
+    for p in prefix {
+        let (dst, value) = match p {
+            StructuredStmt::Ir(IrStmt::AssignLocal { dst, value }) => (VarRef::Local(*dst), value),
+            StructuredStmt::Ir(IrStmt::AssignTemp { id, value, .. }) => (VarRef::Temp(*id), value),
+            StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. }) => (VarRef::Stack(*reg), value),
+            _ => return false,
+        };
+        if !holds(value, &holders) {
+            return false;
+        }
+        holders.push(dst);
+    }
+    holds(thrown, &holders)
+}
+
+/// Removes the `monitorExit(lock)` right before each jump that leaves the statements (`return`,
+/// and `break`/`continue` past every loop, switch and label opened inside them). False when such
+/// a jump is not preceded by one, so the lock would not be released the `synchronized` way.
+fn strip_releases_before_exits(
+    stmts: &mut Vec<StructuredStmt>,
+    lock: &IrExpr,
+    loops: usize,
+    switches: usize,
+    labels: &mut Vec<u32>,
+) -> bool {
+    let mut k = 0;
+    while k < stmts.len() {
+        let leaves = match &stmts[k] {
+            StructuredStmt::Return(_) | StructuredStmt::ReturnBool(_) => true,
+            StructuredStmt::Break => loops == 0 && switches == 0,
+            StructuredStmt::Continue => loops == 0,
+            StructuredStmt::BreakLabel(l) | StructuredStmt::ContinueLabel(l) => !labels.contains(l),
+            _ => false,
+        };
+        if leaves {
+            if k == 0 || !is_release_of(&stmts[k - 1], lock) {
+                return false;
+            }
+            stmts.remove(k - 1);
+            continue;
+        }
+        if !strip_releases_in_stmt(&mut stmts[k], lock, loops, switches, labels) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+fn strip_releases_in_stmt(
+    s: &mut StructuredStmt,
+    lock: &IrExpr,
+    loops: usize,
+    switches: usize,
+    labels: &mut Vec<u32>,
+) -> bool {
+    match s {
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            strip_releases_before_exits(then_body, lock, loops, switches, labels)
+                && strip_releases_before_exits(else_body, lock, loops, switches, labels)
+        }
+        StructuredStmt::While { body, .. }
+        | StructuredStmt::For { body, .. }
+        | StructuredStmt::DoWhile { body, .. }
+        | StructuredStmt::Loop { body } => {
+            strip_releases_before_exits(body, lock, loops + 1, switches, labels)
+        }
+        StructuredStmt::Switch { cases, default, .. } => {
+            cases
+                .iter_mut()
+                .all(|(_, b)| strip_releases_before_exits(b, lock, loops, switches + 1, labels))
+                && strip_releases_before_exits(default, lock, loops, switches + 1, labels)
+        }
+        StructuredStmt::TryCatch { try_body, catches } => {
+            strip_releases_before_exits(try_body, lock, loops, switches, labels)
+                && catches
+                    .iter_mut()
+                    .all(|c| strip_releases_before_exits(&mut c.body, lock, loops, switches, labels))
+        }
+        StructuredStmt::Labeled { label, body } => {
+            labels.push(*label);
+            let ok = strip_releases_in_stmt(body, lock, loops, switches, labels);
+            labels.pop();
+            ok
+        }
+        StructuredStmt::Dispatch { .. } => false,
+        _ => true,
+    }
+}
+
+fn contains_release(stmts: &[StructuredStmt], lock: &IrExpr) -> bool {
+    stmts.iter().any(|s| {
+        if is_release_of(s, lock) {
+            return true;
+        }
+        let mut found = false;
+        let mut copy = s.clone();
+        for_each_child_body(&mut copy, &mut |b| found |= contains_release(b, lock));
+        found
+    })
+}
+
+/// `monitorEnter(L); try { ...; monitorExit(L); continue; ... } catch (e) { monitorExit(L);
+/// throw e; } monitorExit(L);` → `monitorEnter(L); try { ...; continue; ... } finally {
+/// monitorExit(L); }`. This is how javac compiles `synchronized`: the lock is released on every way
+/// out of the block, which is what `finally` says. Done only when every exit releases `L` right
+/// before leaving, and nothing else in the block does.
+fn fold_synchronized_finally(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        for_each_child_body(s, &mut fold_synchronized_finally);
+    }
+    let mut i = 1;
+    while i < stmts.len() {
+        let (StructuredStmt::Ir(IrStmt::MonitorEnter(lock)), StructuredStmt::TryCatch { try_body, catches }) =
+            (&stmts[i - 1], &stmts[i])
+        else {
+            i += 1;
+            continue;
+        };
+        let lock = lock.clone();
+        let [c] = catches.as_slice() else {
+            i += 1;
+            continue;
+        };
+        if !matches!(c.catch_type.as_deref(), None | Some("java/lang/Throwable"))
+            || !releases_and_rethrows(&c.body, &lock)
+        {
+            i += 1;
+            continue;
+        }
+        let trailing = stmts.get(i + 1).is_some_and(|s| is_release_of(s, &lock));
+        if !trailing && !definitely_exits_or_continues(try_body) {
+            i += 1;
+            continue;
+        }
+        let mut body = try_body.clone();
+        if !strip_releases_before_exits(&mut body, &lock, 0, 0, &mut Vec::new())
+            || contains_release(&body, &lock)
+        {
+            i += 1;
+            continue;
+        }
+        stmts[i] = StructuredStmt::TryCatch {
+            try_body: body,
+            catches: vec![StructuredCatch {
+                catch_type: Some(FINALLY_CATCH.to_string()),
+                body: vec![StructuredStmt::Ir(IrStmt::MonitorExit(lock))],
+            }],
+        };
+        if trailing {
+            stmts.remove(i + 1);
+        }
+        i += 1;
+    }
+}
+
+/// Calls `f` on every statement list directly nested in `s`.
+fn for_each_child_body(s: &mut StructuredStmt, f: &mut dyn FnMut(&mut Vec<StructuredStmt>)) {
+    match s {
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            f(then_body);
+            f(else_body);
+        }
+        StructuredStmt::While { body, .. }
+        | StructuredStmt::For { body, .. }
+        | StructuredStmt::DoWhile { body, .. }
+        | StructuredStmt::Loop { body } => f(body),
+        StructuredStmt::Switch { cases, default, .. } => {
+            for (_, b) in cases.iter_mut() {
+                f(b);
+            }
+            f(default);
+        }
+        StructuredStmt::TryCatch { try_body, catches } => {
+            f(try_body);
+            for c in catches.iter_mut() {
+                f(&mut c.body);
+            }
+        }
+        StructuredStmt::Labeled { body, .. } => for_each_child_body(body, f),
+        _ => {}
+    }
+}
+
+/// Removes statements that follow an unconditional `return`/`throw`/`break`/`continue` in the
+/// same statement list. Structuring can leave a shared tail duplicated after the last path's own
+/// copy; it never runs, and TypeScript stops narrowing inside it, so it would not type-check.
+/// Nothing can jump into the middle of a list: break/continue targets are enclosing constructs.
+fn drop_unreachable_tails(stmts: &mut Vec<StructuredStmt>) {
+    if let Some(pos) = stmts.iter().position(|s| {
+        matches!(
+            s,
+            StructuredStmt::Return(_)
+                | StructuredStmt::ReturnBool(_)
+                | StructuredStmt::Throw(_)
+                | StructuredStmt::Break
+                | StructuredStmt::BreakLabel(_)
+                | StructuredStmt::Continue
+                | StructuredStmt::ContinueLabel(_)
+        )
+    }) {
+        stmts.truncate(pos + 1);
+    }
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                drop_unreachable_tails(then_body);
+                drop_unreachable_tails(else_body);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => drop_unreachable_tails(body),
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    drop_unreachable_tails(b);
+                }
+                drop_unreachable_tails(default);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                drop_unreachable_tails(try_body);
+                for c in catches.iter_mut() {
+                    drop_unreachable_tails(&mut c.body);
+                }
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                // A one-element list never loses its element, only its nested tails.
+                let mut one = vec![std::mem::replace(body.as_mut(), StructuredStmt::Break)];
+                drop_unreachable_tails(&mut one);
+                if let Some(inner) = one.pop() {
+                    **body = inner;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum KnownKey {
+    Local(LocalVar),
+    ThisField(String, String),
+    LocalField(LocalVar, String, String),
+    ArrayLen(Box<KnownKey>),
+}
+
+impl KnownKey {
+    fn depends_on_heap(&self) -> bool {
+        match self {
+            KnownKey::Local(_) => false,
+            KnownKey::ThisField(_, _) | KnownKey::LocalField(_, _, _) => true,
+            KnownKey::ArrayLen(inner) => inner.depends_on_heap(),
+        }
+    }
+
+    fn depends_on_local(&self, lv: LocalVar) -> bool {
+        match self {
+            KnownKey::Local(l) | KnownKey::LocalField(l, _, _) => *l == lv,
+            KnownKey::ThisField(_, _) => false,
+            KnownKey::ArrayLen(inner) => inner.depends_on_local(lv),
+        }
+    }
+}
+
+/// Path-sensitive integer-interval propagation for locals, `this.field`, `local.field`, and `.length`
+/// inside structured control flow. Prunes duplicated/contradictory branches (e.g. `if (v < 40) { if (v >= 60) ... }`
+/// or `if (x === 3) { if (x === 7) ... }`), simultaneously removing dead code and preventing TS2367.
+fn propagate_known_int_locals(
+    stmts: &mut Vec<StructuredStmt>,
+    known: &mut HashMap<KnownKey, (i32, i32)>,
+) {
+    let mut out = Vec::with_capacity(stmts.len());
+    for s in stmts.drain(..) {
+        match s {
+            StructuredStmt::If {
+                cond,
+                mut then_body,
+                mut else_body,
+            } => {
+                match simplify_cond_with_known(cond, known) {
+                    SimplifiedCond::AlwaysTrue => {
+                        propagate_known_int_locals(&mut then_body, known);
+                        out.extend(then_body);
+                        continue;
+                    }
+                    SimplifiedCond::AlwaysFalse => {
+                        propagate_known_int_locals(&mut else_body, known);
+                        out.extend(else_body);
+                        continue;
+                    }
+                    SimplifiedCond::Cond(cond) => {
+                        if cond_may_mutate_heap(&cond) {
+                            clear_field_facts(known);
+                        }
+                        let mut then_known = known.clone();
+                        add_cond_facts(&cond, true, &mut then_known);
+                        propagate_known_int_locals(&mut then_body, &mut then_known);
+
+                        let mut else_known = known.clone();
+                        add_cond_facts(&cond, false, &mut else_known);
+                        propagate_known_int_locals(&mut else_body, &mut else_known);
+
+                        let then_terms = always_terminates(&then_body);
+                        let else_terms = !else_body.is_empty() && always_terminates(&else_body);
+                        if then_terms && !else_terms {
+                            *known = else_known;
+                        } else if else_terms && !then_terms {
+                            *known = then_known;
+                        } else {
+                            let mut written = HashSet::new();
+                            let mut heap_mut = false;
+                            collect_written_effects(&then_body, &mut written, &mut heap_mut);
+                            collect_written_effects(&else_body, &mut written, &mut heap_mut);
+                            clear_local_facts(known, &written);
+                            if heap_mut {
+                                clear_field_facts(known);
+                            }
+                        }
+
+                        out.push(StructuredStmt::If {
+                            cond,
+                            then_body,
+                            else_body,
+                        });
+                    }
+                }
+            }
+            StructuredStmt::While { cond, mut body } => {
+                let mut written = HashSet::new();
+                let mut heap_mut = cond_may_mutate_heap(&cond);
+                collect_written_effects(&body, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                let mut body_known = known.clone();
+                add_cond_facts(&cond, true, &mut body_known);
+                clear_local_facts(&mut body_known, &written);
+                if heap_mut {
+                    clear_field_facts(&mut body_known);
+                }
+                propagate_known_int_locals(&mut body, &mut body_known);
+                out.push(StructuredStmt::While { cond, body });
+            }
+            StructuredStmt::For {
+                init,
+                cond,
+                step,
+                mut body,
+            } => {
+                let mut written = HashSet::new();
+                let mut heap_mut = cond_may_mutate_heap(&cond);
+                if let Some(st) = &init {
+                    collect_written_effect_ir(st, &mut written, &mut heap_mut);
+                }
+                if let Some(st) = &step {
+                    collect_written_effect_ir(st, &mut written, &mut heap_mut);
+                }
+                collect_written_effects(&body, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                let mut body_known = known.clone();
+                add_cond_facts(&cond, true, &mut body_known);
+                clear_local_facts(&mut body_known, &written);
+                if heap_mut {
+                    clear_field_facts(&mut body_known);
+                }
+                propagate_known_int_locals(&mut body, &mut body_known);
+                out.push(StructuredStmt::For {
+                    init,
+                    cond,
+                    step,
+                    body,
+                });
+            }
+            StructuredStmt::DoWhile { mut body, cond } => {
+                let mut written = HashSet::new();
+                let mut heap_mut = cond_may_mutate_heap(&cond);
+                collect_written_effects(&body, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                let mut body_known = known.clone();
+                propagate_known_int_locals(&mut body, &mut body_known);
+                out.push(StructuredStmt::DoWhile { body, cond });
+            }
+            StructuredStmt::Loop { mut body } => {
+                let mut written = HashSet::new();
+                let mut heap_mut = false;
+                collect_written_effects(&body, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                let mut body_known = known.clone();
+                propagate_known_int_locals(&mut body, &mut body_known);
+                out.push(StructuredStmt::Loop { body });
+            }
+            StructuredStmt::Labeled { label, body } => {
+                let mut inner = vec![*body];
+                propagate_known_int_locals(&mut inner, known);
+                if inner.len() == 1 {
+                    out.push(StructuredStmt::Labeled {
+                        label,
+                        body: Box::new(inner.remove(0)),
+                    });
+                } else {
+                    out.extend(inner);
+                }
+            }
+            StructuredStmt::Switch {
+                expr,
+                mut cases,
+                mut default,
+            } => {
+                if expr_may_mutate_heap(&expr) {
+                    clear_field_facts(known);
+                }
+                let mut written = HashSet::new();
+                let mut heap_mut = false;
+                for (keys, b) in &mut cases {
+                    let mut c_known = known.clone();
+                    if keys.len() == 1
+                        && let Some(k) = expr_to_known_key(&expr)
+                    {
+                        c_known.insert(k, (keys[0], keys[0]));
+                    }
+                    propagate_known_int_locals(b, &mut c_known);
+                    collect_written_effects(b, &mut written, &mut heap_mut);
+                }
+                let mut d_known = known.clone();
+                propagate_known_int_locals(&mut default, &mut d_known);
+                collect_written_effects(&default, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                out.push(StructuredStmt::Switch {
+                    expr,
+                    cases,
+                    default,
+                });
+            }
+            StructuredStmt::TryCatch {
+                mut try_body,
+                mut catches,
+            } => {
+                let mut try_written = HashSet::new();
+                let mut try_heap = false;
+                collect_written_effects(&try_body, &mut try_written, &mut try_heap);
+                let mut try_known = known.clone();
+                propagate_known_int_locals(&mut try_body, &mut try_known);
+                clear_local_facts(known, &try_written);
+                if try_heap {
+                    clear_field_facts(known);
+                }
+                let mut catch_written = HashSet::new();
+                let mut catch_heap = false;
+                for c in &mut catches {
+                    let mut c_known = known.clone();
+                    propagate_known_int_locals(&mut c.body, &mut c_known);
+                    collect_written_effects(&c.body, &mut catch_written, &mut catch_heap);
+                }
+                clear_local_facts(known, &catch_written);
+                if catch_heap {
+                    clear_field_facts(known);
+                }
+                out.push(StructuredStmt::TryCatch { try_body, catches });
+            }
+            StructuredStmt::Ir(stmt) => {
+                let mut written = HashSet::new();
+                let mut heap_mut = false;
+                collect_written_effect_ir(&stmt, &mut written, &mut heap_mut);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                if let IrStmt::AssignLocal { dst, value } = &stmt {
+                    if let IrExpr::IntConst(v) = value {
+                        known.insert(KnownKey::Local(*dst), (*v, *v));
+                    }
+                } else if let IrStmt::PutField {
+                    receiver,
+                    field,
+                    value,
+                } = &stmt
+                    && matches!(receiver, IrExpr::This(_))
+                    && let IrExpr::IntConst(v) = value
+                {
+                    known.insert(
+                        KnownKey::ThisField(field.owner.clone(), field.name.clone()),
+                        (*v, *v),
+                    );
+                }
+                out.push(StructuredStmt::Ir(stmt));
+            }
+            other => out.push(other),
+        }
+    }
+    *stmts = out;
+}
+
+fn clear_field_facts(known: &mut HashMap<KnownKey, (i32, i32)>) {
+    known.retain(|k, _| !k.depends_on_heap());
+}
+
+fn clear_local_facts(known: &mut HashMap<KnownKey, (i32, i32)>, written: &HashSet<LocalVar>) {
+    if written.is_empty() {
+        return;
+    }
+    known.retain(|k, _| !written.iter().any(|lv| k.depends_on_local(*lv)));
+}
+
+fn expr_to_known_key(e: &IrExpr) -> Option<KnownKey> {
+    match e {
+        IrExpr::Local(lv, _) => Some(KnownKey::Local(*lv)),
+        IrExpr::GetField {
+            receiver, field, ..
+        } => match receiver.as_ref() {
+            IrExpr::This(_) => Some(KnownKey::ThisField(field.owner.clone(), field.name.clone())),
+            IrExpr::Local(lv, _) => Some(KnownKey::LocalField(
+                *lv,
+                field.owner.clone(),
+                field.name.clone(),
+            )),
+            _ => None,
+        },
+        IrExpr::ArrayLength(inner) => expr_to_known_key(inner).map(|k| KnownKey::ArrayLen(Box::new(k))),
+        _ => None,
+    }
+}
+
+enum SimplifiedCond {
+    AlwaysTrue,
+    AlwaysFalse,
+    Cond(IrCondition),
+}
+
+fn eval_known_range(e: &IrExpr, known: &HashMap<KnownKey, (i32, i32)>) -> Option<(i32, i32)> {
+    match e {
+        IrExpr::IntConst(v) => Some((*v, *v)),
+        other => expr_to_known_key(other).and_then(|k| known.get(&k).copied()),
+    }
+}
+
+fn eval_cmp_range(op: CmpOp, l: (i32, i32), r: (i32, i32)) -> Option<bool> {
+    let (l_lo, l_hi) = l;
+    let (r_lo, r_hi) = r;
+    match op {
+        CmpOp::Eq => {
+            if l_lo == l_hi && r_lo == r_hi && l_lo == r_lo {
+                Some(true)
+            } else if l_hi < r_lo || r_hi < l_lo {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        CmpOp::Ne => {
+            if l_hi < r_lo || r_hi < l_lo {
+                Some(true)
+            } else if l_lo == l_hi && r_lo == r_hi && l_lo == r_lo {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        CmpOp::Lt => {
+            if l_hi < r_lo {
+                Some(true)
+            } else if l_lo >= r_hi {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        CmpOp::Le => {
+            if l_hi <= r_lo {
+                Some(true)
+            } else if l_lo > r_hi {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        CmpOp::Gt => {
+            if l_lo > r_hi {
+                Some(true)
+            } else if l_hi <= r_lo {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        CmpOp::Ge => {
+            if l_lo >= r_hi {
+                Some(true)
+            } else if l_hi < r_lo {
+                Some(false)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn simplify_cond_with_known(
+    cond: IrCondition,
+    known: &HashMap<KnownKey, (i32, i32)>,
+) -> SimplifiedCond {
+    match cond {
+        IrCondition::IntCmp { op, lhs, rhs } => {
+            if let (Some(l), Some(r)) = (eval_known_range(&lhs, known), eval_known_range(&rhs, known))
+                && let Some(res) = eval_cmp_range(op, l, r)
+            {
+                if res {
+                    SimplifiedCond::AlwaysTrue
+                } else {
+                    SimplifiedCond::AlwaysFalse
+                }
+            } else {
+                SimplifiedCond::Cond(IrCondition::IntCmp { op, lhs, rhs })
+            }
+        }
+        IrCondition::And(a, b) => match simplify_cond_with_known(*a, known) {
+            SimplifiedCond::AlwaysFalse => SimplifiedCond::AlwaysFalse,
+            SimplifiedCond::AlwaysTrue => simplify_cond_with_known(*b, known),
+            SimplifiedCond::Cond(a2) => {
+                // `a2` is known to hold when evaluating `b`
+                let mut b_known = known.clone();
+                if cond_may_mutate_heap(&a2) {
+                    clear_field_facts(&mut b_known);
+                }
+                add_cond_facts(&a2, true, &mut b_known);
+                let a2_pure = cond_is_pure(&a2);
+                let b_backup = if a2_pure { None } else { Some(b.clone()) };
+                match simplify_cond_with_known(*b, &b_known) {
+                    SimplifiedCond::AlwaysTrue => SimplifiedCond::Cond(a2),
+                    SimplifiedCond::AlwaysFalse if a2_pure => SimplifiedCond::AlwaysFalse,
+                    SimplifiedCond::AlwaysFalse => {
+                        SimplifiedCond::Cond(IrCondition::And(Box::new(a2), b_backup.unwrap()))
+                    }
+                    SimplifiedCond::Cond(b2) => {
+                        SimplifiedCond::Cond(IrCondition::And(Box::new(a2), Box::new(b2)))
+                    }
+                }
+            }
+        },
+        IrCondition::Or(a, b) => match simplify_cond_with_known(*a, known) {
+            SimplifiedCond::AlwaysTrue => SimplifiedCond::AlwaysTrue,
+            SimplifiedCond::AlwaysFalse => simplify_cond_with_known(*b, known),
+            SimplifiedCond::Cond(a2) => {
+                // `!a2` is known to hold when evaluating `b`
+                let mut b_known = known.clone();
+                if cond_may_mutate_heap(&a2) {
+                    clear_field_facts(&mut b_known);
+                }
+                add_cond_facts(&a2, false, &mut b_known);
+                let a2_pure = cond_is_pure(&a2);
+                let b_backup = if a2_pure { None } else { Some(b.clone()) };
+                match simplify_cond_with_known(*b, &b_known) {
+                    SimplifiedCond::AlwaysFalse => SimplifiedCond::Cond(a2),
+                    SimplifiedCond::AlwaysTrue if a2_pure => SimplifiedCond::AlwaysTrue,
+                    SimplifiedCond::AlwaysTrue => {
+                        SimplifiedCond::Cond(IrCondition::Or(Box::new(a2), b_backup.unwrap()))
+                    }
+                    SimplifiedCond::Cond(b2) => {
+                        SimplifiedCond::Cond(IrCondition::Or(Box::new(a2), Box::new(b2)))
+                    }
+                }
+            }
+        },
+        other => SimplifiedCond::Cond(other),
+    }
+}
+
+fn expr_is_pure_read(e: &IrExpr) -> bool {
+    e.is_pure_atom()
+        || matches!(e, IrExpr::Local(_, _))
+        || matches!(
+            e,
+            IrExpr::GetField { receiver, .. } if matches!(receiver.as_ref(), IrExpr::This(_))
+        )
+}
+
+fn cond_is_pure(cond: &IrCondition) -> bool {
+    match cond {
+        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+            expr_is_pure_read(lhs) && expr_is_pure_read(rhs)
+        }
+        IrCondition::IsNull { expr, .. } => expr_is_pure_read(expr),
+        IrCondition::And(a, b) | IrCondition::Or(a, b) => cond_is_pure(a) && cond_is_pure(b),
+    }
+}
+
+fn expr_may_mutate_heap(e: &IrExpr) -> bool {
+    match e {
+        IrExpr::Invoke { .. }
+        | IrExpr::NewExternal { .. }
+        | IrExpr::NewObject { .. }
+        | IrExpr::PostIncField { .. }
+        | IrExpr::PostIncStatic { .. } => true,
+        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+            expr_may_mutate_heap(lhs) || expr_may_mutate_heap(rhs)
+        }
+        IrExpr::UnOp { operand, .. }
+        | IrExpr::ArrayLength(operand)
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
+        | IrExpr::CheckCast { expr: operand, .. }
+        | IrExpr::InstanceOf { expr: operand, .. } => expr_may_mutate_heap(operand),
+        IrExpr::MultiANewArray { dims, .. }
+        | IrExpr::ArrayInit { elements: dims, .. }
+        | IrExpr::StringConcat(dims) => {
+            dims.iter().any(expr_may_mutate_heap)
+        }
+        IrExpr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            cond_may_mutate_heap(cond)
+                || expr_may_mutate_heap(then_expr)
+                || expr_may_mutate_heap(else_expr)
+        }
+        _ => false,
+    }
+}
+
+fn collect_postinc_written_expr(e: &IrExpr, out: &mut HashSet<LocalVar>) {
+    match e {
+        IrExpr::PostIncLocal { var, .. } => {
+            out.insert(*var);
+        }
+        IrExpr::PostIncField {
+            receiver: operand, ..
+        }
+        | IrExpr::UnOp { operand, .. }
+        | IrExpr::ArrayLength(operand)
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
+        | IrExpr::CheckCast { expr: operand, .. }
+        | IrExpr::InstanceOf { expr: operand, .. } => collect_postinc_written_expr(operand, out),
+        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+            collect_postinc_written_expr(lhs, out);
+            collect_postinc_written_expr(rhs, out);
+        }
+        IrExpr::Invoke { receiver, args, .. } => {
+            if let Some(r) = receiver {
+                collect_postinc_written_expr(r, out);
+            }
+            for a in args {
+                collect_postinc_written_expr(a, out);
+            }
+        }
+        IrExpr::NewExternal { args, .. }
+        | IrExpr::NewObject { args, .. }
+        | IrExpr::MultiANewArray { dims: args, .. }
+        | IrExpr::ArrayInit { elements: args, .. }
+        | IrExpr::StringConcat(args) => {
+            for a in args {
+                collect_postinc_written_expr(a, out);
+            }
+        }
+        IrExpr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            collect_postinc_written_cond(cond, out);
+            collect_postinc_written_expr(then_expr, out);
+            collect_postinc_written_expr(else_expr, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_postinc_written_cond(cond: &IrCondition, out: &mut HashSet<LocalVar>) {
+    match cond {
+        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+            collect_postinc_written_expr(lhs, out);
+            collect_postinc_written_expr(rhs, out);
+        }
+        IrCondition::IsNull { expr, .. } => collect_postinc_written_expr(expr, out),
+        IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+            collect_postinc_written_cond(a, out);
+            collect_postinc_written_cond(b, out);
+        }
+    }
+}
+
+fn cond_may_mutate_heap(cond: &IrCondition) -> bool {
+    match cond {
+        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+            expr_may_mutate_heap(lhs) || expr_may_mutate_heap(rhs)
+        }
+        IrCondition::IsNull { expr, .. } => expr_may_mutate_heap(expr),
+        IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+            cond_may_mutate_heap(a) || cond_may_mutate_heap(b)
+        }
+    }
+}
+
+fn tighten_range(known: &mut HashMap<KnownKey, (i32, i32)>, key: KnownKey, new_lo: i32, new_hi: i32) {
+    let (cur_lo, cur_hi) = known.get(&key).copied().unwrap_or((i32::MIN, i32::MAX));
+    let lo = cur_lo.max(new_lo);
+    let hi = cur_hi.min(new_hi);
+    if lo <= hi {
+        known.insert(key, (lo, hi));
+    }
+}
+
+fn add_cond_facts(cond: &IrCondition, holds: bool, known: &mut HashMap<KnownKey, (i32, i32)>) {
+    match cond {
+        IrCondition::IntCmp { op, lhs, rhs } => {
+            let eff_op = if holds { *op } else { op.invert() };
+            let (key, cmp_op, c) = if let (Some(k), IrExpr::IntConst(v)) = (expr_to_known_key(lhs), rhs) {
+                (k, eff_op, *v)
+            } else if let (IrExpr::IntConst(v), Some(k)) = (lhs, expr_to_known_key(rhs)) {
+                let flipped = match eff_op {
+                    CmpOp::Eq => CmpOp::Eq,
+                    CmpOp::Ne => CmpOp::Ne,
+                    CmpOp::Lt => CmpOp::Gt,
+                    CmpOp::Le => CmpOp::Ge,
+                    CmpOp::Gt => CmpOp::Lt,
+                    CmpOp::Ge => CmpOp::Le,
+                };
+                (k, flipped, *v)
+            } else {
+                return;
+            };
+            match cmp_op {
+                CmpOp::Eq => tighten_range(known, key, c, c),
+                CmpOp::Lt if c > i32::MIN => tighten_range(known, key, i32::MIN, c - 1),
+                CmpOp::Le => tighten_range(known, key, i32::MIN, c),
+                CmpOp::Gt if c < i32::MAX => tighten_range(known, key, c + 1, i32::MAX),
+                CmpOp::Ge => tighten_range(known, key, c, i32::MAX),
+                _ => {}
+            }
+        }
+        IrCondition::And(a, b) if holds => {
+            add_cond_facts(a, true, known);
+            add_cond_facts(b, true, known);
+        }
+        IrCondition::Or(a, b) if !holds => {
+            add_cond_facts(a, false, known);
+            add_cond_facts(b, false, known);
+        }
+        _ => {}
+    }
+}
+
+fn collect_written_effect_ir(stmt: &IrStmt, out: &mut HashSet<LocalVar>, heap_mut: &mut bool) {
+    match stmt {
+        IrStmt::AssignLocal { dst, value } => {
+            out.insert(*dst);
+            collect_postinc_written_expr(value, out);
+            if expr_may_mutate_heap(value) {
+                *heap_mut = true;
+            }
+        }
+        IrStmt::AssignTemp { value, .. } | IrStmt::AssignStackReg { value, .. } => {
+            collect_postinc_written_expr(value, out);
+            if expr_may_mutate_heap(value) {
+                *heap_mut = true;
+            }
+        }
+        IrStmt::PutField {
+            receiver, value, ..
+        } => {
+            collect_postinc_written_expr(receiver, out);
+            collect_postinc_written_expr(value, out);
+            *heap_mut = true;
+        }
+        IrStmt::PutStatic { value, .. }
+        | IrStmt::MonitorEnter(value)
+        | IrStmt::MonitorExit(value) => {
+            collect_postinc_written_expr(value, out);
+            *heap_mut = true;
+        }
+        IrStmt::ArrayStore {
+            array,
+            index,
+            value,
+            ..
+        } => {
+            collect_postinc_written_expr(array, out);
+            collect_postinc_written_expr(index, out);
+            collect_postinc_written_expr(value, out);
+            *heap_mut = true;
+        }
+        IrStmt::Expr(e) => {
+            collect_postinc_written_expr(e, out);
+            if expr_may_mutate_heap(e) {
+                *heap_mut = true;
+            }
+        }
+    }
+}
+
+fn collect_written_effects(
+    stmts: &[StructuredStmt],
+    out: &mut HashSet<LocalVar>,
+    heap_mut: &mut bool,
+) {
+    for s in stmts {
+        match s {
+            StructuredStmt::Ir(st) => collect_written_effect_ir(st, out, heap_mut),
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                if cond_may_mutate_heap(cond) {
+                    *heap_mut = true;
+                }
+                collect_written_effects(then_body, out, heap_mut);
+                collect_written_effects(else_body, out, heap_mut);
+            }
+            StructuredStmt::While { cond, body } | StructuredStmt::DoWhile { body, cond } => {
+                if cond_may_mutate_heap(cond) {
+                    *heap_mut = true;
+                }
+                collect_written_effects(body, out, heap_mut);
+            }
+            StructuredStmt::Loop { body } => collect_written_effects(body, out, heap_mut),
+            StructuredStmt::Labeled { body, .. } => {
+                collect_written_effects(std::slice::from_ref(body.as_ref()), out, heap_mut);
+            }
+            StructuredStmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if cond_may_mutate_heap(cond) {
+                    *heap_mut = true;
+                }
+                if let Some(st) = init {
+                    collect_written_effect_ir(st, out, heap_mut);
+                }
+                if let Some(st) = step {
+                    collect_written_effect_ir(st, out, heap_mut);
+                }
+                collect_written_effects(body, out, heap_mut);
+            }
+            StructuredStmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                if expr_may_mutate_heap(expr) {
+                    *heap_mut = true;
+                }
+                for (_, b) in cases {
+                    collect_written_effects(b, out, heap_mut);
+                }
+                collect_written_effects(default, out, heap_mut);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                collect_written_effects(try_body, out, heap_mut);
+                for c in catches {
+                    collect_written_effects(&c.body, out, heap_mut);
+                }
+            }
+            StructuredStmt::Return(Some(e)) | StructuredStmt::Throw(e) => {
+                if expr_may_mutate_heap(e) {
+                    *heap_mut = true;
+                }
+            }
+            StructuredStmt::ReturnBool(c) => {
+                if cond_may_mutate_heap(c) {
+                    *heap_mut = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                polish_pass(then_body);
+                polish_pass(else_body);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                polish_pass(body);
+                strip_trailing_continue_deep(body);
+            }
+            StructuredStmt::Labeled { body, .. } => match body.as_mut() {
+                StructuredStmt::While { body, .. }
+                | StructuredStmt::For { body, .. }
+                | StructuredStmt::DoWhile { body, .. }
+                | StructuredStmt::Loop { body } => {
+                    polish_pass(body);
+                    strip_trailing_continue_deep(body);
+                }
+                _ => {}
+            },
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    polish_pass(b);
+                }
+                polish_pass(default);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                polish_pass(try_body);
+                for c in catches.iter_mut() {
+                    polish_pass(&mut c.body);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 1: per-statement rewrites (guard flattening, staircase flipping, && folding, loop lifting)
+    let mut out = Vec::with_capacity(stmts.len());
+    for s in stmts.drain(..) {
+        match s {
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } if !else_body.is_empty() && always_terminates(&then_body) => {
+                // If both branches terminate and `then_body` is a deeper nested chain than `else_body`,
+                // keep the shallower leaf in the `if` guard and flatten the deeper chain below it.
+                let prefer_else_guard = always_terminates(&else_body)
+                    && (if_nesting_depth(&then_body) > if_nesting_depth(&else_body)
+                        || (if_nesting_depth(&then_body) == if_nesting_depth(&else_body)
+                            && cond_is_negative(&cond)
+                            && !cond_is_negative(&cond.clone().invert())
+                            && then_body.len() >= else_body.len()));
+                if prefer_else_guard {
+                    out.push(StructuredStmt::If {
+                        cond: cond.invert(),
+                        then_body: else_body,
+                        else_body: Vec::new(),
+                    });
+                    out.extend(then_body);
+                } else {
+                    out.push(StructuredStmt::If {
+                        cond,
+                        then_body,
+                        else_body: Vec::new(),
+                    });
+                    out.extend(else_body);
+                }
+            }
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } if !then_body.is_empty() && always_terminates(&else_body) => {
+                out.push(StructuredStmt::If {
+                    cond: cond.invert(),
+                    then_body: else_body,
+                    else_body: Vec::new(),
+                });
+                out.extend(then_body);
+            }
+            // Flip inverted `if/else` staircase so emitter renders flat `else if (...)` chain!
+            // Also flips when `else_body` is a single leaf `if (c) { ... }` (no else) and
+            // `then_body` is a deeper chain (or equal depth with a negative condition).
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } if !else_body.is_empty()
+                && matches!(then_body.as_slice(), [StructuredStmt::If { .. }])
+                && (!matches!(else_body.as_slice(), [StructuredStmt::If { .. }])
+                    || (matches!(
+                        else_body.as_slice(),
+                        [StructuredStmt::If {
+                            else_body: inner_else,
+                            ..
+                        }] if inner_else.is_empty()
+                    ) && (if_nesting_depth(&then_body) > if_nesting_depth(&else_body)
+                        || (if_nesting_depth(&then_body) == if_nesting_depth(&else_body)
+                            && cond_is_negative(&cond)
+                            && !cond_is_negative(&cond.clone().invert()))))) =>
+            {
+                out.push(StructuredStmt::If {
+                    cond: cond.invert(),
+                    then_body: else_body,
+                    else_body: then_body,
+                });
+            }
+            // Flip negative non-staircase `if (a !== b) { X } else { Y }` -> `if (a === b) { Y } else { X }`
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } if !else_body.is_empty()
+                && !matches!(else_body.as_slice(), [StructuredStmt::If { .. }])
+                && cond_is_negative(&cond)
+                && !cond_is_negative(&cond.clone().invert())
+                && if_nesting_depth(&then_body) >= if_nesting_depth(&else_body) =>
+            {
+                out.push(StructuredStmt::If {
+                    cond: cond.invert(),
+                    then_body: else_body,
+                    else_body: then_body,
+                });
+            }
+            // Fold `if (a) { if (b) { X } }` -> `if (a && b) { X }`
+            StructuredStmt::If {
+                cond,
+                mut then_body,
+                else_body,
+            } if else_body.is_empty()
+                && matches!(
+                    then_body.as_slice(),
+                    [StructuredStmt::If { else_body: inner_else, .. }] if inner_else.is_empty()
+                ) =>
+            {
+                if let StructuredStmt::If {
+                    cond: inner_cond,
+                    then_body: inner_then,
+                    ..
+                } = then_body.remove(0)
+                {
+                    out.push(StructuredStmt::If {
+                        cond: IrCondition::And(Box::new(cond), Box::new(inner_cond)),
+                        then_body: inner_then,
+                        else_body: Vec::new(),
+                    });
+                }
+            }
+            StructuredStmt::Loop { mut body } => {
+                strip_trailing_continue_deep(&mut body);
+
+                // Pattern A: `while (true) { if (c) { loop_body } tail... }` where `tail...`
+                // exits the loop without any `continue`/`break` inside it, and `loop_body`
+                // actually loops (does not unconditionally terminate and has no `break`)
+                // -> `while (c) { loop_body } tail...`
+                let tail_is_clean_exit = body.len() >= 2
+                    && matches!(
+                        body.last(),
+                        Some(
+                            StructuredStmt::Return(_)
+                                | StructuredStmt::ReturnBool(_)
+                                | StructuredStmt::Throw(_)
+                                | StructuredStmt::Break
+                                | StructuredStmt::BreakLabel(_)
+                                | StructuredStmt::ContinueLabel(_)
+                        )
+                    )
+                    && !contains_continue_at_depth0(&body[1..])
+                    && (body[1..] == [StructuredStmt::Break]
+                        || !contains_break_at_depth0(&body[1..]));
+                if tail_is_clean_exit
+                    && matches!(
+                        &body[0],
+                        StructuredStmt::If { else_body, then_body, .. }
+                            if else_body.is_empty()
+                                && !matches!(
+                                    then_body.last(),
+                                    Some(
+                                        StructuredStmt::Return(_)
+                                            | StructuredStmt::ReturnBool(_)
+                                            | StructuredStmt::Throw(_)
+                                            | StructuredStmt::Break
+                                            | StructuredStmt::BreakLabel(_)
+                                            | StructuredStmt::ContinueLabel(_)
+                                    )
+                                )
+                                && !contains_break_at_depth0(then_body)
+                    )
+                {
+                    let tail = body.split_off(1);
+                    if let StructuredStmt::If {
+                        cond,
+                        mut then_body,
+                        ..
+                    } = body.remove(0)
+                    {
+                        // If `then_body` can fall off its end into `tail`, falling off the end of
+                        // `while (cond)` must break out to `tail` instead of looping back!
+                        if !definitely_exits_or_continues(&then_body) {
+                            then_body.push(StructuredStmt::Break);
+                        }
+                        strip_trailing_continue_deep(&mut then_body);
+                        out.push(StructuredStmt::While {
+                            cond,
+                            body: then_body,
+                        });
+                        if tail.as_slice() != [StructuredStmt::Break] {
+                            out.extend(tail);
+                        }
+                        continue;
+                    }
+                }
+
+                // Pattern B: `while (true) { if (c) break; rest... }` -> `while (!c) { rest... }`
+                let leading_break = matches!(
+                    body.first(),
+                    Some(StructuredStmt::If {
+                        then_body,
+                        else_body,
+                        ..
+                    }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
+                );
+                if leading_break {
+                    if let StructuredStmt::If { cond, .. } = body.remove(0) {
+                        out.push(StructuredStmt::While {
+                            cond: cond.invert(),
+                            body,
+                        });
+                        continue;
+                    }
+                }
+
+                // Pattern B2: `while (true) { if (c) { exit_tail... } rest... }` where `exit_tail`
+                // exits the loop (ends in Return/ReturnBool/Throw/Break/BreakLabel/ContinueLabel
+                // without inner depth-0 break/continue) and `rest` has no depth-0 `break`
+                // -> `while (!c) { rest... } exit_tail...` (enables `for`-loop recovery and hoists
+                // outer `continue $L` jumps out of inner loops so labels can be eliminated!)
+                let leading_exit_tail = body.len() >= 2
+                    && matches!(
+                        body.first(),
+                        Some(StructuredStmt::If {
+                            then_body,
+                            else_body,
+                            ..
+                        }) if else_body.is_empty()
+                            && !then_body.is_empty()
+                            && matches!(
+                                then_body.last(),
+                                Some(
+                                    StructuredStmt::Return(_)
+                                        | StructuredStmt::ReturnBool(_)
+                                        | StructuredStmt::Throw(_)
+                                        | StructuredStmt::Break
+                                        | StructuredStmt::BreakLabel(_)
+                                        | StructuredStmt::ContinueLabel(_)
+                                )
+                            )
+                            && !contains_continue_at_depth0(then_body)
+                            && !contains_break_at_depth0(&then_body[..then_body.len() - 1])
+                            && (matches!(then_body.last(), Some(StructuredStmt::Break))
+                                || !contains_break_at_depth0(then_body))
+                    )
+                    && !contains_break_at_depth0(&body[1..]);
+                if leading_exit_tail {
+                    if let StructuredStmt::If {
+                        cond,
+                        mut then_body,
+                        ..
+                    } = body.remove(0)
+                    {
+                        if matches!(then_body.last(), Some(StructuredStmt::Break)) {
+                            then_body.pop();
+                        }
+                        out.push(StructuredStmt::While {
+                            cond: cond.invert(),
+                            body,
+                        });
+                        out.extend(then_body);
+                        continue;
+                    }
+                }
+
+                // Pattern C: `while (true) { body...; if (c) break; }` -> `do { body... } while (!c)`.
+                // Not when `body` continues this loop: that goes back to the top of `while (true)`,
+                // but to the condition of `do ... while`, which can leave the loop.
+                let trailing_break = matches!(
+                    body.last(),
+                    Some(StructuredStmt::If {
+                        then_body,
+                        else_body,
+                        ..
+                    }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
+                );
+                if trailing_break && body.len() >= 2 && !contains_continue_at_depth0(&body) {
+                    if let Some(StructuredStmt::If { cond, .. }) = body.pop() {
+                        out.push(StructuredStmt::DoWhile {
+                            body,
+                            cond: cond.invert(),
+                        });
+                        continue;
+                    }
+                }
+                out.push(StructuredStmt::Loop { body });
+            }
+            StructuredStmt::Labeled { label, body } => {
+                let mut inner = *body;
+                if let StructuredStmt::Loop { mut body } = inner {
+                    strip_trailing_continue_deep(&mut body);
+                    // Only apply Pattern B / C (which keep the entire loop inside the label
+                    // without hoisting an exit tail outside `label`).
+                    let leading_break = matches!(
+                        body.first(),
+                        Some(StructuredStmt::If {
+                            then_body,
+                            else_body,
+                            ..
+                        }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
+                    );
+                    if leading_break {
+                        if let StructuredStmt::If { cond, .. } = body.remove(0) {
+                            inner = StructuredStmt::While {
+                                cond: cond.invert(),
+                                body,
+                            };
+                        } else {
+                            inner = StructuredStmt::Loop { body };
+                        }
+                    } else {
+                        let trailing_break = matches!(
+                            body.last(),
+                            Some(StructuredStmt::If {
+                                then_body,
+                                else_body,
+                                ..
+                            }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
+                        );
+                        // (as for an unlabeled loop: a `continue` of this loop, here also a
+                        // `continue label` from an inner loop, must keep going back to the top)
+                        if trailing_break
+                            && body.len() >= 2
+                            && !contains_continue_at_depth0(&body)
+                            && !contains_continue_label(&body, label)
+                        {
+                            if let Some(StructuredStmt::If { cond, .. }) = body.pop() {
+                                inner = StructuredStmt::DoWhile {
+                                    body,
+                                    cond: cond.invert(),
+                                };
+                            } else {
+                                inner = StructuredStmt::Loop { body };
+                            }
+                        } else {
+                            inner = StructuredStmt::Loop { body };
+                        }
+                    }
+                }
+                // Demote depth-0 `continue $L` / `break $L` targeting this very labeled loop
+                // to plain `continue` / `break` so redundant labels drop away cleanly.
+                match &mut inner {
+                    StructuredStmt::While { body, .. }
+                    | StructuredStmt::For { body, .. }
+                    | StructuredStmt::DoWhile { body, .. }
+                    | StructuredStmt::Loop { body } => {
+                        demote_depth0_label_jumps(body, label, false);
+                        strip_trailing_continue_deep(body);
+                    }
+                    _ => {}
+                }
+                if contains_label_jump(std::slice::from_ref(&inner), label) {
+                    out.push(StructuredStmt::Labeled {
+                        label,
+                        body: Box::new(inner),
+                    });
+                } else {
+                    out.push(inner);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+
+    // Pass 2: pairwise sequence rewrites (`||` guard merging, `for`-loop recovery, boolean return folding)
+    let mut seq = Vec::with_capacity(out.len());
+    let mut i = 0;
+    while i < out.len() {
+        // 2a. Merge consecutive identical terminating guards: `if (a) { X } if (b) { X }` -> `if (a || b) { X }`
+        if i + 1 < out.len()
+            && let (
+                StructuredStmt::If {
+                    cond: c1,
+                    then_body: t1,
+                    else_body: e1,
+                },
+                StructuredStmt::If {
+                    cond: c2,
+                    then_body: t2,
+                    else_body: e2,
+                },
+            ) = (&out[i], &out[i + 1])
+            && e1.is_empty()
+            && e2.is_empty()
+            && t1.len() <= 3
+            && t1 == t2
+            && always_terminates(t1)
+        {
+            seq.push(StructuredStmt::If {
+                cond: IrCondition::Or(Box::new(c1.clone()), Box::new(c2.clone())),
+                then_body: t1.clone(),
+                else_body: Vec::new(),
+            });
+            i += 2;
+            continue;
+        }
+
+        // 2b. Fold `if (c) { return false; } return true;` -> `return !c;` (and vice versa),
+        //     and `if (c) { return d; } return true/false;` -> `return !c || d;` / `return c && d;`
+        if i + 1 < out.len()
+            && let (
+                StructuredStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                },
+                StructuredStmt::Return(Some(IrExpr::IntConst(r2))),
+            ) = (&out[i], &out[i + 1])
+            && else_body.is_empty()
+            && (*r2 == 0 || *r2 == 1)
+        {
+            if let [StructuredStmt::Return(Some(IrExpr::IntConst(r1)))] = then_body.as_slice()
+                && ((*r1 == 0 && *r2 == 1) || (*r1 == 1 && *r2 == 0))
+            {
+                let ret_cond = if *r1 == 1 {
+                    cond.clone()
+                } else {
+                    cond.clone().invert()
+                };
+                seq.push(StructuredStmt::ReturnBool(ret_cond));
+                i += 2;
+                continue;
+            }
+            if let [StructuredStmt::ReturnBool(d)] = then_body.as_slice() {
+                let combined = if *r2 == 1 {
+                    IrCondition::Or(Box::new(cond.clone().invert()), Box::new(d.clone()))
+                } else {
+                    IrCondition::And(Box::new(cond.clone()), Box::new(d.clone()))
+                };
+                seq.push(StructuredStmt::ReturnBool(combined));
+                i += 2;
+                continue;
+            }
+        }
+
+        // 2c. Recover `for (init; cond; step) { body }`:
+        //     `var = init; while (cond) { body...; var = step_expr; }` (when `body` has no `continue`)
+        if i + 1 < out.len()
+            && let (
+                StructuredStmt::Ir(init_stmt @ IrStmt::AssignLocal { dst: init_var, .. }),
+                StructuredStmt::While { cond, body },
+            ) = (&out[i], &out[i + 1])
+            && !body.is_empty()
+            && let Some(StructuredStmt::Ir(step_stmt @ IrStmt::AssignLocal { dst: step_var, .. })) =
+                body.last()
+            && init_var == step_var
+            && !contains_continue_at_depth0(&body[..body.len() - 1])
+        {
+            let for_body = body[..body.len() - 1].to_vec();
+            seq.push(StructuredStmt::For {
+                init: Some(Box::new(init_stmt.clone())),
+                cond: cond.clone(),
+                step: Some(Box::new(step_stmt.clone())),
+                body: for_body,
+            });
+            i += 2;
+            continue;
+        }
+        // 2c-labeled: same `for`-loop recovery for labeled outer loops `$L0: while (cond) { ... }`
+        // Also handles outer `for` loops whose inner loops jump to the latch (`step_stmt; continue $L0;`):
+        // if EVERY `continue $L0` is immediately preceded by `step_stmt`, strip that `step_stmt`
+        // before each `continue $L0` and emit a clean `$L0: for (init; cond; step) { ... }`!
+        if i + 1 < out.len()
+            && let (
+                StructuredStmt::Ir(init_stmt @ IrStmt::AssignLocal { dst: init_var, .. }),
+                StructuredStmt::Labeled { label, body: boxed },
+            ) = (&out[i], &out[i + 1])
+            && let StructuredStmt::While { cond, body } = boxed.as_ref()
+            && !body.is_empty()
+            && let Some(StructuredStmt::Ir(step_stmt @ IrStmt::AssignLocal { dst: step_var, .. })) =
+                body.last()
+            && init_var == step_var
+            && !contains_continue_at_depth0(&body[..body.len() - 1])
+            && (!contains_continue_label(&body[..body.len() - 1], *label)
+                || all_continue_labels_preceded_by(&body[..body.len() - 1], *label, step_stmt))
+        {
+            let mut for_body = body[..body.len() - 1].to_vec();
+            strip_step_before_continue_label(&mut for_body, *label, step_stmt);
+            seq.push(StructuredStmt::Labeled {
+                label: *label,
+                body: Box::new(StructuredStmt::For {
+                    init: Some(Box::new(init_stmt.clone())),
+                    cond: cond.clone(),
+                    step: Some(Box::new(step_stmt.clone())),
+                    body: for_body,
+                }),
+            });
+            i += 2;
+            continue;
+        }
+
+        // 2c-stack-return: collapse adjacent `$sN = val; return $sN;` (and `$sN = pure_val; monitorExit(m); return $sN;`)
+        // that landed across a `try`-exit / `monitorExit` block boundary.
+        if i + 1 < out.len()
+            && let StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. }) = &out[i]
+        {
+            let collapsed = match &out[i + 1] {
+                StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
+                    Some(StructuredStmt::Return(Some(value.clone())))
+                }
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
+                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
+                        expr: Box::new(value.clone()),
+                        target: target.clone(),
+                    })))
+                }
+                StructuredStmt::ReturnBool(IrCondition::IntCmp { op, lhs, rhs })
+                    if matches!(lhs, IrExpr::StackReg(r, _) if r == reg)
+                        && !matches!(rhs, IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::ReturnBool(IrCondition::IntCmp {
+                        op: *op,
+                        lhs: value.clone(),
+                        rhs: rhs.clone(),
+                    }))
+                }
+                _ => None,
+            };
+            if let Some(ret_stmt) = collapsed {
+                seq.push(ret_stmt);
+                i += 2;
+                continue;
+            }
+        }
+        if i + 2 < out.len()
+            && let (
+                StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. }),
+                StructuredStmt::Ir(mon @ IrStmt::MonitorExit(_)),
+            ) = (&out[i], &out[i + 1])
+            && matches!(
+                value,
+                IrExpr::Null
+                    | IrExpr::IntConst(_)
+                    | IrExpr::LongConst(_)
+                    | IrExpr::FloatConst(_)
+                    | IrExpr::DoubleConst(_)
+                    | IrExpr::StringConst(_)
+                    | IrExpr::This(_)
+                    | IrExpr::Local(_, _)
+                    | IrExpr::Temp(_, _)
+            )
+        {
+            let collapsed = match &out[i + 2] {
+                StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
+                    Some(StructuredStmt::Return(Some(value.clone())))
+                }
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
+                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
+                        expr: Box::new(value.clone()),
+                        target: target.clone(),
+                    })))
+                }
+                StructuredStmt::ReturnBool(IrCondition::IntCmp { op, lhs, rhs })
+                    if matches!(lhs, IrExpr::StackReg(r, _) if r == reg)
+                        && !matches!(rhs, IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::ReturnBool(IrCondition::IntCmp {
+                        op: *op,
+                        lhs: value.clone(),
+                        rhs: rhs.clone(),
+                    }))
+                }
+                _ => None,
+            };
+            if let Some(ret_stmt) = collapsed {
+                seq.push(StructuredStmt::Ir(mon.clone()));
+                seq.push(ret_stmt);
+                i += 3;
+                continue;
+            }
+        }
+
+        // 2c-try-return: sink `try { ...; $s0 = val; } catch { ...terminate } return $s0;`
+        // into `try { ...; return val; } catch { ...terminate }` when every catch terminates,
+        // eliminating cross-`try` `$s0` return spills (e.g. async `synchronized` methods).
+        if i + 1 < out.len()
+            && let StructuredStmt::TryCatch { try_body, catches } = &out[i]
+            && !catches.is_empty()
+            && catches.iter().all(|c| always_terminates(&c.body))
+            && let Some(StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. })) =
+                try_body.last()
+        {
+            let sunk_ret = match &out[i + 1] {
+                StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
+                    Some(StructuredStmt::Return(Some(value.clone())))
+                }
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
+                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
+                        expr: Box::new(value.clone()),
+                        target: target.clone(),
+                    })))
+                }
+                StructuredStmt::ReturnBool(IrCondition::IntCmp { op, lhs, rhs })
+                    if matches!(lhs, IrExpr::StackReg(r, _) if r == reg)
+                        && !matches!(rhs, IrExpr::StackReg(r, _) if r == reg) =>
+                {
+                    Some(StructuredStmt::ReturnBool(IrCondition::IntCmp {
+                        op: *op,
+                        lhs: value.clone(),
+                        rhs: rhs.clone(),
+                    }))
+                }
+                _ => None,
+            };
+            if let Some(ret_stmt) = sunk_ret {
+                let mut new_try = try_body[..try_body.len() - 1].to_vec();
+                new_try.push(ret_stmt);
+                seq.push(StructuredStmt::TryCatch {
+                    try_body: new_try,
+                    catches: catches.clone(),
+                });
+                i += 2;
+                continue;
+            }
+        }
+
+        // 2d. Unwind negative guard-clause staircases:
+        //     `if (c) { <deep terminating chain> } <shallow terminating leaf>`
+        //     -> `if (!c) { <shallow leaf> } <deep chain flattened>`
+        //     Turns 6-deep `if (v !== 2) { if (v !== 3) { if (v < 40 || v >= 50) ... } } leaf; continue;`
+        //     into flat 1-level `if (v === 2) { leaf; continue; } if (v === 3) ... if (v >= 40 && v < 50) ...`
+        if i + 1 < out.len()
+            && let StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } = &out[i]
+            && else_body.is_empty()
+            && definitely_exits_or_continues(then_body)
+            && definitely_exits_or_continues(&out[i + 1..])
+        {
+            let tail = &out[i + 1..];
+            let then_depth = if_nesting_depth(then_body);
+            let tail_depth = if_nesting_depth(tail);
+            let should_unwind = then_depth > tail_depth
+                || (then_depth == tail_depth
+                    && cond_is_negative(cond)
+                    && !cond_is_negative(&cond.clone().invert())
+                    && then_body.len() >= tail.len());
+            if should_unwind {
+                seq.push(StructuredStmt::If {
+                    cond: cond.clone().invert(),
+                    then_body: tail.to_vec(),
+                    else_body: Vec::new(),
+                });
+                seq.extend(then_body.iter().cloned());
+                break;
+            }
+        }
+
+        seq.push(out[i].clone());
+        i += 1;
+    }
+
+    *stmts = seq;
+}
+
+fn if_nesting_depth(stmts: &[StructuredStmt]) -> usize {
+    let mut best = 0;
+    for s in stmts {
+        let d = match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => 1 + if_nesting_depth(then_body).max(if_nesting_depth(else_body)),
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => if_nesting_depth(body),
+            StructuredStmt::Labeled { body, .. } => {
+                if_nesting_depth(std::slice::from_ref(body.as_ref()))
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                let mut m = if_nesting_depth(try_body);
+                for c in catches {
+                    m = m.max(if_nesting_depth(&c.body));
+                }
+                m
+            }
+            _ => 0,
+        };
+        best = best.max(d);
+    }
+    best
+}
+
+fn cond_is_negative(cond: &IrCondition) -> bool {
+    match cond {
+        IrCondition::IntCmp { op: CmpOp::Ne, .. } => true,
+        IrCondition::RefCmp { eq: false, .. } => true,
+        IrCondition::IsNull { is_null: false, .. } => true,
+        IrCondition::Or(_, _) => true,
+        _ => false,
+    }
+}
+
+/// Converts trailing chains of `if (c1) { B1; continue; } if (c2) { B2; continue; } ... tail`
+/// at the end of loop bodies into idiomatic `if (c1) { B1 } else if (c2) { B2 } ... else { tail }`
+/// without `continue;` noise.
+fn fold_loop_else_if_chains(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                fold_loop_else_if_chains(then_body);
+                fold_loop_else_if_chains(else_body);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                fold_loop_else_if_chains(body);
+                fold_trailing_continue_ifs(body);
+            }
+            StructuredStmt::Labeled { body, .. } => match body.as_mut() {
+                StructuredStmt::While { body, .. }
+                | StructuredStmt::For { body, .. }
+                | StructuredStmt::DoWhile { body, .. }
+                | StructuredStmt::Loop { body } => {
+                    fold_loop_else_if_chains(body);
+                    fold_trailing_continue_ifs(body);
+                }
+                _ => {}
+            },
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    fold_loop_else_if_chains(b);
+                }
+                fold_loop_else_if_chains(default);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                fold_loop_else_if_chains(try_body);
+                for c in catches.iter_mut() {
+                    fold_loop_else_if_chains(&mut c.body);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_continue_if(s: &StructuredStmt) -> bool {
+    matches!(
+        s,
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } if else_body.is_empty() && matches!(then_body.last(), Some(StructuredStmt::Continue))
+    )
+}
+
+fn fold_trailing_continue_ifs(body: &mut Vec<StructuredStmt>) {
+    if let Some(StructuredStmt::If {
+        then_body,
+        else_body,
+        ..
+    }) = body.last_mut()
+    {
+        if !then_body.is_empty() {
+            fold_trailing_continue_ifs(then_body);
+        }
+        if !else_body.is_empty() {
+            fold_trailing_continue_ifs(else_body);
+        }
+    }
+    if body.len() < 2 {
+        return;
+    }
+    // Find the last `if (...) { ... continue; }` statement in `body`
+    let Some(last_cif) = body.iter().rposition(is_continue_if) else {
+        return;
+    };
+    // Make sure the tail after `last_cif` (which becomes the final `else` block) is non-empty
+    // and doesn't contain early `if (...) return/break` guards that look cleaner outside `else`.
+    // Walk backwards from `last_cif` to find the contiguous run of `continue`-ending `if`s.
+    let mut first_cif = last_cif;
+    while first_cif > 0 && is_continue_if(&body[first_cif - 1]) {
+        first_cif -= 1;
+    }
+    let count = last_cif - first_cif + 1;
+    let tail_len = body.len() - (last_cif + 1);
+    // Only fold when there are at least 2 `continue`-if arms (or 1 arm + small else tail)
+    if count < 2 && !(count == 1 && tail_len >= 1 && tail_len <= 4) {
+        return;
+    }
+
+    let mut tail = body.split_off(last_cif + 1);
+    strip_trailing_continue_deep(&mut tail);
+
+    let mut cur_else = tail;
+    for _ in 0..count {
+        if let Some(StructuredStmt::If {
+            cond,
+            mut then_body,
+            ..
+        }) = body.pop()
+        {
+            strip_trailing_continue_deep(&mut then_body);
+            cur_else = vec![StructuredStmt::If {
+                cond,
+                then_body,
+                else_body: cur_else,
+            }];
+        }
+    }
+    body.extend(cur_else);
+    if let Some(StructuredStmt::If {
+        then_body,
+        else_body,
+        ..
+    }) = body.last_mut()
+    {
+        if !then_body.is_empty() {
+            fold_trailing_continue_ifs(then_body);
+        }
+        if !else_body.is_empty() {
+            fold_trailing_continue_ifs(else_body);
+        }
+    }
+}
+
+/// Extracts `(pure_lhs, Vec<ne_const>)` if `cond` is a pure conjunction of `X != C_i` comparisons
+/// on the same pure integer expression `X`.
+fn extract_ne_conjunction(cond: &IrCondition) -> Option<(&IrExpr, Vec<i32>)> {
+    match cond {
+        IrCondition::IntCmp {
+            op: CmpOp::Ne,
+            lhs,
+            rhs: IrExpr::IntConst(c),
+        } if is_pure_atom_for_cfg(lhs) => Some((lhs, vec![*c])),
+        IrCondition::IntCmp {
+            op: CmpOp::Ne,
+            lhs: IrExpr::IntConst(c),
+            rhs,
+        } if is_pure_atom_for_cfg(rhs) => Some((rhs, vec![*c])),
+        IrCondition::And(a, b) => {
+            let (la, mut ca) = extract_ne_conjunction(a)?;
+            let (lb, cb) = extract_ne_conjunction(b)?;
+            if la == lb {
+                ca.extend(cb);
+                Some((la, ca))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Returns true if `cond` is a pure disjunction of `target == K_j` comparisons on `target`
+/// where every `K_j` is distinct from all `excluded` constants (so `cond` strictly implies
+/// `target != excluded_i` for every `i`).
+fn cond_eq_disjunction_disjoint_from(
+    cond: &IrCondition,
+    target: &IrExpr,
+    excluded: &[i32],
+) -> bool {
+    match cond {
+        IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs,
+            rhs: IrExpr::IntConst(k),
+        } if lhs == target => !excluded.contains(k),
+        IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::IntConst(k),
+            rhs,
+        } if rhs == target => !excluded.contains(k),
+        IrCondition::Or(a, b) => {
+            cond_eq_disjunction_disjoint_from(a, target, excluded)
+                && cond_eq_disjunction_disjoint_from(b, target, excluded)
+        }
+        _ => false,
+    }
+}
+
+fn is_pure_atom_for_cfg(expr: &IrExpr) -> bool {
+    matches!(
+        expr,
+        IrExpr::Local(_, _) | IrExpr::Temp(_, _) | IrExpr::StackReg(_, _)
+    )
+}
+
+/// Flattens nested negated-guard staircases produced when empty branches (e.g. stripped write-only
+/// fields) sit inside an `if / else if` decoder chain:
+/// - `if (x != C) { if (x == K) { A } else { B } }` (when `K != C`)
+///   -> `if (x == K) { A } else if (x != C) { B }`
+/// - `if (A) { if (B) { S } }` (both empty `else`)
+///   -> `if (A && B) { S }`
+fn flatten_disjoint_ne_guards_in_stmts(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                flatten_disjoint_ne_guards_in_stmts(then_body);
+                flatten_disjoint_ne_guards_in_stmts(else_body);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => flatten_disjoint_ne_guards_in_stmts(body),
+            StructuredStmt::Labeled { body, .. } => match body.as_mut() {
+                StructuredStmt::While { body, .. }
+                | StructuredStmt::For { body, .. }
+                | StructuredStmt::DoWhile { body, .. }
+                | StructuredStmt::Loop { body } => flatten_disjoint_ne_guards_in_stmts(body),
+                _ => {}
+            },
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    flatten_disjoint_ne_guards_in_stmts(b);
+                }
+                flatten_disjoint_ne_guards_in_stmts(default);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                flatten_disjoint_ne_guards_in_stmts(try_body);
+                for c in catches.iter_mut() {
+                    flatten_disjoint_ne_guards_in_stmts(&mut c.body);
+                }
+            }
+            _ => {}
+        }
+
+        // Fixed-point local rewrite on `s` if it is an `If` with empty `else_body` wrapping a single `If`
+        loop {
+            let rewrite_kind = match s {
+                StructuredStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } if else_body.is_empty() && then_body.len() == 1 => match &then_body[0] {
+                    StructuredStmt::If {
+                        cond: inner_cond,
+                        else_body: inner_else,
+                        ..
+                    } if inner_else.is_empty() => 1u8,
+                    StructuredStmt::If {
+                        cond: inner_cond, ..
+                    } => {
+                        if let Some((target, excluded)) = extract_ne_conjunction(cond)
+                            && cond_eq_disjunction_disjoint_from(inner_cond, target, &excluded)
+                        {
+                            2u8
+                        } else {
+                            0u8
+                        }
+                    }
+                    _ => 0u8,
+                },
+                _ => 0u8,
+            };
+
+            if rewrite_kind == 0 {
+                break;
+            }
+
+            let StructuredStmt::If {
+                cond,
+                mut then_body,
+                else_body,
+            } = std::mem::replace(s, StructuredStmt::Continue)
+            else {
+                unreachable!()
+            };
+            let StructuredStmt::If {
+                cond: inner_cond,
+                then_body: inner_then,
+                else_body: inner_else,
+            } = then_body.pop().unwrap()
+            else {
+                unreachable!()
+            };
+
+            if rewrite_kind == 1 {
+                *s = StructuredStmt::If {
+                    cond: IrCondition::And(Box::new(cond), Box::new(inner_cond)),
+                    then_body: inner_then,
+                    else_body,
+                };
+            } else {
+                let mut new_else = if inner_else.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![StructuredStmt::If {
+                        cond,
+                        then_body: inner_else,
+                        else_body: Vec::new(),
+                    }]
+                };
+                flatten_disjoint_ne_guards_in_stmts(&mut new_else);
+                *s = StructuredStmt::If {
+                    cond: inner_cond,
+                    then_body: inner_then,
+                    else_body: new_else,
+                };
+                break;
+            }
+        }
+    }
+}
+
+/// Normalizes `if / else if / else` chains to recover idiomatic range guards (`v >= 40 && v < 50`)
+/// when an earlier arm and the final `else` share the same fallback body (e.g. unrecognized opcode).
+fn normalize_else_if_ranges_in_stmts(stmts: &mut Vec<StructuredStmt>) {
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                normalize_else_if_ranges_in_stmts(then_body);
+                normalize_else_if_ranges_in_stmts(else_body);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => normalize_else_if_ranges_in_stmts(body),
+            StructuredStmt::Labeled { body, .. } => match body.as_mut() {
+                StructuredStmt::While { body, .. }
+                | StructuredStmt::For { body, .. }
+                | StructuredStmt::DoWhile { body, .. }
+                | StructuredStmt::Loop { body } => normalize_else_if_ranges_in_stmts(body),
+                _ => {}
+            },
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    normalize_else_if_ranges_in_stmts(b);
+                }
+                normalize_else_if_ranges_in_stmts(default);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                normalize_else_if_ranges_in_stmts(try_body);
+                for c in catches.iter_mut() {
+                    normalize_else_if_ranges_in_stmts(&mut c.body);
+                }
+            }
+            _ => {}
+        }
+        if matches!(s, StructuredStmt::If { else_body, .. } if !else_body.is_empty()) {
+            normalize_single_else_if_chain(s);
+        }
+    }
+}
+
+fn extract_upper_bound(cond: &IrCondition) -> Option<(IrExpr, bool, i32)> {
+    // Returns `(lhs_expr, inclusive, bound)` for `expr < C` or `expr <= C` where `expr` is pure
+    if let IrCondition::IntCmp { op, lhs, rhs } = cond
+        && expr_is_pure_read(lhs)
+        && let IrExpr::IntConst(c) = rhs
+    {
+        match op {
+            CmpOp::Lt => return Some((lhs.clone(), false, *c)),
+            CmpOp::Le => return Some((lhs.clone(), true, *c)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn normalize_single_else_if_chain(stmt: &mut StructuredStmt) {
+    // Flatten chain into `(arms, final_else)`
+    let mut arms: Vec<(IrCondition, Vec<StructuredStmt>)> = Vec::new();
+    let mut cur = std::mem::replace(stmt, StructuredStmt::Break);
+    let mut final_else;
+    loop {
+        match cur {
+            StructuredStmt::If {
+                cond,
+                then_body,
+                mut else_body,
+            } => {
+                arms.push((cond, then_body));
+                if else_body.len() == 1 && matches!(else_body[0], StructuredStmt::If { .. }) {
+                    cur = else_body.remove(0);
+                } else {
+                    final_else = else_body;
+                    break;
+                }
+            }
+            other => {
+                final_else = vec![other];
+                break;
+            }
+        }
+    }
+
+    // Step 1: If the last arm's body matches an earlier arm's body (while `final_else` does NOT),
+    // flip the last arm so the shared fallback body sits cleanly in `else { ... }`!
+    if arms.len() >= 2 && !final_else.is_empty() {
+        let last_idx = arms.len() - 1;
+        let last_matches_earlier = arms[..last_idx].iter().any(|(_, b)| *b == arms[last_idx].1);
+        if last_matches_earlier && arms[last_idx].1 != final_else {
+            let (last_cond, last_body) = arms.pop().unwrap();
+            arms.push((last_cond.invert(), final_else));
+            final_else = last_body;
+        }
+    }
+
+    // Step 2: If arm `i` is `v < K0` with `arms[i].1 == final_else` and all remaining arms `j > i`
+    // are strictly increasing upper bounds `v < K_j` on the same pure `v`, drop arm `i` and
+    // rewrite each arm `j` into `v >= K_{j-1} && v < K_j`!
+    if !final_else.is_empty() && arms.len() >= 2 {
+        'outer: for i in 0..(arms.len() - 1) {
+            if arms[i].1 != final_else {
+                continue;
+            }
+            let Some((var_expr, inc0, bound0)) = extract_upper_bound(&arms[i].0) else {
+                continue;
+            };
+            let mut bounds: Vec<(bool, i32)> = vec![(inc0, bound0)];
+            for j in (i + 1)..arms.len() {
+                let Some((vj, incj, bj)) = extract_upper_bound(&arms[j].0) else {
+                    continue 'outer;
+                };
+                if vj != var_expr || bj <= bounds.last().unwrap().1 {
+                    continue 'outer;
+                }
+                bounds.push((incj, bj));
+            }
+            // Rewrite arms `(i+1)..` with explicit `[lo, hi)` range conditions and remove arm `i`!
+            for k in 1..bounds.len() {
+                let (prev_inc, prev_b) = bounds[k - 1];
+                let (cur_inc, cur_b) = bounds[k];
+                let lo_cond = IrCondition::IntCmp {
+                    op: if prev_inc { CmpOp::Gt } else { CmpOp::Ge },
+                    lhs: var_expr.clone(),
+                    rhs: IrExpr::IntConst(prev_b),
+                };
+                let hi_cond = IrCondition::IntCmp {
+                    op: if cur_inc { CmpOp::Le } else { CmpOp::Lt },
+                    lhs: var_expr.clone(),
+                    rhs: IrExpr::IntConst(cur_b),
+                };
+                arms[i + k].0 = IrCondition::And(Box::new(lo_cond), Box::new(hi_cond));
+            }
+            arms.remove(i);
+            break;
+        }
+    }
+
+    // Rebuild nested `StructuredStmt::If`
+    let mut acc = final_else;
+    for (cond, then_body) in arms.into_iter().rev() {
+        acc = vec![StructuredStmt::If {
+            cond,
+            then_body,
+            else_body: acc,
+        }];
+    }
+    *stmt = acc.remove(0);
+}
+
+/// Strips redundant trailing `Continue` statements from a loop body, including at the end of
+/// tail `If`/`Else`/`TryCatch` branches where control would naturally loop anyway.
+fn strip_trailing_continue_deep(body: &mut Vec<StructuredStmt>) {
+    while matches!(body.last(), Some(StructuredStmt::Continue)) {
+        body.pop();
+    }
+    if let Some(last) = body.last_mut() {
+        match last {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                strip_trailing_continue_deep(then_body);
+                strip_trailing_continue_deep(else_body);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                strip_trailing_continue_deep(try_body);
+                for c in catches.iter_mut() {
+                    strip_trailing_continue_deep(&mut c.body);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn contains_break_at_depth0(stmts: &[StructuredStmt]) -> bool {
+    for s in stmts {
+        match s {
+            StructuredStmt::Break => return true,
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if contains_break_at_depth0(then_body) || contains_break_at_depth0(else_body) {
+                    return true;
+                }
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                if contains_break_at_depth0(try_body)
+                    || catches.iter().any(|c| contains_break_at_depth0(&c.body))
+                {
+                    return true;
+                }
+            }
+            // Don't recurse into inner loops or switches (their breaks target themselves)
+            _ => {}
+        }
+    }
+    false
+}
+
+fn contains_continue_at_depth0(stmts: &[StructuredStmt]) -> bool {
+    for s in stmts {
+        match s {
+            StructuredStmt::Continue => return true,
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if contains_continue_at_depth0(then_body)
+                    || contains_continue_at_depth0(else_body)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                if cases.iter().any(|(_, b)| contains_continue_at_depth0(b))
+                    || contains_continue_at_depth0(default)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                if contains_continue_at_depth0(try_body)
+                    || catches
+                        .iter()
+                        .any(|c| contains_continue_at_depth0(&c.body))
+                {
+                    return true;
+                }
+            }
+            // Don't recurse into inner loops
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Demotes depth-0 `ContinueLabel(label)` -> `Continue` and (outside switches)
+/// `BreakLabel(label)` -> `Break` directly inside a labeled loop's body.
+fn demote_depth0_label_jumps(stmts: &mut [StructuredStmt], label: u32, in_switch: bool) {
+    for s in stmts.iter_mut() {
+        match s {
+            StructuredStmt::ContinueLabel(l) if *l == label => {
+                *s = StructuredStmt::Continue;
+            }
+            StructuredStmt::BreakLabel(l) if *l == label && !in_switch => {
+                *s = StructuredStmt::Break;
+            }
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                demote_depth0_label_jumps(then_body, label, in_switch);
+                demote_depth0_label_jumps(else_body, label, in_switch);
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    demote_depth0_label_jumps(b, label, true);
+                }
+                demote_depth0_label_jumps(default, label, true);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                demote_depth0_label_jumps(try_body, label, in_switch);
+                for c in catches.iter_mut() {
+                    demote_depth0_label_jumps(&mut c.body, label, in_switch);
+                }
+            }
+            // Do not recurse into inner loops (their `continue`/`break` target themselves)
+            _ => {}
+        }
+    }
+}
+
+fn contains_label_jump(stmts: &[StructuredStmt], target_label: u32) -> bool {
+    for s in stmts {
+        match s {
+            StructuredStmt::BreakLabel(l) | StructuredStmt::ContinueLabel(l)
+                if *l == target_label =>
+            {
+                return true;
+            }
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if contains_label_jump(then_body, target_label)
+                    || contains_label_jump(else_body, target_label)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                if contains_label_jump(body, target_label) {
+                    return true;
+                }
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                if contains_label_jump(std::slice::from_ref(body.as_ref()), target_label) {
+                    return true;
+                }
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                if cases.iter().any(|(_, b)| contains_label_jump(b, target_label))
+                    || contains_label_jump(default, target_label)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                if contains_label_jump(try_body, target_label)
+                    || catches
+                        .iter()
+                        .any(|c| contains_label_jump(&c.body, target_label))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn contains_continue_label(stmts: &[StructuredStmt], target_label: u32) -> bool {
+    for s in stmts {
+        match s {
+            StructuredStmt::ContinueLabel(l) if *l == target_label => return true,
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if contains_continue_label(then_body, target_label)
+                    || contains_continue_label(else_body, target_label)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                if contains_continue_label(body, target_label) {
+                    return true;
+                }
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                if contains_continue_label(std::slice::from_ref(body.as_ref()), target_label) {
+                    return true;
+                }
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                if cases
+                    .iter()
+                    .any(|(_, b)| contains_continue_label(b, target_label))
+                    || contains_continue_label(default, target_label)
+                {
+                    return true;
+                }
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                if contains_continue_label(try_body, target_label)
+                    || catches
+                        .iter()
+                        .any(|c| contains_continue_label(&c.body, target_label))
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Returns true iff every `ContinueLabel(target_label)` inside `stmts` is immediately preceded by
+/// `StructuredStmt::Ir(step_stmt)` in the same statement list.
+fn all_continue_labels_preceded_by(
+    stmts: &[StructuredStmt],
+    target_label: u32,
+    step_stmt: &IrStmt,
+) -> bool {
+    for (idx, s) in stmts.iter().enumerate() {
+        match s {
+            StructuredStmt::ContinueLabel(l) if *l == target_label => {
+                if idx == 0 {
+                    return false;
+                }
+                if !matches!(&stmts[idx - 1], StructuredStmt::Ir(prev) if prev == step_stmt) {
+                    return false;
+                }
+            }
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if !all_continue_labels_preceded_by(then_body, target_label, step_stmt)
+                    || !all_continue_labels_preceded_by(else_body, target_label, step_stmt)
+                {
+                    return false;
+                }
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                if !all_continue_labels_preceded_by(body, target_label, step_stmt) {
+                    return false;
+                }
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                if !all_continue_labels_preceded_by(
+                    std::slice::from_ref(body.as_ref()),
+                    target_label,
+                    step_stmt,
+                ) {
+                    return false;
+                }
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                if !cases
+                    .iter()
+                    .all(|(_, b)| all_continue_labels_preceded_by(b, target_label, step_stmt))
+                    || !all_continue_labels_preceded_by(default, target_label, step_stmt)
+                {
+                    return false;
+                }
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                if !all_continue_labels_preceded_by(try_body, target_label, step_stmt)
+                    || !catches
+                        .iter()
+                        .all(|c| all_continue_labels_preceded_by(&c.body, target_label, step_stmt))
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn strip_step_before_continue_label(
+    stmts: &mut Vec<StructuredStmt>,
+    target_label: u32,
+    step_stmt: &IrStmt,
+) {
+    let mut out = Vec::with_capacity(stmts.len());
+    let mut iter = stmts.drain(..).peekable();
+    while let Some(mut s) = iter.next() {
+        if let StructuredStmt::Ir(ref ir_s) = s
+            && ir_s == step_stmt
+            && matches!(iter.peek(), Some(StructuredStmt::ContinueLabel(l)) if *l == target_label)
+        {
+            continue;
+        }
+        match &mut s {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                strip_step_before_continue_label(then_body, target_label, step_stmt);
+                strip_step_before_continue_label(else_body, target_label, step_stmt);
+            }
+            StructuredStmt::While { body, .. }
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::Loop { body } => {
+                strip_step_before_continue_label(body, target_label, step_stmt);
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                let mut tmp = vec![*body.clone()];
+                strip_step_before_continue_label(&mut tmp, target_label, step_stmt);
+                if let Some(only) = tmp.into_iter().next() {
+                    *body = Box::new(only);
+                }
+            }
+            StructuredStmt::Switch { cases, default, .. } => {
+                for (_, b) in cases.iter_mut() {
+                    strip_step_before_continue_label(b, target_label, step_stmt);
+                }
+                strip_step_before_continue_label(default, target_label, step_stmt);
+            }
+            StructuredStmt::TryCatch { try_body, catches } => {
+                strip_step_before_continue_label(try_body, target_label, step_stmt);
+                for c in catches.iter_mut() {
+                    strip_step_before_continue_label(&mut c.body, target_label, step_stmt);
+                }
+            }
+            _ => {}
+        }
+        out.push(s);
+    }
+    drop(iter);
+    *stmts = out;
+}
+
+fn always_terminates(body: &[StructuredStmt]) -> bool {
+    matches!(
+        body.last(),
+        Some(
+            StructuredStmt::Return(_)
+                | StructuredStmt::ReturnBool(_)
+                | StructuredStmt::Throw(_)
+                | StructuredStmt::Break
+                | StructuredStmt::BreakLabel(_)
+                | StructuredStmt::Continue
+                | StructuredStmt::ContinueLabel(_)
+        )
+    )
+}
+
+/// Returns true iff every execution path through `body` ends in `Return`, `Throw`, `Break`, or
+/// `Continue` (never falling off the end of `body`).
+fn definitely_exits_or_continues(body: &[StructuredStmt]) -> bool {
+    match body.last() {
+        Some(
+            StructuredStmt::Return(_)
+            | StructuredStmt::ReturnBool(_)
+            | StructuredStmt::Throw(_)
+            | StructuredStmt::Break
+            | StructuredStmt::BreakLabel(_)
+            | StructuredStmt::Continue
+            | StructuredStmt::ContinueLabel(_),
+        ) => true,
+        Some(StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        }) => {
+            !else_body.is_empty()
+                && definitely_exits_or_continues(then_body)
+                && definitely_exits_or_continues(else_body)
+        }
+        Some(StructuredStmt::TryCatch { try_body, catches }) => {
+            definitely_exits_or_continues(try_body)
+                && catches.iter().all(|c| definitely_exits_or_continues(&c.body))
+        }
+        _ => false,
+    }
+}
+
+fn compute_terminal_only_blocks(
+    rpo: &[u32],
+    succs: &HashMap<u32, Vec<u32>>,
+    block_map: &HashMap<u32, &IrBlock>,
+) -> HashSet<u32> {
+    let mut term_only = HashSet::new();
+    for &u in rpo {
+        if is_terminal_only_subgraph(u, succs, block_map) {
+            term_only.insert(u);
+        }
+    }
+    term_only
+}
+
+fn is_terminal_only_subgraph(
+    start: u32,
+    succs: &HashMap<u32, Vec<u32>>,
+    block_map: &HashMap<u32, &IrBlock>,
+) -> bool {
+    let mut visited = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(u) = stack.pop() {
+        if !visited.insert(u) {
+            // Contains a cycle -> not a pure terminal tail
+            return false;
+        }
+        if visited.len() > 8 {
+            return false;
+        }
+        let Some(b) = block_map.get(&u) else {
+            return false;
+        };
+        if !b.exception_edges.is_empty() && !block_cannot_throw(b) {
+            return false;
+        }
+        match &b.terminator {
+            IrTerminator::Return(_) | IrTerminator::Throw(_) | IrTerminator::Unreachable => {}
+            _ => {
+                if let Some(s_list) = succs.get(&u) {
+                    for &v in s_list {
+                        stack.push(v);
+                    }
+                }
+            }
+        }
+    }
+    !visited.is_empty()
+}
+
+/// A block whose statements and exit cannot throw (variable copies, releasing a monitor held in a
+/// variable, returning a variable or constant): its exception edges can never be taken.
+fn block_cannot_throw(b: &IrBlock) -> bool {
+    fn atom(e: &IrExpr) -> bool {
+        matches!(
+            e,
+            IrExpr::Local(..)
+                | IrExpr::Temp(..)
+                | IrExpr::StackReg(..)
+                | IrExpr::This(_)
+                | IrExpr::Null
+                | IrExpr::IntConst(_)
+                | IrExpr::LongConst(_)
+                | IrExpr::FloatConst(_)
+                | IrExpr::DoubleConst(_)
+                | IrExpr::StringConst(_)
+        )
+    }
+    let stmts_ok = b.stmts.iter().all(|s| match s {
+        IrStmt::MonitorExit(e) => atom(e),
+        IrStmt::AssignLocal { value, .. }
+        | IrStmt::AssignTemp { value, .. }
+        | IrStmt::AssignStackReg { value, .. } => atom(value),
+        _ => false,
+    });
+    stmts_ok
+        && match &b.terminator {
+            IrTerminator::Return(None) | IrTerminator::Goto(_) => true,
+            IrTerminator::Return(Some(e)) => atom(e),
+            _ => false,
+        }
+}
+
+fn compute_rpo(entry: u32, succs: &HashMap<u32, Vec<u32>>) -> Vec<u32> {
+    let mut visited = HashSet::new();
+    let mut postorder = Vec::new();
+    // Iterative DFS using explicit stack of (node, next_child_idx)
+    let mut stack: Vec<(u32, usize)> = vec![(entry, 0)];
+    visited.insert(entry);
+    while let Some((u, idx)) = stack.last_mut() {
+        let node = *u;
+        let children = succs.get(&node);
+        let len = children.map_or(0, Vec::len);
+        if *idx < len {
+            let v = children.unwrap()[*idx];
+            *idx += 1;
+            if visited.insert(v) {
+                stack.push((v, 0));
+            }
+        } else {
+            stack.pop();
+            postorder.push(node);
+        }
+    }
+    postorder.reverse();
+    postorder
+}
+
+fn compute_dominators(
+    entry: u32,
+    rpo: &[u32],
+    preds: &HashMap<u32, Vec<u32>>,
+    rpo_set: &HashSet<u32>,
+) -> HashMap<u32, u32> {
+    let rpo_num: HashMap<u32, usize> = rpo.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+    let mut doms: HashMap<u32, u32> = HashMap::new();
+    doms.insert(entry, entry);
+
+    let intersect = |mut b1: u32, mut b2: u32, doms: &HashMap<u32, u32>| -> u32 {
+        while b1 != b2 {
+            while rpo_num[&b1] > rpo_num[&b2] {
+                b1 = doms[&b1];
+            }
+            while rpo_num[&b2] > rpo_num[&b1] {
+                b2 = doms[&b2];
+            }
+        }
+        b1
+    };
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in rpo.iter().skip(1) {
+            let Some(ps) = preds.get(&b) else {
+                continue;
+            };
+            let mut new_idom: Option<u32> = None;
+            for &p in ps {
+                if !rpo_set.contains(&p) || !doms.contains_key(&p) {
+                    continue;
+                }
+                new_idom = Some(match new_idom {
+                    None => p,
+                    Some(cur) => intersect(p, cur, &doms),
+                });
+            }
+            if let Some(idom) = new_idom
+                && doms.get(&b).copied() != Some(idom)
+            {
+                doms.insert(b, idom);
+                changed = true;
+            }
+        }
+    }
+
+    doms
+}
+
+fn dominates(doms: &HashMap<u32, u32>, a: u32, mut b: u32) -> bool {
+    loop {
+        if a == b {
+            return true;
+        }
+        let Some(&next) = doms.get(&b) else {
+            return false;
+        };
+        if next == b {
+            return false;
+        }
+        b = next;
+    }
+}
+
+fn has_non_backedge_cycle(
+    rpo: &[u32],
+    succs: &HashMap<u32, Vec<u32>>,
+    doms: &HashMap<u32, u32>,
+) -> bool {
+    let mut state: HashMap<u32, u8> = HashMap::new();
+    for &start in rpo {
+        if state.get(&start).copied().unwrap_or(0) != 0 {
+            continue;
+        }
+        let mut stack: Vec<(u32, usize)> = vec![(start, 0)];
+        state.insert(start, 1);
+        while let Some((u, idx)) = stack.last_mut() {
+            let node = *u;
+            let children = succs.get(&node);
+            let len = children.map_or(0, Vec::len);
+            if *idx < len {
+                let v = children.unwrap()[*idx];
+                *idx += 1;
+                if dominates(doms, v, node) {
+                    continue;
+                }
+                match state.get(&v).copied().unwrap_or(0) {
+                    1 => return true,
+                    0 => {
+                        state.insert(v, 1);
+                        stack.push((v, 0));
+                    }
+                    _ => {}
+                }
+            } else {
+                state.insert(node, 2);
+                stack.pop();
+            }
+        }
+    }
+    false
+}
+
+fn compute_post_dominators(
+    rpo: &[u32],
+    succs: &HashMap<u32, Vec<u32>>,
+) -> HashMap<u32, Option<u32>> {
+    const EXIT: u32 = u32::MAX;
+    let rpo_set: HashSet<u32> = rpo.iter().copied().collect();
+
+    let mut rev_succs: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut rev_preds: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &u in rpo {
+        let s = succs.get(&u).cloned().unwrap_or_default();
+        let filtered: Vec<u32> = s.into_iter().filter(|v| rpo_set.contains(v)).collect();
+        if filtered.is_empty() {
+            rev_succs.entry(EXIT).or_default().push(u);
+            rev_preds.entry(u).or_default().push(EXIT);
+        } else {
+            for v in filtered {
+                rev_succs.entry(v).or_default().push(u);
+                rev_preds.entry(u).or_default().push(v);
+            }
+        }
+    }
+
+    let rev_rpo = compute_rpo(EXIT, &rev_succs);
+    let rev_rpo_set: HashSet<u32> = rev_rpo.iter().copied().collect();
+    let pdoms = compute_dominators(EXIT, &rev_rpo, &rev_preds, &rev_rpo_set);
+
+    let mut out = HashMap::new();
+    for &u in rpo {
+        let pd = pdoms.get(&u).copied().filter(|&p| p != EXIT && p != u);
+        out.insert(u, pd);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lazarus_ir::{CmpOp, IrType, LocalVar, StackReg, TypeBucket};
+
+    fn dummy_cond() -> IrCondition {
+        IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::Local(
+                LocalVar {
+                    slot: 0,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            ),
+            rhs: IrExpr::IntConst(0),
+        }
+    }
+
+    fn mk_block(
+        id: u32,
+        terminator: IrTerminator,
+        exception_edges: Vec<BlockExceptionEdge>,
+    ) -> IrBlock {
+        IrBlock {
+            id,
+            start_pc: id,
+            stmts: Vec::new(),
+            terminator,
+            exception_edges,
+            is_handler_entry: false,
+            handler_catch_type: None,
+        }
+    }
+
+    #[test]
+    fn retry_loops_inside_outer_try_structure_cleanly() {
+        let ex_outer = BlockExceptionEdge {
+            catch_type: Some("java/lang/Throwable".into()),
+            handler_block: 27,
+        };
+        let ex_10 = BlockExceptionEdge {
+            catch_type: Some("java/lang/Exception".into()),
+            handler_block: 10,
+        };
+        let ex_21 = BlockExceptionEdge {
+            catch_type: Some("java/lang/Exception".into()),
+            handler_block: 21,
+        };
+        let ret_s0 = IrTerminator::Return(Some(IrExpr::StackReg(
+            StackReg {
+                slot: 0,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        )));
+
+        let blocks = vec![
+            mk_block(
+                0,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 3,
+                    false_target: 1,
+                },
+                vec![ex_outer.clone()],
+            ),
+            mk_block(1, IrTerminator::Goto(2), vec![ex_outer.clone()]),
+            mk_block(2, ret_s0.clone(), vec![]),
+            mk_block(
+                3,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 5,
+                    false_target: 4,
+                },
+                vec![ex_outer.clone()],
+            ),
+            mk_block(4, IrTerminator::Goto(5), vec![ex_outer.clone()]),
+            mk_block(5, IrTerminator::Goto(6), vec![ex_outer.clone()]),
+            mk_block(6, IrTerminator::Goto(7), vec![ex_outer.clone()]),
+            mk_block(
+                7,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 11,
+                    false_target: 15,
+                },
+                vec![ex_10, ex_outer.clone()],
+            ),
+            mk_block(10, IrTerminator::Goto(11), vec![ex_outer.clone()]),
+            mk_block(
+                11,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 14,
+                    false_target: 12,
+                },
+                vec![ex_outer.clone()],
+            ),
+            mk_block(12, IrTerminator::Goto(13), vec![ex_outer.clone()]),
+            mk_block(13, ret_s0.clone(), vec![]),
+            mk_block(14, IrTerminator::Goto(6), vec![ex_outer.clone()]),
+            mk_block(
+                15,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 18,
+                    false_target: 16,
+                },
+                vec![ex_outer.clone()],
+            ),
+            mk_block(16, IrTerminator::Goto(17), vec![ex_outer.clone()]),
+            mk_block(17, ret_s0.clone(), vec![]),
+            mk_block(18, IrTerminator::Goto(19), vec![ex_outer.clone()]),
+            mk_block(19, IrTerminator::Goto(25), vec![ex_21, ex_outer.clone()]),
+            mk_block(
+                21,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 24,
+                    false_target: 22,
+                },
+                vec![ex_outer.clone()],
+            ),
+            mk_block(22, IrTerminator::Goto(23), vec![ex_outer.clone()]),
+            mk_block(23, ret_s0.clone(), vec![]),
+            mk_block(24, IrTerminator::Goto(19), vec![ex_outer.clone()]),
+            mk_block(25, IrTerminator::Goto(26), vec![ex_outer.clone()]),
+            mk_block(26, ret_s0.clone(), vec![]),
+            mk_block(27, IrTerminator::Return(Some(IrExpr::IntConst(-5))), vec![]),
+        ];
+
+        let method = IrMethod {
+            class_name: "Test".into(),
+            method_name: "init".into(),
+            descriptor: "()I".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Type(lazarus_classfile::FieldType::Base(
+                lazarus_classfile::BaseType::Int,
+            )),
+            blocks,
+            locals: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+        };
+
+        let structured = try_structure_reducible(&method);
+        assert!(
+            structured.is_some(),
+            "expected retry loops inside outer try to structure without dispatch fallback"
+        );
+    }
+
+    fn work(slot: u16) -> StructuredStmt {
+        StructuredStmt::Ir(IrStmt::AssignLocal {
+            dst: LocalVar {
+                slot,
+                bucket: TypeBucket::Int,
+            },
+            value: IrExpr::IntConst(1),
+        })
+    }
+
+    fn if_then(then_body: Vec<StructuredStmt>) -> StructuredStmt {
+        StructuredStmt::If {
+            cond: dummy_cond(),
+            then_body,
+            else_body: vec![],
+        }
+    }
+
+    fn polished(s: StructuredStmt) -> Vec<StructuredStmt> {
+        let mut v = vec![s];
+        polish_pass(&mut v);
+        v
+    }
+
+    fn has_do_while(stmts: &[StructuredStmt]) -> bool {
+        stmts.iter().any(|s| match s {
+            StructuredStmt::DoWhile { .. } => true,
+            StructuredStmt::Labeled { body, .. } => has_do_while(std::slice::from_ref(body)),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn a_loop_ending_in_a_break_test_becomes_do_while_only_if_nothing_continues_it() {
+        // while (true) { a = 1; if (c) break; }  ->  do { a = 1; } while (!c)
+        let plain = StructuredStmt::Loop {
+            body: vec![work(1), if_then(vec![StructuredStmt::Break])],
+        };
+        assert!(has_do_while(&polished(plain)));
+
+        // while (true) { if (c) { b = 1; continue; } a = 1; if (c) break; }: the `continue` goes
+        // back to the top, where a `do ... while` would test the condition first
+        let continued = StructuredStmt::Loop {
+            body: vec![
+                if_then(vec![work(2), StructuredStmt::Continue]),
+                work(1),
+                if_then(vec![StructuredStmt::Break]),
+            ],
+        };
+        assert!(!has_do_while(&polished(continued)));
+
+        // L: while (true) { while (c) { if (c) continue L; b = 1; } a = 1; if (c) break; }
+        let labeled = StructuredStmt::Labeled {
+            label: 7,
+            body: Box::new(StructuredStmt::Loop {
+                body: vec![
+                    StructuredStmt::While {
+                        cond: dummy_cond(),
+                        body: vec![if_then(vec![StructuredStmt::ContinueLabel(7)]), work(2)],
+                    },
+                    work(1),
+                    if_then(vec![StructuredStmt::Break]),
+                ],
+            }),
+        };
+        assert!(!has_do_while(&polished(labeled)));
+    }
+}

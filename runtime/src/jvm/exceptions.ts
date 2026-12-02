@@ -1,0 +1,72 @@
+// Java exception runtime helpers & cast checks.
+import { Error as JavaError } from '../java/lang/Error';
+import { Exception } from '../java/lang/Exception';
+import { RuntimeException } from '../java/lang/RuntimeException';
+import { Throwable } from '../java/lang/Throwable';
+
+export { JavaError, Exception, RuntimeException, Throwable };
+
+export function isStackOverflow(error: unknown): boolean {
+    return (
+        error instanceof Error &&
+        ((error instanceof RangeError && /maximum call stack size exceeded/i.test(error.message)) ||
+            (error.name === 'InternalError' && /too much recursion/i.test(error.message)))
+    );
+}
+
+export function isJavaRuntimeException(error: unknown): error is RuntimeException {
+    return (
+        error instanceof Error &&
+        !(error instanceof JavaError) &&
+        (error instanceof RuntimeException || !(error instanceof Exception)) &&
+        !isStackOverflow(error)
+    );
+}
+
+export function checkCast<T>(value: unknown, ctor: abstract new (...args: never[]) => T): T | null {
+    if (value === null || value === undefined) return null;
+    if (!(value instanceof ctor)) {
+        throw new TypeError(`ClassCastException: cannot cast to ${ctor.name}`);
+    }
+    return value;
+}
+
+export function checkCastString(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'string') {
+        throw new TypeError('ClassCastException: expected java.lang.String');
+    }
+    return value;
+}
+
+export const ThrowableOps = {
+    printStackTrace(ex: unknown, out?: unknown): void {
+        const text =
+            ex instanceof Error
+                ? ex.stack || (ex.message ? `${ex.name}: ${ex.message}` : ex.name)
+                : String(ex);
+        if (
+            out !== undefined &&
+            out !== null &&
+            typeof out === 'object' &&
+            'println' in out &&
+            typeof (out as { println?: unknown }).println === 'function'
+        ) {
+            (out as { println(s: string): void }).println(text);
+            return;
+        }
+        console.error(ex);
+    },
+    getMessage(ex: unknown): string | null {
+        if (ex instanceof Error) {
+            return ex.message || null;
+        }
+        return ex === null || ex === undefined ? null : String(ex);
+    },
+    toString(ex: unknown): string {
+        if (ex instanceof Error) {
+            return ex.message ? `${ex.name}: ${ex.message}` : ex.name;
+        }
+        return String(ex);
+    },
+};

@@ -1,0 +1,22 @@
+// jagdx.IDirect3DSurface: memory surfaces lock in place (StretchRect copies the back buffer into one);
+// the back buffer and depth buffer themselves cannot be locked.
+
+import type { ScriptClass } from '../../jvm/jni';
+import * as peers from '../peers';
+import { D3D_OK, D3DERR_INVALIDCALL, type LockBufferStruct, type SurfaceResource } from './resources';
+
+export const IDirect3DSurface: ScriptClass = {
+    natives: {
+        'LockRect(IIIIILjagdx/PixelBuffer;)I': (self: object, x: number, y: number, width: number, height: number, _flags: number, out: object | null) => {
+            const surface = peers.nativeOf<SurfaceResource>(self);
+            const lock = peers.nativeOf<LockBufferStruct>(out);
+            if (surface === null || lock === null || surface.kind !== 'memory') return D3DERR_INVALIDCALL;
+            if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > surface.width || y + height > surface.height) return D3DERR_INVALIDCALL;
+            const pitch = surface.width * 4;
+            const offset = y * pitch + x * 4;
+            lock.set(surface.address() + BigInt(offset), surface.width * surface.height * 4 - offset, pitch, 0);
+            return D3D_OK;
+        },
+        'UnlockRect()Z': (self: object) => peers.nativeOf<SurfaceResource>(self)?.kind === 'memory',
+    },
+};

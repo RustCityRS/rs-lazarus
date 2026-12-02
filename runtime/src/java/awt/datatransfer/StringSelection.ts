@@ -1,0 +1,21 @@
+import { IOException } from '../../io/IOException';
+import { DataFlavor } from './DataFlavor';
+import type { Transferable } from './Transferable';
+
+// java.awt.datatransfer.StringSelection
+export class StringSelection implements Transferable {
+    private readonly data: string | null;
+
+    // java.awt.datatransfer.StringSelection.<init>(Ljava/lang/String;)V
+    constructor(data: string | null) {
+        this.data = data;
+    }
+
+    // java.awt.datatransfer.StringSelection.getTransferData(Ljava/awt/datatransfer/DataFlavor;)Ljava/lang/Object;
+    getTransferData(flavor: DataFlavor | null): unknown {
+        if (flavor === DataFlavor.stringFlavor) {
+            return this.data ?? '';
+        }
+        throw new IOException('UnsupportedFlavorException: ' + (flavor?.getHumanPresentableName() ?? 'null'));
+    }
+}

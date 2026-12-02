@@ -1,0 +1,199 @@
+import { ObjectOps } from '../jvm/object';
+import { Applet } from '../java/applet/Applet';
+import { Socket } from '../java/net/Socket';
+import { initOpfs, opfsFlush } from './opfs-fs';
+import { connectPage, deliverFromPage, type FromPage, type PageInit } from './page-link';
+import { attachPcmPort } from './pcm-out';
+import { CanvasScaler } from './scaler';
+import { flushDirtySync, initVirtualFs } from './virtual-fs';
+import { startWorkerDisplay } from './worker-display';
+
+export interface AppletBootConfig {
+    canvasId?: string;
+    defaultParams?: Record<string, string>;
+    codeBase?: string;
+    wsUrl?: string;
+    storageNamespace?: string;
+    maxCacheBytes?: number;
+    /** Optional async preloader (e.g. WASM decoders) awaited in parallel with storage hydration. */
+    preload?: () => void | Promise<unknown>;
+    beforeInit?: (host: string) => void | Promise<void>;
+    /** Optional hook invoked right after `beforeInit` (e.g. starting old-rev Signlink audio). */
+    onBoot?: () => void;
+    /** Disable the built-in viewport auto-scaler by setting this to `false`. */
+    enableScaler?: boolean;
+}
+
+/** Where the page is (its `location`, or what the page told a worker). */
+interface PagePlace {
+    search: string;
+    origin: string;
+    pathname: string;
+    protocol: string;
+    host: string;
+}
+
+/** Whether this code runs in a dedicated worker (a client hosted by `page-host.ts`). */
+export function inWorker(): boolean {
+    return (
+        typeof document === 'undefined' &&
+        typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined'
+    );
+}
+
+/**
+ * Mounts and boots a decompiled RS2 `Applet` subclass onto an HTML5 `<canvas>`.
+ * Hydrates storage, awaits any client-specific preloaders, and starts the applet lifecycle.
+ *
+ * On the page's main thread it uses the page's `<canvas>` and IndexedDB. In a dedicated worker
+ * (started by `startPageHost`) it waits for the page to hand over its canvases, then keeps files
+ * in OPFS with synchronous access; the client code is the same either way.
+ */
+export async function bootApplet<T extends Applet>(
+    applet: T,
+    initCtor: (instance: T) => void | Promise<void>,
+    config: AppletBootConfig = {},
+): Promise<T> {
+    if (inWorker()) return bootInWorker(applet, initCtor, config);
+
+    const canvasId = config.canvasId ?? 'canvas';
+    const canvas = document.getElementById(canvasId);
+    if (!(canvas instanceof HTMLCanvasElement)) {
+        throw new Error(`Missing <canvas id="${canvasId}"> element`);
+    }
+    if (config.enableScaler !== false && typeof window !== 'undefined' && typeof document !== 'undefined') {
+        new CanvasScaler(canvas);
+    }
+    return runApplet(applet, initCtor, config, canvas, location, () =>
+        initVirtualFs(config.storageNamespace ?? 'default', config.maxCacheBytes),
+    );
+}
+
+async function bootInWorker<T extends Applet>(
+    applet: T,
+    initCtor: (instance: T) => void | Promise<void>,
+    config: AppletBootConfig,
+): Promise<T> {
+    const scope = globalThis as unknown as {
+        postMessage(m: unknown, t?: Transferable[]): void;
+        addEventListener(type: 'message', l: (e: MessageEvent) => void): void;
+        removeEventListener(type: 'message', l: (e: MessageEvent) => void): void;
+    };
+    const init = await new Promise<PageInit>((resolve) => {
+        const first = (e: MessageEvent) => {
+            if ((e.data as { t?: string })?.t !== 'init') return;
+            scope.removeEventListener('message', first);
+            resolve(e.data as PageInit);
+        };
+        scope.addEventListener('message', first);
+    });
+    const link = connectPage(scope, init.state);
+    scope.addEventListener('message', (e: MessageEvent) => deliverFromPage(e.data as FromPage));
+    link.on('flush', () => {
+        opfsFlush();
+        void flushDirtySync();
+    });
+    link.on('audio-port', (m) => attachPcmPort(m.port));
+
+    const canvas = init.canvas as unknown as HTMLCanvasElement;
+    startWorkerDisplay(init, link, config.enableScaler !== false);
+
+    const namespace = config.storageNamespace ?? 'default';
+    return runApplet(applet, initCtor, config, canvas, init.state, async () => {
+        // files go to OPFS (copied once from this namespace's IndexedDB store); IndexedDB otherwise
+        if (!(await initOpfs(namespace, `lazarus-fs-${namespace}`))) {
+            await initVirtualFs(namespace, config.maxCacheBytes);
+        }
+    });
+}
+
+async function runApplet<T extends Applet>(
+    applet: T,
+    initCtor: (instance: T) => void | Promise<void>,
+    config: AppletBootConfig,
+    canvas: HTMLCanvasElement,
+    place: PagePlace,
+    initStorage: () => Promise<void>,
+): Promise<T> {
+    const search = new URLSearchParams(place.search);
+    const params: Record<string, string> = {
+        nodeid: '10',
+        portoff: '0',
+        lowmem: '0',
+        free: '0',
+        worldid: '1',
+        modewhere: '0',
+        modewhat: '0',
+        lang: '0',
+        advertsuppressed: '1',
+        objecttag: '0',
+        js: '0',
+        game: '0',
+        affid: '0',
+        country: '0',
+        haveie6: '0',
+        ...(config.defaultParams ?? {}),
+    };
+    // A world's own page (rs-majula) passes no applet parameters: they are in its jav_config.ws, as
+    // for the desktop client. A host without one answers 404 and the defaults stand.
+    try {
+        const response = await fetch(`${place.origin}/jav_config.ws`);
+        if (response.ok) {
+            for (const line of (await response.text()).split(/\r?\n/)) {
+                const m = /^param=([^=]+)=(.*)$/.exec(line);
+                if (m) params[m[1]] = m[2];
+            }
+        }
+    } catch {
+        // no jav_config.ws
+    }
+    for (const [k, v] of search.entries()) {
+        params[k] = v;
+    }
+
+    const codeBase =
+        config.codeBase ??
+        search.get('codebase') ??
+        `${place.origin}${place.pathname.replace(/[^/]*$/, '')}`;
+
+    if (config.wsUrl || search.get('ws')) {
+        // `{port}` in the URL is replaced by the port the client connects to, so a proxy can
+        // tell its sockets apart (e.g. a 647 lobby on 41001 from the world on 40001).
+        const target = config.wsUrl ?? search.get('ws')!;
+        Socket.urlResolver = (_host, port) => target.replace('{port}', String(port));
+    } else {
+        const wsProto = place.protocol === 'https:' ? 'wss:' : 'ws:';
+        const defaultWs = `${wsProto}//${place.host}/`;
+        // The lobby (lobbyid, on port 40000 + id or its alternate 10000 above) is at the world's /lobby.
+        const lobby = Number(params.lobbyid);
+        Socket.urlResolver = (_host, port) =>
+            lobby > 0 && (port === 40000 + lobby || port === 50000 + lobby) ? defaultWs + 'lobby' : defaultWs;
+    }
+
+    // Hydrate persistent storage & any client-specific preloaders before applet boot
+    await Promise.all([initStorage(), config.preload?.()]);
+
+    const mainFiber = ObjectOps.allocFiber();
+    ObjectOps.setFiber(mainFiber);
+    if (config.beforeInit) {
+        const host = (() => {
+            try {
+                return new URL(codeBase).hostname || '127.0.0.1';
+            } catch {
+                return '127.0.0.1';
+            }
+        })();
+        await config.beforeInit(host);
+    }
+
+    config.onBoot?.();
+
+    ObjectOps.setFiber(mainFiber);
+    await initCtor(applet);
+    applet.configureHost(canvas, params, codeBase);
+    ObjectOps.setFiber(mainFiber);
+    await applet.init();
+    ObjectOps.setFiber(mainFiber);
+    await applet.start();
+    return applet;
+}

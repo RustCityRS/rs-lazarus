@@ -1,0 +1,145 @@
+import fs from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
+import { minify } from 'terser';
+import { clientPropertyMangling } from './bundleProperties';
+import { nth_identifier } from './identifier.js';
+
+const clientDirArg = process.argv[2];
+if (!clientDirArg) {
+    console.error('Usage: bun runtime/tools/bundle.ts <clientDir> [dev]');
+    process.exit(1);
+}
+
+const clientDir = resolve(clientDirArg);
+const production = process.argv[3] !== 'dev';
+const entrypoint = resolve(clientDir, 'src', 'boot.ts');
+if (!fs.existsSync(entrypoint)) {
+    console.error(`Missing client entrypoint: ${entrypoint}`);
+    process.exit(1);
+}
+
+// The client's WASM files (wasm/: its natives, the JS5 decompressors), baked into client.js
+// deflated and in base64 (runtime jvm/wasmAsset.ts inflates them), so a server needs only the page
+// and client.js. Deflated they take two fifths of the space plain base64 does.
+const wasmDir = resolve(clientDir, 'wasm');
+const bakedWasm: Record<string, string> = {};
+if (fs.existsSync(wasmDir)) {
+    for (const name of fs.readdirSync(wasmDir).sort()) {
+        if (!name.endsWith('.wasm')) continue;
+        bakedWasm[name] = deflateRawSync(fs.readFileSync(resolve(wasmDir, name)), { level: 9 }).toString('base64');
+    }
+}
+
+const build = await Bun.build({
+    entrypoints: [entrypoint],
+    target: 'browser',
+    // Used in memory only to discover the exact set of bundled TS files for property mangling;
+    // no `.map` file is emitted to disk.
+    sourcemap: 'external',
+    minify: production,
+    drop: production ? ['console'] : [],
+    define: { LAZARUS_WASM: JSON.stringify(bakedWasm) },
+});
+
+if (!build.success) {
+    for (const log of build.logs) console.error(log);
+    process.exit(1);
+}
+
+const bundle = build.outputs[0];
+let source = await bundle.text();
+// Strip the trailing `//# sourceMappingURL=...` comment since we do not emit `.map` files.
+source = source.replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n');
+
+if (production) {
+    const mapText = (await bundle.sourcemap?.text()) ?? '';
+    const mapSources: string[] = mapText ? (JSON.parse(mapText).sources ?? []) : [];
+    const entryDir = dirname(entrypoint);
+    const resolvedSources = mapSources.map((s) => resolve(entryDir, s));
+
+    const compressed = await minify(source, {
+        format: { ascii_only: true },
+        toplevel: true,
+        compress: { ecma: 2020 },
+        mangle: {
+            nth_identifier,
+            properties: clientPropertyMangling(clientDir, 'src/boot.ts', resolvedSources),
+        },
+    });
+    if (!compressed.code) {
+        throw new Error('Terser did not emit minified client code');
+    }
+    source = compressed.code;
+}
+
+const distDir = resolve(clientDir, 'dist');
+fs.mkdirSync(distDir, { recursive: true });
+// Clean up legacy boot.js / source map artifacts if present.
+for (const stale of ['boot.js', 'boot.js.map', 'client.js.map']) {
+    fs.rmSync(resolve(distDir, stale), { force: true });
+}
+fs.writeFileSync(resolve(distDir, 'client.js'), source);
+// from older builds: a separate page script (its code is now inline in client.html), and the
+// page under its old name
+fs.rmSync(resolve(distDir, 'page.js'), { force: true });
+fs.rmSync(resolve(distDir, 'index.html'), { force: true });
+
+// The page's code (`src/page.ts`): starts the client (`client.js`) in a worker and hosts it. It
+// goes inline in the page's one module script, so `client.js` is the only script file. Nothing in
+// it is mangled, since it only speaks to the worker through plain message objects.
+const pageEntry = resolve(clientDir, 'src', 'page.ts');
+async function buildPage(clientPath: string, wasm: Record<string, string>): Promise<string> {
+    const pageBuild = await Bun.build({
+        entrypoints: [pageEntry],
+        target: 'browser',
+        minify: production,
+        drop: production ? ['console'] : [],
+        define: { LAZARUS_CLIENT: JSON.stringify(clientPath), LAZARUS_WASM: JSON.stringify(wasm) },
+    });
+    if (!pageBuild.success) {
+        for (const log of pageBuild.logs) console.error(log);
+        process.exit(1);
+    }
+    return pageBuild.outputs[0].text();
+}
+
+async function pageCode(clientPath: string): Promise<string> {
+    // The page bakes in only the WASM it loads itself (an old client's MIDI synth, played on the page).
+    let code = await buildPage(clientPath, {});
+    const pageWasm = Object.fromEntries(Object.entries(bakedWasm).filter(([name]) => code.includes(`/wasm/${name}`)));
+    if (Object.keys(pageWasm).length > 0) code = await buildPage(clientPath, pageWasm);
+    code = code.replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n');
+    if (production) {
+        const compressed = await minify(code, { format: { ascii_only: true }, toplevel: true, compress: { ecma: 2020 } });
+        if (!compressed.code) throw new Error('Terser did not emit minified page code');
+        code = compressed.code;
+    }
+    // Inside a <script> element, `</script` would end it.
+    return code.trim().replace(/<\/(script)/gi, '<\\/$1');
+}
+
+/** `html` with the page's code in its module script (the one `<script type="module">`), the client at `clientPath`. */
+async function withPageCode(html: string, clientPath: string): Promise<string> {
+    const script = /<script type="module"( src="[^"]*")?>[\s\S]*?<\/script>/;
+    if (!script.test(html)) throw new Error('client.html has no <script type="module"> for the page code');
+    const code = await pageCode(clientPath);
+    return html.replace(script, () => `<script type="module">${code}</script>`);
+}
+
+// The page at the client's root (`client.html`, client at `dist/client.js`) and a copy next to
+// `dist/client.js` to deploy on its own.
+const rootHtmlPath = resolve(clientDir, 'client.html');
+if (fs.existsSync(rootHtmlPath)) {
+    const rootHtml = fs.readFileSync(rootHtmlPath, 'utf8');
+    if (fs.existsSync(pageEntry)) {
+        fs.writeFileSync(rootHtmlPath, await withPageCode(rootHtml, 'dist/client.js'));
+        fs.writeFileSync(resolve(distDir, 'client.html'), await withPageCode(rootHtml, 'client.js'));
+    } else {
+        fs.writeFileSync(resolve(distDir, 'client.html'), rootHtml.replace('./dist/client.js', './client.js'));
+    }
+}
+
+console.log(
+    `[lazarus-bundle] Built ${resolve(distDir, 'client.js')} (${(source.length / 1024).toFixed(1)} KB, ${production ? 'minified' : 'dev'})`,
+);

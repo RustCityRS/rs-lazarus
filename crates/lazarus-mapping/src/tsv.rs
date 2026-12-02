@@ -1,0 +1,605 @@
+//! The mapping file format: tab-separated values, one row per name.
+//!
+//! The first line is the header [`TSV_HEADER`]. Every other row names one thing and says on its
+//! own what it belongs to, so rows can be in any order.
+//!
+//! | `kind`   | filled columns                                                   |
+//! |----------|------------------------------------------------------------------|
+//! | `class`  | `class`, `name` (may include a package path, e.g. `pkg/MyClass`) |
+//! | `field`  | `class`, `member`, `desc`, `name` (optional `TargetClass.name` or `target` col) |
+//! | `method` | `class`, `member`, `desc`, `name` (optional `TargetClass.name` or `target` col) |
+//! | `param`  | `class`, `member`, `desc`, `slot`, `name`                        |
+//! | `local`  | `class`, `member`, `desc`, `slot`, `start`, `name`               |
+//! | `jni`    | `class`, `member`, `desc`, `name` (`library:...`, see below)     |
+//! | `sync`   | `class`, `member`, `desc` (a method that must not block, see below) |
+//!
+//! `class`, `member` and `desc` are the obfuscated class, member and JVM descriptor; `name` is the
+//! readable name. Other cells are empty, except that `class`, `field` and `method` rows may have a
+//! `comment`, in which `\\`, `\t`, `\n` and `\r` are escaped. Quotes have no special meaning.
+//!
+//! Static fields and static methods may be relocated to another class or package in either of two
+//! equivalent ways:
+//! - Qualifying `name` with a target class/package path: `pkg/TargetClass.newName` or `TargetClass.newName`
+//! - Using the optional 9th `target` column (`TSV_HEADER_WITH_TARGET`): `target = pkg/TargetClass`
+//! If the target class path does not match an existing class in the JAR, a new class is created at
+//! that package path automatically.
+//!
+//! `slot` is the JVM local variable slot (`this` is slot 0 of an instance method; `long` and
+//! `double` take two). One slot can hold several variables, which `start` tells apart: it is the
+//! **byte offset** of the instruction following the variable's first store, or 0 for the variable
+//! that holds the value present at method entry.
+//!
+//! A `jni` row ties a member of this client to a native library (`runtime/csrc/<library>`) that
+//! names everything after itself rather than after one revision's obfuscated names. Its `name` is
+//! `<library>:` followed by
+//! - `<Class>.<name>` for a native method: the library's `Java_<library>_<Class>_<name>` export, as
+//!   though `<library>.<Class>` declared `native <name>`;
+//! - `<name><desc>` for a method the library calls back, which it looks up as `<name>`;
+//! - `<name>:<desc>` for a field the library reads or writes, which it looks up as `<name>`.
+//!
+//! A `sync` row names a method that is emitted as plain synchronous code although it can reach a
+//! blocking call (one that waits for another thread, a timer or the network), so that its callers
+//! need not be `async`. It is for blocking calls on paths that do not run in the browser, or whose
+//! wait does not matter there: inside the method, `Thread.sleep`/`join` and calls to `async`
+//! methods do not wait, and `Object.wait` throws rather than block. A method that uses the result of
+//! such a call cannot be synchronous; the decompiler warns and keeps it `async`. The `comment` says
+//! why the method may skip the wait.
+//!
+//! A `field`, `method`, `jni` or `sync` row needs a `class` row for its class, and a `param` or
+//! `local` row needs the `method` row for its method.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// The standard 8-column header of a mapping file.
+pub const TSV_HEADER: &str = "kind\tclass\tmember\tdesc\tslot\tstart\tname\tcomment";
+
+/// Optional 9-column header with a dedicated `target` column for relocating static members to
+/// another class or package.
+pub const TSV_HEADER_WITH_TARGET: &str =
+    "kind\tclass\tmember\tdesc\tslot\tstart\tname\tcomment\ttarget";
+
+const COLUMNS: [&str; 9] = [
+    "kind", "class", "member", "desc", "slot", "start", "name", "comment", "target",
+];
+const CLASS: usize = 1;
+const MEMBER: usize = 2;
+const DESC: usize = 3;
+const SLOT: usize = 4;
+const START: usize = 5;
+const NAME: usize = 6;
+const COMMENT: usize = 7;
+const TARGET: usize = 8;
+
+#[derive(Debug, Error)]
+pub enum MappingError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("line 1 must be the tab-separated header `kind class member desc slot start name comment`, found {0:?}")]
+    InvalidHeader(String),
+
+    #[error("malformed mapping line {line}: {message}")]
+    MalformedLine { line: usize, message: String },
+}
+
+pub type Result<T> = std::result::Result<T, MappingError>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MethodMapping {
+    pub mapped_name: String,
+    /// Optional target class or package/class path to relocate this static method into
+    /// (e.g. `Occlude` or `jagex4/util/MathUtils`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_class: Option<String>,
+    pub params: BTreeMap<u16, String>,
+    /// `slot -> name`, taken from the `local` row with the lowest `start` for that slot
+    /// (i.e. the first variable that lives in the slot).
+    pub locals: BTreeMap<u16, String>,
+    /// Every `local` row in file order, kept so a slot that holds several distinct variables
+    /// (sibling scopes / live-range webs) round-trips losslessly.
+    #[serde(default)]
+    pub local_entries: Vec<LocalMapping>,
+    pub comment: Option<String>,
+}
+
+/// One `local` row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalMapping {
+    pub slot: u16,
+    /// Byte offset of the instruction following the variable's first store, or 0.
+    pub start: u32,
+    pub mapped_name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FieldMapping {
+    pub mapped_name: String,
+    /// Optional target class or package/class path to relocate this static field into
+    /// (e.g. `Occlude` or `jagex4/util/MathUtils`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_class: Option<String>,
+    pub comment: Option<String>,
+}
+
+/// One `jni` row: what a native library calls a member of this client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JniMapping {
+    /// The library, as the client loads it (`sw3d` for `sw3d.dll`).
+    pub library: String,
+    /// `Class.name` for a native method, `name(params)ret` for a method the library calls back,
+    /// `name:descriptor` for a field it reaches.
+    pub target: String,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClassMapping {
+    pub mapped_name: String,
+    /// `(obf_field_name, obf_descriptor) -> FieldMapping`
+    pub fields: BTreeMap<(String, String), FieldMapping>,
+    /// `(obf_method_name, obf_descriptor) -> MethodMapping`
+    pub methods: BTreeMap<(String, String), MethodMapping>,
+    /// `(obf_member_name, obf_descriptor) -> JniMapping`
+    #[serde(default)]
+    pub jni: BTreeMap<(String, String), JniMapping>,
+    /// Methods marked by a `sync` row: `(obf_method_name, obf_descriptor) -> comment`
+    #[serde(default)]
+    pub sync: BTreeMap<(String, String), Option<String>>,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MappingSet {
+    /// `obf_class_name -> ClassMapping`
+    pub classes: BTreeMap<String, ClassMapping>,
+}
+
+/// One data row, padded to the full number of columns.
+struct Row<'a> {
+    line: usize,
+    cells: [&'a str; COLUMNS.len()],
+}
+
+impl Row<'_> {
+    fn error(&self, message: impl Into<String>) -> MappingError {
+        MappingError::MalformedLine {
+            line: self.line,
+            message: message.into(),
+        }
+    }
+
+    /// Check that exactly the `filled` columns (besides `kind`, `comment`, and `target`) have a value.
+    fn expect(&self, filled: &[usize], may_comment: bool, may_target: bool) -> Result<()> {
+        let kind = self.cells[0];
+        for column in CLASS..COMMENT {
+            let wanted = filled.contains(&column);
+            if wanted == self.cells[column].is_empty() {
+                let rule = if wanted { "needs a" } else { "must not have a" };
+                return Err(self.error(format!("`{kind}` row {rule} `{}`", COLUMNS[column])));
+            }
+        }
+        if !may_comment && !self.cells[COMMENT].is_empty() {
+            return Err(self.error(format!("`{kind}` row must not have a `comment`")));
+        }
+        if !may_target && !self.cells[TARGET].is_empty() {
+            return Err(self.error(format!("`{kind}` row must not have a `target`")));
+        }
+        Ok(())
+    }
+
+    fn split_member_name_and_target(&self) -> Result<(String, Option<String>)> {
+        let raw_name = self.cells[NAME];
+        let col_target = Some(self.cells[TARGET]).filter(|t| !t.is_empty());
+        if let Some((lhs, rhs)) = raw_name.rsplit_once('.') {
+            if lhs.is_empty() || rhs.is_empty() {
+                return Err(self.error(format!(
+                    "invalid qualified member name {raw_name:?}; expected `TargetClass.memberName`"
+                )));
+            }
+            if col_target.is_some() {
+                return Err(self.error(format!(
+                    "member {} specifies both a qualified name {raw_name:?} and a `target` column",
+                    self.describe_member()
+                )));
+            }
+            Ok((rhs.to_string(), Some(lhs.to_string())))
+        } else {
+            Ok((raw_name.to_string(), col_target.map(str::to_string)))
+        }
+    }
+
+    /// `library:target` of a `jni` row, checked against the member it binds.
+    fn jni_mapping(&self) -> Result<JniMapping> {
+        let raw = self.cells[NAME];
+        let Some((library, target)) = raw.split_once(':').filter(|(l, t)| !l.is_empty() && !t.is_empty())
+        else {
+            return Err(self.error(format!("jni name {raw:?} must be `library:...`")));
+        };
+        let is_method = self.cells[DESC].starts_with('(');
+        let well_formed = if !is_method {
+            target.split_once(':').is_some_and(|(n, d)| !n.is_empty() && !d.is_empty())
+        } else if let Some(at) = target.find('(') {
+            at > 0
+        } else {
+            target
+                .split_once('.')
+                .is_some_and(|(c, m)| !c.is_empty() && !m.is_empty() && !m.contains(['.', ':']))
+        };
+        if !well_formed {
+            let expected = if is_method { "`Class.name` or `name(params)ret`" } else { "`name:descriptor`" };
+            return Err(self.error(format!(
+                "jni binding {raw:?} of {} must be `library:` and {expected}",
+                self.describe_member()
+            )));
+        }
+        Ok(JniMapping {
+            library: library.to_string(),
+            target: target.to_string(),
+            comment: self.comment(),
+        })
+    }
+
+    fn number<T: std::str::FromStr>(&self, column: usize) -> Result<T> {
+        self.cells[column].parse().map_err(|_| {
+            self.error(format!(
+                "`{}` is not a valid number: {:?}",
+                COLUMNS[column], self.cells[column]
+            ))
+        })
+    }
+
+    fn comment(&self) -> Option<String> {
+        Some(self.cells[COMMENT])
+            .filter(|c| !c.is_empty())
+            .map(unescape_cell)
+    }
+
+    fn member_key(&self) -> (String, String) {
+        (self.cells[MEMBER].to_string(), self.cells[DESC].to_string())
+    }
+
+    fn describe_member(&self) -> String {
+        format!(
+            "{}.{} {}",
+            self.cells[CLASS], self.cells[MEMBER], self.cells[DESC]
+        )
+    }
+}
+
+fn split_rows(input: &str) -> Result<Vec<Row<'_>>> {
+    // spreadsheet programs may add a byte order mark, and may add or drop trailing tabs
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let mut lines = input.lines().enumerate();
+    let Some((_, header)) = lines.next() else {
+        return Err(MappingError::InvalidHeader(String::new()));
+    };
+    let header_trimmed = header.trim_end_matches('\t');
+    let max_columns = if header_trimmed == TSV_HEADER {
+        8
+    } else if header_trimmed == TSV_HEADER_WITH_TARGET {
+        9
+    } else {
+        return Err(MappingError::InvalidHeader(header.to_string()));
+    };
+
+    let mut rows = Vec::new();
+    for (index, text) in lines {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut row = Row {
+            line: index + 1,
+            cells: [""; COLUMNS.len()],
+        };
+        for (column, cell) in text.split('\t').enumerate() {
+            if column < max_columns {
+                row.cells[column] = cell;
+            } else if !cell.is_empty() {
+                return Err(row.error("too many columns"));
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+impl MappingSet {
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Parse the contents of a mapping file. See the [module documentation](self) for the format.
+    pub fn parse_tsv(input: &str) -> Result<Self> {
+        let mut rows = split_rows(input)?;
+        // owners first, so that the order of rows in the file does not matter
+        let rank = |row: &Row| match row.cells[0] {
+            "class" => 0,
+            "field" | "method" => 1,
+            _ => 2,
+        };
+        rows.sort_by_key(rank);
+
+        let mut set = MappingSet::default();
+        for row in &rows {
+            set.add_row(row)?;
+        }
+        Ok(set)
+    }
+
+    fn add_row(&mut self, row: &Row) -> Result<()> {
+        let name = row.cells[NAME].to_string();
+        match row.cells[0] {
+            "class" => {
+                row.expect(&[CLASS, NAME], true, false)?;
+                let class = ClassMapping {
+                    mapped_name: name,
+                    comment: row.comment(),
+                    ..Default::default()
+                };
+                if self.classes.insert(row.cells[CLASS].to_string(), class).is_some() {
+                    return Err(row.error(format!("class {} is mapped twice", row.cells[CLASS])));
+                }
+            }
+            "field" => {
+                row.expect(&[CLASS, MEMBER, DESC, NAME], true, true)?;
+                let (mapped_name, target_class) = row.split_member_name_and_target()?;
+                let field = FieldMapping {
+                    mapped_name,
+                    target_class,
+                    comment: row.comment(),
+                };
+                let class = self.class_of(row)?;
+                if class.fields.insert(row.member_key(), field).is_some() {
+                    return Err(row.error(format!("field {} is mapped twice", row.describe_member())));
+                }
+            }
+            "method" => {
+                row.expect(&[CLASS, MEMBER, DESC, NAME], true, true)?;
+                let (mapped_name, target_class) = row.split_member_name_and_target()?;
+                let method = MethodMapping {
+                    mapped_name,
+                    target_class,
+                    comment: row.comment(),
+                    ..Default::default()
+                };
+                let class = self.class_of(row)?;
+                if class.methods.insert(row.member_key(), method).is_some() {
+                    return Err(row.error(format!("method {} is mapped twice", row.describe_member())));
+                }
+            }
+            "param" => {
+                row.expect(&[CLASS, MEMBER, DESC, SLOT, NAME], false, false)?;
+                let slot: u16 = row.number(SLOT)?;
+                if self.method_of(row)?.params.insert(slot, name).is_some() {
+                    return Err(row.error(format!(
+                        "parameter slot {slot} of {} is mapped twice",
+                        row.describe_member()
+                    )));
+                }
+            }
+            "local" => {
+                row.expect(&[CLASS, MEMBER, DESC, SLOT, START, NAME], false, false)?;
+                let entry = LocalMapping {
+                    slot: row.number(SLOT)?,
+                    start: row.number(START)?,
+                    mapped_name: name,
+                };
+                let method = self.method_of(row)?;
+                if method
+                    .local_entries
+                    .iter()
+                    .any(|e| e.slot == entry.slot && e.start == entry.start)
+                {
+                    return Err(row.error(format!(
+                        "local slot {} start {} of {} is mapped twice",
+                        entry.slot,
+                        entry.start,
+                        row.describe_member()
+                    )));
+                }
+                let is_first = method
+                    .local_entries
+                    .iter()
+                    .all(|e| e.slot != entry.slot || entry.start < e.start);
+                if is_first {
+                    method.locals.insert(entry.slot, entry.mapped_name.clone());
+                }
+                method.local_entries.push(entry);
+            }
+            "jni" => {
+                row.expect(&[CLASS, MEMBER, DESC, NAME], true, false)?;
+                let jni = row.jni_mapping()?;
+                let class = self.class_of(row)?;
+                if class.jni.insert(row.member_key(), jni).is_some() {
+                    return Err(row.error(format!("jni binding of {} is given twice", row.describe_member())));
+                }
+            }
+            "sync" => {
+                row.expect(&[CLASS, MEMBER, DESC], true, false)?;
+                if !row.cells[DESC].starts_with('(') {
+                    return Err(row.error(format!("sync row {} is not a method", row.describe_member())));
+                }
+                let comment = row.comment();
+                let class = self.class_of(row)?;
+                if class.sync.insert(row.member_key(), comment).is_some() {
+                    return Err(row.error(format!("{} is marked sync twice", row.describe_member())));
+                }
+            }
+            other => return Err(row.error(format!("unknown kind {other:?}"))),
+        }
+        Ok(())
+    }
+
+    fn class_of(&mut self, row: &Row) -> Result<&mut ClassMapping> {
+        self.classes
+            .get_mut(row.cells[CLASS])
+            .ok_or_else(|| row.error(format!("there is no `class` row for {}", row.cells[CLASS])))
+    }
+
+    fn method_of(&mut self, row: &Row) -> Result<&mut MethodMapping> {
+        self.classes
+            .get_mut(row.cells[CLASS])
+            .and_then(|class| class.methods.get_mut(&row.member_key()))
+            .ok_or_else(|| {
+                row.error(format!(
+                    "there is no `method` row for {}",
+                    row.describe_member()
+                ))
+            })
+    }
+
+    /// The contents of a mapping file. See the [module documentation](self) for the format.
+    pub fn to_tsv(&self) -> String {
+        let mut out = String::from(TSV_HEADER);
+        out.push('\n');
+        let mut push = |cells: [&str; 8]| {
+            out.push_str(&cells.join("\t"));
+            out.push('\n');
+        };
+        let escaped = |comment: &Option<String>| comment.as_deref().map(escape_cell).unwrap_or_default();
+
+        for (class, cm) in &self.classes {
+            let comment = escaped(&cm.comment);
+            push(["class", class, "", "", "", "", &cm.mapped_name, &comment]);
+            for ((field, desc), fm) in &cm.fields {
+                let comment = escaped(&fm.comment);
+                let display_name = match &fm.target_class {
+                    Some(t) if !t.is_empty() => format!("{t}.{}", fm.mapped_name),
+                    _ => fm.mapped_name.clone(),
+                };
+                push(["field", class, field, desc, "", "", &display_name, &comment]);
+            }
+            for ((method, desc), mm) in &cm.methods {
+                let comment = escaped(&mm.comment);
+                let display_name = match &mm.target_class {
+                    Some(t) if !t.is_empty() => format!("{t}.{}", mm.mapped_name),
+                    _ => mm.mapped_name.clone(),
+                };
+                push(["method", class, method, desc, "", "", &display_name, &comment]);
+                for (slot, name) in &mm.params {
+                    let slot = slot.to_string();
+                    push(["param", class, method, desc, &slot, "", name, ""]);
+                }
+                if mm.local_entries.is_empty() {
+                    for (slot, name) in &mm.locals {
+                        let slot = slot.to_string();
+                        push(["local", class, method, desc, &slot, "0", name, ""]);
+                    }
+                } else {
+                    for e in &mm.local_entries {
+                        let (slot, start) = (e.slot.to_string(), e.start.to_string());
+                        push(["local", class, method, desc, &slot, &start, &e.mapped_name, ""]);
+                    }
+                }
+            }
+            for ((member, desc), jm) in &cm.jni {
+                let comment = escaped(&jm.comment);
+                let name = format!("{}:{}", jm.library, jm.target);
+                push(["jni", class, member, desc, "", "", &name, &comment]);
+            }
+            for ((member, desc), comment) in &cm.sync {
+                let comment = escaped(comment);
+                push(["sync", class, member, desc, "", "", "", &comment]);
+            }
+        }
+
+        out
+    }
+}
+
+fn escape_cell(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
+}
+
+fn unescape_cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jni_rows_round_trip() {
+        let text = format!(
+            "{TSV_HEADER}\n\
+             class\ti\t\t\t\t\tModel\t\n\
+             jni\ti\tB\t(JIZ)V\t\t\tsw3d:Model.transformPieces\t\n\
+             jni\ti\tWA\t(S)Z\t\t\tsw3d:askForTexture(S)Z\tcalled back\n\
+             jni\ti\tid\tJ\t\t\tsw3d:nativeid:J\t\n"
+        );
+        let set = MappingSet::parse_tsv(&text).unwrap();
+        let jni = &set.classes["i"].jni;
+        assert_eq!(jni[&("B".into(), "(JIZ)V".into())].target, "Model.transformPieces");
+        assert_eq!(jni[&("WA".into(), "(S)Z".into())].comment.as_deref(), Some("called back"));
+        assert_eq!(jni[&("id".into(), "J".into())].target, "nativeid:J");
+        let again = MappingSet::parse_tsv(&set.to_tsv()).unwrap();
+        assert_eq!(again.classes["i"].jni, set.classes["i"].jni);
+    }
+
+    #[test]
+    fn jni_rows_are_checked() {
+        for bad in ["Model.transformPieces", "sw3d:transformPieces", "sw3d:", "sw3d:a.b.c"] {
+            let text = format!(
+                "{TSV_HEADER}\nclass\ti\t\t\t\t\tModel\t\njni\ti\tB\t(JIZ)V\t\t\t{bad}\t\n"
+            );
+            assert!(MappingSet::parse_tsv(&text).is_err(), "{bad}");
+        }
+        let field = format!("{TSV_HEADER}\nclass\ti\t\t\t\t\tModel\t\njni\ti\tid\tJ\t\t\tsw3d:Model.id\t\n");
+        assert!(MappingSet::parse_tsv(&field).is_err());
+        let orphan = format!("{TSV_HEADER}\njni\ti\tB\t(JIZ)V\t\t\tsw3d:Model.transformPieces\t\n");
+        assert!(MappingSet::parse_tsv(&orphan).is_err());
+    }
+
+    #[test]
+    fn sync_rows_round_trip_and_are_checked() {
+        let text = format!(
+            "{TSV_HEADER}\nclass\tvl\t\t\t\t\tModelLitImpl\t\n\
+             sync\tvl\tf\t()V\t\t\t\tone render thread in the browser\n\
+             sync\tvl\tg\t()V\t\t\t\t\n"
+        );
+        let set = MappingSet::parse_tsv(&text).unwrap();
+        let sync = &set.classes["vl"].sync;
+        assert_eq!(sync[&("f".into(), "()V".into())].as_deref(), Some("one render thread in the browser"));
+        assert_eq!(sync[&("g".into(), "()V".into())], None);
+        let again = MappingSet::parse_tsv(&set.to_tsv()).unwrap();
+        assert_eq!(again.classes["vl"].sync, set.classes["vl"].sync);
+
+        let class = format!("{TSV_HEADER}\nclass\tvl\t\t\t\t\tModelLitImpl\t\n");
+        for bad in [
+            "sync\tvl\tf\t()V\t\t\tlockForSkin\t",
+            "sync\tvl\tf\tI\t\t\t\t",
+            "sync\tvl\tf\t()V\t\t\t\t\nsync\tvl\tf\t()V\t\t\t\t",
+            "sync\tvl\t\t()V\t\t\t\t",
+        ] {
+            assert!(MappingSet::parse_tsv(&format!("{class}{bad}\n")).is_err(), "{bad}");
+        }
+        let orphan = format!("{TSV_HEADER}\nsync\tvl\tf\t()V\t\t\t\t\n");
+        assert!(MappingSet::parse_tsv(&orphan).is_err());
+    }
+}

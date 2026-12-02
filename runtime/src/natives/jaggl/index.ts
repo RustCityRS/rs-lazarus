@@ -1,0 +1,17 @@
+// jaggl: Jagex's OpenGL binding, implemented in TypeScript over the WebGPU GL driver.
+
+import { ensureWebGpuDevice } from '../../gpu';
+import { registerScriptLibrary } from '../../jvm/jni';
+import { OpenGL } from './OpenGL';
+
+export const JagglLibrary = {
+    /**
+     * Makes `jaggl.dll` / `libjaggl.so` loadable, acquiring the page's WebGPU device first. Without
+     * one the library still loads, and OpenGL.init returns 0, which the client takes as "no OpenGL".
+     */
+    async load(): Promise<boolean> {
+        await ensureWebGpuDevice();
+        registerScriptLibrary('jaggl', { 'jaggl/OpenGL': OpenGL });
+        return true;
+    },
+};

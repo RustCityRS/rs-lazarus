@@ -1,0 +1,28 @@
+// jagdx.GeometryBuffer: where a vertex or index buffer lock put the client's bytes (native memory).
+
+import type { ScriptClass } from '../../jvm/jni';
+import * as memory from '../memory';
+import * as peers from '../peers';
+import { LockBufferStruct } from './resources';
+
+function lock(self: object): LockBufferStruct {
+    const value = peers.nativeOf<LockBufferStruct>(self);
+    if (value === null) throw new Error('IllegalStateException: GeometryBuffer released');
+    return value;
+}
+
+export const GeometryBuffer: ScriptClass = {
+    natives: {
+        'init()V': (self: object) => {
+            peers.attachPeer(self, new LockBufferStruct());
+        },
+        'getAddress()J': (self: object) => lock(self).address,
+        'getSize()I': (self: object) => lock(self).size,
+        'putub([BIII)V': (self: object, src: Int8Array, srcOffset: number, dstOffset: number, length: number) => {
+            memory.write(lock(self).address, dstOffset, src, srcOffset, length);
+        },
+        'getub([BIII)V': (self: object, dst: Int8Array, dstOffset: number, srcOffset: number, length: number) => {
+            memory.read(lock(self).address, srcOffset, dst, dstOffset, length);
+        },
+    },
+};

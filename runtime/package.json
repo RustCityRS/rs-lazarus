@@ -1,0 +1,22 @@
+{
+  "name": "@lazarus/rt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./jvm": "./src/jvm/index.ts",
+    "./gpu": "./src/gpu/index.ts",
+    "./java/*": "./src/java/*.ts",
+    "./javax/*": "./src/javax/*.ts",
+    "./com/*": "./src/com/*.ts",
+    "./netscape/*": "./src/netscape/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "terser": "^5.51.4",
+    "typescript": "6.0.3"
+  }
+}

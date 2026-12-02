@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/lazarus-classfile",
+    "crates/lazarus-hierarchy",
+    "crates/lazarus-mapping",
+    "crates/lazarus-ir",
+    "crates/lazarus-cfg",
+    "crates/lazarus-ts",
+    "crates/lazarus-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["RustCityRS"]
+license = "MIT"
+
+[workspace.dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+lazarus-classfile = { path = "crates/lazarus-classfile" }
+lazarus-hierarchy = { path = "crates/lazarus-hierarchy" }
+lazarus-mapping = { path = "crates/lazarus-mapping" }
+lazarus-ir = { path = "crates/lazarus-ir" }
+lazarus-cfg = { path = "crates/lazarus-cfg" }
+lazarus-ts = { path = "crates/lazarus-ts" }

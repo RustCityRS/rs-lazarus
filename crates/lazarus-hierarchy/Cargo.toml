@@ -1,0 +1,9 @@
+[package]
+name = "lazarus-hierarchy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lazarus-classfile.workspace = true
+serde.workspace = true

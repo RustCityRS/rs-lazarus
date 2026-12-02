@@ -1,0 +1,14 @@
+// javax.sound.sampled.Mixer$Info
+export class Mixer_Info {
+    // javax.sound.sampled.Mixer$Info.name:Ljava/lang/String;
+    private readonly name: string;
+
+    constructor(name: string) {
+        this.name = name;
+    }
+
+    // javax.sound.sampled.Mixer$Info.getName()Ljava/lang/String;
+    getName(): string {
+        return this.name;
+    }
+}

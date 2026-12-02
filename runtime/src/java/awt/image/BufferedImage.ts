@@ -1,0 +1,161 @@
+import type { Hashtable } from '../../util/Hashtable';
+import { Image } from '../Image';
+import { ColorModel } from './ColorModel';
+import { DataBufferInt } from './DataBufferInt';
+import { DirectColorModel } from './DirectColorModel';
+import { Raster } from './Raster';
+
+const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
+const IMAGE_WORDS = new WeakMap<ImageData, Uint32Array>();
+
+function getImageWords(data: ImageData): Uint32Array {
+    let words = IMAGE_WORDS.get(data);
+    if (!words) {
+        words = new Uint32Array(data.data.buffer, data.data.byteOffset, data.data.length >>> 2);
+        IMAGE_WORDS.set(data, words);
+    }
+    return words;
+}
+
+function isStandardOpaqueRgbModel(model: ColorModel | null): boolean {
+    if (model === null) return true;
+    return (
+        model instanceof DirectColorModel &&
+        model.getRGB === DirectColorModel.prototype.getRGB &&
+        model.rmask === 0xff0000 &&
+        model.gmask === 0xff00 &&
+        model.bmask === 0xff
+    );
+}
+
+const TYPE_INT_ARGB = 2;
+const TYPE_INT_ARGB_PRE = 3;
+
+// java.awt.image.BufferedImage
+export class BufferedImage extends Image {
+    private rasterData: Int32Array | null = null;
+    private cmodel: ColorModel | null = null;
+    /** The BufferedImage.TYPE_* it was made with, or 0 (TYPE_CUSTOM) for one built on a raster. */
+    private imageType = 0;
+
+    // java.awt.image.BufferedImage.<init>(III)V
+    constructor(width: number, height: number, imageType: number);
+    // java.awt.image.BufferedImage.<init>(Ljava/awt/image/ColorModel;Ljava/awt/image/WritableRaster;ZLjava/util/Hashtable;)V
+    constructor(
+        cmodel: ColorModel | null,
+        raster: Raster | null,
+        isRasterPremultiplied?: boolean,
+        properties?: Hashtable | null,
+    );
+    constructor(
+        first: ColorModel | number | null,
+        second: Raster | number | null,
+        _third?: boolean | number,
+        _fourth?: Hashtable | null,
+    ) {
+        super();
+        if (typeof first === 'number') {
+            this.width = Math.max(1, first | 0);
+            this.height = Math.max(1, (typeof second === 'number' ? second : 1) | 0);
+            this.rasterData = new Int32Array(this.width * this.height);
+            this.cmodel = new DirectColorModel(32, 0xff0000, 0xff00, 0xff);
+            this.imageType = typeof _third === 'number' ? _third | 0 : 0;
+        } else {
+            this.cmodel = first;
+            const raster = second instanceof Raster ? second : null;
+            this.width = raster?.sampleModel?.width ?? 0;
+            this.height = raster?.sampleModel?.height ?? 0;
+            this.rasterData =
+                raster?.dataBuffer instanceof DataBufferInt ? raster.dataBuffer.data : null;
+        }
+    }
+
+    // java.awt.image.BufferedImage.setRGB(IIII[III)V
+    setRGB(
+        startX: number,
+        startY: number,
+        w: number,
+        h: number,
+        rgbArray: Int32Array | null,
+        offset: number,
+        scansize: number,
+    ): void {
+        if (!rgbArray || !this.rasterData) return;
+        for (let row = 0; row < (h | 0); row++) {
+            const dstRow = ((startY | 0) + row) * this.width + (startX | 0);
+            const srcRow = (offset | 0) + row * (scansize | 0);
+            for (let col = 0; col < (w | 0); col++) {
+                this.rasterData[dstRow + col] = rgbArray[srcRow + col];
+            }
+        }
+    }
+
+    /**
+     * The pixels as ARGB words, for consumers that need alpha (custom cursors). Only
+     * TYPE_INT_ARGB and TYPE_INT_ARGB_PRE carry it; every other image is opaque.
+     */
+    $argbPixels(): Int32Array | null {
+        const raster = this.rasterData;
+        if (raster === null) return null;
+        if (this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE) return raster;
+        const model = this.cmodel ?? new ColorModel();
+        const out = new Int32Array(raster.length);
+        for (let i = 0; i < raster.length; i++) out[i] = model.getRGB(raster[i]) | 0xff000000;
+        return out;
+    }
+
+    override readImageData(
+        ctx: CanvasRenderingContext2D,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+    ): ImageData | null {
+        const raster = this.rasterData;
+        if (raster === null || this.width <= 0 || this.height <= 0) return null;
+        if (this.imageData === null) {
+            this.imageData =
+                typeof ctx.createImageData === 'function'
+                    ? ctx.createImageData(this.width, this.height)
+                    : new ImageData(this.width, this.height);
+            this.rgbaBytes = this.imageData.data;
+        }
+        const target = this.imageData;
+        const rgba = target.data;
+        const imgW = this.width;
+
+        if (
+            LITTLE_ENDIAN &&
+            rgba.BYTES_PER_ELEMENT === 1 &&
+            (rgba.byteOffset & 3) === 0 &&
+            isStandardOpaqueRgbModel(this.cmodel)
+        ) {
+            const words = getImageWords(target);
+            for (let row = y; row < y + h; row++) {
+                const start = row * imgW + x;
+                const end = start + w;
+                for (let pos = start; pos < end; pos++) {
+                    const rgb = raster[pos];
+                    words[pos] =
+                        0xff000000 | ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >>> 16) & 0xff);
+                }
+            }
+            return target;
+        }
+
+        const model = this.cmodel ?? new ColorModel();
+        for (let row = y; row < y + h; row++) {
+            let pos = row * imgW + x;
+            let index = pos * 4;
+            for (let col = 0; col < w; col++) {
+                const argb = model.getRGB(raster[pos++]);
+                rgba[index] = (argb >>> 16) & 0xff;
+                rgba[index + 1] = (argb >>> 8) & 0xff;
+                rgba[index + 2] = argb & 0xff;
+                rgba[index + 3] = (argb >>> 24) & 0xff;
+                index += 4;
+            }
+        }
+        return target;
+    }
+}
