@@ -1,4 +1,4 @@
-// jaggl.OpenGL: Jagex's OpenGL binding over the WebGPU GL driver (runtime/gpu).
+// jaggl.OpenGL: Jagex's OpenGL binding over the WebGPU GL driver (std/src/gpu).
 //
 // A jaggl.OpenGL owns surfaces: `init` makes the first on the client's canvas, `prepareSurface`
 // adds one per further canvas, `setSurface` switches between them. Each surface is a WebGPU

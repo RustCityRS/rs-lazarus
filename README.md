@@ -42,7 +42,7 @@ Decompiles RuneScape 2 client JARs into strict TypeScript projects that run in t
 - Rust 1.95 or newer (the workspace uses edition 2024)
 - [Bun](https://bun.sh), on `PATH` or named by the `BUN` environment variable, to bundle the client
 - [zig](https://ziglang.org), to compile the WASM kernels. It is found through `--zig`, the `ZIG` environment variable, `PATH`, or the Python `ziglang` package.
-- the runtime's packages (TypeScript and Terser), installed once with `bun install` in `runtime/`
+- the runtime's packages (TypeScript and Terser), installed once with `bun install` in `std/`
 - `ffmpeg`, only when using `--soundfont`
 
 ### Build
@@ -73,7 +73,7 @@ lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loade
 | `--rev <label>`          | revision label used in provenance comments, e.g. `647`                       |
 | `--overlay <jar>`        | loader JAR whose matching classes replace stub versions in the main JAR      |
 | `--zig <path>`           | the `zig` compiler for the WASM kernels                                      |
-| `--runtime-path <path>`  | path from the output directory to `runtime/` (default `../../runtime`)       |
+| `--std-path <path>`      | path from the output directory to `std/` (default `../../std`)               |
 | `--no-unscatter`         | leave scattered statics where the obfuscator put them                        |
 | `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                        |
 | `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                    |
@@ -81,7 +81,7 @@ lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loade
 The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `client.html`, `tsconfig.json` and `package.json`. To type-check it with the runtime's TypeScript:
 
 ```sh
-node runtime/node_modules/typescript/bin/tsc --noEmit -p out/647
+node std/node_modules/typescript/bin/tsc --noEmit -p out/647
 ```
 
 ### Other commands

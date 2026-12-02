@@ -10,7 +10,7 @@
 // natives is. Any other library is searched by JNI name (`Java_<class>_<method>`, then the long
 // overloaded form). A symbol nobody provides throws UnsatisfiedLinkError at the call, as on a JVM.
 //
-// The C side (`runtime/csrc/jni/jni_host.c`) calls back into the host imports below for every
+// The C side (`std/csrc/jni/jni_host.c`) calls back into the host imports below for every
 // JNIEnv function. A jobject is a handle into the tables here: local handles live for one native
 // call, global ones until DeleteGlobalRef. Fields and methods are resolved by JVM name and
 // descriptor through the tables decompiled classes register with `registerJniClass`, after a
@@ -374,7 +374,7 @@ interface JniLibraryExports {
     readonly _initialize?: () => void;
 }
 
-/** A native library compiled to WebAssembly against `runtime/csrc/jni`. */
+/** A native library compiled to WebAssembly against `std/csrc/jni`. */
 export class JniLibrary {
     private exportsRef: JniLibraryExports | null = null;
     private exportTable: Record<string, unknown> = {};

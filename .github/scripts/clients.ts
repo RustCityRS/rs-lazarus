@@ -126,11 +126,11 @@ function run(cmd: string, args: string[]): void {
 function decompile(): void {
     const exe = process.platform === 'win32' ? 'lazarus.exe' : 'lazarus';
     const lazarus = process.env.LAZARUS ?? join(root, 'target/release', exe);
-    const tsc = join(root, 'runtime/node_modules/typescript/bin/tsc');
+    const tsc = join(root, 'std/node_modules/typescript/bin/tsc');
     for (const c of clients) {
         const out = join(outRoot, c.name);
         const args = ['decompile', jarPath(c.client), '-o', out, '--rev', c.name];
-        args.push('--runtime-path', relative(out, join(root, 'runtime')));
+        args.push('--std-path', relative(out, join(root, 'std')));
         if (c.overlay !== undefined) args.push('--overlay', jarPath(c.overlay));
         if (c.mapping) args.push('-m', join(root, c.mapping));
         run(lazarus, args);

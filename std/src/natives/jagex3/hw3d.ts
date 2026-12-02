@@ -1,5 +1,5 @@
 // hw3d: fills the X toolkits' vertex buffers (jagex3.graphics2.hw.NativeInterface), C compiled to
-// WebAssembly (`runtime/csrc/hw3d`) and driven through the JNI bridge.
+// WebAssembly (`std/csrc/hw3d`) and driven through the JNI bridge.
 //
 // It works in the client's native memory (`natives/memory`), which it imports: the buffers it
 // fills are jaclib heap buffers and mapped GL buffers, and it writes them in place. Its malloc

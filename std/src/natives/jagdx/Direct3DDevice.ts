@@ -1,4 +1,4 @@
-// The native side of a jagdx.IDirect3DDevice: Direct3D 9 on the WebGPU GL driver (runtime/gpu).
+// The native side of a jagdx.IDirect3DDevice: Direct3D 9 on the WebGPU GL driver (std/src/gpu).
 //
 // Direct3D's state goes to the driver's GL state: render states to enables, blending, depth and fog as
 // they are set; texture stage states to GL_COMBINE texture environments, sampler states to the bound

@@ -1,5 +1,5 @@
 // jagtheora: Jagex's JNI binding of Xiph's Ogg, Theora and Vorbis decoders, which the client plays
-// its videos with (`runtime/csrc/jagtheora`, driven through the JNI bridge).
+// its videos with (`std/csrc/jagtheora`, driven through the JNI bridge).
 //
 // Its exports are the natives' own JNI names (`Java_jagtheora_ogg_OggPage_isBOS`): jagtheora's
 // classes keep their names in every revision, so no mapping binds them.

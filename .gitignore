@@ -1,8 +1,8 @@
 /target
 /out
 /.openrs2
-/runtime/node_modules
-/runtime/dist
+/std/node_modules
+/std/dist
 *.log
 .DS_Store
 Thumbs.db

@@ -56,12 +56,12 @@ pub struct EmitOptions {
     pub revision_label: Option<String>,
     /// Path or package specifier for `@lazarus/rt` (default: `@lazarus/rt`).
     pub runtime_package: String,
-    /// Relative path from output project to `runtime/` for `package.json` dependency.
+    /// Relative path from output project to `std/` for `package.json` dependency.
     pub runtime_local_path: Option<String>,
     /// Relocate Jagex-scattered static fields/methods back to their affinity owners and cluster
     /// unresolved shared globals into `StaticGroup_*` classes (`None` = auto-detect scattering).
     pub unscatter_statics: Option<bool>,
-    /// Optional explicit path to the `zig` compiler used to build `runtime/csrc/` WASM kernels.
+    /// Optional explicit path to the `zig` compiler used to build `std/csrc/` WASM kernels.
     pub zig_path: Option<String>,
     /// Optional `.sf2` SoundFont path to Opus-encode and bake directly into `tinymidipcm.wasm`
     /// (only used when the client actually pulls in `tinymidipcm`).

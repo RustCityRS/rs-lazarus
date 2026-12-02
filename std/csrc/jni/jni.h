@@ -2,7 +2,7 @@
  * JNI for native libraries compiled to WebAssembly and driven by the rs-lazarus runtime.
  *
  * Only the part of JNI the vendored libraries call is declared. `jni_host.c` implements it by
- * calling into `runtime/src/jvm/jni.ts`, where every `jobject` is a handle to a JavaScript object,
+ * calling into `std/src/jvm/jni.ts`, where every `jobject` is a handle to a JavaScript object,
  * so a library sees the decompiled client's real objects, fields and methods. Add a member here
  * and in `jni_host.c` (and its host import in jni.ts) when a library needs more of JNI.
  */

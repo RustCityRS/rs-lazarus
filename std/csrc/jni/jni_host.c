@@ -1,5 +1,5 @@
 /*
- * JNIEnv for native libraries compiled to WebAssembly, backed by `runtime/src/jvm/jni.ts`.
+ * JNIEnv for native libraries compiled to WebAssembly, backed by `std/src/jvm/jni.ts`.
  *
  * Every jobject is a handle the host hands out (0 is null). Field and method IDs come from the
  * host too, which resolves them by their JVM name and descriptor against the decompiled classes.

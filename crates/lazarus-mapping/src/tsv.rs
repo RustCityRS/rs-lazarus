@@ -29,7 +29,7 @@
 //! **byte offset** of the instruction following the variable's first store, or 0 for the variable
 //! that holds the value present at method entry.
 //!
-//! A `jni` row ties a member of this client to a native library (`runtime/csrc/<library>`) that
+//! A `jni` row ties a member of this client to a native library (`std/csrc/<library>`) that
 //! names everything after itself rather than after one revision's obfuscated names. Its `name` is
 //! `<library>:` followed by
 //! - `<Class>.<name>` for a native method: the library's `Java_<library>_<Class>_<name>` export, as

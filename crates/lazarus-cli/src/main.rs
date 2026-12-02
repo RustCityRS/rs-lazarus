@@ -58,15 +58,15 @@ enum Commands {
         #[arg(long)]
         rev: Option<String>,
 
-        /// Relative path from output directory to `runtime/` (default: `../../runtime`)
-        #[arg(long)]
-        runtime_path: Option<String>,
+        /// Relative path from output directory to `std/` (default: `../../std`)
+        #[arg(long, alias = "runtime-path")]
+        std_path: Option<String>,
 
         /// Disable automatic static-member unscrambling/clustering on scattered JARs
         #[arg(long)]
         no_unscatter: bool,
 
-        /// Path to the `zig` compiler used to build WASM kernels from `runtime/csrc/`
+        /// Path to the `zig` compiler used to build WASM kernels from `std/csrc/`
         #[arg(long)]
         zig: Option<String>,
 
@@ -132,7 +132,7 @@ fn main() -> ExitCode {
                 overlay,
                 mapping,
                 rev,
-                runtime_path,
+                std_path,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -143,7 +143,7 @@ fn main() -> ExitCode {
                 overlay,
                 mapping,
                 rev,
-                runtime_path,
+                std_path,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -494,7 +494,7 @@ fn run_decompile(
     overlay_path: Option<PathBuf>,
     mapping_path: Option<PathBuf>,
     rev: Option<String>,
-    runtime_path: Option<String>,
+    std_path: Option<String>,
     no_unscatter: bool,
     zig_path: Option<String>,
     soundfont_path: Option<String>,
@@ -550,7 +550,7 @@ fn run_decompile(
     let options = EmitOptions {
         revision_label: rev,
         runtime_package: "@lazarus/rt".to_string(),
-        runtime_local_path: runtime_path,
+        runtime_local_path: std_path,
         unscatter_statics: if no_unscatter { Some(false) } else { None },
         zig_path,
         soundfont_path,

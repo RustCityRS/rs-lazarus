@@ -51,7 +51,7 @@ jobs:
         run: cargo build --release
 
       - name: Install runtime packages
-        working-directory: runtime
+        working-directory: std
         run: bun install --frozen-lockfile
 
       - name: Decompile

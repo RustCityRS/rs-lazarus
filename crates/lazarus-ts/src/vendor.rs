@@ -1,5 +1,5 @@
-//! Vendors the exact subset of `runtime/src/` modules needed by a decompiled client into
-//! `out/<client>/src/std/` and compiles the C WASM kernels from `runtime/csrc/` via `zig cc`
+//! Vendors the exact subset of `std/src/` modules needed by a decompiled client into
+//! `out/<client>/src/std/` and compiles the C WASM kernels from `std/csrc/` via `zig cc`
 //! directly into `out/<client>/wasm/`, producing a 100% self-contained standalone TypeScript
 //! project with zero external dependencies and zero prebuilt `.wasm` binaries in the repo.
 
@@ -14,7 +14,7 @@ use flate2::write::DeflateEncoder;
 use crate::Result;
 use crate::jdk_map::{ImportCollector, jdk_module_subpath};
 
-/// Locate the workspace `runtime/` directory so we can vendor its TypeScript shims and WASM
+/// Locate the workspace `std/` directory so we can vendor its TypeScript shims and WASM
 /// kernels into the generated client.
 pub fn locate_runtime_dir(explicit: Option<&str>) -> Option<PathBuf> {
     if let Some(raw) = explicit {
@@ -25,10 +25,10 @@ pub fn locate_runtime_dir(explicit: Option<&str>) -> Option<PathBuf> {
         }
     }
     let candidates = [
-        PathBuf::from("runtime"),
-        PathBuf::from("../runtime"),
-        PathBuf::from("../../runtime"),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime"),
+        PathBuf::from("std"),
+        PathBuf::from("../std"),
+        PathBuf::from("../../std"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
     ];
     candidates
         .into_iter()
@@ -55,7 +55,7 @@ pub fn vendor_runtime_std(
     let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
         return Err(crate::EmitError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "could not locate `runtime/` directory to vendor into `src/std/` (pass --runtime-path)",
+            "could not locate `std/` directory to vendor into `src/std/` (pass --std-path)",
         )));
     };
     let rt_src = runtime_dir.join("src");
@@ -211,7 +211,7 @@ fn runtime_closure(rt_src: &Path, seeds: &BTreeSet<String>) -> BTreeSet<String> 
 }
 
 /// Bundles and Terser-minifies `out_dir/src/boot.ts` -> `out_dir/dist/client.js` (no `.map` file)
-/// using `runtime/tools/bundle.ts`, which also writes `out_dir/dist/client.html` (with the page's
+/// using `std/tools/bundle.ts`, which also writes `out_dir/dist/client.html` (with the page's
 /// code from `src/page.ts` inline when there is one, for a client hosted in a worker).
 pub fn bundle_client(out_dir: &Path, explicit_runtime_path: Option<&str>) -> Result<()> {
     let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
@@ -309,7 +309,7 @@ fn run_zig_cc(zig: &Path, args: &[&str], label: &str) -> Result<()> {
     Ok(())
 }
 
-/// Compiles ONLY the requested C WASM kernels from `runtime/csrc/` directly into `out_wasm/`
+/// Compiles ONLY the requested C WASM kernels from `std/csrc/` directly into `out_wasm/`
 /// in parallel using `zig cc`.
 #[allow(clippy::too_many_arguments)]
 fn compile_wasm_kernels(
@@ -327,7 +327,7 @@ fn compile_wasm_kernels(
     let Some(zig) = locate_zig(explicit_zig_path) else {
         return Err(crate::EmitError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "could not locate `zig` compiler to build WASM kernels from `runtime/csrc/` \
+            "could not locate `zig` compiler to build WASM kernels from `std/csrc/` \
              (install `zig` on PATH, set the `ZIG` environment variable, or pass `--zig <path>`)",
         )));
     };
@@ -386,8 +386,8 @@ fn compile_wasm_kernels(
     })
 }
 
-/// A native library built from `runtime/csrc/<csrc_dir>` against the JNI bridge in
-/// `runtime/csrc/jni`, and the runtime module (`runtime/src/<ts_module>.ts`, or its `index.ts`) that
+/// A native library built from `std/csrc/<csrc_dir>` against the JNI bridge in
+/// `std/csrc/jni`, and the runtime module (`std/src/<ts_module>.ts`, or its `index.ts`) that
 /// instantiates it.
 pub struct JniLibrary {
     /// The name the client loads it under: `sw3d` for `sw3d.dll` / `libsw3d.so`.
@@ -406,7 +406,7 @@ pub struct JniLibrary {
     pub include_dirs: &'static [&'static str],
     /// Compiler flags of this library's own.
     pub cflags: &'static [&'static str],
-    /// Whether it works in the client's native memory (`runtime/src/natives/memory.ts`), which it
+    /// Whether it works in the client's native memory (`std/src/natives/memory.ts`), which it
     /// imports, with `malloc` from `csrc/native-memory`, instead of a memory of its own: for a
     /// library that writes into buffers other native libraries allocate.
     pub shared_memory: bool,
@@ -507,7 +507,7 @@ pub fn jni_libraries_by_package(
         .collect()
 }
 
-/// A native library implemented in TypeScript (`runtime/src/<ts_module>`). A client gets it when it
+/// A native library implemented in TypeScript (`std/src/<ts_module>`). A client gets it when it
 /// declares natives in the packages the library provides, whose class names its natives keep in
 /// every revision (no mapping needed).
 pub struct ScriptLibrary {
@@ -982,7 +982,7 @@ fn build_js5_inflate(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()>
 }
 
 /// NESSIE's Whirlpool 3.0 reference code behind a begin/update/finish adapter over a 16 KB input
-/// window (`runtime/csrc/js5-whirlpool`).
+/// window (`std/csrc/js5-whirlpool`).
 fn build_js5_whirlpool(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
     let adapter = csrc_dir.join("js5-whirlpool").join("adapter.c");
     if !adapter.is_file() {

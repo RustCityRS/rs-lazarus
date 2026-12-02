@@ -7,7 +7,7 @@ import { nth_identifier } from './identifier.js';
 
 const clientDirArg = process.argv[2];
 if (!clientDirArg) {
-    console.error('Usage: bun runtime/tools/bundle.ts <clientDir> [dev]');
+    console.error('Usage: bun std/tools/bundle.ts <clientDir> [dev]');
     process.exit(1);
 }
 

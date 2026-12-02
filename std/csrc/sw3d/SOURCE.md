@@ -132,7 +132,7 @@ Across all **18** stock 647 `sw3d.dll` comparison suites (`test/647/sw3d-wasm.te
 
 ## rs-lazarus Changes
 
-This copy comes from client-ts (branch `647`) and is built by `lazarus-ts`'s `vendor.rs`, not `build.py`. It runs under the generic JNI bridge (`runtime/csrc/jni/jni_host.c`, `runtime/src/jvm/jni.ts`), so client-ts's `wasm_jni.c`, `wasm_surface.c` and `wasm_bridge.c` are left out:
+This copy comes from client-ts (branch `647`) and is built by `lazarus-ts`'s `vendor.rs`, not `build.py`. It runs under the generic JNI bridge (`std/csrc/jni/jni_host.c`, `std/src/jvm/jni.ts`), so client-ts's `wasm_jni.c`, `wasm_surface.c` and `wasm_bridge.c` are left out:
 
 - No export or callback is named after a client revision. Each export is `Java_sw3d_<Class>_<name>`, as though `sw3d.<Class>` declared `native <name>` (`Java_i_v` above is `Java_sw3d_Model_mirror`). The client methods sw3d calls back are looked up as `askForTexture(S)Z`, `askForMetrics(S)Z` and `buildShadow()Ljava/lang/Object;`, which were 647's `WA`, `c` and `OA`. The `jni` rows of each revision's mapping (`mappings/<revision>.tsv`) tie its natives and callbacks to these names, so `mappings/647.tsv` also translates the 647 names used above. The 667 sources named 647's `i.B(JIZ)V` `Java_i_J`, so the old `aliases.c` shim between the two is gone. lazarus-ts vendors sw3d only for a client whose mapping binds natives to it, and writes the bindings into the generated `$jni.ts` (`bindJniLibrary`).
 - `surface_host.c` presents through the `lazarus_sw3d.present` import, and `sw3d_wasm.h` is force-included to compile away the diagnostic `getenv`/stdio calls.

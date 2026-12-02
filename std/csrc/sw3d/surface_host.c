@@ -2,7 +2,7 @@
  * The surface sw3d draws into, presented through the rs-lazarus runtime.
  *
  * Replaces surface.m (macOS/JAWT). The pixels live in linear memory, 0x00RRGGBB per pixel like the
- * original's BGRX bitmap. A present hands them to `runtime/src/natives/sw3d.ts`, which puts them on
+ * original's BGRX bitmap. A present hands them to `std/src/natives/sw3d.ts`, which puts them on
  * the canvas the surface was made for; the surface holds a global reference to that canvas.
  */
 
