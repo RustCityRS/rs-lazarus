@@ -3915,7 +3915,7 @@ fn write_project_configs(out_dir: &Path) -> Result<()> {
     "build": "bun build src/boot.ts --outdir dist --entry-naming client.js --target browser --minify"
   }},
   "devDependencies": {{
-{webgpu}    "typescript": "6.0.3"
+{webgpu}    "typescript": "7.0.2"
   }}
 }}
 "#

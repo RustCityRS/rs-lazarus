@@ -1,5 +1,6 @@
 import { relative, resolve } from 'node:path';
-import ts from 'typescript';
+// TypeScript 7 has no stable JavaScript API yet: the type checker this needs is 6.0.3's.
+import ts from 'typescript6';
 import type { ManglePropertiesOptions } from 'terser';
 
 function isClassMember(
