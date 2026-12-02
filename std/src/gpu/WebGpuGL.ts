@@ -620,7 +620,11 @@ export default class WebGpuGL implements GL {
     glBegin(mode: GLenum): void {
         if (mode !== E.GL_LINES && mode !== E.GL_LINE_LOOP && mode !== E.GL_TRIANGLES && mode !== E.GL_TRIANGLE_FAN && mode !== E.GL_QUADS) throw unsupported('glBegin mode', mode);
         if (this.compiling === null) {
-            this.immediate.begin(mode, this.state);
+            // The units a stage can read coordinates from: any with a target enabled, every one under a GLSL program.
+            const units = this.state.units;
+            const coordMask =
+                this.glslProgram !== null ? 3 : (units.length > 0 && units[0].targetEnabled.selected !== 0 ? 1 : 0) | (units.length > 1 && units[1].targetEnabled.selected !== 0 ? 2 : 0);
+            this.immediate.begin(mode, this.state, coordMask);
         } else {
             const f = this.compiling.fast;
             if (f !== null && f !== undefined) {
@@ -1395,6 +1399,15 @@ export default class WebGpuGL implements GL {
         const count = primitive === 4 ? primitives * 3 : primitive === 2 ? primitives * 2 : primitive === 5 ? primitives + 2 : primitive === 3 ? primitives + 1 : primitives;
         const topology = primitive === 4 ? 'triangle-list' : primitive === 5 ? 'triangle-strip' : primitive === 2 ? 'line-list' : primitive === 3 ? 'line-strip' : 'point-list';
         this.indexed.drawOffset(this, host, count, firstIndex * indexBytes, indexBytes, topology, baseVertex);
+    }
+
+    /**
+     * jagdx's solid fills and lines (Direct3DDevice.drawSolid): `count` untextured vertices already in clip space, all
+     * of one colour, drawn by the immediate renderer so that successive ones join one draw.
+     */
+    drawDirect3DSolid(mode: GLenum, clip: Float64Array, count: number, colour: Float32Array): void {
+        if (this.compiling !== null || !this.immediate.isIdle()) throw new GlUnsupported('Direct3D draw inside a display list or glBegin');
+        this.immediate.drawSolid(this, this.requireHost(), mode, clip, count, colour);
     }
 
     // jagdx (natives/jagdx): Direct3D shaders in place of fixed-function vertex processing.

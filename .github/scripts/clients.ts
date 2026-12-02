@@ -1,8 +1,8 @@
 // Publishes decompiled clients. Each client in `.github/clients.json` is downloaded from the
 // OpenRS2 archive, decompiled with lazarus and pushed to its own branch, `client/<name>`, as a
 // single commit dated when the client was built. The commit holds the output's `dist/` (the
-// bundled page, which needs nothing else) and what building it again takes: `src/`, `wasm/`,
-// `tsconfig.json` and `package.json`.
+// bundled page, which needs nothing else), what building it again takes (`src/`, `wasm/`,
+// `tsconfig.json` and `package.json`) and its README.
 //
 //   bun .github/scripts/clients.ts fetch       download the clients into .openrs2/ (files already there are kept)
 //   bun .github/scripts/clients.ts decompile   decompile them into out/<name> and type-check the output
@@ -47,7 +47,7 @@ interface Artifact {
 
 const ARCHIVE = 'https://archive.openrs2.org/clients';
 /** What of a client's output goes on its branch. */
-const PUBLISHED = ['src', 'dist', 'wasm', 'tsconfig.json', 'package.json'];
+const PUBLISHED = ['README.md', 'src', 'dist', 'wasm', 'tsconfig.json', 'package.json'];
 const root = resolve(import.meta.dir, '../..');
 const clients: Client[] = JSON.parse(readFileSync(join(root, '.github/clients.json'), 'utf8'));
 const cache = resolve(root, process.env.OPENRS2_CACHE ?? '.openrs2');
@@ -137,6 +137,8 @@ function decompile(): void {
         if (c.overlay !== undefined) args.push('--overlay', jarPath(c.overlay));
         if (c.mapping) args.push('-m', join(root, c.mapping));
         if (c.soundfont) args.push('--soundfont', join(root, c.soundfont));
+        // the build date the generated files' notice states
+        args.push('--built', readMeta(c.client).timestamp.slice(0, 10));
         run(lazarus, args);
         // the output's own packages (e.g. @webgpu/types), which its type-check needs
         run('bun', ['install'], out);
@@ -179,6 +181,8 @@ function publish(): void {
         rmSync(index, { force: true });
         const message = [
             `RuneScape ${c.name}`,
+            '',
+            `This commit is dated when the client was built (${readMeta(c.client).timestamp} UTC), not when it was decompiled.`,
             '',
             `Decompiled by rs-lazarus ${version} (${head}) from the OpenRS2 archive:`,
             '',

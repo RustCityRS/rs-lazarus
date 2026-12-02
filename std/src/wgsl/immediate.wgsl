@@ -12,6 +12,10 @@ struct Varying {
     return Varying(pos, color, uv0, uv1, uvBounds, uvR);
 }
 
+@vertex fn solidVertex(@location(0) pos: vec4f, @location(1) color: vec4f) -> Varying {
+    return Varying(pos, color, vec2f(0), vec2f(0), vec4f(0), vec2f(0));
+}
+
 @fragment fn fragment(v: Varying) -> @location(0) vec4f {
     var outColor = v.color;
     /* @FRAGMENT_OPERATIONS */

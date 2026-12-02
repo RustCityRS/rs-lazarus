@@ -90,12 +90,9 @@ export class Toolkit {
 /**
  * A custom cursor's picture: the image as a PNG data URL with its hotspot, or `none` for a fully
  * transparent image (how the client hides the cursor). Null, the default cursor, when the image
- * has no pixels the runtime can read or there is no document to draw it with.
+ * has no pixels the runtime can read.
  *
- * The image is cropped to its visible pixels (and the hotspot). Chrome drops a custom cursor
- * larger than 32x32 screen pixels whenever it would reach past the edge of the page, so as not to
- * cover the browser's own UI. The client's cursors are 32x32 images mostly left empty; cropped,
- * there is less to crop again near the page's edges (web/canvas-cursor).
+ * Trim transparent margins while retaining the hotspot so the native bitmap fits closer to an edge.
  */
 function customCursorImage(image: Image | null, hotSpot: Point | null): CursorImage | 'none' | null {
     if (!(image instanceof BufferedImage)) return null;

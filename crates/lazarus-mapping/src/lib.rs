@@ -7,8 +7,8 @@ use lazarus_hierarchy::is_js_ts_reserved;
 use serde::{Deserialize, Serialize};
 
 pub use tsv::{
-    ClassMapping, FieldMapping, JniMapping, LocalMapping, MappingError, MappingSet, MethodMapping,
-    Result,
+    AppletParam, ClassMapping, FieldMapping, JniMapping, LocalMapping, MappingError, MappingSet,
+    MethodMapping, Result,
 };
 
 /// Member key `(obf_class, obf_name, obf_descriptor)`.

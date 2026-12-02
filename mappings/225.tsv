@@ -6256,7 +6256,7 @@ field	m	p	I			maxDeltaZ
 field	m	q	I			minDeltaY	
 field	m	r	I			maxDeltaY	
 method	m	<init>	()V			<init>	
-class	mb					LocMerge	
+class	mb					jagex3/client/LocMerge	
 field	mb	e	I			field644	obfuscator junk field (opaque predicate / dummy arithmetic)
 field	mb	f	I			level	
 field	mb	g	I			layer	
@@ -8709,3 +8709,7 @@ local	zb	a	(ZLkb;)V	7	247	junkCounter
 local	zb	a	(ZLkb;)V	7	250	junkCounter	
 method	zb	<init>	()V			<init>	
 method	zb	<clinit>	()V			<clinit>	
+applet						free=0	`1`: a free-to-play world, where members' items show as members-only objects. Anything else: a members' world.
+applet						lowmem=0	`1`: low memory mode (low detail). Anything else: high detail.
+applet						nodeid=10	Required. The world's number. The friends list puts friends on this world first.
+applet						portoff=0	Required. The port offset: the Java client connects to port 43594 + portoff and fetches files from port 80 + portoff. In the browser it connects to the page's host instead (see `ws`).

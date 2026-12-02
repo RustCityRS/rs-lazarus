@@ -77,8 +77,9 @@ lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loade
 | `--no-unscatter`         | leave scattered statics where the obfuscator put them                        |
 | `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                        |
 | `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                    |
+| `--built <YYYY-MM-DD>`   | when the client was built, for its notices (default: the jar's newest entry) |
 
-The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `client.html`, `tsconfig.json` and `package.json`. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
+The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws` (from the mapping's `applet` rows), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client takes its applet parameters only from the `jav_config.ws` its server serves next to the page, overridable in the page's query string, and does not start without one; each output's README lists the parameters (from the mapping's `applet` rows). To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
 
 ```sh
 (cd out/647 && bun install)

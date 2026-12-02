@@ -12,7 +12,6 @@ import { startWorkerDisplay } from './worker-display';
 
 export interface AppletBootConfig {
     canvasId?: string;
-    defaultParams?: Record<string, string>;
     codeBase?: string;
     wsUrl?: string;
     storageNamespace?: string;
@@ -135,36 +134,19 @@ async function runApplet<T extends Applet>(
     initStorage: () => Promise<void>,
 ): Promise<T> {
     const search = new URLSearchParams(place.search);
-    const params: Record<string, string> = {
-        nodeid: '10',
-        portoff: '0',
-        lowmem: '0',
-        free: '0',
-        worldid: '1',
-        modewhere: '0',
-        modewhat: '0',
-        lang: '0',
-        advertsuppressed: '1',
-        objecttag: '0',
-        js: '0',
-        game: '0',
-        affid: '0',
-        country: '0',
-        haveie6: '0',
-        ...(config.defaultParams ?? {}),
-    };
-    // A world's own page (rs-majula) passes no applet parameters: they are in its jav_config.ws, as
-    // for the desktop client. A host without one answers 404 and the defaults stand.
-    try {
-        const response = await fetch(`${place.origin}/jav_config.ws`);
-        if (response.ok) {
-            for (const line of (await response.text()).split(/\r?\n/)) {
-                const m = /^param=([^=]+)=(.*)$/.exec(line);
-                if (m) params[m[1]] = m[2];
-            }
-        }
-    } catch {
-        // no jav_config.ws
+    // The applet's parameters, as the desktop client gets them: the `param=` lines of the server's
+    // jav_config.ws, next to the page. The page's query string can override any of them. There are
+    // no defaults: a parameter neither sets is missing, and `getParameter` returns null for it, as
+    // in Java. Without jav_config.ws the client does not start.
+    const configUrl = new URL('jav_config.ws', `${place.origin}${place.pathname}`).href;
+    const response = await fetch(configUrl);
+    if (!response.ok) {
+        throw new Error(`The client takes its parameters from ${configUrl}, which answered ${response.status}`);
+    }
+    const params: Record<string, string> = {};
+    for (const line of (await response.text()).split(/\r?\n/)) {
+        const m = /^param=([^=]+)=(.*)$/.exec(line);
+        if (m) params[m[1]] = m[2];
     }
     for (const [k, v] of search.entries()) {
         params[k] = v;

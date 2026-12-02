@@ -39,6 +39,14 @@ const server = Bun.serve<WsProxyData>({
             });
         }
 
+        // the client's parameters (next to the page): the example the decompiler put in dist/,
+        // or else the upstream server's
+        if (url.pathname === '/jav_config.ws' && existsSync(join(clientDir, 'dist', 'jav_config.ws'))) {
+            return new Response(Bun.file(join(clientDir, 'dist', 'jav_config.ws')), {
+                headers: { 'content-type': 'text/plain; charset=ISO-8859-1', 'cache-control': 'no-store' },
+            });
+        }
+
         if (url.pathname.startsWith('/dist/')) {
             const localPath = join(clientDir, url.pathname.slice(1));
             if (existsSync(localPath)) {

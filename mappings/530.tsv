@@ -16043,3 +16043,16 @@ method	wm	a	()V			jagex4/dash3d/GroundShadowBlock.unload
 method	wm	b	()V			draw	
 local	wm	b	()V	1	4	gl	
 sync	jb	d	(B)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
+applet						advertsuppressed=1	`1`: adverts are suppressed.
+applet						affid=0	The affiliate id, used in the website's URLs. Missing or not a number: 0.
+applet						country=0	The player's country, by id. Missing: none; not a number: 0.
+applet						game=0	`1`: game variant 1 instead of RuneScape (with shift-click menus, among other changes). Anything else: RuneScape.
+applet						haveie6=0	`1`: the browser is Internet Explorer 6, whose Java has 64 MB: the client frees its caches when it uses more.
+applet						js=0	`1`: the page can run JavaScript, which the client then uses to open web pages.
+applet						lang=0	The language: 0 English, 1 German, 2 French, 3 Brazilian Portuguese. Missing or not a number: 0.
+applet						modewhat=0	Required. Which build it is: 0 live, 1 release candidate, 2 work in progress. Anything else counts as 0.
+applet						modewhere=0	Required. Where the client runs: 0 live (the Java client connects to port 43594, or 443), 1 office (ports from `worldid`). Anything else counts as 0.
+applet						objecttag=0	Read, but not used.
+applet						openwinjs=0	`1`: the client opens new windows through JavaScript.
+applet						settings=	The settings string from the website, sent with the login. Missing: empty.
+applet						worldid=1	Required. The world's number. Off live (`modewhere` 1), the Java client connects to port 40000 + worldid, or 50000 + worldid.

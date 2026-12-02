@@ -107,7 +107,15 @@ fs.mkdirSync(distDir, { recursive: true });
 for (const stale of ['boot.js', 'boot.js.map', 'client.js.map']) {
     fs.rmSync(resolve(distDir, stale), { force: true });
 }
-fs.writeFileSync(resolve(distDir, 'client.js'), source);
+// The notice the decompiler put at the top of the client's files (that they are generated, and
+// where to change them), from boot.ts's leading comment.
+const notice: string[] = [];
+for (const line of fs.readFileSync(entrypoint, 'utf8').split(/\r?\n/)) {
+    if (!line.startsWith('//')) break;
+    notice.push(line.replace(/^\/\/ ?/, '').replaceAll('*/', '* /'));
+}
+const banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
+fs.writeFileSync(resolve(distDir, 'client.js'), banner + source);
 // from older builds: a separate page script (its code is now inline in client.html), and the
 // page under its old name
 fs.rmSync(resolve(distDir, 'page.js'), { force: true });

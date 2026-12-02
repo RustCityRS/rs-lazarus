@@ -17,6 +17,8 @@ pub struct LoadedArchive {
     pub nested_jars: Vec<String>,
     pub native_libs: Vec<String>,
     pub parse_warnings: Vec<String>,
+    /// When the archive was made: its newest entry's date, `YYYY-MM-DD` (none for a class file).
+    pub built: Option<String>,
 }
 
 /// Load a `.jar`/`.zip` archive or a single `.class` file from disk.
@@ -33,6 +35,7 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
             nested_jars: Vec::new(),
             native_libs: Vec::new(),
             parse_warnings: Vec::new(),
+            built: None,
         });
     }
 
@@ -44,9 +47,21 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
     let mut nested_jars = Vec::new();
     let mut native_libs = Vec::new();
     let mut parse_warnings = Vec::new();
+    let mut newest: Option<(u16, u8, u8, u8, u8, u8)> = None;
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
+        if let Some(t) = entry.last_modified() {
+            let at = (
+                t.year(),
+                t.month(),
+                t.day(),
+                t.hour(),
+                t.minute(),
+                t.second(),
+            );
+            newest = newest.max(Some(at));
+        }
         if entry.is_dir() {
             continue;
         }
@@ -90,5 +105,6 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
         nested_jars,
         native_libs,
         parse_warnings,
+        built: newest.map(|(y, m, d, ..)| format!("{y:04}-{m:02}-{d:02}")),
     })
 }

@@ -62,6 +62,11 @@ enum Commands {
         #[arg(long, alias = "runtime-path")]
         std_path: Option<String>,
 
+        /// When the client was built (`YYYY-MM-DD`), for the generated files' notice (default: the
+        /// date of the jar's newest entry)
+        #[arg(long)]
+        built: Option<String>,
+
         /// Disable automatic static-member unscrambling/clustering on scattered JARs
         #[arg(long)]
         no_unscatter: bool,
@@ -133,6 +138,7 @@ fn main() -> ExitCode {
                 mapping,
                 rev,
                 std_path,
+                built,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -144,6 +150,7 @@ fn main() -> ExitCode {
                 mapping,
                 rev,
                 std_path,
+                built,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -495,6 +502,7 @@ fn run_decompile(
     mapping_path: Option<PathBuf>,
     rev: Option<String>,
     std_path: Option<String>,
+    built: Option<String>,
     no_unscatter: bool,
     zig_path: Option<String>,
     soundfont_path: Option<String>,
@@ -565,6 +573,7 @@ fn run_decompile(
         zig_path,
         soundfont_path,
         ffmpeg_path,
+        client_built: built.or_else(|| archive.built.clone()),
     };
 
     match emit_project(&archive.classes, &mappings, &out, &options) {

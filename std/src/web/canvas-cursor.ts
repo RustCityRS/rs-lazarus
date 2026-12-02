@@ -1,121 +1,214 @@
 import type { Cursor, CursorImage } from '../java/awt/Cursor';
 
-/**
- * Custom cursors on the page's canvas, kept custom right up to the edge of the window.
- *
- * Chrome drops a custom cursor (CSS `cursor: url(...)`) whenever its image is not entirely inside
- * the page, so that a page cannot paint over the browser's UI (Blink's EventHandler::SelectCursor).
- * On a JVM the cursor stays the game's until the pointer itself leaves the window. So near an edge
- * the cursor is handed to the browser cropped to the part of it that fits: the browser still draws
- * it (at the mouse's own rate, unlike anything the page could draw), and it reads as clipped by
- * the window.
- *
- * Chrome chooses the cursor for a mouse move before the page hears of that move, so the crop made
- * now is what the next move is judged by. It is made to fit where the pointer is and where it is
- * heading (its last step again); once the pointer rests, it is redone for exactly where it is.
- */
-interface CanvasCursorState {
-    cursor: Cursor | null;
-    /** The pointer's last position in viewport coordinates, or null before it has moved. */
-    pointer: { x: number; y: number } | null;
-    /** Its last step, used as the guess for the next one. */
-    step: { x: number; y: number };
-    settle: ReturnType<typeof setTimeout> | null;
-    /** Cropped versions of the current cursor's image, by crop, as CSS cursor values. */
+type Span = readonly [number, number];
+
+interface Picture {
+    image: CursorImage;
+    rows: Span[];
+    columns: Span[];
+    pixels: ImageData;
     crops: Map<string, string>;
+    fullAndSides: string;
+    fallback: string;
+    css: string;
+    complete: boolean;
 }
 
-/** How long the pointer rests before the crop is redone for exactly where it is. */
-const SETTLE_MS = 80;
+interface LargeCursor {
+    picture: Picture | null;
+    x: number;
+    y: number;
+    region: string;
+}
 
-const states = new WeakMap<HTMLCanvasElement, CanvasCursorState>();
+const pictures = new Map<string, Picture>();
+const shown = new WeakMap<HTMLElement, Picture>();
+const largeCursors = new WeakMap<HTMLElement, LargeCursor>();
+// Chromium's limit for a web cursor candidate is 128 DIP. Always offer the original first.
+const MAX_NATIVE_SIZE = 128;
 
-/** Shows `cursor` (null: the default) whenever the pointer is over `canvas`. */
+/** Uses the active AWT sprite in the standalone game's margins as well as on the game. */
 export function applyCanvasCursor(canvas: HTMLCanvasElement, cursor: Cursor | null): void {
-    let state = states.get(canvas);
-    if (state === undefined) {
-        state = { cursor: null, pointer: null, step: { x: 0, y: 0 }, settle: null, crops: new Map() };
-        states.set(canvas, state);
-        const s = state;
-        canvas.addEventListener('pointermove', (ev: PointerEvent) => {
-            const previous = s.pointer;
-            s.pointer = { x: ev.clientX, y: ev.clientY };
-            s.step = previous === null ? { x: 0, y: 0 } : { x: ev.clientX - previous.x, y: ev.clientY - previous.y };
-            update(canvas, s);
-            if (s.settle !== null) clearTimeout(s.settle);
-            s.settle = setTimeout(() => {
-                s.settle = null;
-                s.step = { x: 0, y: 0 };
-                update(canvas, s);
-            }, SETTLE_MS);
-        });
+    const surface = canvas.hasAttribute('data-page-cursor') ? canvas.ownerDocument.documentElement : canvas;
+    const image = cursor?.$image;
+    let tracked = largeCursors.get(surface);
+    if (!image) {
+        shown.delete(surface);
+        if (tracked) tracked.picture = null;
+        if (surface !== canvas) surface.style.cursor = '';
+        canvas.style.cursor = cursor?.$css ?? '';
+        return;
     }
-    if (state.cursor !== cursor) state.crops.clear();
-    state.cursor = cursor;
-    update(canvas, state);
-}
-
-function viewportSize(): { width: number; height: number } {
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    if (vv) return { width: vv.width, height: vv.height };
-    return { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
-}
-
-/** The columns (or rows) of an image of `size` with its hotspot at `hot` that fit in [0, limit) at `at`. */
-function fitting(at: number, hot: number, size: number, limit: number): [number, number] {
-    const origin = at - hot;
-    // One pixel of slack on the far side: positions can be fractional and Chrome floors them.
-    return [Math.max(0, Math.ceil(-origin)), Math.min(size, Math.floor(limit - origin) - 1)];
-}
-
-function update(canvas: HTMLCanvasElement, state: CanvasCursorState): void {
-    const css = cursorCss(state);
-    if (canvas.style.cursor !== css) canvas.style.cursor = css;
-}
-
-function cursorCss(state: CanvasCursorState): string {
-    const cursor = state.cursor;
-    const image = cursor?.$image ?? null;
-    const pointer = state.pointer;
-    if (cursor === null || image === null || pointer === null) return cursor?.$css ?? '';
-
-    const { width, height } = viewportSize();
-    const next = { x: pointer.x + state.step.x, y: pointer.y + state.step.y };
-    const [l0, r0] = fitting(pointer.x, image.hotX, image.width, width);
-    const [l1, r1] = fitting(next.x, image.hotX, image.width, width);
-    const [t0, b0] = fitting(pointer.y, image.hotY, image.height, height);
-    const [t1, b1] = fitting(next.y, image.hotY, image.height, height);
-    // The hotspot always stays: it is where the pointer is, which is inside the page.
-    const left = Math.min(Math.max(l0, l1), image.hotX);
-    const right = Math.max(Math.min(r0, r1), image.hotX + 1);
-    const top = Math.min(Math.max(t0, t1), image.hotY);
-    const bottom = Math.max(Math.min(b0, b1), image.hotY + 1);
-    if (left === 0 && top === 0 && right === image.width && bottom === image.height) return cursor.$css ?? '';
-
-    const key = `${left},${top},${right},${bottom}`;
-    let css = state.crops.get(key);
-    if (css === undefined) {
-        css = cropCss(image, left, top, right, bottom);
-        state.crops.set(key, css);
+    if (surface !== canvas) canvas.style.cursor = '';
+    const picture = nativePicture(image);
+    if (shown.get(surface) === picture) return;
+    shown.set(surface, picture);
+    if (picture.complete) {
+        if (tracked) tracked.picture = null;
+        surface.style.cursor = picture.css;
+        return;
     }
-    return css;
+    tracked ??= trackLargeCursor(surface);
+    tracked.picture = picture;
+    tracked.region = '';
+    updateLargeCursor(surface, tracked);
+}
+
+// Successively shorter spans that still contain the hotspot. The browser tests them in this order.
+function edgeSpans(size: number, hot: number): Span[] {
+    const result: Span[] = [];
+    for (let n = Math.min(size - 1, MAX_NATIVE_SIZE); n > 0; n--) {
+        if (hot < n) result.push([0, n]);
+        if (hot >= size - n) result.push([size - n, size]);
+    }
+    return result;
+}
+
+function nativePicture(image: CursorImage): Picture {
+    const full = `url(${image.url}) ${image.hotX} ${image.hotY}`;
+    const cached = pictures.get(full);
+    if (cached) {
+        pictures.delete(full);
+        pictures.set(full, cached);
+        return cached;
+    }
+    const { width, height, hotX, hotY } = image;
+    const picture: Picture = {
+        image, rows: edgeSpans(height, hotY), columns: edgeSpans(width, hotX),
+        pixels: new ImageData(new Uint8ClampedArray(image.pixels), width, height), crops: new Map(),
+        fullAndSides: full, fallback: 'auto', css: '',
+        complete: width <= MAX_NATIVE_SIZE && height <= MAX_NATIVE_SIZE && width * height <= 32 * 32,
+    };
+    const sides = [full];
+    if (height <= MAX_NATIVE_SIZE) {
+        for (const [l, r] of picture.columns) sides.push(cropCss(picture, l, 0, r, height));
+    }
+    if (width <= MAX_NATIVE_SIZE) {
+        for (const [t, b] of picture.rows) sides.push(cropCss(picture, 0, t, width, b));
+    }
+    picture.fullAndSides = sides.join(', ');
+    const fallback = new Set<string>();
+    if (!picture.complete) {
+        for (const [l, r] of [[0, hotX + 1], [hotX, width]]) {
+            for (const [t, b] of [[0, hotY + 1], [hotY, height]]) {
+                if (r - l < width && b - t < height && r - l <= MAX_NATIVE_SIZE && b - t <= MAX_NATIVE_SIZE) {
+                    fallback.add(cropCss(picture, l, t, r, b));
+                }
+            }
+        }
+        const w = Math.min(width, 32);
+        const h = Math.min(height, 32);
+        const l = Math.max(0, Math.min(width - w, hotX - (w >> 1)));
+        const t = Math.max(0, Math.min(height - h, hotY - (h >> 1)));
+        fallback.add(cropCss(picture, l, t, l + w, t + h));
+    }
+    // Even a viewport narrower than the sprite on both sides can show the hotspot.
+    if (!picture.complete || (hotX > 0 && hotX < width - 1) || (hotY > 0 && hotY < height - 1)) {
+        fallback.add(cropCss(picture, hotX, hotY, hotX + 1, hotY + 1));
+    }
+    fallback.add('auto');
+    picture.fallback = [...fallback].join(', ');
+    // A moving pointer can be several pixels ahead of pointermove. A CSS pixel can also cover
+    // a different distance from a native cursor pixel at browser zoom. Give the browser the
+    // unscaled strips and corner crops so it picks the largest one that actually fits.
+    if (picture.complete) {
+        for (const [l, r] of picture.columns) {
+            for (const [t, b] of picture.rows) sides.push(cropCss(picture, l, t, r, b));
+        }
+        picture.crops.clear();
+    }
+    sides.push(picture.fallback);
+    picture.css = sides.join(', ');
+    // AWT can create a fresh object for the same cursor whenever the hovered action changes.
+    if (pictures.size >= 4) pictures.delete(pictures.keys().next().value!);
+    pictures.set(full, picture);
+    return picture;
+}
+
+function trackLargeCursor(surface: HTMLElement): LargeCursor {
+    const state: LargeCursor = { picture: null, x: -1, y: -1, region: '' };
+    largeCursors.set(surface, state);
+    const refresh = () => updateLargeCursor(surface, state);
+    const move = (e: PointerEvent) => {
+        if (e.pointerType === 'touch') return;
+        state.x = e.clientX;
+        state.y = e.clientY;
+        refresh();
+    };
+    surface.addEventListener('pointerenter', move);
+    surface.addEventListener('pointermove', move);
+    surface.addEventListener('pointerleave', () => {
+        state.x = state.y = -1;
+        refresh();
+    });
+    if (surface === surface.ownerDocument.documentElement) {
+        const win = surface.ownerDocument.defaultView;
+        win?.addEventListener('resize', refresh);
+        win?.visualViewport?.addEventListener('resize', refresh);
+        win?.visualViewport?.addEventListener('scroll', refresh);
+    }
+    return state;
+}
+
+function updateLargeCursor(surface: HTMLElement, state: LargeCursor): void {
+    const pic = state.picture;
+    if (!pic) return;
+    const { width, height, hotX, hotY } = pic.image;
+    const doc = surface.ownerDocument;
+    const view = doc.defaultView?.visualViewport;
+    const x = state.x - (view?.offsetLeft ?? 0);
+    const y = state.y - (view?.offsetTop ?? 0);
+    const vw = view?.width ?? doc.documentElement.clientWidth;
+    const vh = view?.height ?? doc.documentElement.clientHeight;
+    const right = x >= vw / 2;
+    const bottom = y >= vh / 2;
+    const dx = right ? vw - x : x;
+    const dy = bottom ? vh - y : y;
+    // Away from corners, the full set of single-edge strips already covers every zoom.
+    if (x < 0 || y < 0 || dx > 4 * width || dy > 4 * height) {
+        if (state.region !== 'sides') surface.style.cursor = pic.css;
+        state.region = 'sides';
+        return;
+    }
+
+    // For a larger sprite, avoid building a quadratic table. Both distances scale by the
+    // same zoom. Only pairs in this range of width/height ratios can meet this corner.
+    const band = dy > 0 ? Math.floor(Math.log2(dx / dy) * 16) : Infinity;
+    const key = `${right}/${bottom}/${band}`;
+    if (key === state.region) return;
+    state.region = key;
+    const low = 2 ** (band / 16);
+    const high = 2 ** ((band + 1) / 16);
+    const options = [pic.fullAndSides];
+    for (const [l, r] of pic.columns) {
+        if ((l === 0) !== right) continue;
+        const across = right ? r - hotX : hotX - l;
+        for (const [t, b] of pic.rows) {
+            if ((t === 0) !== bottom) continue;
+            const down = bottom ? b - hotY : hotY - t;
+            // Allow a pixel of rounding at both the hotspot and the viewport boundary.
+            if (across - 1 > (down + 1) * high || (down > 1 && across + 1 < (down - 1) * low)) continue;
+            options.push(cropCss(pic, l, t, r, b));
+        }
+    }
+    options.push(pic.fallback);
+    surface.style.cursor = options.join(', ');
+    if (pic.crops.size > 1024) pic.crops.clear();
 }
 
 let cropCanvas: HTMLCanvasElement | null = null;
 
-function cropCss(image: CursorImage, left: number, top: number, right: number, bottom: number): string {
-    const w = right - left;
-    const h = bottom - top;
-    const rgba = new Uint8ClampedArray(w * h * 4);
-    for (let y = 0; y < h; y++) {
-        const from = ((top + y) * image.width + left) * 4;
-        rgba.set(image.pixels.subarray(from, from + w * 4), y * w * 4);
-    }
+function cropCss(pic: Picture, left: number, top: number, right: number, bottom: number): string {
+    const key = `${left},${top},${right},${bottom}`;
+    const cached = pic.crops.get(key);
+    if (cached !== undefined) return cached;
     cropCanvas ??= document.createElement('canvas');
-    cropCanvas.width = w;
-    cropCanvas.height = h;
-    cropCanvas.getContext('2d')?.putImageData(new ImageData(rgba, w, h), 0, 0);
-    return `url(${cropCanvas.toDataURL('image/png')}) ${image.hotX - left} ${image.hotY - top}, auto`;
+    if (cropCanvas.width !== right - left) cropCanvas.width = right - left;
+    if (cropCanvas.height !== bottom - top) cropCanvas.height = bottom - top;
+    cropCanvas.getContext('2d', { willReadFrequently: true })?.putImageData(pic.pixels, -left, -top);
+    const css = `url(${cropCanvas.toDataURL('image/png')}) ${pic.image.hotX - left} ${pic.image.hotY - top}`;
+    pic.crops.set(key, css);
+    return css;
 }
 
 /** A cursor picture as a PNG data URL (on the page). */

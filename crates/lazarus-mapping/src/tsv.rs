@@ -12,6 +12,7 @@
 //! | `local`  | `class`, `member`, `desc`, `slot`, `start`, `name`               |
 //! | `jni`    | `class`, `member`, `desc`, `name` (`library:...`, see below)     |
 //! | `sync`   | `class`, `member`, `desc` (a method that must not block, see below) |
+//! | `applet` | `name` (an applet parameter, `name` or `name=value`, see below)   |
 //!
 //! `class`, `member` and `desc` are the obfuscated class, member and JVM descriptor; `name` is the
 //! readable name. Other cells are empty, except that `class`, `field` and `method` rows may have a
@@ -44,6 +45,11 @@
 //! methods do not wait, and `Object.wait` throws rather than block. A method that uses the result of
 //! such a call cannot be synchronous; the decompiler warns and keeps it `async`. The `comment` says
 //! why the method may skip the wait.
+//!
+//! An `applet` row documents an applet parameter the client reads (`Applet.getParameter`): `name`
+//! is the parameter, or `parameter=value` for one the client's `jav_config.ws` sets, and `comment`
+//! says what it does. The decompiler writes the values to the client's `dist/jav_config.ws`, lists
+//! the parameters in its README, and warns about a parameter the client reads that has no row.
 //!
 //! A `field`, `method`, `jni` or `sync` row needs a `class` row for its class, and a `param` or
 //! `local` row needs the `method` row for its method.
@@ -157,6 +163,18 @@ pub struct ClassMapping {
 pub struct MappingSet {
     /// `obf_class_name -> ClassMapping`
     pub classes: BTreeMap<String, ClassMapping>,
+    /// The client's applet parameters (`applet` rows), by name
+    #[serde(default)]
+    pub applet: BTreeMap<String, AppletParam>,
+}
+
+/// An applet parameter of the client (an `applet` row).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppletParam {
+    /// its value in the client's `jav_config.ws`; none: not set there
+    pub value: Option<String>,
+    /// what it does
+    pub comment: Option<String>,
 }
 
 /// One data row, padded to the full number of columns.
@@ -454,6 +472,23 @@ impl MappingSet {
                     );
                 }
             }
+            "applet" => {
+                row.expect(&[NAME], true, false)?;
+                let (name, value) = match name.split_once('=') {
+                    Some((name, value)) => (name.to_string(), Some(value.to_string())),
+                    None => (name, None),
+                };
+                if name.is_empty() {
+                    return Err(row.error("`applet` row needs a parameter name"));
+                }
+                let param = AppletParam {
+                    value,
+                    comment: row.comment(),
+                };
+                if self.applet.insert(name.clone(), param).is_some() {
+                    return Err(row.error(format!("applet parameter {name} is given twice")));
+                }
+            }
             other => return Err(row.error(format!("unknown kind {other:?}"))),
         }
         Ok(())
@@ -549,6 +584,14 @@ impl MappingSet {
                 let comment = escaped(comment);
                 push(["sync", class, member, desc, "", "", "", &comment]);
             }
+        }
+        for (name, param) in &self.applet {
+            let comment = escaped(&param.comment);
+            let cell = match &param.value {
+                Some(value) => format!("{name}={value}"),
+                None => name.clone(),
+            };
+            push(["applet", "", "", "", "", "", &cell, &comment]);
         }
 
         out

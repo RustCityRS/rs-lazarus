@@ -14,7 +14,7 @@ export class Cursor {
     public readonly name: string | null;
     /** The CSS `cursor` value this stands for; null for the platform's default cursor. */
     readonly $css: string | null;
-    /** The picture of a custom cursor, which web/canvas-cursor crops near the page's edges. */
+    /** Pixels and hotspot for the browser's native custom cursor. */
     readonly $image: CursorImage | null;
 
     constructor(name: string | null = null, css: string | null = null, image: CursorImage | null = null) {

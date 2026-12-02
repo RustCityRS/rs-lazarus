@@ -6,6 +6,8 @@ mod generics;
 mod hoist;
 pub mod jdk_map;
 mod loopopt;
+mod notice;
+mod null_args;
 pub mod unscatter;
 pub mod vendor;
 
@@ -68,6 +70,8 @@ pub struct EmitOptions {
     pub soundfont_path: Option<String>,
     /// Optional explicit path to `ffmpeg` used to Opus-encode `--soundfont`.
     pub ffmpeg_path: Option<String>,
+    /// When the client was built (`YYYY-MM-DD`), which the generated files' notice states.
+    pub client_built: Option<String>,
 }
 
 impl Default for EmitOptions {
@@ -80,6 +84,7 @@ impl Default for EmitOptions {
             zig_path: None,
             soundfont_path: None,
             ffmpeg_path: None,
+            client_built: None,
         }
     }
 }
@@ -589,8 +594,6 @@ pub fn emit_project(
             _ => None,
         })
         .collect();
-    let reached_by_name: BTreeSet<String> =
-        jni_classes.union(&reflect_described).cloned().collect();
     let optional_ctor: HashSet<String> = ctor_plans
         .iter()
         .filter(|(_, plan)| matches!(plan, ClassCtorPlan::SingleNative { optional: true, .. }))
@@ -601,7 +604,8 @@ pub fn emit_project(
         &lifted_by_class,
         &native_ctor,
         &optional_ctor,
-        &reached_by_name,
+        &jni_classes,
+        &reflect_described,
     );
 
     let mut uses_jogl = false;
@@ -880,8 +884,46 @@ pub fn emit_project(
         options.ffmpeg_path.as_deref(),
     )?;
     write_project_configs(out_dir)?;
+    // every file says it is generated, and where to change it
+    // the client's jav_config.ws: the values of the mapping's `applet` rows
+    let values: Vec<(String, String)> = mappings
+        .applet
+        .iter()
+        .filter_map(|(name, p)| Some((name.clone(), p.value.clone()?)))
+        .collect();
+    let params = notice::Parameters {
+        described: mappings
+            .applet
+            .iter()
+            .map(|(name, p)| (name.clone(), p.comment.clone()))
+            .collect(),
+        read: notice::parameters_read(&lifted_by_class),
+        config: (!values.is_empty()).then(|| values.clone()),
+    };
+    for name in &params.read {
+        if !params.described.contains_key(name) {
+            eprintln!(
+                "warning: the client reads applet parameter `{name}`, which has no `applet` row in the mapping"
+            );
+        }
+    }
+    let about = notice::About::new(
+        options.revision_label.as_deref(),
+        options.client_built.as_deref(),
+        params,
+    );
+    about.stamp(out_dir)?;
     if src_dir.join("boot.ts").is_file() {
         vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
+    }
+    // the client's parameters, which a server serves next to the page
+    if !values.is_empty() {
+        let text: String = values
+            .iter()
+            .map(|(name, value)| format!("param={name}={value}\n"))
+            .collect();
+        std::fs::create_dir_all(out_dir.join("dist"))?;
+        std::fs::write(out_dir.join("dist").join("jav_config.ws"), text)?;
     }
 
     Ok(summary)
@@ -3841,7 +3883,7 @@ void bootApplet(applet, {init_cb}, {{
     </style>
 </head>
 <body>
-    <canvas id="canvas" width="765" height="503"></canvas>
+    <canvas id="canvas" width="765" height="503" data-page-cursor></canvas>
     <script type="module" src="./dist/client.js"></script>
 </body>
 </html>
@@ -6563,7 +6605,8 @@ enum Section {
 
 struct Member {
     section: Section,
-    /// order within the section: visibility, then (fields) `readonly` before mutable
+    /// order within the section: for fields `readonly` before mutable, then visibility (which a
+    /// field's declaration does not show); for methods visibility
     rank: (u8, u8),
     text: String,
     /// a field's initializer, which may need fields declared before it
@@ -6676,9 +6719,9 @@ fn lay_out_members(members: Vec<Member>, out: &mut String) {
         if text.is_empty() {
             continue;
         }
-        // fields of one group sit together; everything else is set apart
+        // the readonly fields sit together, as do the mutable ones; everything else is set apart
         let is_field = matches!(section, Section::StaticField | Section::Field);
-        if prev.is_some_and(|p| !(is_field && p == (section, rank))) {
+        if prev.is_some_and(|p| !(is_field && p.0 == section && p.1.0 == rank.0)) {
             out.push('\n');
         }
         out.push_str(text);
@@ -7057,7 +7100,7 @@ fn emit_class(
             let init = non_null_sigs.hoisted_field_inits.get(&fkey);
             members.push(Member {
                 section,
-                rank: (access_rank(f.access_flags), mutable as u8),
+                rank: (mutable as u8, access_rank(f.access_flags)),
                 text,
                 init: Some(FieldInit::of(
                     &cf.this_class,
@@ -7275,6 +7318,7 @@ fn emit_class(
             .unwrap_or_default(),
         _ => Vec::new(),
     };
+    let null_prefixes = null_args::find_null_prefixes(cf, lifted_methods, async_methods);
     for (m, ir) in cf.methods.iter().zip(lifted_methods.iter()) {
         if m.name == "<clinit>" && !has_clinit && !has_native_static {
             continue;
@@ -7322,7 +7366,12 @@ fn emit_class(
             );
             bounds::find_safe_accesses(&structured, &cf.this_class, classes_with_clinit)
         };
-        loop {
+        let key = (cf.this_class.clone(), m.name.clone(), m.descriptor.clone());
+        let prefix = null_prefixes.get(&key);
+        let mut bodies = std::iter::once((structured.as_slice(), false))
+            .chain(prefix.map(|p| (p.body.as_slice(), true)))
+            .peekable();
+        while let Some(&(body, specialized)) = bodies.peek() {
             let mut ctx = MethodEmitCtx {
                 cf,
                 method: m,
@@ -7332,6 +7381,7 @@ fn emit_class(
                 internal_classes,
                 classes_with_clinit,
                 safe_accesses: &safe_accesses,
+                null_prefixes: &null_prefixes,
                 async_methods,
                 maybe_async,
                 wasm_kernels,
@@ -7367,7 +7417,7 @@ fn emit_class(
                 optional_shared: &optional_shared,
             };
             let mut method_out = String::new();
-            ctx.emit_method(&structured, &mut method_out)?;
+            ctx.emit_method(body, specialized, &mut method_out)?;
             let newly: Vec<LocalVar> = ctx
                 .wide_null_needed
                 .iter()
@@ -7398,7 +7448,8 @@ fn emit_class(
                 text: method_out,
                 init: None,
             });
-            break;
+            bodies.next();
+            force_wide_null.clear();
         }
     }
 
@@ -8478,6 +8529,7 @@ struct MethodEmitCtx<'a> {
     classes_with_clinit: &'a BTreeSet<String>,
     /// Array accesses that cannot be out of bounds: emitted as plain `a[i]`.
     safe_accesses: &'a bounds::SafeAccesses,
+    null_prefixes: &'a BTreeMap<MethodKey, null_args::NullPrefix>,
     async_methods: &'a BTreeSet<(String, String, String)>,
     /// How calls into virtual methods with both async and synchronous implementations await.
     maybe_async: &'a MaybeAsync,
@@ -8647,7 +8699,12 @@ impl<'a> MethodEmitCtx<'a> {
         }
     }
 
-    fn emit_method(&mut self, structured: &[StructuredStmt], out: &mut String) -> Result<()> {
+    fn emit_method(
+        &mut self,
+        structured: &[StructuredStmt],
+        null_prefix: bool,
+        out: &mut String,
+    ) -> Result<()> {
         let rm = &self.resolver.methods[&(
             self.cf.this_class.clone(),
             self.method.name.clone(),
@@ -8933,7 +8990,13 @@ impl<'a> MethodEmitCtx<'a> {
             );
 
         let is_native_static_block = is_clinit && self.has_native_static;
-        let sig = if is_native_static_block {
+        let sig = if null_prefix {
+            format!(
+                "    static #{}WithNull({}): void",
+                rm.ts_name,
+                param_decls.join(", ")
+            )
+        } else if is_native_static_block {
             "    static".to_string()
         } else if is_single_native_ctor {
             format!("    constructor({})", param_decls.join(", "))
@@ -9269,6 +9332,9 @@ impl<'a> MethodEmitCtx<'a> {
         let early: Option<HashSet<assign::Var>> =
             (!is_dispatch).then(|| assign::read_unassigned(structured));
         for (lv, ty) in &self.ir.locals {
+            if null_prefix && !used_local_refs.contains_key(lv) {
+                continue;
+            }
             // a slot split off by an IR pass still holds its origin's variable
             let slot = self
                 .ir
@@ -11967,7 +12033,16 @@ impl<'a> MethodEmitCtx<'a> {
             let raw_call = if kind == InvokeKind::Static {
                 self.imports.use_internal_val(&mref.owner);
                 let owner_ts = &self.resolver.classes[&mref.owner].ts_name;
-                format!("{owner_ts}.{ts_mname}({args_joined})")
+                if mref.owner == self.cf.this_class
+                    && self
+                        .null_prefixes
+                        .get(&callee_key)
+                        .is_some_and(|p| matches!(args.get(p.param), Some(IrExpr::Null)))
+                {
+                    format!("{owner_ts}.#{ts_mname}WithNull({args_joined})")
+                } else {
+                    format!("{owner_ts}.{ts_mname}({args_joined})")
+                }
             } else {
                 let recv_expr = receiver.unwrap();
                 // `super.<init>(...)` or `super.foo(...)`

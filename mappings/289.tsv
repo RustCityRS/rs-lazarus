@@ -9598,3 +9598,9 @@ local	zb	a	(Ljava/lang/String;I)Ljava/lang/String;	2	24	length
 local	zb	a	(Ljava/lang/String;I)Ljava/lang/String;	2	53	e	
 local	zb	a	(Ljava/lang/String;I)Ljava/lang/String;	3	50	sanitized	
 method	zb	<clinit>	()V			<clinit>	
+applet						fl_icon	Not 0: the login screen's flames use the alternate rune icons (`runes` 12 to 15). Missing or not a number: 0, the usual twelve.
+applet						free=0	`1`: a free-to-play world, where members' items show as members-only objects. Anything else: a members' world.
+applet						lowmem=0	`1`: low memory mode (low detail). Anything else: high detail.
+applet						music	The song the login screen plays, by id (not in low memory mode). Missing or not a number: 0.
+applet						nodeid=10	Required. The world's number. The friends list puts friends on this world first.
+applet						portoff=0	Required. The port offset: the Java client connects to port 43594 + portoff and fetches files from port 80 + portoff. In the browser it connects to the page's host instead (see `ws`).

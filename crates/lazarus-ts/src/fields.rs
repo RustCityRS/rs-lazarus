@@ -42,14 +42,17 @@ impl Declared {
 
 /// `native_ctor` maps a class to the descriptor of the `<init>` emitted as its TypeScript
 /// `constructor`, and `optional_ctor` holds the classes whose constructor body may not run (it
-/// runs only when its optional argument is passed); `dynamic` holds the classes native code or
-/// reflection reach by name, whose fields may be written behind the program's back.
+/// runs only when its optional argument is passed). Fields can also be written behind the
+/// program's back: any field of a class in `jni` by its native code, and a static field of a
+/// class in `reflected` by reflection (the reflection checks' `Field.setInt(null, v)`; nothing
+/// sets a client object's field reflectively), so those are never `readonly`.
 pub fn find_field_facts(
     classes: &[ClassFile],
     lifted_by_class: &[Vec<IrMethod>],
     native_ctor: &HashMap<String, String>,
     optional_ctor: &HashSet<String>,
-    dynamic: &BTreeSet<String>,
+    jni: &BTreeSet<String>,
+    reflected: &BTreeSet<String>,
 ) -> FieldFacts {
     let declared = Declared {
         fields: classes
@@ -109,10 +112,14 @@ pub fn find_field_facts(
 
     let mut facts = FieldFacts::default();
     for cf in classes {
-        if cf.access_flags.is_interface() || dynamic.contains(&cf.this_class) {
+        if cf.access_flags.is_interface() || jni.contains(&cf.this_class) {
             continue;
         }
+        let reflected = reflected.contains(&cf.this_class);
         for f in &cf.fields {
+            if reflected && f.access_flags.is_static() {
+                continue;
+            }
             let k = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
             if !written.contains(&k) {
                 facts.readonly.insert(k);

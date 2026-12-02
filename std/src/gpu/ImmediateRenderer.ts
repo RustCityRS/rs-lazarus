@@ -26,6 +26,16 @@ export interface FastImmediateList {
 
 // Per vertex: position (4), colour (4), uv0 (2), uv1 (2), uv bounds for clampUv (4), r of units 0 and 1 (2).
 const STRIDE = 18;
+const SOLID_STRIDE = 8; // clip position and RGBA, both float32x4
+const ATTRIBUTES: GPUVertexAttribute[] = [
+    { shaderLocation: 0, offset: 0, format: 'float32x4' },
+    { shaderLocation: 1, offset: 16, format: 'float32x4' },
+    { shaderLocation: 2, offset: 32, format: 'float32x2' },
+    { shaderLocation: 3, offset: 40, format: 'float32x2' },
+    { shaderLocation: 4, offset: 48, format: 'float32x4' },
+    { shaderLocation: 5, offset: 64, format: 'float32x2' }
+];
+const SOLID_ATTRIBUTES = ATTRIBUTES.slice(0, 2);
 const CHUNK_SIZE = 1024 * 1024;
 
 /** Whether `mode` draws four vertices as one quadrilateral (a sprite). */
@@ -79,6 +89,7 @@ export default class ImmediateRenderer {
     private readonly generatedCoord = new Float32Array(4);
     private readonly outline = new Float32Array(8 * STRIDE);
     private readonly outlineBytes = Array.from({ length: 9 }, (_, count) => new Uint8Array(this.outline.buffer, 0, count * STRIDE * 4));
+    private readonly solidBytes = Array.from({ length: 9 }, (_, count) => new Uint8Array(this.outline.buffer, 0, count * SOLID_STRIDE * 4));
     private readonly stages: ImmediateStage[] = [];
     private readonly stageSlots: (ImmediateStage | undefined)[] = [];
     private readonly resources: (GPUTexture | GPUSampler | undefined)[] = [];
@@ -99,6 +110,13 @@ export default class ImmediateRenderer {
     private epoch = -1;
     private chunk = 0;
     private offset = 0;
+    /**
+     * The units (bit per unit) whose texture coordinates this primitive's vertices compute: those with a texture
+     * target enabled, or both when a GLSL program samples whatever is bound. The others draw no stage.
+     */
+    private coordMask = 3;
+    /** drawSolid's primitive: no texture stages and no GLSL program, whatever the units and program say. */
+    private untextured = false;
 
     isIdle(): boolean {
         return this.mode === null;
@@ -112,6 +130,7 @@ export default class ImmediateRenderer {
         const state = gl.state;
         this.mode = list.mode;
         this.vertexCount = 0;
+        this.coordMask = 3;
         const count = list.vertexCount;
         const verts = list.vertices;
         const unit0Coord = state.units[0].texCoord;
@@ -147,13 +166,59 @@ export default class ImmediateRenderer {
         this.end(gl, host);
     }
 
-    begin(mode: number, state: GlState): void {
+    /**
+     * `coordMask`: the units whose texture coordinates the vertices need (see coordMask). GL fixes the enables and
+     * the program between glBegin and glEnd. A display list replays its glBegin without it: all units.
+     */
+    begin(mode: number, state: GlState, coordMask = 3): void {
         if (this.mode !== null) {
             state.setError(E.GL_INVALID_OPERATION);
             return;
         }
         this.mode = mode;
         this.vertexCount = 0;
+        this.coordMask = coordMask;
+    }
+
+    /**
+     * Untextured primitives whose `count` vertices are already in GL clip space (x, y, z, w each in `clip`), all of
+     * `colour` (RGBA, 0 to 1): jagdx's solid fills and lines. They draw as glBegin/glEnd would with texturing off,
+     * so successive ones share a pipeline and DrawPass joins them into one draw.
+     */
+    drawSolid(gl: WebGpuGL, host: WebGpuGLHost, mode: number, clip: Float64Array, count: number, colour: Float32Array): void {
+        if (this.mode !== null) throw new GlUnsupported('solid draw inside glBegin');
+        if (count * STRIDE > this.vertices.length) {
+            let size = this.vertices.length;
+            while (size < count * STRIDE) size *= 2;
+            this.vertices = new Float32Array(size);
+            this.quadBytes = new Uint8Array(this.vertices.buffer, 0, 6 * STRIDE * 4);
+        }
+        const out = this.vertices;
+        const r = colour[0],
+            g = colour[1],
+            b = colour[2],
+            a = colour[3];
+        for (let i = 0; i < count; i++) {
+            const o = i * STRIDE;
+            const c = i * 4;
+            out[o] = clip[c];
+            out[o + 1] = clip[c + 1];
+            out[o + 2] = clip[c + 2];
+            out[o + 3] = clip[c + 3];
+            out[o + 4] = r;
+            out[o + 5] = g;
+            out[o + 6] = b;
+            out[o + 7] = a;
+            for (let k = 8; k < STRIDE; k++) out[o + k] = 0;
+        }
+        this.mode = mode;
+        this.vertexCount = count;
+        this.untextured = true;
+        try {
+            this.end(gl, host);
+        } finally {
+            this.untextured = false;
+        }
     }
 
     vertex(x: number, y: number, state: GlState, z = 0): void {
@@ -184,7 +249,10 @@ export default class ImmediateRenderer {
         for (let unit = 0; unit < 2; unit++) {
             const at = offset + 8 + unit * 2;
             const atR = offset + 16 + unit;
-            if (unit < state.units.length) {
+            if ((this.coordMask & (1 << unit)) === 0) {
+                // No stage reads this unit's coordinates (GLToolkit's fills and lines): skip its texgen and matrix.
+                out[at] = out[at + 1] = out[atR] = 0;
+            } else if (unit < state.units.length) {
                 const textureUnit = state.units[unit];
                 let coord = textureUnit.texCoord;
                 const enabled = textureUnit.genEnabled;
@@ -257,6 +325,8 @@ export default class ImmediateRenderer {
         // Supersampled window: 2D drawing without depth goes to the logical-resolution UI layer, which composites
         // premultiplied, so only unblended or standard alpha-blended draws can use it.
         const standardBlend = !blending || (state.blendSrc === E.GL_SRC_ALPHA && state.blendDst === E.GL_ONE_MINUS_SRC_ALPHA);
+        // A GLSL program samples the texture of each unit its samplers name (of the sampler's target), enabled or not.
+        const program = this.untextured ? null : gl.glslProgram;
         // A GLSL program's output (bloom's composite) is not premultiplied UI: it goes to the back buffer. So does a
         // sprite drawn rotated (linearly magnified, its edges off the axes: the minimap, the compass), resampled at
         // display resolution rather than at the window's and then upscaled. Scaled ones stay in the layer: the
@@ -264,7 +334,7 @@ export default class ImmediateRenderer {
         const useUiLayer =
             !depthTest &&
             standardBlend &&
-            gl.glslProgram === null &&
+            program === null &&
             !(vertices === 4 && triangles4(mode) && state.linearlyMagnified(0) && rotatedQuad(this.vertices)) &&
             (targets.scaleX > 1.001 || targets.scaleY > 1.001);
         const rect = useUiLayer
@@ -283,11 +353,10 @@ export default class ImmediateRenderer {
         let stageMask = 0;
         // Slots 11/12 describe unit 0; 13/14 describe unit 1. Absent texture units have no shader stage.
         signature[11] = signature[12] = signature[13] = signature[14] = undefined;
-        // A GLSL program samples the texture of each unit its samplers name (of the sampler's target), enabled or not.
-        const program = gl.glslProgram;
         const programSamplers = program === null ? null : program.samplers();
         if (programSamplers !== null && programSamplers.some(s => s.unit > 1 || gl.glslTexture(s.unit, s.target) === null)) return;
-        for (let unit = 0; unit < Math.min(2, state.unitCount); unit++) {
+        const unitLimit = this.untextured ? 0 : Math.min(2, state.unitCount);
+        for (let unit = 0; unit < unitLimit; unit++) {
             let texture: TextureObject | null;
             if (programSamplers === null) texture = gl.effectiveTexture(unit);
             else {
@@ -318,6 +387,8 @@ export default class ImmediateRenderer {
         // Resized only when the count changes: glyph after glyph uses the same.
         if (stages.length !== stageCount) stages.length = stageCount;
         if (resources.length !== stageCount * 2) resources.length = stageCount * 2;
+        const solid = stageCount === 0 && program === null;
+        const uploadStride = solid ? SOLID_STRIDE : STRIDE;
         const depthCompare = depthTest ? depthComparisons[state.depthFunc - E.GL_NEVER] : 'always';
         const depthWrite = depthTest && state.depthMask;
 
@@ -461,18 +532,11 @@ export default class ImmediateRenderer {
                     layout,
                     vertex: {
                         module,
-                        entryPoint: 'vertex',
+                        entryPoint: solid ? 'solidVertex' : 'vertex',
                         buffers: [
                             {
-                                arrayStride: STRIDE * 4,
-                                attributes: [
-                                    { shaderLocation: 0, offset: 0, format: 'float32x4' },
-                                    { shaderLocation: 1, offset: 16, format: 'float32x4' },
-                                    { shaderLocation: 2, offset: 32, format: 'float32x2' },
-                                    { shaderLocation: 3, offset: 40, format: 'float32x2' },
-                                    { shaderLocation: 4, offset: 48, format: 'float32x4' },
-                                    { shaderLocation: 5, offset: 64, format: 'float32x2' }
-                                ]
+                                arrayStride: uploadStride * 4,
+                                attributes: solid ? SOLID_ATTRIBUTES : ATTRIBUTES
                             }
                         ]
                     },
@@ -513,21 +577,21 @@ export default class ImmediateRenderer {
         for (let i = 0; i < resources.length; i++) resources[i] = undefined;
         const count = quads ? (vertices >> 2) * 6 : triList ? vertices - (vertices % 3) : triangles ? (vertices - 2) * 3 : mode === E.GL_LINE_LOOP ? vertices * 2 : vertices - (vertices % 2);
         let bytes: Uint8Array<ArrayBuffer>;
-        if (!triList && triangles && vertices === 4) {
+        if (!solid && !triList && triangles && vertices === 4) {
             // Sprites and glyphs arrive as 0,1,2,3. Expand to 0,1,2,0,2,3 in place (plain loops: a
             // copyWithin call costs more than these few values).
             for (let i = 0; i < 2 * STRIDE; i++) input[4 * STRIDE + i] = input[2 * STRIDE + i];
             for (let i = 0; i < STRIDE; i++) input[3 * STRIDE + i] = input[i];
             bytes = this.quadBytes;
         } else {
-            const data = count <= 8 ? this.outline : new Float32Array(count * STRIDE);
+            const data = count <= 8 ? this.outline : new Float32Array(count * uploadStride);
             for (let i = 0; i < count; i++) {
                 const v = quads ? ((i / 6) | 0) * 4 + QUAD_ORDER[i % 6] : triList ? i : triangles ? (i % 3 === 0 ? 0 : ((i / 3) | 0) + (i % 3)) : mode === E.GL_LINE_LOOP ? (((i + 1) / 2) | 0) % vertices : i;
                 const src = v * STRIDE;
-                const dst = i * STRIDE;
-                for (let c = 0; c < STRIDE; c++) data[dst + c] = input[src + c];
+                const dst = i * uploadStride;
+                for (let c = 0; c < uploadStride; c++) data[dst + c] = input[src + c];
             }
-            bytes = count <= 8 ? this.outlineBytes[count] : new Uint8Array(data.buffer);
+            bytes = count <= 8 ? (solid ? this.solidBytes : this.outlineBytes)[count] : new Uint8Array(data.buffer);
         }
         const buffer = this.upload(gpu, bytes),
             offset = this.uploadOffset;

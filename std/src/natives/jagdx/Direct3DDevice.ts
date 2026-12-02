@@ -116,6 +116,22 @@ const STAGE_STATES = 33;
 // D3DTEXTUREOP
 const TOP_DISABLE = 1;
 const TOP_SELECTARG1 = 2;
+const TOP_SELECTARG2 = 3;
+
+// D3DTA
+const TA_SELECTMASK = 0xf;
+const TA_CURRENT = 1;
+const TA_TFACTOR = 3;
+const TA_COMPLEMENT = 0x10;
+const TA_ALPHAREPLICATE = 0x20;
+
+// D3DPRIMITIVETYPE
+const PT_LINELIST = 2;
+const PT_TRIANGLELIST = 4;
+const PT_TRIANGLEFAN = 6;
+
+/** The most vertices a solid draw (drawSolid) takes: the client's circles are fans of a few dozen. */
+const SOLID_MAX_VERTICES = 256;
 
 // D3DSAMPLERSTATETYPE
 const SAMP_ADDRESSU = 1;
@@ -128,6 +144,7 @@ const SAMPLER_STATES = 14;
 
 // D3DDECLTYPE, D3DDECLUSAGE
 const DECLTYPE_FLOAT1 = 0;
+const DECLTYPE_FLOAT2 = 1;
 const DECLTYPE_FLOAT4 = 3;
 const DECLTYPE_D3DCOLOR = 4;
 const DECLTYPE_UBYTE4N = 8;
@@ -162,6 +179,20 @@ function floatBits(value: number): number {
 
 function identity(): Float32Array {
     return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+}
+
+/** `out` = `a` x `b`, Direct3D matrices (row vectors: a's transform first). `out` is neither. */
+function multiply(a: Float32Array | Float64Array, b: Float64Array, out: Float64Array): void {
+    for (let r = 0; r < 16; r += 4) {
+        const a0 = a[r],
+            a1 = a[r + 1],
+            a2 = a[r + 2],
+            a3 = a[r + 3];
+        out[r] = a0 * b[0] + a1 * b[4] + a2 * b[8] + a3 * b[12];
+        out[r + 1] = a0 * b[1] + a1 * b[5] + a2 * b[9] + a3 * b[13];
+        out[r + 2] = a0 * b[2] + a1 * b[6] + a2 * b[10] + a3 * b[14];
+        out[r + 3] = a0 * b[3] + a1 * b[7] + a2 * b[11] + a3 * b[15];
+    }
 }
 
 function glTarget(kind: TextureKind): number {
@@ -297,6 +328,20 @@ export default class Direct3DDevice implements NativeObject {
     private readonly renderStateApplied = new Uint8Array(256);
     private readonly dummies = new Map<TextureKind, TextureResource>();
     private readonly matrixScratch = new Float32Array(16);
+    /** D3DRS_TEXTUREFACTOR changed since the units' GL_TEXTURE_ENV_COLOR were set (a fill sets it per rectangle). */
+    private factorDirty = true;
+    private readonly factorScratch = new Float32Array(4);
+
+    // drawSolid: VIEW x the projection as applyProjection gives it to GL (valid while the flag is clear), the
+    // transform to clip space, the vertices there and their colour, and the vertex bytes last read as floats.
+    private readonly solidViewProjection = new Float64Array(16);
+    private solidViewProjectionDirty = true;
+    private readonly solidMatrix = new Float64Array(16);
+    private readonly solidProjection = new Float64Array(16);
+    private readonly solidClip = new Float64Array(SOLID_MAX_VERTICES * 4);
+    private readonly solidColour = new Float32Array(4);
+    private solidBytes: Uint8Array | null = null;
+    private solidFloats: Float32Array | null = null;
 
     constructor(
         readonly drawable: WebGpuDrawable,
@@ -375,6 +420,7 @@ export default class Direct3DDevice implements NativeObject {
         this.unitTexture.fill(-1);
         this.viewportDirty = this.projectionDirty = this.modelviewDirty = this.lightsDirty = true;
         this.fogDirty = this.lightingDirty = this.arraysDirty = this.stagesDirty = true;
+        this.factorDirty = this.solidViewProjectionDirty = true;
     }
 
     // ---- render, stage and sampler states -------------------------------------------------------
@@ -452,14 +498,10 @@ export default class Direct3DDevice implements NativeObject {
             case RS_FOGDENSITY:
                 gl.glFogf(E.GL_FOG_DENSITY, this.renderFloats[state]);
                 break;
-            case RS_TEXTUREFACTOR: {
-                const color = argb(value);
-                for (let s = 0; s < this.units; s++) {
-                    this.activeTexture(s);
-                    gl.glTexEnvfv(E.GL_TEXTURE_ENV, E.GL_TEXTURE_ENV_COLOR, color, 0);
-                }
+            case RS_TEXTUREFACTOR:
+                // Set on the units by the next draw that reads them (applyTextureFactor): solid draws take it as is.
+                this.factorDirty = true;
                 break;
-            }
             case RS_LIGHTING:
             case RS_COLORVERTEX:
             case RS_DIFFUSEMATERIALSOURCE:
@@ -520,17 +562,19 @@ export default class Direct3DDevice implements NativeObject {
 
     setTransform(state: number, matrix: Float32Array): number {
         if (matrix.length < 16) return D3DERR_INVALIDCALL;
+        // The client passes exactly 16 floats; a longer array is read through a view (one allocation).
+        const values = matrix.length === 16 ? matrix : matrix.subarray(0, 16);
         if (state === 256) {
-            this.world.set(matrix.subarray(0, 16));
+            this.world.set(values);
             this.modelviewDirty = true;
         } else if (state === 2) {
-            this.view.set(matrix.subarray(0, 16));
-            this.modelviewDirty = this.lightsDirty = true;
+            this.view.set(values);
+            this.modelviewDirty = this.lightsDirty = this.solidViewProjectionDirty = true;
         } else if (state === 3) {
-            this.projection.set(matrix.subarray(0, 16));
-            this.projectionDirty = true;
+            this.projection.set(values);
+            this.projectionDirty = this.solidViewProjectionDirty = true;
         } else if (state >= 16 && state < 24) {
-            this.textureMatrices[state - 16].set(matrix.subarray(0, 16));
+            this.textureMatrices[state - 16].set(values);
             this.textureMatrixVersions[state - 16]++;
             this.stagesDirty = true;
         }
@@ -566,7 +610,8 @@ export default class Direct3DDevice implements NativeObject {
 
     setViewport(x: number, y: number, width: number, height: number): number {
         Object.assign(this.viewport, { x, y, width: Math.max(1, width), height: Math.max(1, height) });
-        this.viewportDirty = true;
+        // The projection's half-pixel offset is in viewport pixels.
+        this.viewportDirty = this.solidViewProjectionDirty = true;
         return D3D_OK;
     }
 
@@ -580,7 +625,12 @@ export default class Direct3DDevice implements NativeObject {
 
     setStreamSource(stream: number, buffer: GeometryResource | null, offset: number, stride: number): number {
         if (stream < 0 || stream >= 16) return D3DERR_INVALIDCALL;
-        Object.assign(this.streams[stream], { buffer, offset, stride });
+        const s = this.streams[stream];
+        // The client binds the same quad and line buffers before every 2D draw.
+        if (s.buffer === buffer && s.offset === offset && s.stride === stride) return D3D_OK;
+        s.buffer = buffer;
+        s.offset = offset;
+        s.stride = stride;
         this.arraysDirty = true;
         return D3D_OK;
     }
@@ -591,6 +641,8 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     setVertexDeclaration(declaration: DeclarationResource | null): number {
+        // Arrays and texture coordinate sizes depend only on which declaration (its elements never change).
+        if (this.declaration === declaration && this.fvfDeclaration === null) return D3D_OK;
         this.declaration = declaration;
         this.fvfDeclaration = null;
         this.arraysDirty = this.stagesDirty = true;
@@ -1033,7 +1085,138 @@ export default class Direct3DDevice implements NativeObject {
             this.applyArrays();
             this.stagesDirty = true;
         }
+        if (this.factorDirty) this.applyTextureFactor();
         if (this.stagesDirty) this.applyStages();
+        return true;
+    }
+
+    /** D3DRS_TEXTUREFACTOR as each unit's GL_TEXTURE_ENV_COLOR. */
+    private applyTextureFactor(): void {
+        const value = this.renderStates[RS_TEXTUREFACTOR];
+        const color = this.factorScratch;
+        color[0] = ((value >>> 16) & 0xff) / 255;
+        color[1] = ((value >>> 8) & 0xff) / 255;
+        color[2] = (value & 0xff) / 255;
+        color[3] = (value >>> 24) / 255;
+        for (let s = 0; s < this.units; s++) {
+            this.activeTexture(s);
+            this.gl.glTexEnvfv(E.GL_TEXTURE_ENV, E.GL_TEXTURE_ENV_COLOR, color, 0);
+        }
+        this.factorDirty = false;
+    }
+
+    /**
+     * The colour the texture stages give every pixel when stage 0 selects the texture factor for both colour and
+     * alpha and the stages after it are off (the client's flat 2D state: fillRect, drawLine), into solidColour; false
+     * for any other stage setup. Fog and the vertex stage must not apply either: no vertex shader, fog off.
+     */
+    private solidStages(): boolean {
+        if (this.vertexShader !== null) return false;
+        const rs = this.renderStates;
+        const fogMode = rs[RS_FOGTABLEMODE] !== 0 ? rs[RS_FOGTABLEMODE] : rs[RS_FOGVERTEXMODE];
+        if (rs[RS_FOGENABLE] !== 0 && fogMode !== 0) return false;
+        const st = this.stageStates[0];
+        if (st[TSS_RESULTARG] !== TA_CURRENT || this.stageStates[1][TSS_COLOROP] !== TOP_DISABLE) return false;
+        const colorOp = st[TSS_COLOROP];
+        const alphaOp = st[TSS_ALPHAOP];
+        const color = colorOp === TOP_SELECTARG1 ? st[TSS_COLORARG1] : colorOp === TOP_SELECTARG2 ? st[TSS_COLORARG2] : -1;
+        const alpha = alphaOp === TOP_SELECTARG1 ? st[TSS_ALPHAARG1] : alphaOp === TOP_SELECTARG2 ? st[TSS_ALPHAARG2] : -1;
+        if (color < 0 || alpha < 0 || (color & TA_SELECTMASK) !== TA_TFACTOR || (alpha & TA_SELECTMASK) !== TA_TFACTOR) return false;
+        // As GL's combiner reads the constant: the operand's alpha replicate and complement (an alpha argument is alpha).
+        const factor = rs[RS_TEXTUREFACTOR];
+        const a = (factor >>> 24) / 255;
+        const out = this.solidColour;
+        if ((color & TA_ALPHAREPLICATE) !== 0) {
+            out[0] = out[1] = out[2] = a;
+        } else {
+            out[0] = ((factor >>> 16) & 0xff) / 255;
+            out[1] = ((factor >>> 8) & 0xff) / 255;
+            out[2] = (factor & 0xff) / 255;
+        }
+        if ((color & TA_COMPLEMENT) !== 0) {
+            out[0] = 1 - out[0];
+            out[1] = 1 - out[1];
+            out[2] = 1 - out[2];
+        }
+        out[3] = (alpha & TA_COMPLEMENT) !== 0 ? 1 - a : a;
+        return true;
+    }
+
+    /** solidViewProjection: VIEW x the projection as applyProjection gives it to GL, clip z and half pixel included. */
+    private updateSolidViewProjection(): void {
+        const p = this.projection;
+        const q = this.solidProjection;
+        const px = 1 / this.viewport.width;
+        const py = -1 / this.viewport.height;
+        for (let r = 0; r < 16; r += 4) {
+            const w = p[r + 3];
+            q[r] = p[r] + w * px;
+            q[r + 1] = p[r + 1] + w * py;
+            q[r + 2] = 2 * p[r + 2] - w;
+            q[r + 3] = w;
+        }
+        multiply(this.view, q, this.solidViewProjection);
+        this.solidViewProjectionDirty = false;
+    }
+
+    /**
+     * A draw that colours every pixel with the texture factor (solidStages), as fills and lines without the arrays:
+     * the stream's positions go to clip space here (WORLD x VIEW x projection, as GL would take them) and the factor
+     * becomes each vertex's colour. The driver's immediate renderer then joins successive fills into one draw, where
+     * through the arrays each takes a draw of its own, with the world matrix and the factor as uniforms: the world
+     * map draws every tile so. False when the draw is not one of these; then nothing has been done.
+     */
+    private drawSolid(type: number, first: number, primitives: number): boolean {
+        const mode = type === PT_TRIANGLEFAN ? E.GL_TRIANGLE_FAN : type === PT_TRIANGLELIST ? E.GL_TRIANGLES : type === PT_LINELIST ? E.GL_LINES : -1;
+        if (mode < 0) return false;
+        const count = type === PT_TRIANGLEFAN ? primitives + 2 : type === PT_TRIANGLELIST ? primitives * 3 : primitives * 2;
+        if (count > SOLID_MAX_VERTICES || !this.solidStages()) return false;
+        // The positions: a float element of stream data the CPU holds, at 4-byte alignment.
+        const declaration = this.declaration ?? this.fvfDeclaration;
+        if (declaration === null) return false;
+        let position: VertexElement | null = null;
+        for (const e of declaration.elements) {
+            if (e.usage === USAGE_POSITION && e.usageIndex === 0) {
+                position = e;
+                break;
+            }
+        }
+        if (position === null || position.type < DECLTYPE_FLOAT2 || position.type > DECLTYPE_FLOAT4) return false;
+        const stream = this.streams[position.stream];
+        if (stream === undefined || stream.buffer === null) return false;
+        const bytes = this.gl.bufferBytes(stream.buffer.name);
+        if (bytes === null) return false;
+        if (bytes !== this.solidBytes) {
+            this.solidBytes = bytes;
+            this.solidFloats = (bytes.byteOffset & 3) === 0 ? new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2) : null;
+        }
+        const floats = this.solidFloats;
+        const components = position.type - DECLTYPE_FLOAT1 + 1;
+        const base = stream.offset + position.offset + first * stream.stride;
+        if (floats === null || first < 0 || (base & 3) !== 0 || (stream.stride & 3) !== 0 || base + (count - 1) * stream.stride + components * 4 > bytes.byteLength) return false;
+        if (!this.ensureCurrent()) return true;
+        this.applyViewport();
+        if (this.solidViewProjectionDirty) this.updateSolidViewProjection();
+        const m = this.solidMatrix;
+        multiply(this.world, this.solidViewProjection, m);
+        const clip = this.solidClip;
+        const step = stream.stride >> 2;
+        for (let i = 0, at = base >> 2; i < count; i++, at += step) {
+            const x = floats[at];
+            const y = floats[at + 1];
+            const z = components >= 3 ? floats[at + 2] : 0;
+            const w = components === 4 ? floats[at + 3] : 1;
+            const o = i * 4;
+            clip[o] = x * m[0] + y * m[4] + z * m[8] + w * m[12];
+            clip[o + 1] = x * m[1] + y * m[5] + z * m[9] + w * m[13];
+            clip[o + 2] = x * m[2] + y * m[6] + z * m[10] + w * m[14];
+            clip[o + 3] = x * m[3] + y * m[7] + z * m[11] + w * m[15];
+        }
+        try {
+            this.gl.drawDirect3DSolid(mode, clip, count, this.solidColour);
+        } catch (e) {
+            warnOnce('DrawPrimitive: ' + (e instanceof Error ? e.message : String(e)));
+        }
         return true;
     }
 
@@ -1048,6 +1231,7 @@ export default class Direct3DDevice implements NativeObject {
 
     drawPrimitive(type: number, first: number, primitives: number): number {
         if (type < 1 || type > 6 || first < 0 || primitives < 0) return D3DERR_INVALIDCALL;
+        if (primitives > 0 && this.drawSolid(type, first, primitives)) return D3D_OK;
         const mode = [0, E.GL_POINTS, E.GL_LINES, E.GL_LINE_STRIP, E.GL_TRIANGLES, E.GL_TRIANGLE_STRIP, E.GL_TRIANGLE_FAN][type];
         const count = type === 1 ? primitives : type === 2 ? primitives * 2 : type === 3 ? primitives + 1 : type === 4 ? primitives * 3 : primitives + 2;
         return this.draw('DrawPrimitive', () => this.gl.glDrawArrays(mode, first, count));
