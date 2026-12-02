@@ -50,7 +50,7 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry.name()?.to_string();
         let lower = name.to_ascii_lowercase();
 
         if lower.ends_with(".class") {
