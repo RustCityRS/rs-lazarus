@@ -78,7 +78,9 @@ pub enum MappingError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("line 1 must be the tab-separated header `kind class member desc slot start name comment`, found {0:?}")]
+    #[error(
+        "line 1 must be the tab-separated header `kind class member desc slot start name comment`, found {0:?}"
+    )]
     InvalidHeader(String),
 
     #[error("malformed mapping line {line}: {message}")]
@@ -214,13 +216,17 @@ impl Row<'_> {
     /// `library:target` of a `jni` row, checked against the member it binds.
     fn jni_mapping(&self) -> Result<JniMapping> {
         let raw = self.cells[NAME];
-        let Some((library, target)) = raw.split_once(':').filter(|(l, t)| !l.is_empty() && !t.is_empty())
+        let Some((library, target)) = raw
+            .split_once(':')
+            .filter(|(l, t)| !l.is_empty() && !t.is_empty())
         else {
             return Err(self.error(format!("jni name {raw:?} must be `library:...`")));
         };
         let is_method = self.cells[DESC].starts_with('(');
         let well_formed = if !is_method {
-            target.split_once(':').is_some_and(|(n, d)| !n.is_empty() && !d.is_empty())
+            target
+                .split_once(':')
+                .is_some_and(|(n, d)| !n.is_empty() && !d.is_empty())
         } else if let Some(at) = target.find('(') {
             at > 0
         } else {
@@ -229,7 +235,11 @@ impl Row<'_> {
                 .is_some_and(|(c, m)| !c.is_empty() && !m.is_empty() && !m.contains(['.', ':']))
         };
         if !well_formed {
-            let expected = if is_method { "`Class.name` or `name(params)ret`" } else { "`name:descriptor`" };
+            let expected = if is_method {
+                "`Class.name` or `name(params)ret`"
+            } else {
+                "`name:descriptor`"
+            };
             return Err(self.error(format!(
                 "jni binding {raw:?} of {} must be `library:` and {expected}",
                 self.describe_member()
@@ -339,7 +349,11 @@ impl MappingSet {
                     comment: row.comment(),
                     ..Default::default()
                 };
-                if self.classes.insert(row.cells[CLASS].to_string(), class).is_some() {
+                if self
+                    .classes
+                    .insert(row.cells[CLASS].to_string(), class)
+                    .is_some()
+                {
                     return Err(row.error(format!("class {} is mapped twice", row.cells[CLASS])));
                 }
             }
@@ -353,7 +367,9 @@ impl MappingSet {
                 };
                 let class = self.class_of(row)?;
                 if class.fields.insert(row.member_key(), field).is_some() {
-                    return Err(row.error(format!("field {} is mapped twice", row.describe_member())));
+                    return Err(
+                        row.error(format!("field {} is mapped twice", row.describe_member()))
+                    );
                 }
             }
             "method" => {
@@ -367,7 +383,9 @@ impl MappingSet {
                 };
                 let class = self.class_of(row)?;
                 if class.methods.insert(row.member_key(), method).is_some() {
-                    return Err(row.error(format!("method {} is mapped twice", row.describe_member())));
+                    return Err(
+                        row.error(format!("method {} is mapped twice", row.describe_member()))
+                    );
                 }
             }
             "param" => {
@@ -414,18 +432,26 @@ impl MappingSet {
                 let jni = row.jni_mapping()?;
                 let class = self.class_of(row)?;
                 if class.jni.insert(row.member_key(), jni).is_some() {
-                    return Err(row.error(format!("jni binding of {} is given twice", row.describe_member())));
+                    return Err(row.error(format!(
+                        "jni binding of {} is given twice",
+                        row.describe_member()
+                    )));
                 }
             }
             "sync" => {
                 row.expect(&[CLASS, MEMBER, DESC], true, false)?;
                 if !row.cells[DESC].starts_with('(') {
-                    return Err(row.error(format!("sync row {} is not a method", row.describe_member())));
+                    return Err(row.error(format!(
+                        "sync row {} is not a method",
+                        row.describe_member()
+                    )));
                 }
                 let comment = row.comment();
                 let class = self.class_of(row)?;
                 if class.sync.insert(row.member_key(), comment).is_some() {
-                    return Err(row.error(format!("{} is marked sync twice", row.describe_member())));
+                    return Err(
+                        row.error(format!("{} is marked sync twice", row.describe_member()))
+                    );
                 }
             }
             other => return Err(row.error(format!("unknown kind {other:?}"))),
@@ -459,7 +485,8 @@ impl MappingSet {
             out.push_str(&cells.join("\t"));
             out.push('\n');
         };
-        let escaped = |comment: &Option<String>| comment.as_deref().map(escape_cell).unwrap_or_default();
+        let escaped =
+            |comment: &Option<String>| comment.as_deref().map(escape_cell).unwrap_or_default();
 
         for (class, cm) in &self.classes {
             let comment = escaped(&cm.comment);
@@ -478,7 +505,16 @@ impl MappingSet {
                     Some(t) if !t.is_empty() => format!("{t}.{}", mm.mapped_name),
                     _ => mm.mapped_name.clone(),
                 };
-                push(["method", class, method, desc, "", "", &display_name, &comment]);
+                push([
+                    "method",
+                    class,
+                    method,
+                    desc,
+                    "",
+                    "",
+                    &display_name,
+                    &comment,
+                ]);
                 for (slot, name) in &mm.params {
                     let slot = slot.to_string();
                     push(["param", class, method, desc, &slot, "", name, ""]);
@@ -491,7 +527,16 @@ impl MappingSet {
                 } else {
                     for e in &mm.local_entries {
                         let (slot, start) = (e.slot.to_string(), e.start.to_string());
-                        push(["local", class, method, desc, &slot, &start, &e.mapped_name, ""]);
+                        push([
+                            "local",
+                            class,
+                            method,
+                            desc,
+                            &slot,
+                            &start,
+                            &e.mapped_name,
+                            "",
+                        ]);
                     }
                 }
             }
@@ -555,8 +600,14 @@ mod tests {
         );
         let set = MappingSet::parse_tsv(&text).unwrap();
         let jni = &set.classes["i"].jni;
-        assert_eq!(jni[&("B".into(), "(JIZ)V".into())].target, "Model.transformPieces");
-        assert_eq!(jni[&("WA".into(), "(S)Z".into())].comment.as_deref(), Some("called back"));
+        assert_eq!(
+            jni[&("B".into(), "(JIZ)V".into())].target,
+            "Model.transformPieces"
+        );
+        assert_eq!(
+            jni[&("WA".into(), "(S)Z".into())].comment.as_deref(),
+            Some("called back")
+        );
         assert_eq!(jni[&("id".into(), "J".into())].target, "nativeid:J");
         let again = MappingSet::parse_tsv(&set.to_tsv()).unwrap();
         assert_eq!(again.classes["i"].jni, set.classes["i"].jni);
@@ -564,13 +615,20 @@ mod tests {
 
     #[test]
     fn jni_rows_are_checked() {
-        for bad in ["Model.transformPieces", "sw3d:transformPieces", "sw3d:", "sw3d:a.b.c"] {
+        for bad in [
+            "Model.transformPieces",
+            "sw3d:transformPieces",
+            "sw3d:",
+            "sw3d:a.b.c",
+        ] {
             let text = format!(
                 "{TSV_HEADER}\nclass\ti\t\t\t\t\tModel\t\njni\ti\tB\t(JIZ)V\t\t\t{bad}\t\n"
             );
             assert!(MappingSet::parse_tsv(&text).is_err(), "{bad}");
         }
-        let field = format!("{TSV_HEADER}\nclass\ti\t\t\t\t\tModel\t\njni\ti\tid\tJ\t\t\tsw3d:Model.id\t\n");
+        let field = format!(
+            "{TSV_HEADER}\nclass\ti\t\t\t\t\tModel\t\njni\ti\tid\tJ\t\t\tsw3d:Model.id\t\n"
+        );
         assert!(MappingSet::parse_tsv(&field).is_err());
         let orphan = format!("{TSV_HEADER}\njni\ti\tB\t(JIZ)V\t\t\tsw3d:Model.transformPieces\t\n");
         assert!(MappingSet::parse_tsv(&orphan).is_err());
@@ -585,7 +643,10 @@ mod tests {
         );
         let set = MappingSet::parse_tsv(&text).unwrap();
         let sync = &set.classes["vl"].sync;
-        assert_eq!(sync[&("f".into(), "()V".into())].as_deref(), Some("one render thread in the browser"));
+        assert_eq!(
+            sync[&("f".into(), "()V".into())].as_deref(),
+            Some("one render thread in the browser")
+        );
         assert_eq!(sync[&("g".into(), "()V".into())], None);
         let again = MappingSet::parse_tsv(&set.to_tsv()).unwrap();
         assert_eq!(again.classes["vl"].sync, set.classes["vl"].sync);
@@ -597,7 +658,10 @@ mod tests {
             "sync\tvl\tf\t()V\t\t\t\t\nsync\tvl\tf\t()V\t\t\t\t",
             "sync\tvl\t\t()V\t\t\t\t",
         ] {
-            assert!(MappingSet::parse_tsv(&format!("{class}{bad}\n")).is_err(), "{bad}");
+            assert!(
+                MappingSet::parse_tsv(&format!("{class}{bad}\n")).is_err(),
+                "{bad}"
+            );
         }
         let orphan = format!("{TSV_HEADER}\nsync\tvl\tf\t()V\t\t\t\t\n");
         assert!(MappingSet::parse_tsv(&orphan).is_err());

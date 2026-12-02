@@ -29,7 +29,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use lazarus_classfile::{ClassFile, FieldType, ReturnType, parse_field_descriptor, parse_method_descriptor};
+use lazarus_classfile::{
+    ClassFile, FieldType, ReturnType, parse_field_descriptor, parse_method_descriptor,
+};
 use lazarus_ir::{
     ArrayElemType, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalVar, StackReg,
     find_readonly_params,
@@ -134,7 +136,14 @@ struct TVar {
 }
 
 /// Method names whose `Object` parameters or returns are not what a container holds.
-const OBJECT_METHODS: &[&str] = &["equals", "hashCode", "toString", "clone", "finalize", "compareTo"];
+const OBJECT_METHODS: &[&str] = &[
+    "equals",
+    "hashCode",
+    "toString",
+    "clone",
+    "finalize",
+    "compareTo",
+];
 
 pub fn find_generics(
     classes: &[ClassFile],
@@ -154,12 +163,22 @@ pub fn find_generics(
         supers,
         fields: classes
             .iter()
-            .flat_map(|c| c.fields.iter().map(|f| (c.this_class.clone(), f.name.clone(), f.descriptor.clone())))
+            .flat_map(|c| {
+                c.fields
+                    .iter()
+                    .map(|f| (c.this_class.clone(), f.name.clone(), f.descriptor.clone()))
+            })
             .collect(),
         methods: lifted_by_class
             .iter()
             .flatten()
-            .map(|m| (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone()))
+            .map(|m| {
+                (
+                    m.class_name.clone(),
+                    m.method_name.clone(),
+                    m.descriptor.clone(),
+                )
+            })
             .collect(),
         ..Generics::default()
     };
@@ -167,13 +186,18 @@ pub fn find_generics(
         !(cf.access_flags.is_interface()
             || cf.access_flags.is_abstract()
             || with_subclasses.contains(cf.this_class.as_str())
-            || cf.super_class.as_deref().is_some_and(|s| internal.contains(s)))
+            || cf
+                .super_class
+                .as_deref()
+                .is_some_and(|s| internal.contains(s)))
     };
     let instance_methods = |cf: &ClassFile| -> Vec<lazarus_classfile::MethodDescriptor> {
         cf.methods
             .iter()
             .filter(|m| {
-                !m.access_flags.is_static() && !m.name.starts_with('<') && !OBJECT_METHODS.contains(&m.name.as_str())
+                !m.access_flags.is_static()
+                    && !m.name.starts_with('<')
+                    && !OBJECT_METHODS.contains(&m.name.as_str())
             })
             .filter_map(|m| parse_method_descriptor(&m.descriptor).ok())
             .collect()
@@ -217,7 +241,10 @@ pub fn find_generics(
     }
     // views: hand out nodes and hold a container of them
     let mut views: HashMap<String, String> = HashMap::new();
-    for cf in classes.iter().filter(|c| eligible(c) && !containers.contains_key(&c.this_class)) {
+    for cf in classes
+        .iter()
+        .filter(|c| eligible(c) && !containers.contains_key(&c.this_class))
+    {
         let gives: HashSet<String> = instance_methods(cf)
             .into_iter()
             .filter_map(|md| match md.ret {
@@ -253,8 +280,11 @@ pub fn find_generics(
             off.extend(r.broken);
             continue;
         }
-        let kept: HashSet<String> =
-            r.kept.into_iter().filter(|c| !(views.contains_key(c) && off.contains(c))).collect();
+        let kept: HashSet<String> = r
+            .kept
+            .into_iter()
+            .filter(|c| !(views.contains_key(c) && off.contains(c)))
+            .collect();
         if kept.len() == containers.len() || last {
             g.args = r.args;
             g.var_locals = r.var_locals;
@@ -282,7 +312,12 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(g: &Generics, containers: &HashMap<String, String>, off: &HashSet<String>, classes: &[ClassFile]) -> Shape {
+    fn of(
+        g: &Generics,
+        containers: &HashMap<String, String>,
+        off: &HashSet<String>,
+        classes: &[ClassFile],
+    ) -> Shape {
         let mut s = Shape {
             elem_params: HashMap::new(),
             elem_returns: HashSet::new(),
@@ -299,8 +334,12 @@ impl Shape {
                     _ => None,
                 }
             }
-            let (Some(c), Some(b)) = (inner(ft), containers.get(of)) else { return false };
-            let Some(cb) = containers.get(c) else { return false };
+            let (Some(c), Some(b)) = (inner(ft), containers.get(of)) else {
+                return false;
+            };
+            let Some(cb) = containers.get(c) else {
+                return false;
+            };
             if cb == OBJECT || b == OBJECT {
                 return cb == b;
             }
@@ -315,11 +354,18 @@ impl Shape {
                     && let Ok(ft) = parse_field_descriptor(&f.descriptor)
                     && parametric(c, &ft)
                 {
-                    s.fields.insert((c.clone(), f.name.clone(), f.descriptor.clone()));
+                    s.fields
+                        .insert((c.clone(), f.name.clone(), f.descriptor.clone()));
                 }
             }
-            for m in cf.methods.iter().filter(|m| !m.access_flags.is_static() && m.name != "<clinit>") {
-                let Ok(md) = parse_method_descriptor(&m.descriptor) else { continue };
+            for m in cf
+                .methods
+                .iter()
+                .filter(|m| !m.access_flags.is_static() && m.name != "<clinit>")
+            {
+                let Ok(md) = parse_method_descriptor(&m.descriptor) else {
+                    continue;
+                };
                 let key = (c.clone(), m.name.clone(), m.descriptor.clone());
                 let plain = !m.name.starts_with('<') && !OBJECT_METHODS.contains(&m.name.as_str());
                 if plain {
@@ -346,11 +392,26 @@ impl Shape {
                     if parametric(c, p) {
                         let ty = IrType::from_field_type(p);
                         s.params.insert(
-                            Loc::Local(key.clone(), LocalVar { slot, bucket: ty.bucket() }),
+                            Loc::Local(
+                                key.clone(),
+                                LocalVar {
+                                    slot,
+                                    bucket: ty.bucket(),
+                                },
+                            ),
                             c.clone(),
                         );
                     }
-                    slot += if matches!(p, FieldType::Base(lazarus_classfile::BaseType::Long | lazarus_classfile::BaseType::Double)) { 2 } else { 1 };
+                    slot += if matches!(
+                        p,
+                        FieldType::Base(
+                            lazarus_classfile::BaseType::Long | lazarus_classfile::BaseType::Double
+                        )
+                    ) {
+                        2
+                    } else {
+                        1
+                    };
                 }
                 if m.name != "<init>"
                     && let ReturnType::Type(ft) = &md.ret
@@ -402,7 +463,16 @@ fn analyse(
     let methods: HashMap<MethodKey, &IrMethod> = lifted_by_class
         .iter()
         .flatten()
-        .map(|m| ((m.class_name.clone(), m.method_name.clone(), m.descriptor.clone()), m))
+        .map(|m| {
+            (
+                (
+                    m.class_name.clone(),
+                    m.method_name.clone(),
+                    m.descriptor.clone(),
+                ),
+                m,
+            )
+        })
         .collect();
     let mut a = Walk {
         g,
@@ -423,10 +493,16 @@ fn analyse(
     };
 
     // an override shares what it takes and returns with what it overrides
-    let interfaces: HashMap<&str, &Vec<String>> =
-        classes.iter().map(|c| (c.this_class.as_str(), &c.interfaces)).collect();
+    let interfaces: HashMap<&str, &Vec<String>> = classes
+        .iter()
+        .map(|c| (c.this_class.as_str(), &c.interfaces))
+        .collect();
     for m in lifted_by_class.iter().flatten() {
-        let key = (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone());
+        let key = (
+            m.class_name.clone(),
+            m.method_name.clone(),
+            m.descriptor.clone(),
+        );
         if m.method_name.starts_with('<') || statics.contains(&key) {
             continue;
         }
@@ -439,7 +515,11 @@ fn analyse(
                 ancestors.push(s.clone());
                 todo.push(s.clone());
             }
-            for i in interfaces.get(c.as_str()).into_iter().flat_map(|v| v.iter()) {
+            for i in interfaces
+                .get(c.as_str())
+                .into_iter()
+                .flat_map(|v| v.iter())
+            {
                 if internal.contains(i) {
                     ancestors.push(i.clone());
                     todo.push(i.clone());
@@ -461,9 +541,12 @@ fn analyse(
     }
 
     // what each type variable and each local of a container's methods holds
-    let tv_roots: Vec<usize> = (0..a.tvars.len()).filter(|&t| a.find_tv_ro(t) == t).collect();
+    let tv_roots: Vec<usize> = (0..a.tvars.len())
+        .filter(|&t| a.find_tv_ro(t) == t)
+        .collect();
     let mut arg: HashMap<usize, Option<Ty>> = tv_roots.iter().map(|&t| (t, None)).collect();
-    let mut ety: HashMap<Loc, Option<Ty>> = a.assigns.iter().map(|(l, _)| (l.clone(), None)).collect();
+    let mut ety: HashMap<Loc, Option<Ty>> =
+        a.assigns.iter().map(|(l, _)| (l.clone(), None)).collect();
     let fx = Fix { g, a: &a };
     for pessimistic in [false, true] {
         for _ in 0..50 {
@@ -503,9 +586,13 @@ fn analyse(
         let Some(c) = &tv.theta else { continue };
         let bad = tv.conflict
             || tv.escaped
-            || tv.scope.as_ref().is_some_and(|s| *s != Scope::In(c.clone()))
+            || tv
+                .scope
+                .as_ref()
+                .is_some_and(|s| *s != Scope::In(c.clone()))
             || tv.puts.iter().any(|p| {
-                fx.resolve(p, &arg, &ety, true).is_some_and(|r| r != Ty::Var(c.clone()))
+                fx.resolve(p, &arg, &ety, true)
+                    .is_some_and(|r| r != Ty::Var(c.clone()))
             });
         if bad {
             broken.insert(c.clone());
@@ -519,12 +606,11 @@ fn analyse(
 
     if let Ok(filter) = std::env::var("LAZARUS_DEBUG_GENERIC_GROUPS") {
         for &t in &tv_roots {
-            let locs: Vec<String> = a
-                .at
-                .iter()
-                .filter(|(_, i)| a.find_tv_ro(a.nodes[a.find_ro(**i)].tv) == t)
-                .map(|(l, _)| format!("{l:?}"))
-                .collect();
+            let locs: Vec<String> =
+                a.at.iter()
+                    .filter(|(_, i)| a.find_tv_ro(a.nodes[a.find_ro(**i)].tv) == t)
+                    .map(|(l, _)| format!("{l:?}"))
+                    .collect();
             if locs.iter().any(|l| l.contains(&filter)) {
                 let tv = &a.tvars[t];
                 eprintln!(
@@ -551,7 +637,10 @@ fn analyse(
         if let Some(c) = &tv.theta {
             if !broken.contains(c) {
                 args.insert(loc.clone(), Arg::Var);
-                theta_classes.entry(c.clone()).or_default().extend(tv.classes.iter().cloned());
+                theta_classes
+                    .entry(c.clone())
+                    .or_default()
+                    .extend(tv.classes.iter().cloned());
             }
             continue;
         }
@@ -594,7 +683,10 @@ fn analyse(
         {
             for &i in elem {
                 if let Some(p) = m.params.get(i) {
-                    let lv = LocalVar { slot: p.slot, bucket: p.ir_type.bucket() };
+                    let lv = LocalVar {
+                        slot: p.slot,
+                        bucket: p.ir_type.bucket(),
+                    };
                     if ro.contains(&lv) {
                         var_locals.insert(Loc::Local(key.clone(), lv));
                     }
@@ -602,7 +694,12 @@ fn analyse(
             }
         }
     }
-    Outcome { kept: typed, broken, args, var_locals }
+    Outcome {
+        kept: typed,
+        broken,
+        args,
+        var_locals,
+    }
 }
 
 struct Fix<'a> {
@@ -614,21 +711,31 @@ impl Fix<'_> {
     /// Whether a type variable may be given `t`.
     fn valid(&self, t: usize, ty: &Ty) -> bool {
         let tv = &self.a.tvars[t];
-        let bounds: Vec<&String> = tv.classes.iter().filter_map(|c| self.a.containers.get(c)).collect();
+        let bounds: Vec<&String> = tv
+            .classes
+            .iter()
+            .filter_map(|c| self.a.containers.get(c))
+            .collect();
         !tv.escaped
             && !tv.conflict
             && !bounds.is_empty()
             && match ty {
                 Ty::Class(x) => {
                     self.g.supers.contains_key(x)
-                        && bounds.iter().all(|b| *b == x || b.as_str() == OBJECT || self.g.is_sub(x, b))
+                        && bounds
+                            .iter()
+                            .all(|b| *b == x || b.as_str() == OBJECT || self.g.is_sub(x, b))
                         && bounds.iter().any(|b| *b != x)
                 }
                 Ty::Var(c) => {
                     tv.scope.as_ref().is_none_or(|s| *s == Scope::In(c.clone()))
                         && self.a.containers.get(c).is_some_and(|cb| {
                             bounds.iter().all(|b| {
-                                if cb == OBJECT || b.as_str() == OBJECT { *b == cb } else { *b == cb || self.g.is_sub(cb, b) }
+                                if cb == OBJECT || b.as_str() == OBJECT {
+                                    *b == cb
+                                } else {
+                                    *b == cb || self.g.is_sub(cb, b)
+                                }
                             })
                         })
                 }
@@ -638,7 +745,9 @@ impl Fix<'_> {
 
     fn var_local(&self, loc: &Loc, c: &str) -> bool {
         match loc {
-            Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) => k.0 == c && self.a.containers.contains_key(c),
+            Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) => {
+                k.0 == c && self.a.containers.contains_key(c)
+            }
             _ => false,
         }
     }
@@ -692,7 +801,11 @@ impl Fix<'_> {
     fn le(&self, t: &Ty, x: &str) -> bool {
         match t {
             Ty::Class(y) => y == x || x == OBJECT || self.g.is_sub(y, x),
-            Ty::Var(c) => self.a.containers.get(c).is_some_and(|b| b == x || x == OBJECT || self.g.is_sub(b, x)),
+            Ty::Var(c) => self
+                .a
+                .containers
+                .get(c)
+                .is_some_and(|b| b == x || x == OBJECT || self.g.is_sub(b, x)),
             Ty::Top => false,
         }
     }
@@ -782,7 +895,11 @@ impl Walk<'_> {
 
     fn new_tv(&mut self, class: &str, scope: Option<Scope>) -> usize {
         self.tparent.push(self.tvars.len());
-        self.tvars.push(TVar { scope, classes: BTreeSet::from([class.to_string()]), ..TVar::default() });
+        self.tvars.push(TVar {
+            scope,
+            classes: BTreeSet::from([class.to_string()]),
+            ..TVar::default()
+        });
         self.tvars.len() - 1
     }
 
@@ -866,9 +983,11 @@ impl Walk<'_> {
     /// The `T` class a place is a `T` container of.
     fn parametric_of(&self, loc: &Loc) -> Option<String> {
         match loc {
-            Loc::Field(o, n, d) => {
-                self.shape.fields.contains(&(o.clone(), n.clone(), d.clone())).then(|| o.clone())
-            }
+            Loc::Field(o, n, d) => self
+                .shape
+                .fields
+                .contains(&(o.clone(), n.clone(), d.clone()))
+                .then(|| o.clone()),
             Loc::Local(..) => self.shape.params.get(loc).cloned(),
             Loc::Return(k) => self.shape.returns.contains(k).then(|| k.0.clone()),
             _ => None,
@@ -888,13 +1007,18 @@ impl Walk<'_> {
         } else {
             let scope = match &loc {
                 Loc::Field(o, n, d) => {
-                    if self.static_fields.contains(&(o.clone(), n.clone(), d.clone())) {
+                    if self
+                        .static_fields
+                        .contains(&(o.clone(), n.clone(), d.clone()))
+                    {
                         Scope::Out
                     } else {
                         Scope::In(o.clone())
                     }
                 }
-                Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) | Loc::Return(k) => self.method_scope(k),
+                Loc::Local(k, _) | Loc::Temp(k, _) | Loc::Stack(k, _) | Loc::Return(k) => {
+                    self.method_scope(k)
+                }
             };
             self.fresh(class, Some(scope))
         };
@@ -904,12 +1028,22 @@ impl Walk<'_> {
 
     fn param_loc(m: &IrMethod, key: &MethodKey, i: usize) -> Option<(Loc, IrType)> {
         let p = m.params.get(i)?;
-        Some((Loc::Local(key.clone(), LocalVar { slot: p.slot, bucket: p.ir_type.bucket() }), p.ir_type.clone()))
+        Some((
+            Loc::Local(
+                key.clone(),
+                LocalVar {
+                    slot: p.slot,
+                    bucket: p.ir_type.bucket(),
+                },
+            ),
+            p.ir_type.clone(),
+        ))
     }
 
     fn link_methods(&mut self, m: &IrMethod, key: &MethodKey, am: &IrMethod, akey: &MethodKey) {
         for i in 0..m.params.len() {
-            if let (Some((l1, t)), Some((l2, _))) = (Self::param_loc(m, key, i), Self::param_loc(am, akey, i))
+            if let (Some((l1, t)), Some((l2, _))) =
+                (Self::param_loc(m, key, i), Self::param_loc(am, akey, i))
                 && let Some(c) = self.holder(&t)
             {
                 let (a, b) = (self.loc(l1, c.clone()), self.loc(l2, c));
@@ -920,7 +1054,10 @@ impl Walk<'_> {
             && let ReturnType::Type(ft) = &md.ret
             && let Some(c) = self.holder(&IrType::from_field_type(ft))
         {
-            let (a, b) = (self.loc(Loc::Return(key.clone()), c.clone()), self.loc(Loc::Return(akey.clone()), c));
+            let (a, b) = (
+                self.loc(Loc::Return(key.clone()), c.clone()),
+                self.loc(Loc::Return(akey.clone()), c),
+            );
             self.unify(a, b);
         }
     }
@@ -930,7 +1067,11 @@ impl Walk<'_> {
     }
 
     fn method(&mut self, m: &IrMethod) {
-        let key = (m.class_name.clone(), m.method_name.clone(), m.descriptor.clone());
+        let key = (
+            m.class_name.clone(),
+            m.method_name.clone(),
+            m.descriptor.clone(),
+        );
         self.cur = Some(key.clone());
         let ro: BTreeSet<LocalVar> = find_readonly_params(m).keys().copied().collect();
         self.readonly.insert(key.clone(), ro);
@@ -974,18 +1115,30 @@ impl Walk<'_> {
         }
         // a container's own methods: what their locals hold
         if self.containers.contains_key(&m.class_name) && !self.statics.contains(&key) {
-            let params: HashSet<LocalVar> =
-                m.params.iter().map(|p| LocalVar { slot: p.slot, bucket: p.ir_type.bucket() }).collect();
+            let params: HashSet<LocalVar> = m
+                .params
+                .iter()
+                .map(|p| LocalVar {
+                    slot: p.slot,
+                    bucket: p.ir_type.bucket(),
+                })
+                .collect();
             for b in &m.blocks {
                 for s in &b.stmts {
                     let (loc, value, declared) = match s {
-                        IrStmt::AssignLocal { dst, value } if !params.contains(dst) => {
-                            (Loc::Local(key.clone(), *dst), value, m.locals.get(dst).cloned())
+                        IrStmt::AssignLocal { dst, value } if !params.contains(dst) => (
+                            Loc::Local(key.clone(), *dst),
+                            value,
+                            m.locals.get(dst).cloned(),
+                        ),
+                        IrStmt::AssignTemp { id, value, ty } => {
+                            (Loc::Temp(key.clone(), *id), value, Some(ty.clone()))
                         }
-                        IrStmt::AssignTemp { id, value, ty } => (Loc::Temp(key.clone(), *id), value, Some(ty.clone())),
-                        IrStmt::AssignStackReg { reg, value, .. } => {
-                            (Loc::Stack(key.clone(), *reg), value, m.stack_regs.get(reg).cloned())
-                        }
+                        IrStmt::AssignStackReg { reg, value, .. } => (
+                            Loc::Stack(key.clone(), *reg),
+                            value,
+                            m.stack_regs.get(reg).cloned(),
+                        ),
                         _ => continue,
                     };
                     if matches!(declared, Some(IrType::Ref(_))) && !matches!(value, IrExpr::Null) {
@@ -1013,7 +1166,9 @@ impl Walk<'_> {
     }
 
     fn is_parametric_field(&self, owner: &str, name: &str, desc: &str) -> bool {
-        self.shape.fields.contains(&self.field_key(owner, name, desc))
+        self.shape
+            .fields
+            .contains(&self.field_key(owner, name, desc))
     }
 
     fn stmt(&mut self, s: &IrStmt, m: &IrMethod) {
@@ -1028,14 +1183,22 @@ impl Walk<'_> {
                 });
                 self.assign(Loc::Local(key, *dst), ty.as_ref(), value, m);
             }
-            IrStmt::AssignTemp { id, value, ty } => self.assign(Loc::Temp(key, *id), Some(ty), value, m),
+            IrStmt::AssignTemp { id, value, ty } => {
+                self.assign(Loc::Temp(key, *id), Some(ty), value, m)
+            }
             IrStmt::AssignStackReg { reg, value, .. } => {
                 let ty = m.stack_regs.get(reg).cloned().unwrap_or_else(|| value.ty());
                 self.assign(Loc::Stack(key, *reg), Some(&ty), value, m);
             }
-            IrStmt::PutField { receiver, field, value } => {
+            IrStmt::PutField {
+                receiver,
+                field,
+                value,
+            } => {
                 let r = self.eval(receiver, m);
-                let ty = parse_field_descriptor(&field.descriptor).ok().map(|ft| IrType::from_field_type(&ft));
+                let ty = parse_field_descriptor(&field.descriptor)
+                    .ok()
+                    .map(|ft| IrType::from_field_type(&ft));
                 if self.is_parametric_field(&field.owner, &field.name, &field.descriptor)
                     && !matches!(receiver, IrExpr::This(_))
                 {
@@ -1053,10 +1216,17 @@ impl Walk<'_> {
             }
             IrStmt::PutStatic { field, value } => {
                 let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
-                let ty = parse_field_descriptor(&field.descriptor).ok().map(|ft| IrType::from_field_type(&ft));
+                let ty = parse_field_descriptor(&field.descriptor)
+                    .ok()
+                    .map(|ft| IrType::from_field_type(&ft));
                 self.assign(Loc::Field(o, n, d), ty.as_ref(), value, m);
             }
-            IrStmt::ArrayStore { array, index, value, .. } => {
+            IrStmt::ArrayStore {
+                array,
+                index,
+                value,
+                ..
+            } => {
                 let a = self.eval(array, m);
                 self.eval(index, m);
                 let v = self.eval(value, m);
@@ -1104,7 +1274,13 @@ impl Walk<'_> {
 
     /// Passes values to a method's parameters (`None`: code this pass cannot see); `instance`:
     /// the group of the instance a call through it is on, for its `T` container parameters.
-    fn pass_args(&mut self, callee: Option<&MethodKey>, args: &[IrExpr], instance: Option<Option<usize>>, m: &IrMethod) {
+    fn pass_args(
+        &mut self,
+        callee: Option<&MethodKey>,
+        args: &[IrExpr],
+        instance: Option<Option<usize>>,
+        m: &IrMethod,
+    ) {
         for (i, arg) in args.iter().enumerate() {
             let Some(v) = self.eval(arg, m) else { continue };
             let param = callee.and_then(|k| {
@@ -1140,7 +1316,9 @@ impl Walk<'_> {
                 let (o, n, d) = self.field_key(&field.owner, &field.name, &field.descriptor);
                 holder.map(|c| self.loc(Loc::Field(o, n, d), c))
             }
-            IrExpr::GetField { field, receiver, .. } => {
+            IrExpr::GetField {
+                field, receiver, ..
+            } => {
                 let r = self.eval(receiver, m);
                 let c = holder?;
                 if self.is_parametric_field(&field.owner, &field.name, &field.descriptor)
@@ -1162,10 +1340,19 @@ impl Walk<'_> {
                 self.eval(index, m);
                 if holder.is_some() { a } else { None }
             }
-            IrExpr::Invoke { method, receiver, args, .. } => {
-                let through_this = receiver.as_ref().is_some_and(|r| matches!(r.as_ref(), IrExpr::This(_)));
+            IrExpr::Invoke {
+                method,
+                receiver,
+                args,
+                ..
+            } => {
+                let through_this = receiver
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.as_ref(), IrExpr::This(_)));
                 let r = receiver.as_ref().and_then(|r| self.eval(r, m));
-                if let (Some(r), Some(class)) = (r, receiver.as_ref().and_then(|x| self.holder(&x.ty()))) {
+                if let (Some(r), Some(class)) =
+                    (r, receiver.as_ref().and_then(|x| self.holder(&x.ty())))
+                {
                     let mk = (class, method.name.clone(), method.descriptor.clone());
                     if let Some(elem) = self.shape.elem_params.get(&mk) {
                         for &i in elem {
@@ -1184,7 +1371,11 @@ impl Walk<'_> {
                 self.pass_args(callee.as_ref(), args, instance, m);
                 let c = holder?;
                 Some(match &callee {
-                    Some(k) if !through_this && receiver.is_some() && self.shape.returns.contains(k) => {
+                    Some(k)
+                        if !through_this
+                            && receiver.is_some()
+                            && self.shape.returns.contains(k) =>
+                    {
                         let n = self.fresh(c, Some(Scope::Any));
                         match r {
                             Some(r) => self.tie(n, r),
@@ -1200,7 +1391,11 @@ impl Walk<'_> {
                     }
                 })
             }
-            IrExpr::NewObject { class, ctor_desc, args } => {
+            IrExpr::NewObject {
+                class,
+                ctor_desc,
+                args,
+            } => {
                 let callee = self.resolve_method(class, "<init>", ctor_desc);
                 let n = holder.map(|c| self.fresh(c, Some(Scope::Any)));
                 self.pass_args(callee.as_ref(), args, Some(n), m);
@@ -1254,7 +1449,12 @@ impl Walk<'_> {
                     (None, None) => None,
                 }
             }
-            IrExpr::Ternary { cond, then_expr, else_expr, .. } => {
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
                 self.cond(cond, m);
                 let a = self.eval(then_expr, m);
                 let b = self.eval(else_expr, m);
@@ -1271,7 +1471,9 @@ impl Walk<'_> {
             IrExpr::UnOp { operand, .. }
             | IrExpr::ArrayLength(operand)
             | IrExpr::InstanceOf { expr: operand, .. }
-            | IrExpr::PostIncField { receiver: operand, .. } => {
+            | IrExpr::PostIncField {
+                receiver: operand, ..
+            } => {
                 self.eval(operand, m);
                 None
             }
@@ -1297,9 +1499,10 @@ impl Walk<'_> {
             IrExpr::Local(lv, _) => Loc::Local(key.clone(), *lv),
             IrExpr::Temp(id, _) => Loc::Temp(key.clone(), *id),
             IrExpr::StackReg(r, _) => Loc::Stack(key.clone(), *r),
-            IrExpr::GetField { field, receiver, .. }
-                if !matches!(receiver.as_ref(), IrExpr::This(_))
-                    && self.is_parametric_field(&field.owner, &field.name, &field.descriptor) =>
+            IrExpr::GetField {
+                field, receiver, ..
+            } if !matches!(receiver.as_ref(), IrExpr::This(_))
+                && self.is_parametric_field(&field.owner, &field.name, &field.descriptor) =>
             {
                 return self.group_of(receiver);
             }
@@ -1310,7 +1513,9 @@ impl Walk<'_> {
             IrExpr::ArrayLoad { array, .. } | IrExpr::CheckCast { expr: array, .. } => {
                 return self.group_of(array);
             }
-            IrExpr::Invoke { method, receiver, .. } => {
+            IrExpr::Invoke {
+                method, receiver, ..
+            } => {
                 let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
                 if let Some(r) = receiver
                     && !matches!(r.as_ref(), IrExpr::This(_))
@@ -1333,9 +1538,17 @@ impl Walk<'_> {
             _ => None,
         };
         match e {
-            IrExpr::CheckCast { expr, target: IrType::Ref(x) } => Put::Cast(Box::new(self.put(expr, m)), x.clone()),
+            IrExpr::CheckCast {
+                expr,
+                target: IrType::Ref(x),
+            } => Put::Cast(Box::new(self.put(expr, m)), x.clone()),
             IrExpr::NewObject { class, .. } => Put::Class(class.clone()),
-            IrExpr::Invoke { method, receiver: Some(r), ret_ty, .. } => {
+            IrExpr::Invoke {
+                method,
+                receiver: Some(r),
+                ret_ty,
+                ..
+            } => {
                 if let Some(class) = self.holder(&r.ty()) {
                     let mk = (class, method.name.clone(), method.descriptor.clone());
                     if self.shape.elem_returns.contains(&mk) {
@@ -1350,9 +1563,16 @@ impl Walk<'_> {
                 declared(ret_ty).map_or(Put::Top, Put::Class)
             }
             IrExpr::Local(lv, ty) => {
-                let idx = m.params.iter().position(|p| p.slot == lv.slot && p.ir_type.bucket() == lv.bucket);
+                let idx = m
+                    .params
+                    .iter()
+                    .position(|p| p.slot == lv.slot && p.ir_type.bucket() == lv.bucket);
                 if let Some(i) = idx {
-                    let elem = self.shape.elem_params.get(&key).is_some_and(|s| s.contains(&i));
+                    let elem = self
+                        .shape
+                        .elem_params
+                        .get(&key)
+                        .is_some_and(|s| s.contains(&i));
                     let ro = self.readonly.get(&key).is_some_and(|s| s.contains(lv));
                     if elem && ro {
                         return Put::Var(key.0.clone());
@@ -1364,10 +1584,18 @@ impl Walk<'_> {
             }
             IrExpr::Temp(id, ty) => Put::Local(Loc::Temp(key, *id), declared(ty)),
             IrExpr::StackReg(r, ty) => {
-                let d = m.stack_regs.get(r).and_then(declared).or_else(|| declared(ty));
+                let d = m
+                    .stack_regs
+                    .get(r)
+                    .and_then(declared)
+                    .or_else(|| declared(ty));
                 Put::Local(Loc::Stack(key, *r), d)
             }
-            IrExpr::Ternary { then_expr, else_expr, .. } => {
+            IrExpr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => {
                 let a = self.put(then_expr, m);
                 if matches!(else_expr.as_ref(), IrExpr::Null) {
                     return a;
@@ -1391,10 +1619,18 @@ impl Generics {
         for (c, b) in bound {
             out.push_str(&format!("container {c}<T extends {b}>\n"));
         }
-        let mut args: Vec<String> = self.args.iter().map(|(l, a)| format!("  {l:?} = {a:?}\n")).collect();
+        let mut args: Vec<String> = self
+            .args
+            .iter()
+            .map(|(l, a)| format!("  {l:?} = {a:?}\n"))
+            .collect();
         args.sort();
         out.extend(args);
-        let mut vars: Vec<String> = self.var_locals.iter().map(|l| format!("  var {l:?}\n")).collect();
+        let mut vars: Vec<String> = self
+            .var_locals
+            .iter()
+            .map(|l| format!("  var {l:?}\n"))
+            .collect();
         vars.sort();
         out.extend(vars);
         out
@@ -1431,7 +1667,10 @@ impl Generics {
     fn resolve_field(&self, owner: &str, name: &str, desc: &str) -> (String, String, String) {
         let mut c = owner.to_string();
         for _ in 0..64 {
-            if self.fields.contains(&(c.clone(), name.to_string(), desc.to_string())) {
+            if self
+                .fields
+                .contains(&(c.clone(), name.to_string(), desc.to_string()))
+            {
                 return (c, name.to_string(), desc.to_string());
             }
             match self.supers.get(&c) {
@@ -1494,22 +1733,39 @@ impl Generics {
 
     /// The type argument of the containers an expression of method `key` evaluates to;
     /// `temps` are extra temps of the emitted body.
-    pub fn expr_arg<'a>(&'a self, key: &MethodKey, e: &IrExpr, temps: &'a HashMap<u32, Arg>) -> Option<&'a Arg> {
+    pub fn expr_arg<'a>(
+        &'a self,
+        key: &MethodKey,
+        e: &IrExpr,
+        temps: &'a HashMap<u32, Arg>,
+    ) -> Option<&'a Arg> {
         match e {
             IrExpr::Local(lv, _) => self.args.get(&Loc::Local(key.clone(), *lv)),
-            IrExpr::Temp(id, _) => self.args.get(&Loc::Temp(key.clone(), *id)).or_else(|| temps.get(id)),
+            IrExpr::Temp(id, _) => self
+                .args
+                .get(&Loc::Temp(key.clone(), *id))
+                .or_else(|| temps.get(id)),
             IrExpr::StackReg(r, _) => self.args.get(&Loc::Stack(key.clone(), *r)),
-            IrExpr::GetField { field, receiver, .. }
-                if !matches!(receiver.as_ref(), IrExpr::This(_))
-                    && self.parametric_fields.contains(&self.resolve_field(&field.owner, &field.name, &field.descriptor)) =>
+            IrExpr::GetField {
+                field, receiver, ..
+            } if !matches!(receiver.as_ref(), IrExpr::This(_))
+                && self.parametric_fields.contains(&self.resolve_field(
+                    &field.owner,
+                    &field.name,
+                    &field.descriptor,
+                )) =>
             {
                 self.expr_arg(key, receiver, temps)
             }
             IrExpr::GetStatic { field, .. } | IrExpr::GetField { field, .. } => {
                 self.field_arg(&field.owner, &field.name, &field.descriptor)
             }
-            IrExpr::ArrayLoad { array, .. } | IrExpr::CheckCast { expr: array, .. } => self.expr_arg(key, array, temps),
-            IrExpr::Invoke { method, receiver, .. } => {
+            IrExpr::ArrayLoad { array, .. } | IrExpr::CheckCast { expr: array, .. } => {
+                self.expr_arg(key, array, temps)
+            }
+            IrExpr::Invoke {
+                method, receiver, ..
+            } => {
                 let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
                 if let Some(r) = receiver
                     && !matches!(r.as_ref(), IrExpr::This(_))
@@ -1519,9 +1775,13 @@ impl Generics {
                 }
                 self.args.get(&Loc::Return(k))
             }
-            IrExpr::Ternary { then_expr, else_expr, .. } => {
-                self.expr_arg(key, then_expr, temps).or_else(|| self.expr_arg(key, else_expr, temps))
-            }
+            IrExpr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self
+                .expr_arg(key, then_expr, temps)
+                .or_else(|| self.expr_arg(key, else_expr, temps)),
             _ => None,
         }
     }
@@ -1529,10 +1789,26 @@ impl Generics {
     /// What an element a container hands out is, when the call is to one of its methods
     /// returning `T`: `Some(None)` for the `T` of the method's own class, `Some(Some(x))` for a
     /// class `x`; `None` when it is not such a call or the container has no argument.
-    pub fn elem_of<'a>(&'a self, key: &MethodKey, e: &IrExpr, temps: &'a HashMap<u32, Arg>) -> Option<Option<&'a str>> {
-        let IrExpr::Invoke { method, receiver: Some(r), .. } = e else { return None };
+    pub fn elem_of<'a>(
+        &'a self,
+        key: &MethodKey,
+        e: &IrExpr,
+        temps: &'a HashMap<u32, Arg>,
+    ) -> Option<Option<&'a str>> {
+        let IrExpr::Invoke {
+            method,
+            receiver: Some(r),
+            ..
+        } = e
+        else {
+            return None;
+        };
         let class = self.container_of(&r.ty())?;
-        if !self.elem_returns.contains(&(class.to_string(), method.name.clone(), method.descriptor.clone())) {
+        if !self.elem_returns.contains(&(
+            class.to_string(),
+            method.name.clone(),
+            method.descriptor.clone(),
+        )) {
             return None;
         }
         if matches!(r.as_ref(), IrExpr::This(_)) {
@@ -1553,28 +1829,49 @@ impl Generics {
             IrExpr::Temp(id, _) => self.var_locals.contains(&Loc::Temp(key.clone(), *id)),
             IrExpr::StackReg(r, _) => self.var_locals.contains(&Loc::Stack(key.clone(), *r)),
             IrExpr::Invoke { .. } => matches!(self.elem_of(key, e, temps), Some(None)),
-            IrExpr::CheckCast { expr, target: IrType::Ref(x) } => {
+            IrExpr::CheckCast {
+                expr,
+                target: IrType::Ref(x),
+            } => {
                 self.is_var_expr(key, expr, temps)
-                    && self.bound.get(&key.0).is_some_and(|b| b == x || x == OBJECT || self.is_sub(b, x))
+                    && self
+                        .bound
+                        .get(&key.0)
+                        .is_some_and(|b| b == x || x == OBJECT || self.is_sub(b, x))
             }
-            IrExpr::Ternary { then_expr, else_expr, .. } => {
-                self.is_var_expr(key, then_expr, temps) && self.is_var_expr(key, else_expr, temps)
-            }
+            IrExpr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self.is_var_expr(key, then_expr, temps) && self.is_var_expr(key, else_expr, temps),
             _ => false,
         }
     }
 
     /// The class an element expression is to TypeScript, when narrower than its IR type.
-    pub fn narrowed_type(&self, key: &MethodKey, e: &IrExpr, temps: &HashMap<u32, Arg>) -> Option<IrType> {
+    pub fn narrowed_type(
+        &self,
+        key: &MethodKey,
+        e: &IrExpr,
+        temps: &HashMap<u32, Arg>,
+    ) -> Option<IrType> {
         match self.elem_of(key, e, temps)? {
             Some(x) => Some(IrType::Ref(x.to_string())),
             None => {
-                let IrExpr::Invoke { receiver: Some(r), .. } = e else { return None };
+                let IrExpr::Invoke {
+                    receiver: Some(r), ..
+                } = e
+                else {
+                    return None;
+                };
                 if matches!(r.as_ref(), IrExpr::This(_)) {
                     return None;
                 }
                 // the `T` of the class the method is in
-                self.bound.get(&key.0).filter(|b| b.as_str() != OBJECT).map(|b| IrType::Ref(b.clone()))
+                self.bound
+                    .get(&key.0)
+                    .filter(|b| b.as_str() != OBJECT)
+                    .map(|b| IrType::Ref(b.clone()))
             }
         }
     }
@@ -1617,11 +1914,18 @@ mod tests {
     use lazarus_classfile::{AccessFlags, ConstantPool, FieldInfo, MemberRef, MethodInfo};
     use lazarus_ir::{InvokeKind, IrBlock, IrParam, TypeBucket};
 
-    fn class(name: &str, sup: &str, fields: &[(&str, &str, bool)], methods: &[(&str, &str, bool)]) -> ClassFile {
+    fn class(
+        name: &str,
+        sup: &str,
+        fields: &[(&str, &str, bool)],
+        methods: &[(&str, &str, bool)],
+    ) -> ClassFile {
         ClassFile {
             minor_version: 0,
             major_version: 49,
-            constant_pool: ConstantPool { entries: Vec::new() },
+            constant_pool: ConstantPool {
+                entries: Vec::new(),
+            },
             access_flags: AccessFlags(AccessFlags::PUBLIC),
             this_class: name.to_string(),
             super_class: Some(sup.to_string()),
@@ -1653,14 +1957,25 @@ mod tests {
         }
     }
 
-    fn method(class: &str, name: &str, desc: &str, is_static: bool, stmts: Vec<IrStmt>, ret: Option<IrExpr>) -> IrMethod {
+    fn method(
+        class: &str,
+        name: &str,
+        desc: &str,
+        is_static: bool,
+        stmts: Vec<IrStmt>,
+        ret: Option<IrExpr>,
+    ) -> IrMethod {
         let md = parse_method_descriptor(desc).unwrap();
         let mut slot = if is_static { 0 } else { 1 };
         let params = md
             .params
             .iter()
             .map(|ft| {
-                let p = IrParam { slot, field_type: ft.clone(), ir_type: IrType::from_field_type(ft) };
+                let p = IrParam {
+                    slot,
+                    field_type: ft.clone(),
+                    ir_type: IrType::from_field_type(ft),
+                };
                 slot += 1;
                 p
             })
@@ -1693,22 +2008,44 @@ mod tests {
     }
 
     fn member(owner: &str, name: &str, desc: &str) -> MemberRef {
-        MemberRef { owner: owner.to_string(), name: name.to_string(), descriptor: desc.to_string(), is_interface: false }
+        MemberRef {
+            owner: owner.to_string(),
+            name: name.to_string(),
+            descriptor: desc.to_string(),
+            is_interface: false,
+        }
     }
 
     fn get(owner: &str, name: &str, desc: &str) -> IrExpr {
-        IrExpr::GetStatic { field: member(owner, name, desc), ty: r(&desc[1..desc.len() - 1]) }
+        IrExpr::GetStatic {
+            field: member(owner, name, desc),
+            ty: r(&desc[1..desc.len() - 1]),
+        }
     }
 
     fn put(owner: &str, name: &str, desc: &str, value: IrExpr) -> IrStmt {
-        IrStmt::PutStatic { field: member(owner, name, desc), value }
+        IrStmt::PutStatic {
+            field: member(owner, name, desc),
+            value,
+        }
     }
 
     fn new(c: &str, desc: &str, args: Vec<IrExpr>) -> IrExpr {
-        IrExpr::NewObject { class: c.to_string(), ctor_desc: desc.to_string(), args }
+        IrExpr::NewObject {
+            class: c.to_string(),
+            ctor_desc: desc.to_string(),
+            args,
+        }
     }
 
-    fn invoke(recv: IrExpr, owner: &str, name: &str, desc: &str, args: Vec<IrExpr>, ret: IrType) -> IrExpr {
+    fn invoke(
+        recv: IrExpr,
+        owner: &str,
+        name: &str,
+        desc: &str,
+        args: Vec<IrExpr>,
+        ret: IrType,
+    ) -> IrExpr {
         IrExpr::Invoke {
             kind: InvokeKind::Virtual,
             method: member(owner, name, desc),
@@ -1735,17 +2072,38 @@ mod tests {
                 "L",
                 obj,
                 &[("s", "LN;", false)],
-                &[("push", "(LN;)V", false), ("pop", "()LN;", false), ("moveTo", "(LL;)V", false), ("<init>", "()V", false)],
+                &[
+                    ("push", "(LN;)V", false),
+                    ("pop", "()LN;", false),
+                    ("moveTo", "(LL;)V", false),
+                    ("<init>", "()V", false),
+                ],
             ),
-            class("I", obj, &[("l", "LL;", false)], &[("<init>", "(LL;)V", false), ("next", "()LN;", false)]),
+            class(
+                "I",
+                obj,
+                &[("l", "LL;", false)],
+                &[("<init>", "(LL;)V", false), ("next", "()LN;", false)],
+            ),
             class(
                 "H",
                 obj,
-                &[("a", "LL;", true), ("b", "LL;", true), ("c", "LL;", true), ("it", "LI;", true)],
+                &[
+                    ("a", "LL;", true),
+                    ("b", "LL;", true),
+                    ("c", "LL;", true),
+                    ("it", "LI;", true),
+                ],
                 &[("<clinit>", "()V", true)],
             ),
         ];
-        let other = IrExpr::Local(LocalVar { slot: 1, bucket: TypeBucket::Ref }, r("L"));
+        let other = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Ref,
+            },
+            r("L"),
+        );
         let list = vec![
             method("L", "push", "(LN;)V", false, Vec::new(), None),
             method("L", "pop", "()LN;", false, Vec::new(), Some(IrExpr::Null)),
@@ -1760,7 +2118,14 @@ mod tests {
                     "L",
                     "push",
                     "(LN;)V",
-                    vec![invoke(IrExpr::This("L".to_string()), "L", "pop", "()LN;", Vec::new(), r("N"))],
+                    vec![invoke(
+                        IrExpr::This("L".to_string()),
+                        "L",
+                        "pop",
+                        "()LN;",
+                        Vec::new(),
+                        r("N"),
+                    )],
                 )],
                 None,
             ),
@@ -1772,7 +2137,11 @@ mod tests {
                 "<init>",
                 "(LL;)V",
                 false,
-                vec![IrStmt::PutField { receiver: IrExpr::This("I".to_string()), field: member("I", "l", "LL;"), value: other }],
+                vec![IrStmt::PutField {
+                    receiver: IrExpr::This("I".to_string()),
+                    field: member("I", "l", "LL;"),
+                    value: other,
+                }],
                 None,
             ),
             method("I", "next", "()LN;", false, Vec::new(), Some(IrExpr::Null)),
@@ -1781,14 +2150,49 @@ mod tests {
             put("H", "a", "LL;", new("L", "()V", Vec::new())),
             put("H", "b", "LL;", new("L", "()V", Vec::new())),
             put("H", "c", "LL;", new("L", "()V", Vec::new())),
-            call(get("H", "a", "LL;"), "L", "push", "(LN;)V", vec![new("X", "()V", Vec::new())]),
-            call(get("H", "b", "LL;"), "L", "push", "(LN;)V", vec![new("Y", "()V", Vec::new())]),
-            call(get("H", "c", "LL;"), "L", "push", "(LN;)V", vec![new("X", "()V", Vec::new())]),
-            put("H", "it", "LI;", new("I", "(LL;)V", vec![get("H", "a", "LL;")])),
-            call(get("H", "a", "LL;"), "L", "moveTo", "(LL;)V", vec![get("H", "c", "LL;")]),
+            call(
+                get("H", "a", "LL;"),
+                "L",
+                "push",
+                "(LN;)V",
+                vec![new("X", "()V", Vec::new())],
+            ),
+            call(
+                get("H", "b", "LL;"),
+                "L",
+                "push",
+                "(LN;)V",
+                vec![new("Y", "()V", Vec::new())],
+            ),
+            call(
+                get("H", "c", "LL;"),
+                "L",
+                "push",
+                "(LN;)V",
+                vec![new("X", "()V", Vec::new())],
+            ),
+            put(
+                "H",
+                "it",
+                "LI;",
+                new("I", "(LL;)V", vec![get("H", "a", "LL;")]),
+            ),
+            call(
+                get("H", "a", "LL;"),
+                "L",
+                "moveTo",
+                "(LL;)V",
+                vec![get("H", "c", "LL;")],
+            ),
         ];
         if move_between {
-            init.push(call(get("H", "a", "LL;"), "L", "moveTo", "(LL;)V", vec![get("H", "b", "LL;")]));
+            init.push(call(
+                get("H", "a", "LL;"),
+                "L",
+                "moveTo",
+                "(LL;)V",
+                vec![get("H", "b", "LL;")],
+            ));
         }
         let methods = vec![
             Vec::new(),
@@ -1829,7 +2233,13 @@ mod tests {
         // inside the classes, their own `T`
         assert_eq!(field(&g, "I", "l"), Some(Arg::Var));
         let move_to = ("L".to_string(), "moveTo".to_string(), "(LL;)V".to_string());
-        let param = Loc::Local(move_to, LocalVar { slot: 1, bucket: TypeBucket::Ref });
+        let param = Loc::Local(
+            move_to,
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Ref,
+            },
+        );
         assert_eq!(g.arg(&param), Some(&Arg::Var));
     }
 

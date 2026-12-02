@@ -1,11 +1,13 @@
 import { ObjectOps } from '../jvm/object';
 import { Applet } from '../java/applet/Applet';
 import { Socket } from '../java/net/Socket';
-import { initOpfs, opfsFlush } from './opfs-fs';
+import { startDiskWorker } from './disk-link';
+import { initOpfs, opfsFlush, useDiskWorker } from './opfs-fs';
 import { connectPage, deliverFromPage, type FromPage, type PageInit } from './page-link';
-import { attachPcmPort } from './pcm-out';
+import { PcmContext, pcmWorkletSupported } from './pcm-context';
+import { attachPcmPort, enablePcmOut } from './pcm-out';
 import { CanvasScaler } from './scaler';
-import { flushDirtySync, initVirtualFs } from './virtual-fs';
+import { HOLD_ALL_BYTES, flushDirtySync, initVirtualFs, loadAllPages } from './virtual-fs';
 import { startWorkerDisplay } from './worker-display';
 
 export interface AppletBootConfig {
@@ -45,9 +47,10 @@ export function inWorker(): boolean {
  * Mounts and boots a decompiled RS2 `Applet` subclass onto an HTML5 `<canvas>`.
  * Hydrates storage, awaits any client-specific preloaders, and starts the applet lifecycle.
  *
- * On the page's main thread it uses the page's `<canvas>` and IndexedDB. In a dedicated worker
- * (started by `startPageHost`) it waits for the page to hand over its canvases, then keeps files
- * in OPFS with synchronous access; the client code is the same either way.
+ * On the page's main thread it uses the page's `<canvas>`, and keeps files in OPFS through a disk
+ * worker (or in memory over IndexedDB). In a dedicated worker (started by `startPageHost`) it waits
+ * for the page to hand over its canvases, then keeps files in OPFS with synchronous access; the
+ * client code is the same either way.
  */
 export async function bootApplet<T extends Applet>(
     applet: T,
@@ -64,9 +67,24 @@ export async function bootApplet<T extends Applet>(
     if (config.enableScaler !== false && typeof window !== 'undefined' && typeof document !== 'undefined') {
         new CanvasScaler(canvas);
     }
-    return runApplet(applet, initCtor, config, canvas, location, () =>
-        initVirtualFs(config.storageNamespace ?? 'default', config.maxCacheBytes),
-    );
+    // `SourceDataLine`s play through the PCM worklet, on the audio thread (where the page can run it),
+    // set up when the first one opens
+    if (pcmWorkletSupported()) {
+        enablePcmOut(() => new PcmContext((port) => attachPcmPort(port)).start());
+    }
+    const namespace = config.storageNamespace ?? 'default';
+    return runApplet(applet, initCtor, config, canvas, location, async () => {
+        // Files in OPFS, held by the disk worker (copied once from this namespace's IndexedDB
+        // store). Without it (a page that is not cross-origin isolated), in IndexedDB with every
+        // page held in memory, as the client's reads are synchronous.
+        const disk = await startDiskWorker(namespace, `lazarus-fs-${namespace}`);
+        if (disk !== null) {
+            useDiskWorker(disk.link, disk.files);
+            return;
+        }
+        await initVirtualFs(namespace, HOLD_ALL_BYTES);
+        await loadAllPages();
+    });
 }
 
 async function bootInWorker<T extends Applet>(
@@ -93,6 +111,7 @@ async function bootInWorker<T extends Applet>(
         opfsFlush();
         void flushDirtySync();
     });
+    enablePcmOut();
     link.on('audio-port', (m) => attachPcmPort(m.port));
 
     const canvas = init.canvas as unknown as HTMLCanvasElement;

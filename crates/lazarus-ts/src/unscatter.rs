@@ -15,7 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use lazarus_classfile::{AccessFlags, ClassFile, CodeAttribute, ConstantPool, MethodInfo, ReturnType};
+use lazarus_classfile::{
+    AccessFlags, ClassFile, CodeAttribute, ConstantPool, MethodInfo, ReturnType,
+};
 use lazarus_ir::{
     ArrayElemType, ClassHierarchy, DroppedParamsMap, InvokeKind, IrBlock, IrCondition, IrExpr,
     IrMethod, IrStmt, IrTerminator, IrType, MethodKey, StaticFieldKey,
@@ -126,7 +128,10 @@ struct MethodUsage {
     param_internal_classes: HashSet<String>,
 }
 
-fn internal_class_of_array_elem(elem: &ArrayElemType, internal: &BTreeSet<String>) -> Option<String> {
+fn internal_class_of_array_elem(
+    elem: &ArrayElemType,
+    internal: &BTreeSet<String>,
+) -> Option<String> {
     match elem {
         ArrayElemType::Ref(cls) if internal.contains(cls) => Some(cls.clone()),
         ArrayElemType::Array(inner) => internal_class_of_array_elem(inner, internal),
@@ -142,11 +147,7 @@ fn internal_class_of_ir_type(ty: &IrType, internal: &BTreeSet<String>) -> Option
     }
 }
 
-fn collect_usage_expr(
-    expr: &IrExpr,
-    internal: &BTreeSet<String>,
-    out: &mut MethodUsage,
-) {
+fn collect_usage_expr(expr: &IrExpr, internal: &BTreeSet<String>, out: &mut MethodUsage) {
     match expr {
         IrExpr::GetStatic { field, .. } => {
             if internal.contains(&field.owner) {
@@ -238,8 +239,7 @@ fn collect_usage_expr(
         | IrExpr::NewArray {
             length: operand, ..
         } => collect_usage_expr(operand, internal, out),
-        IrExpr::CheckCast { expr: operand, .. }
-        | IrExpr::InstanceOf { expr: operand, .. } => {
+        IrExpr::CheckCast { expr: operand, .. } | IrExpr::InstanceOf { expr: operand, .. } => {
             collect_usage_expr(operand, internal, out);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -296,11 +296,7 @@ fn collect_usage_expr(
     }
 }
 
-fn collect_usage_cond(
-    cond: &IrCondition,
-    internal: &BTreeSet<String>,
-    out: &mut MethodUsage,
-) {
+fn collect_usage_cond(cond: &IrCondition, internal: &BTreeSet<String>, out: &mut MethodUsage) {
     match cond {
         IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
             collect_usage_expr(lhs, internal, out);
@@ -397,10 +393,15 @@ fn is_shutdown_nullout_method(ir: &IrMethod) -> bool {
         && ir.blocks.len() == 1
         && matches!(ir.blocks[0].terminator, IrTerminator::Return(None))
         && !ir.blocks[0].stmts.is_empty()
-        && ir.blocks[0]
-            .stmts
-            .iter()
-            .all(|s| matches!(s, IrStmt::PutStatic { value: IrExpr::Null, .. }))
+        && ir.blocks[0].stmts.iter().all(|s| {
+            matches!(
+                s,
+                IrStmt::PutStatic {
+                    value: IrExpr::Null,
+                    ..
+                }
+            )
+        })
 }
 
 /// Analyzes static-member affinity across all classes in a JAR using deobfuscated IR.
@@ -491,7 +492,11 @@ pub fn analyze_static_affinity(
                 nullout_methods.insert(mkey.clone());
             }
             let u = collect_usage_method(ir, internal_classes);
-            for owner in u.instance_field_owners.keys().chain(u.instance_method_owners.keys()) {
+            for owner in u
+                .instance_field_owners
+                .keys()
+                .chain(u.instance_method_owners.keys())
+            {
                 if owner != &cf.this_class {
                     instance_user_classes
                         .entry(owner.clone())
@@ -1170,8 +1175,8 @@ fn louvain_one_level(adj: &[BTreeMap<usize, f64>], gamma: f64) -> Vec<usize> {
                 if c_cand == c_old {
                     continue;
                 }
-                let gain = (w_cand - w_old)
-                    - gamma * k_u * (comm_tot[c_cand] - comm_tot[c_old]) / two_m;
+                let gain =
+                    (w_cand - w_old) - gamma * k_u * (comm_tot[c_cand] - comm_tot[c_old]) / two_m;
                 if gain > best_gain + 1e-12 {
                     best_gain = gain;
                     best_c = c_cand;
@@ -1445,8 +1450,11 @@ pub fn apply_static_relocations(
         let Some(clinit) = irs.iter().find(|m| m.method_name == "<clinit>") else {
             continue;
         };
-        let is_async_clinit =
-            async_methods.contains(&(cf.this_class.clone(), "<clinit>".to_string(), "()V".to_string()));
+        let is_async_clinit = async_methods.contains(&(
+            cf.this_class.clone(),
+            "<clinit>".to_string(),
+            "()V".to_string(),
+        ));
         let straight_line = !is_async_clinit
             && clinit.blocks.len() == 1
             && matches!(clinit.blocks[0].terminator, IrTerminator::Return(None));
@@ -1524,10 +1532,9 @@ pub fn apply_static_relocations(
                 continue;
             }
             let src_ci = class_idx[&r.src_owner];
-            let exists = classes[src_ci]
-                .methods
-                .iter()
-                .any(|m| m.access_flags.is_static() && m.name == r.name && m.descriptor == r.descriptor);
+            let exists = classes[src_ci].methods.iter().any(|m| {
+                m.access_flags.is_static() && m.name == r.name && m.descriptor == r.descriptor
+            });
             if !exists {
                 continue;
             }
@@ -1541,10 +1548,9 @@ pub fn apply_static_relocations(
                 continue;
             }
             let src_ci = class_idx[&r.src_owner];
-            let exists = classes[src_ci]
-                .fields
-                .iter()
-                .any(|f| f.access_flags.is_static() && f.name == r.name && f.descriptor == r.descriptor);
+            let exists = classes[src_ci].fields.iter().any(|f| {
+                f.access_flags.is_static() && f.name == r.name && f.descriptor == r.descriptor
+            });
             if !exists {
                 continue;
             }
@@ -1633,17 +1639,19 @@ pub fn apply_static_relocations(
         while let Some(c) = cur {
             if let Some(&ci) = class_idx.get(c) {
                 for f in &classes[ci].fields {
-                    if let Some(rf) = resolver
-                        .fields
-                        .get(&(c.to_string(), f.name.clone(), f.descriptor.clone()))
+                    if let Some(rf) =
+                        resolver
+                            .fields
+                            .get(&(c.to_string(), f.name.clone(), f.descriptor.clone()))
                     {
                         names.insert(rf.ts_name.clone());
                     }
                 }
                 for m in &classes[ci].methods {
-                    if let Some(rm) = resolver
-                        .methods
-                        .get(&(c.to_string(), m.name.clone(), m.descriptor.clone()))
+                    if let Some(rm) =
+                        resolver
+                            .methods
+                            .get(&(c.to_string(), m.name.clone(), m.descriptor.clone()))
                     {
                         names.insert(rm.ts_name.clone());
                     }
@@ -1655,18 +1663,20 @@ pub fn apply_static_relocations(
             for sub in subs {
                 if let Some(&sci) = class_idx.get(sub) {
                     for f in &classes[sci].fields {
-                        if let Some(rf) = resolver
-                            .fields
-                            .get(&(sub.clone(), f.name.clone(), f.descriptor.clone()))
-                        {
+                        if let Some(rf) = resolver.fields.get(&(
+                            sub.clone(),
+                            f.name.clone(),
+                            f.descriptor.clone(),
+                        )) {
                             names.insert(rf.ts_name.clone());
                         }
                     }
                     for m in &classes[sci].methods {
-                        if let Some(rm) = resolver
-                            .methods
-                            .get(&(sub.clone(), m.name.clone(), m.descriptor.clone()))
-                        {
+                        if let Some(rm) = resolver.methods.get(&(
+                            sub.clone(),
+                            m.name.clone(),
+                            m.descriptor.clone(),
+                        )) {
                             names.insert(rm.ts_name.clone());
                         }
                     }
@@ -1684,11 +1694,15 @@ pub fn apply_static_relocations(
                 chosen = format!("{base}_{n}");
                 n += 1;
             }
-            used.entry(dst.to_string()).or_default().insert(chosen.clone());
+            used.entry(dst.to_string())
+                .or_default()
+                .insert(chosen.clone());
             // Propagate to superclasses & subclasses so later moves in the same hierarchy don't collide.
             let mut sup = hierarchy.superclass(dst);
             while let Some(s) = sup {
-                used.entry(s.to_string()).or_default().insert(chosen.clone());
+                used.entry(s.to_string())
+                    .or_default()
+                    .insert(chosen.clone());
                 sup = hierarchy.superclass(s);
             }
             if let Some(subs) = subclasses_by_cls.get(dst) {
@@ -1721,17 +1735,26 @@ pub fn apply_static_relocations(
 
         if let Some(orig_rf) = resolver.fields.get(&fk).cloned() {
             let mut new_rf = orig_rf;
-            new_rf.ts_name = allocate_unique_ts_name(&mut used_ts_names, &r.dst_owner, &new_rf.ts_name);
+            new_rf.ts_name =
+                allocate_unique_ts_name(&mut used_ts_names, &r.dst_owner, &new_rf.ts_name);
             new_rf.obf_owner = r.dst_owner.clone();
             new_rf.obf_name = new_obf_name.clone();
             resolver.fields.insert(
-                (r.dst_owner.clone(), new_obf_name.clone(), r.descriptor.clone()),
+                (
+                    r.dst_owner.clone(),
+                    new_obf_name.clone(),
+                    r.descriptor.clone(),
+                ),
                 new_rf,
             );
         }
         if let Some(init_expr) = hoisted_field_inits.remove(&fk) {
             hoisted_field_inits.insert(
-                (r.dst_owner.clone(), new_obf_name.clone(), r.descriptor.clone()),
+                (
+                    r.dst_owner.clone(),
+                    new_obf_name.clone(),
+                    r.descriptor.clone(),
+                ),
                 init_expr,
             );
         }
@@ -1853,10 +1876,9 @@ pub fn apply_static_relocations(
         }) else {
             continue;
         };
-        let Some(ipos) = lifted_by_class[src_ci]
-            .iter()
-            .position(|ir| ir.is_static && ir.method_name == r.name && ir.descriptor == r.descriptor)
-        else {
+        let Some(ipos) = lifted_by_class[src_ci].iter().position(|ir| {
+            ir.is_static && ir.method_name == r.name && ir.descriptor == r.descriptor
+        }) else {
             continue;
         };
         let mut minfo = classes[src_ci].methods.remove(mpos);
@@ -1868,7 +1890,11 @@ pub fn apply_static_relocations(
         classes[dst_ci].methods.push(minfo);
         lifted_by_class[dst_ci].push(ir);
 
-        let new_mk = (r.dst_owner.clone(), new_obf_name.clone(), r.descriptor.clone());
+        let new_mk = (
+            r.dst_owner.clone(),
+            new_obf_name.clone(),
+            r.descriptor.clone(),
+        );
         if let Some(orig_rm) = resolver.methods.get(&mk).cloned() {
             let mut new_rm = orig_rm;
             new_rm.ts_name =
@@ -2031,9 +2057,13 @@ fn remap_all_statics_expr(
 ) {
     match expr {
         IrExpr::GetStatic { field, .. } | IrExpr::PostIncStatic { field, .. } => {
-            if let Some((new_owner, new_name)) =
-                lookup_field_remap(&field.owner, &field.name, &field.descriptor, field_remap, hierarchy)
-            {
+            if let Some((new_owner, new_name)) = lookup_field_remap(
+                &field.owner,
+                &field.name,
+                &field.descriptor,
+                field_remap,
+                hierarchy,
+            ) {
                 field.owner = new_owner.clone();
                 field.name = new_name.clone();
             }
@@ -2159,9 +2189,13 @@ fn remap_all_statics_stmt(
 ) {
     match stmt {
         IrStmt::PutStatic { field, value } => {
-            if let Some((new_owner, new_name)) =
-                lookup_field_remap(&field.owner, &field.name, &field.descriptor, field_remap, hierarchy)
-            {
+            if let Some((new_owner, new_name)) = lookup_field_remap(
+                &field.owner,
+                &field.name,
+                &field.descriptor,
+                field_remap,
+                hierarchy,
+            ) {
                 field.owner = new_owner.clone();
                 field.name = new_name.clone();
             }
@@ -2350,9 +2384,10 @@ fn collect_static_field_refs_in_method(m: &IrMethod, out: &mut HashSet<StaticFie
 
 fn expr_uses_locals_or_self_statics(expr: &IrExpr, self_cls: &str) -> bool {
     match expr {
-        IrExpr::Local(..) | IrExpr::Temp(..) | IrExpr::StackReg(..) | IrExpr::PostIncLocal { .. } => {
-            true
-        }
+        IrExpr::Local(..)
+        | IrExpr::Temp(..)
+        | IrExpr::StackReg(..)
+        | IrExpr::PostIncLocal { .. } => true,
         IrExpr::GetStatic { field, .. } | IrExpr::PostIncStatic { field, .. } => {
             field.owner == self_cls
         }

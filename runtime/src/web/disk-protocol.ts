@@ -1,0 +1,60 @@
+// The protocol between the page and its disk worker (`disk-worker.ts`, reached through `disk-link.ts`):
+// one request at a time, in shared memory. The page writes a request's arguments, sets STATE to
+// REQUEST and wakes the worker, then spins until the worker sets DONE (the page's thread may not
+// block in Atomics.wait); it reads the answer and sets STATE back to IDLE.
+//
+// Control block (`ctl`, CTL_BYTES): Int32 slots STATE, OP, ID, LEN, RESULT, FAILED, then two Float64
+// slots at byte F64_OFFSET: F_POS (a file position) and F_SIZE (a file size). Data block (`data`,
+// DATA_BYTES): a path (UTF-8, LEN bytes), the bytes to write or the bytes read, or an error message.
+
+export const CTL_BYTES = 64;
+export const DATA_BYTES = 1 << 20;
+export const F64_OFFSET = 32;
+
+// Int32 slots
+export const STATE = 0;
+export const OP = 1;
+export const ID = 2;
+export const LEN = 3;
+export const RESULT = 4;
+export const FAILED = 5;
+
+// Float64 slots (from F64_OFFSET)
+export const F_POS = 0;
+export const F_SIZE = 1;
+
+// STATE values
+export const IDLE = 0;
+export const REQUEST = 1;
+export const DONE = 2;
+
+// OP values
+/** path in data (LEN bytes) -> RESULT: file id, -1 missing, -2 held by another tab; F_SIZE: size */
+export const OP_OPEN = 1;
+/** as OP_OPEN, creating the file (empty) when missing */
+export const OP_CREATE = 2;
+/** ID, F_POS, LEN -> RESULT: bytes read into data (-1 at the end of the file) */
+export const OP_READ = 3;
+/** ID, F_POS, LEN bytes in data */
+export const OP_WRITE = 4;
+/** ID, F_SIZE */
+export const OP_SET_LENGTH = 5;
+/** path in data (LEN bytes) -> RESULT: 1 if deleted */
+export const OP_DELETE = 6;
+/** makes every write so far durable */
+export const OP_FLUSH = 7;
+
+/** The worker's first message: what the page sends to start it. */
+export interface DiskWorkerStart {
+    readonly ctl: SharedArrayBuffer;
+    readonly data: SharedArrayBuffer;
+    /** the files are in the OPFS folder `lazarus-<namespace>` */
+    readonly namespace: string;
+    /** an IndexedDB store (the main-thread file store) whose files an empty folder first gets */
+    readonly migrateFrom: string;
+}
+
+/** The worker's answer: ready, with the files it holds (path, size, held by another tab), or failed. */
+export type DiskWorkerReply =
+    | { readonly t: 'ready'; readonly files: readonly (readonly [string, number, boolean])[] }
+    | { readonly t: 'failed' };

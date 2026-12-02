@@ -70,19 +70,28 @@ pub fn find_field_facts(
     let mut written: HashSet<FieldKey> = HashSet::new();
     for m in lifted_by_class.iter().flatten() {
         let in_ctor = m.method_name == "<init>"
-            && native_ctor.get(&m.class_name).is_some_and(|d| *d == m.descriptor);
+            && native_ctor
+                .get(&m.class_name)
+                .is_some_and(|d| *d == m.descriptor);
         for b in &m.blocks {
             for s in &b.stmts {
                 match s {
-                    IrStmt::PutField { receiver, field, .. } => {
-                        if let Some(k) = declared.resolve(&field.owner, &field.name, &field.descriptor)
-                            && !(in_ctor && k.0 == m.class_name && matches!(receiver, IrExpr::This(_)))
+                    IrStmt::PutField {
+                        receiver, field, ..
+                    } => {
+                        if let Some(k) =
+                            declared.resolve(&field.owner, &field.name, &field.descriptor)
+                            && !(in_ctor
+                                && k.0 == m.class_name
+                                && matches!(receiver, IrExpr::This(_)))
                         {
                             written.insert(k);
                         }
                     }
                     IrStmt::PutStatic { field, .. } => {
-                        if let Some(k) = declared.resolve(&field.owner, &field.name, &field.descriptor) {
+                        if let Some(k) =
+                            declared.resolve(&field.owner, &field.name, &field.descriptor)
+                        {
                             written.insert(k);
                         }
                     }
@@ -115,8 +124,13 @@ pub fn find_field_facts(
         if cf.access_flags.is_interface() || optional_ctor.contains(&cf.this_class) {
             continue;
         }
-        let Some(desc) = native_ctor.get(&cf.this_class) else { continue };
-        let Some(ir) = irs.iter().find(|m| m.method_name == "<init>" && m.descriptor == *desc) else {
+        let Some(desc) = native_ctor.get(&cf.this_class) else {
+            continue;
+        };
+        let Some(ir) = irs
+            .iter()
+            .find(|m| m.method_name == "<init>" && m.descriptor == *desc)
+        else {
             continue;
         };
         let own: HashSet<FieldKey> = cf
@@ -128,32 +142,58 @@ pub fn find_field_facts(
         if own.is_empty() {
             continue;
         }
-        facts.ctor_assigned.extend(assigned_first(ir, &own, &declared));
+        facts
+            .ctor_assigned
+            .extend(assigned_first(ir, &own, &declared));
     }
     facts
 }
 
 /// The fields of `own` the constructor `ir` assigns, straight from its entry, before reading
 /// them or letting `this` out where other code could read them.
-fn assigned_first(ir: &IrMethod, own: &HashSet<FieldKey>, declared: &Declared) -> HashSet<FieldKey> {
+fn assigned_first(
+    ir: &IrMethod,
+    own: &HashSet<FieldKey>,
+    declared: &Declared,
+) -> HashSet<FieldKey> {
     let mut assigned = HashSet::new();
-    let Some(entry) = ir.blocks.first() else { return assigned };
+    let Some(entry) = ir.blocks.first() else {
+        return assigned;
+    };
     // The entry runs once, unguarded, at the top of the emitted body.
     let reentered = ir.blocks.iter().any(|b| {
-        b.terminator.successors().contains(&entry.id) || b.exception_edges.iter().any(|e| e.handler_block == entry.id)
+        b.terminator.successors().contains(&entry.id)
+            || b.exception_edges
+                .iter()
+                .any(|e| e.handler_block == entry.id)
     });
     if reentered
         || !entry.exception_edges.is_empty()
-        || matches!(structure_method(ir).as_slice(), [StructuredStmt::Dispatch { .. }])
+        || matches!(
+            structure_method(ir).as_slice(),
+            [StructuredStmt::Dispatch { .. }]
+        )
     {
         return assigned;
     }
-    let mut scan = Scan { own, declared, assigned: HashSet::new(), early: HashSet::new(), escapes: false };
+    let mut scan = Scan {
+        own,
+        declared,
+        assigned: HashSet::new(),
+        early: HashSet::new(),
+        escapes: false,
+    };
     for s in &entry.stmts {
         let target = match s {
-            IrStmt::PutField { receiver: IrExpr::This(_), field, value } => {
+            IrStmt::PutField {
+                receiver: IrExpr::This(_),
+                field,
+                value,
+            } => {
                 scan.expr(value);
-                declared.resolve(&field.owner, &field.name, &field.descriptor).filter(|k| own.contains(k))
+                declared
+                    .resolve(&field.owner, &field.name, &field.descriptor)
+                    .filter(|k| own.contains(k))
             }
             other => {
                 for e in stmt_exprs(other) {
@@ -187,7 +227,9 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     fn read(&mut self, field: &lazarus_classfile::MemberRef) {
-        if let Some(k) = self.declared.resolve(&field.owner, &field.name, &field.descriptor)
+        if let Some(k) = self
+            .declared
+            .resolve(&field.owner, &field.name, &field.descriptor)
             && self.own.contains(&k)
             && !self.assigned.contains(&k)
         {
@@ -198,15 +240,20 @@ impl Scan<'_> {
     fn expr(&mut self, e: &IrExpr) {
         match e {
             IrExpr::This(_) => self.escapes = true,
-            IrExpr::GetField { receiver, field, .. } | IrExpr::PostIncField { receiver, field, .. }
-                if matches!(receiver.as_ref(), IrExpr::This(_)) =>
-            {
-                self.read(field)
+            IrExpr::GetField {
+                receiver, field, ..
             }
+            | IrExpr::PostIncField {
+                receiver, field, ..
+            } if matches!(receiver.as_ref(), IrExpr::This(_)) => self.read(field),
             // the superclass constructor runs before this class's fields exist
-            IrExpr::Invoke { kind: InvokeKind::Special, method, receiver: Some(r), args, .. }
-                if method.name == "<init>" && matches!(r.as_ref(), IrExpr::This(_)) =>
-            {
+            IrExpr::Invoke {
+                kind: InvokeKind::Special,
+                method,
+                receiver: Some(r),
+                args,
+                ..
+            } if method.name == "<init>" && matches!(r.as_ref(), IrExpr::This(_)) => {
                 for a in args {
                     self.expr(a);
                 }
@@ -241,17 +288,32 @@ pub(crate) fn children(e: &IrExpr) -> Vec<&IrExpr> {
         | IrExpr::ArrayLength(operand)
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. } => vec![&**operand],
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        } => vec![&**operand],
         IrExpr::ArrayLoad { array, index, .. } => vec![&**array, &**index],
-        IrExpr::Invoke { receiver, args, .. } => receiver.iter().map(|r| r.as_ref()).chain(args.iter()).collect(),
+        IrExpr::Invoke { receiver, args, .. } => receiver
+            .iter()
+            .map(|r| r.as_ref())
+            .chain(args.iter())
+            .collect(),
         IrExpr::NewExternal { args, .. }
         | IrExpr::NewObject { args, .. }
         | IrExpr::StringConcat(args)
         | IrExpr::ArrayInit { elements: args, .. }
         | IrExpr::MultiANewArray { dims: args, .. } => args.iter().collect(),
-        IrExpr::Ternary { cond, then_expr, else_expr, .. } => {
+        IrExpr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => {
             let mut v = cond_exprs(cond);
             v.push(&**then_expr);
             v.push(&**else_expr);
@@ -263,7 +325,9 @@ pub(crate) fn children(e: &IrExpr) -> Vec<&IrExpr> {
 
 fn cond_exprs(c: &IrCondition) -> Vec<&IrExpr> {
     match c {
-        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => vec![lhs, rhs],
+        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+            vec![lhs, rhs]
+        }
         IrCondition::IsNull { expr, .. } => vec![expr],
         IrCondition::And(a, b) | IrCondition::Or(a, b) => {
             let mut v = cond_exprs(a);
@@ -282,8 +346,15 @@ pub(crate) fn stmt_exprs(s: &IrStmt) -> Vec<&IrExpr> {
         | IrStmt::Expr(value)
         | IrStmt::MonitorEnter(value)
         | IrStmt::MonitorExit(value) => vec![value],
-        IrStmt::ArrayStore { array, index, value, .. } => vec![array, index, value],
-        IrStmt::PutField { receiver, value, .. } => vec![receiver, value],
+        IrStmt::ArrayStore {
+            array,
+            index,
+            value,
+            ..
+        } => vec![array, index, value],
+        IrStmt::PutField {
+            receiver, value, ..
+        } => vec![receiver, value],
     }
 }
 

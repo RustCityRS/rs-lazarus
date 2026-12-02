@@ -539,7 +539,7 @@ fn parse_constant_pool(r: &mut ByteReader<'_>) -> Result<ConstantPool> {
                 return Err(ClassFileError::InvalidConstantTag {
                     index: i as u16,
                     tag,
-                })
+                });
             }
         };
         entries.push(entry);

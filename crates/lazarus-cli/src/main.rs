@@ -238,7 +238,10 @@ fn rewrite_descriptor(desc: &str, renames: &std::collections::HashMap<String, St
     out
 }
 
-fn rewrite_class_type_name(raw: &str, renames: &std::collections::HashMap<String, String>) -> String {
+fn rewrite_class_type_name(
+    raw: &str,
+    renames: &std::collections::HashMap<String, String>,
+) -> String {
     if raw.starts_with('[') {
         rewrite_descriptor(raw, renames)
     } else if let Some(new_cls) = renames.get(raw) {
@@ -330,14 +333,18 @@ fn rewrite_classfile_names(
 
     for (entry_idx, new_s) in updates_class {
         let new_utf8 = cf.constant_pool.entries.len() as u16;
-        cf.constant_pool.entries.push(ConstantPoolEntry::Utf8(new_s));
+        cf.constant_pool
+            .entries
+            .push(ConstantPoolEntry::Utf8(new_s));
         if let ConstantPoolEntry::Class { name_index } = &mut cf.constant_pool.entries[entry_idx] {
             *name_index = new_utf8;
         }
     }
     for (entry_idx, new_s) in updates_desc {
         let new_utf8 = cf.constant_pool.entries.len() as u16;
-        cf.constant_pool.entries.push(ConstantPoolEntry::Utf8(new_s));
+        cf.constant_pool
+            .entries
+            .push(ConstantPoolEntry::Utf8(new_s));
         match &mut cf.constant_pool.entries[entry_idx] {
             ConstantPoolEntry::NameAndType {
                 descriptor_index, ..
@@ -350,7 +357,9 @@ fn rewrite_classfile_names(
     }
     for (entry_idx, new_s) in updates_str {
         let new_utf8 = cf.constant_pool.entries.len() as u16;
-        cf.constant_pool.entries.push(ConstantPoolEntry::Utf8(new_s));
+        cf.constant_pool
+            .entries
+            .push(ConstantPoolEntry::Utf8(new_s));
         if let ConstantPoolEntry::String { string_index } = &mut cf.constant_pool.entries[entry_idx]
         {
             *string_index = new_utf8;
@@ -443,7 +452,10 @@ fn apply_overlay_archive(
         let mut c = HashSet::new();
         collect_referenced_members(oc, &mut f, &mut m, &mut c);
         for target in c {
-            if !shared.contains(&target) && ov_map.contains_key(&target) && helpers.insert(target.clone()) {
+            if !shared.contains(&target)
+                && ov_map.contains_key(&target)
+                && helpers.insert(target.clone())
+            {
                 worklist.push(target);
             }
         }
@@ -666,11 +678,7 @@ fn run_analyze_statics(
                     .iter()
                     .map(|c| cls_label(c))
                     .collect();
-                println!(
-                    "  Universal types ({}): {}",
-                    ulist.len(),
-                    ulist.join(", ")
-                );
+                println!("  Universal types ({}): {}", ulist.len(), ulist.join(", "));
             }
             if !report.clusters.is_empty() {
                 println!(
@@ -696,10 +704,8 @@ fn run_analyze_statics(
                         e.1 += 1;
                     }
                 }
-                let mut top: Vec<(&str, usize, usize)> = by_dst
-                    .into_iter()
-                    .map(|(k, (m, f))| (k, m, f))
-                    .collect();
+                let mut top: Vec<(&str, usize, usize)> =
+                    by_dst.into_iter().map(|(k, (m, f))| (k, m, f)).collect();
                 top.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
                 println!("  Top destination classes:");
                 for (dst, m, f) in top.iter().take(15) {
@@ -801,9 +807,13 @@ fn run_audit(inputs: Vec<PathBuf>, json: bool, show_apis: bool) -> ExitCode {
 
     if reports.len() > 1 {
         let summary = summarize_corpus(reports);
-        println!("================================================================================");
+        println!(
+            "================================================================================"
+        );
         println!("CORPUS UNION ({} archives)", summary.archives_audited);
-        println!("================================================================================");
+        println!(
+            "================================================================================"
+        );
         let total_ext_classes: usize = summary
             .union_external_classes_by_category
             .values()
@@ -816,7 +826,11 @@ fn run_audit(inputs: Vec<PathBuf>, json: bool, show_apis: bool) -> ExitCode {
             summary.union_external_fields.len()
         );
         for (cat, classes) in &summary.union_external_classes_by_category {
-            println!("  [{cat:<16}] ({:>3}): {}", classes.len(), classes.join(", "));
+            println!(
+                "  [{cat:<16}] ({:>3}): {}",
+                classes.len(),
+                classes.join(", ")
+            );
         }
         if show_apis {
             println!(
@@ -925,7 +939,11 @@ fn print_report(r: &AuditReport, show_apis: bool) {
         r.blocking_call_sites.len()
     );
     for (cat, classes) in &r.external_classes_by_category {
-        println!("  [{cat:<16}] ({:>3}): {}", classes.len(), classes.join(", "));
+        println!(
+            "  [{cat:<16}] ({:>3}): {}",
+            classes.len(),
+            classes.join(", ")
+        );
     }
 
     if !r.blocking_call_sites.is_empty() {

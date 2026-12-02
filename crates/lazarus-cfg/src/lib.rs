@@ -105,7 +105,8 @@ pub fn structure_method(method: &IrMethod) -> Vec<StructuredStmt> {
     // Fast path: single basic block without exception handlers
     if method.blocks.len() == 1 && !has_exceptions {
         let b = &method.blocks[0];
-        let mut out: Vec<StructuredStmt> = b.stmts.iter().cloned().map(StructuredStmt::Ir).collect();
+        let mut out: Vec<StructuredStmt> =
+            b.stmts.iter().cloned().map(StructuredStmt::Ir).collect();
         match &b.terminator {
             IrTerminator::Return(v) => out.push(StructuredStmt::Return(v.clone())),
             IrTerminator::Throw(e) => out.push(StructuredStmt::Throw(e.clone())),
@@ -225,7 +226,10 @@ fn try_structure_reducible(method: &IrMethod) -> Option<Vec<StructuredStmt>> {
 
     // Verify reducibility on full CFG
     if has_non_backedge_cycle(&rpo, &full_succs, &doms) {
-        { struct_debug_fail(214); return None; }
+        {
+            struct_debug_fail(214);
+            return None;
+        }
     }
 
     // Compute post-dominators separately on normal CFG (for `if`/`switch`/loop merges inside
@@ -359,7 +363,10 @@ impl<'a> StructCtx<'a> {
                     if allow_innermost_header {
                         return Some(vec![StructuredStmt::Continue]);
                     }
-                    { struct_debug_fail(348); return None; }
+                    {
+                        struct_debug_fail(348);
+                        return None;
+                    }
                 }
                 self.used_labels.borrow_mut().insert(frame.label);
                 return Some(vec![StructuredStmt::ContinueLabel(frame.label)]);
@@ -412,7 +419,10 @@ impl<'a> StructCtx<'a> {
                 }
                 if i + 1 < loop_stack.len() && f.latch == Some(t) {
                     // `continue outer` re-runs the latch's statements here: they must not throw either.
-                    return self.block_map.get(&t).is_some_and(|l| block_cannot_throw(l));
+                    return self
+                        .block_map
+                        .get(&t)
+                        .is_some_and(|l| block_cannot_throw(l));
                 }
             }
             cur = t;
@@ -450,15 +460,14 @@ impl<'a> StructCtx<'a> {
         active_ex_edges: &[BlockExceptionEdge],
     ) -> Option<u32> {
         let pdom = self.normal_merge(cur, active_ex_edges);
-        let reach_t = self.bfs_branch_reach(true_target, stop_at, pdom, loop_stack, active_ex_edges);
-        let reach_f = self.bfs_branch_reach(false_target, stop_at, pdom, loop_stack, active_ex_edges);
+        let reach_t =
+            self.bfs_branch_reach(true_target, stop_at, pdom, loop_stack, active_ex_edges);
+        let reach_f =
+            self.bfs_branch_reach(false_target, stop_at, pdom, loop_stack, active_ex_edges);
 
         let mut common: Vec<(usize, u32)> = Vec::new();
         for (&b, &dt) in &reach_t {
-            if b == cur
-                || self.is_loop_target(b, loop_stack)
-                || self.terminal_only.contains(&b)
-            {
+            if b == cur || self.is_loop_target(b, loop_stack) || self.terminal_only.contains(&b) {
                 continue;
             }
             if let Some(&df) = reach_f.get(&b) {
@@ -470,19 +479,15 @@ impl<'a> StructCtx<'a> {
         common.sort_unstable();
 
         for (_, cand) in common {
-            if self.all_paths_reach_or_exit(
-                true_target,
-                cand,
-                stop_at,
-                loop_stack,
-                active_ex_edges,
-            ) && self.all_paths_reach_or_exit(
-                false_target,
-                cand,
-                stop_at,
-                loop_stack,
-                active_ex_edges,
-            ) {
+            if self.all_paths_reach_or_exit(true_target, cand, stop_at, loop_stack, active_ex_edges)
+                && self.all_paths_reach_or_exit(
+                    false_target,
+                    cand,
+                    stop_at,
+                    loop_stack,
+                    active_ex_edges,
+                )
+            {
                 return Some(cand);
             }
         }
@@ -551,10 +556,7 @@ impl<'a> StructCtx<'a> {
         let mut visited: HashSet<u32> = HashSet::new();
         let mut stack = vec![start];
         while let Some(u) = stack.pop() {
-            if u == merge
-                || self.is_loop_target(u, loop_stack)
-                || self.terminal_only.contains(&u)
-            {
+            if u == merge || self.is_loop_target(u, loop_stack) || self.terminal_only.contains(&u) {
                 continue;
             }
             if stop_at == Some(u) {
@@ -608,7 +610,10 @@ impl<'a> StructCtx<'a> {
         depth: usize,
     ) -> Option<Vec<StructuredStmt>> {
         if depth > 200 {
-            { struct_debug_fail(562); return None; }
+            {
+                struct_debug_fail(562);
+                return None;
+            }
         }
         let mut out = Vec::new();
         let mut cur = start;
@@ -623,11 +628,17 @@ impl<'a> StructCtx<'a> {
                 break;
             }
             if !visited.insert(cur) {
-                { struct_debug_fail(577); return None; }
+                {
+                    struct_debug_fail(577);
+                    return None;
+                }
             }
             let rem = self.node_budget.get();
             if rem == 0 {
-                { struct_debug_fail(581); return None; }
+                {
+                    struct_debug_fail(581);
+                    return None;
+                }
             }
             self.node_budget.set(rem - 1);
 
@@ -664,10 +675,12 @@ impl<'a> StructCtx<'a> {
                         out.extend(tail);
                         break;
                     }
-                    { struct_debug_fail(618); return None; }
+                    {
+                        struct_debug_fail(618);
+                        return None;
+                    }
                 }
-                let new_edges =
-                    &block_ex_edges[..block_ex_edges.len() - active_ex_edges.len()];
+                let new_edges = &block_ex_edges[..block_ex_edges.len() - active_ex_edges.len()];
                 let (try_body, catches, next_block) = self.structure_try_catch(
                     cur,
                     block_ex_edges,
@@ -1204,7 +1217,10 @@ impl<'a> StructCtx<'a> {
         depth: usize,
     ) -> Option<(Vec<StructuredStmt>, Vec<StructuredCatch>, Option<u32>)> {
         if depth > 200 {
-            { struct_debug_fail(1156); return None; }
+            {
+                struct_debug_fail(1156);
+                return None;
+            }
         }
 
         // Collect all blocks belonging to this try region (those whose exception_edges end with `full_try_edges`)
@@ -1262,11 +1278,17 @@ impl<'a> StructCtx<'a> {
                         self.is_loop_target(*e, loop_stack),
                         b.map(|b| b.stmts.len()),
                         b.map(|b| &b.terminator),
-                        self.ex_edges(*e).iter().map(|x| (x.handler_block, x.catch_type.clone())).collect::<Vec<_>>()
+                        self.ex_edges(*e)
+                            .iter()
+                            .map(|x| (x.handler_block, x.catch_type.clone()))
+                            .collect::<Vec<_>>()
                     );
                 }
             }
-            { struct_debug_fail(1192); return None; }
+            {
+                struct_debug_fail(1192);
+                return None;
+            }
         }
         let try_normal_exit = non_term_try_exits
             .first()
@@ -1444,7 +1466,8 @@ fn merge_duplicated_branch_tails(stmts: &mut Vec<StructuredStmt>) {
                     .take_while(|(a, b)| a == b)
                     .count();
                 if common > 0 && common < then_body.len() && common < else_body.len() {
-                    let tail: Vec<StructuredStmt> = then_body.drain(then_body.len() - common..).collect();
+                    let tail: Vec<StructuredStmt> =
+                        then_body.drain(then_body.len() - common..).collect();
                     else_body.truncate(else_body.len() - common);
                     stmts.splice(i + 1..i + 1, tail);
                 }
@@ -1507,7 +1530,11 @@ fn is_release_of(s: &StructuredStmt, lock: &IrExpr) -> bool {
 
 /// `[e = caught;] monitorExit(lock); throw caught;`: a `synchronized` block's catch-all.
 fn releases_and_rethrows(body: &[StructuredStmt], lock: &IrExpr) -> bool {
-    let [prefix @ .., StructuredStmt::Ir(IrStmt::MonitorExit(l)), StructuredStmt::Throw(thrown)] = body
+    let [
+        prefix @ ..,
+        StructuredStmt::Ir(IrStmt::MonitorExit(l)),
+        StructuredStmt::Throw(thrown),
+    ] = body
     else {
         return false;
     };
@@ -1523,7 +1550,9 @@ fn releases_and_rethrows(body: &[StructuredStmt], lock: &IrExpr) -> bool {
         let (dst, value) = match p {
             StructuredStmt::Ir(IrStmt::AssignLocal { dst, value }) => (VarRef::Local(*dst), value),
             StructuredStmt::Ir(IrStmt::AssignTemp { id, value, .. }) => (VarRef::Temp(*id), value),
-            StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. }) => (VarRef::Stack(*reg), value),
+            StructuredStmt::Ir(IrStmt::AssignStackReg { reg, value, .. }) => {
+                (VarRef::Stack(*reg), value)
+            }
             _ => return false,
         };
         if !holds(value, &holders) {
@@ -1598,9 +1627,9 @@ fn strip_releases_in_stmt(
         }
         StructuredStmt::TryCatch { try_body, catches } => {
             strip_releases_before_exits(try_body, lock, loops, switches, labels)
-                && catches
-                    .iter_mut()
-                    .all(|c| strip_releases_before_exits(&mut c.body, lock, loops, switches, labels))
+                && catches.iter_mut().all(|c| {
+                    strip_releases_before_exits(&mut c.body, lock, loops, switches, labels)
+                })
         }
         StructuredStmt::Labeled { label, body } => {
             labels.push(*label);
@@ -1636,8 +1665,10 @@ fn fold_synchronized_finally(stmts: &mut Vec<StructuredStmt>) {
     }
     let mut i = 1;
     while i < stmts.len() {
-        let (StructuredStmt::Ir(IrStmt::MonitorEnter(lock)), StructuredStmt::TryCatch { try_body, catches }) =
-            (&stmts[i - 1], &stmts[i])
+        let (
+            StructuredStmt::Ir(IrStmt::MonitorEnter(lock)),
+            StructuredStmt::TryCatch { try_body, catches },
+        ) = (&stmts[i - 1], &stmts[i])
         else {
             i += 1;
             continue;
@@ -1809,55 +1840,53 @@ fn propagate_known_int_locals(
                 cond,
                 mut then_body,
                 mut else_body,
-            } => {
-                match simplify_cond_with_known(cond, known) {
-                    SimplifiedCond::AlwaysTrue => {
-                        propagate_known_int_locals(&mut then_body, known);
-                        out.extend(then_body);
-                        continue;
+            } => match simplify_cond_with_known(cond, known) {
+                SimplifiedCond::AlwaysTrue => {
+                    propagate_known_int_locals(&mut then_body, known);
+                    out.extend(then_body);
+                    continue;
+                }
+                SimplifiedCond::AlwaysFalse => {
+                    propagate_known_int_locals(&mut else_body, known);
+                    out.extend(else_body);
+                    continue;
+                }
+                SimplifiedCond::Cond(cond) => {
+                    if cond_may_mutate_heap(&cond) {
+                        clear_field_facts(known);
                     }
-                    SimplifiedCond::AlwaysFalse => {
-                        propagate_known_int_locals(&mut else_body, known);
-                        out.extend(else_body);
-                        continue;
-                    }
-                    SimplifiedCond::Cond(cond) => {
-                        if cond_may_mutate_heap(&cond) {
+                    let mut then_known = known.clone();
+                    add_cond_facts(&cond, true, &mut then_known);
+                    propagate_known_int_locals(&mut then_body, &mut then_known);
+
+                    let mut else_known = known.clone();
+                    add_cond_facts(&cond, false, &mut else_known);
+                    propagate_known_int_locals(&mut else_body, &mut else_known);
+
+                    let then_terms = always_terminates(&then_body);
+                    let else_terms = !else_body.is_empty() && always_terminates(&else_body);
+                    if then_terms && !else_terms {
+                        *known = else_known;
+                    } else if else_terms && !then_terms {
+                        *known = then_known;
+                    } else {
+                        let mut written = HashSet::new();
+                        let mut heap_mut = false;
+                        collect_written_effects(&then_body, &mut written, &mut heap_mut);
+                        collect_written_effects(&else_body, &mut written, &mut heap_mut);
+                        clear_local_facts(known, &written);
+                        if heap_mut {
                             clear_field_facts(known);
                         }
-                        let mut then_known = known.clone();
-                        add_cond_facts(&cond, true, &mut then_known);
-                        propagate_known_int_locals(&mut then_body, &mut then_known);
-
-                        let mut else_known = known.clone();
-                        add_cond_facts(&cond, false, &mut else_known);
-                        propagate_known_int_locals(&mut else_body, &mut else_known);
-
-                        let then_terms = always_terminates(&then_body);
-                        let else_terms = !else_body.is_empty() && always_terminates(&else_body);
-                        if then_terms && !else_terms {
-                            *known = else_known;
-                        } else if else_terms && !then_terms {
-                            *known = then_known;
-                        } else {
-                            let mut written = HashSet::new();
-                            let mut heap_mut = false;
-                            collect_written_effects(&then_body, &mut written, &mut heap_mut);
-                            collect_written_effects(&else_body, &mut written, &mut heap_mut);
-                            clear_local_facts(known, &written);
-                            if heap_mut {
-                                clear_field_facts(known);
-                            }
-                        }
-
-                        out.push(StructuredStmt::If {
-                            cond,
-                            then_body,
-                            else_body,
-                        });
                     }
+
+                    out.push(StructuredStmt::If {
+                        cond,
+                        then_body,
+                        else_body,
+                    });
                 }
-            }
+            },
             StructuredStmt::While { cond, mut body } => {
                 let mut written = HashSet::new();
                 let mut heap_mut = cond_may_mutate_heap(&cond);
@@ -2061,7 +2090,9 @@ fn expr_to_known_key(e: &IrExpr) -> Option<KnownKey> {
             )),
             _ => None,
         },
-        IrExpr::ArrayLength(inner) => expr_to_known_key(inner).map(|k| KnownKey::ArrayLen(Box::new(k))),
+        IrExpr::ArrayLength(inner) => {
+            expr_to_known_key(inner).map(|k| KnownKey::ArrayLen(Box::new(k)))
+        }
         _ => None,
     }
 }
@@ -2146,7 +2177,8 @@ fn simplify_cond_with_known(
 ) -> SimplifiedCond {
     match cond {
         IrCondition::IntCmp { op, lhs, rhs } => {
-            if let (Some(l), Some(r)) = (eval_known_range(&lhs, known), eval_known_range(&rhs, known))
+            if let (Some(l), Some(r)) =
+                (eval_known_range(&lhs, known), eval_known_range(&rhs, known))
                 && let Some(res) = eval_cmp_range(op, l, r)
             {
                 if res {
@@ -2236,9 +2268,12 @@ fn expr_may_mutate_heap(e: &IrExpr) -> bool {
         | IrExpr::NewObject { .. }
         | IrExpr::PostIncField { .. }
         | IrExpr::PostIncStatic { .. } => true,
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
-            expr_may_mutate_heap(lhs) || expr_may_mutate_heap(rhs)
-        }
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => expr_may_mutate_heap(lhs) || expr_may_mutate_heap(rhs),
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
         | IrExpr::GetField {
@@ -2251,9 +2286,7 @@ fn expr_may_mutate_heap(e: &IrExpr) -> bool {
         | IrExpr::InstanceOf { expr: operand, .. } => expr_may_mutate_heap(operand),
         IrExpr::MultiANewArray { dims, .. }
         | IrExpr::ArrayInit { elements: dims, .. }
-        | IrExpr::StringConcat(dims) => {
-            dims.iter().any(expr_may_mutate_heap)
-        }
+        | IrExpr::StringConcat(dims) => dims.iter().any(expr_may_mutate_heap),
         IrExpr::Ternary {
             cond,
             then_expr,
@@ -2286,7 +2319,12 @@ fn collect_postinc_written_expr(e: &IrExpr, out: &mut HashSet<LocalVar>) {
         }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. } => collect_postinc_written_expr(operand, out),
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => {
             collect_postinc_written_expr(lhs, out);
             collect_postinc_written_expr(rhs, out);
         }
@@ -2347,7 +2385,12 @@ fn cond_may_mutate_heap(cond: &IrCondition) -> bool {
     }
 }
 
-fn tighten_range(known: &mut HashMap<KnownKey, (i32, i32)>, key: KnownKey, new_lo: i32, new_hi: i32) {
+fn tighten_range(
+    known: &mut HashMap<KnownKey, (i32, i32)>,
+    key: KnownKey,
+    new_lo: i32,
+    new_hi: i32,
+) {
     let (cur_lo, cur_hi) = known.get(&key).copied().unwrap_or((i32::MIN, i32::MAX));
     let lo = cur_lo.max(new_lo);
     let hi = cur_hi.min(new_hi);
@@ -2360,21 +2403,22 @@ fn add_cond_facts(cond: &IrCondition, holds: bool, known: &mut HashMap<KnownKey,
     match cond {
         IrCondition::IntCmp { op, lhs, rhs } => {
             let eff_op = if holds { *op } else { op.invert() };
-            let (key, cmp_op, c) = if let (Some(k), IrExpr::IntConst(v)) = (expr_to_known_key(lhs), rhs) {
-                (k, eff_op, *v)
-            } else if let (IrExpr::IntConst(v), Some(k)) = (lhs, expr_to_known_key(rhs)) {
-                let flipped = match eff_op {
-                    CmpOp::Eq => CmpOp::Eq,
-                    CmpOp::Ne => CmpOp::Ne,
-                    CmpOp::Lt => CmpOp::Gt,
-                    CmpOp::Le => CmpOp::Ge,
-                    CmpOp::Gt => CmpOp::Lt,
-                    CmpOp::Ge => CmpOp::Le,
+            let (key, cmp_op, c) =
+                if let (Some(k), IrExpr::IntConst(v)) = (expr_to_known_key(lhs), rhs) {
+                    (k, eff_op, *v)
+                } else if let (IrExpr::IntConst(v), Some(k)) = (lhs, expr_to_known_key(rhs)) {
+                    let flipped = match eff_op {
+                        CmpOp::Eq => CmpOp::Eq,
+                        CmpOp::Ne => CmpOp::Ne,
+                        CmpOp::Lt => CmpOp::Gt,
+                        CmpOp::Le => CmpOp::Ge,
+                        CmpOp::Gt => CmpOp::Lt,
+                        CmpOp::Ge => CmpOp::Le,
+                    };
+                    (k, flipped, *v)
+                } else {
+                    return;
                 };
-                (k, flipped, *v)
-            } else {
-                return;
-            };
             match cmp_op {
                 CmpOp::Eq => tighten_range(known, key, c, c),
                 CmpOp::Lt if c > i32::MIN => tighten_range(known, key, i32::MIN, c - 1),
@@ -3050,9 +3094,7 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                 StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
                     Some(StructuredStmt::Return(Some(value.clone())))
                 }
-                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
-                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
-                {
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target })) if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) => {
                     Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
                         expr: Box::new(value.clone()),
                         target: target.clone(),
@@ -3098,9 +3140,7 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                 StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
                     Some(StructuredStmt::Return(Some(value.clone())))
                 }
-                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
-                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
-                {
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target })) if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) => {
                     Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
                         expr: Box::new(value.clone()),
                         target: target.clone(),
@@ -3140,9 +3180,7 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                 StructuredStmt::Return(Some(IrExpr::StackReg(r, _))) if r == reg => {
                     Some(StructuredStmt::Return(Some(value.clone())))
                 }
-                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target }))
-                    if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) =>
-                {
+                StructuredStmt::Return(Some(IrExpr::CheckCast { expr, target })) if matches!(expr.as_ref(), IrExpr::StackReg(r, _) if r == reg) => {
                     Some(StructuredStmt::Return(Some(IrExpr::CheckCast {
                         expr: Box::new(value.clone()),
                         target: target.clone(),
@@ -3780,8 +3818,7 @@ fn contains_continue_at_depth0(stmts: &[StructuredStmt]) -> bool {
                 else_body,
                 ..
             } => {
-                if contains_continue_at_depth0(then_body)
-                    || contains_continue_at_depth0(else_body)
+                if contains_continue_at_depth0(then_body) || contains_continue_at_depth0(else_body)
                 {
                     return true;
                 }
@@ -3795,9 +3832,7 @@ fn contains_continue_at_depth0(stmts: &[StructuredStmt]) -> bool {
             }
             StructuredStmt::TryCatch { try_body, catches } => {
                 if contains_continue_at_depth0(try_body)
-                    || catches
-                        .iter()
-                        .any(|c| contains_continue_at_depth0(&c.body))
+                    || catches.iter().any(|c| contains_continue_at_depth0(&c.body))
                 {
                     return true;
                 }
@@ -3879,7 +3914,9 @@ fn contains_label_jump(stmts: &[StructuredStmt], target_label: u32) -> bool {
                 }
             }
             StructuredStmt::Switch { cases, default, .. } => {
-                if cases.iter().any(|(_, b)| contains_label_jump(b, target_label))
+                if cases
+                    .iter()
+                    .any(|(_, b)| contains_label_jump(b, target_label))
                     || contains_label_jump(default, target_label)
                 {
                     return true;
@@ -4116,7 +4153,9 @@ fn definitely_exits_or_continues(body: &[StructuredStmt]) -> bool {
         }
         Some(StructuredStmt::TryCatch { try_body, catches }) => {
             definitely_exits_or_continues(try_body)
-                && catches.iter().all(|c| definitely_exits_or_continues(&c.body))
+                && catches
+                    .iter()
+                    .all(|c| definitely_exits_or_continues(&c.body))
         }
         _ => false,
     }

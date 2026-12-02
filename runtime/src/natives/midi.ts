@@ -1,5 +1,8 @@
 import { wasmBytes as wasmAsset } from '../jvm/wasmAsset';
 
+/** How long a song fades out, and the next in, when one replaces another (no click, no audible fade). */
+const SWITCH_FADE_SEC = 0.025;
+
 interface TinyMidiExports {
     memory: WebAssembly.Memory;
     _initialize(): void;
@@ -45,7 +48,10 @@ export class TinyMidiWasm {
 
     private activeSources: AudioBufferSourceNode[] = [];
     private nextStartTime = 0;
+    /** the volume (`setVolume`), which every song plays through */
     private gainNode: GainNode | null = null;
+    /** the playing song's own gain, under the volume: it fades the song in and out */
+    private songGain: GainNode | null = null;
     private currentGain = 0.25;
     private initPromise: Promise<boolean> | null = null;
     private ready = false;
@@ -152,6 +158,10 @@ export class TinyMidiWasm {
         }
     }
 
+    /**
+     * Stops the song: it fades out on its own gain (over 0.35 s with `fade`, else a few
+     * milliseconds, as stopping a waveform mid-cycle clicks), then its sources stop.
+     */
     stop(ctx: AudioContext | null, fade = false): void {
         if (this.renderTimer !== null) {
             clearTimeout(this.renderTimer);
@@ -159,23 +169,9 @@ export class TinyMidiWasm {
         }
         const sources = this.activeSources;
         this.activeSources = [];
-        if (sources.length === 0) return;
-
-        if (ctx && fade && this.gainNode && this.gainNode.context === ctx) {
-            const now = ctx.currentTime;
-            this.gainNode.gain.cancelScheduledValues(now);
-            this.gainNode.gain.setValueAtTime(this.gainNode.gain.value, now);
-            this.gainNode.gain.linearRampToValueAtTime(0, now + 0.35);
-            setTimeout(() => {
-                for (const s of sources) {
-                    try {
-                        s.stop();
-                    } catch {
-                        // Already ended
-                    }
-                }
-            }, 380);
-        } else {
+        const song = this.songGain;
+        this.songGain = null;
+        const stopAll = () => {
             for (const s of sources) {
                 try {
                     s.stop();
@@ -183,25 +179,43 @@ export class TinyMidiWasm {
                     // Already ended
                 }
             }
+            song?.disconnect();
+        };
+        if (sources.length === 0 || !ctx || song === null || song.context !== ctx) {
+            stopAll();
+            return;
         }
+        const fadeSec = fade ? 0.35 : SWITCH_FADE_SEC;
+        const now = ctx.currentTime;
+        const param = song.gain as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
+        if (typeof param.cancelAndHoldAtTime === 'function') {
+            param.cancelAndHoldAtTime(now);
+        } else {
+            param.cancelScheduledValues(now);
+            param.setValueAtTime(param.value, now);
+        }
+        param.linearRampToValueAtTime(0, now + fadeSec);
+        setTimeout(stopAll, fadeSec * 1000 + 30);
     }
 
     async play(midiBytes: Uint8Array, ctx: AudioContext, gain: number, fade = false): Promise<void> {
         const ok = await this.init();
         if (!ok || this.exports === null || this.tsfPtr === 0) return;
 
+        // the previous song fades out on its own gain while this one starts on a new one
         this.stop(ctx, false);
         const exp = this.exports;
         const g = this.ensureGain(ctx);
         this.currentGain = Math.max(0, Math.min(1, gain));
         const now = ctx.currentTime;
         g.gain.cancelScheduledValues(now);
-        if (fade) {
-            g.gain.setValueAtTime(0.0001, now);
-            g.gain.linearRampToValueAtTime(this.currentGain, now + 0.6);
-        } else {
-            g.gain.setValueAtTime(this.currentGain, now);
-        }
+        g.gain.setTargetAtTime(this.currentGain, now, 0.01);
+        const song = ctx.createGain();
+        song.connect(g);
+        this.songGain = song;
+        const startAt = now + 0.05;
+        song.gain.setValueAtTime(0, startAt);
+        song.gain.linearRampToValueAtTime(1, startAt + (fade ? 0.6 : SWITCH_FADE_SEC));
 
         // Reset synth state and configure percussion channel 9 (bank 128, preset 0)
         new DataView(exp.memory.buffer).setFloat64(this.msecPtr, 0, true);
@@ -223,7 +237,7 @@ export class TinyMidiWasm {
         if (msgPtr === 0) return;
         this.tmlHeadPtr = msgPtr;
 
-        this.nextStartTime = ctx.currentTime + 0.05;
+        this.nextStartTime = startAt;
         const framesPerChunk = this.chunkBytes / (this.channels * 4);
         const scheduleStep = () => {
             if (this.exports === null || msgPtr === 0) return;
@@ -252,7 +266,7 @@ export class TinyMidiWasm {
                 }
                 const src = ctx.createBufferSource();
                 src.buffer = audioBuf;
-                src.connect(g);
+                src.connect(song);
                 if (this.nextStartTime < ctx.currentTime) {
                     this.nextStartTime = ctx.currentTime + 0.02;
                 }

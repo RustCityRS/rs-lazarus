@@ -102,7 +102,9 @@ impl Effects {
         if self.calls && value.reads_heap() {
             return true;
         }
-        self.writes.iter().any(|w| value.reads.iter().any(|r| w == r))
+        self.writes
+            .iter()
+            .any(|w| value.reads.iter().any(|r| w == r))
     }
 
     /// Nothing anyone could observe: only writes to locals, stack registers and temps.
@@ -142,14 +144,15 @@ fn expr_effects(e: &IrExpr, out: &mut Effects) {
             expr_effects(a, out);
             out.throws = true;
         }
-        IrExpr::GetStatic { field, .. } => {
-            out.reads.push(Loc::Static(field.owner.clone(), field.name.clone()))
-        }
+        IrExpr::GetStatic { field, .. } => out
+            .reads
+            .push(Loc::Static(field.owner.clone(), field.name.clone())),
         IrExpr::GetField {
             field, receiver, ..
         } => {
             expr_effects(receiver, out);
-            out.reads.push(Loc::Field(field.owner.clone(), field.name.clone()));
+            out.reads
+                .push(Loc::Field(field.owner.clone(), field.name.clone()));
             if !matches!(receiver.as_ref(), IrExpr::This(_)) {
                 out.throws = true;
             }
@@ -289,7 +292,8 @@ fn stmt_effects(s: &IrStmt) -> Effects {
         }
         IrStmt::PutStatic { field, value } => {
             expr_effects(value, &mut out);
-            out.writes.push(Loc::Static(field.owner.clone(), field.name.clone()));
+            out.writes
+                .push(Loc::Static(field.owner.clone(), field.name.clone()));
         }
         IrStmt::PutField {
             field,
@@ -298,7 +302,8 @@ fn stmt_effects(s: &IrStmt) -> Effects {
         } => {
             expr_effects(receiver, &mut out);
             expr_effects(value, &mut out);
-            out.writes.push(Loc::Field(field.owner.clone(), field.name.clone()));
+            out.writes
+                .push(Loc::Field(field.owner.clone(), field.name.clone()));
             if !matches!(receiver, IrExpr::This(_)) {
                 out.throws = true;
             }
@@ -637,7 +642,10 @@ pub(crate) fn stmt_exprs(s: &IrStmt) -> Vec<&IrExpr> {
 }
 
 fn count_in_stmt(s: &IrStmt, id: u32) -> usize {
-    stmt_exprs(s).into_iter().map(|e| count_in_expr(e, id)).sum()
+    stmt_exprs(s)
+        .into_iter()
+        .map(|e| count_in_expr(e, id))
+        .sum()
 }
 
 fn count_in_cond(c: &IrCondition, id: u32) -> usize {
@@ -944,7 +952,10 @@ fn forward_temps_to_variables(method: &mut IrMethod) -> bool {
                 continue;
             };
             let (id, ty, value) = (*id, ty.clone(), value.clone());
-            if defs.get(&id) != Some(&1) || home.get(&id) != Some(&b.id) || matches!(value, IrExpr::Alloc(_)) {
+            if defs.get(&id) != Some(&1)
+                || home.get(&id) != Some(&b.id)
+                || matches!(value, IrExpr::Alloc(_))
+            {
                 i += 1;
                 continue;
             }
@@ -952,13 +963,20 @@ fn forward_temps_to_variables(method: &mut IrMethod) -> bool {
             let mut target: Option<(usize, IrExpr)> = None;
             for (k, s) in b.stmts.iter().enumerate().skip(i + 1) {
                 match s {
-                    IrStmt::AssignLocal { dst, value: IrExpr::Temp(t, _) } if *t == id => {
+                    IrStmt::AssignLocal {
+                        dst,
+                        value: IrExpr::Temp(t, _),
+                    } if *t == id => {
                         if local_type(method, dst).as_ref() == Some(&ty) {
                             target = Some((k, IrExpr::Local(*dst, ty.clone())));
                         }
                         break;
                     }
-                    IrStmt::AssignStackReg { reg, value: IrExpr::Temp(t, _), .. } if *t == id => {
+                    IrStmt::AssignStackReg {
+                        reg,
+                        value: IrExpr::Temp(t, _),
+                        ..
+                    } if *t == id => {
                         if stack_regs.get(reg) == Some(&ty) {
                             target = Some((k, IrExpr::StackReg(*reg, ty.clone())));
                         }
@@ -1014,7 +1032,8 @@ fn forward_temps_to_variables(method: &mut IrMethod) -> bool {
                     }
                     seen_after += nt;
                 }
-                let before_copy: usize = b.stmts[i + 1..k].iter().map(|s| count_in_stmt(s, id)).sum();
+                let before_copy: usize =
+                    b.stmts[i + 1..k].iter().map(|s| count_in_stmt(s, id)).sum();
                 if ok && before_copy + 1 + seen_after != total {
                     ok = false;
                 }
@@ -1026,7 +1045,11 @@ fn forward_temps_to_variables(method: &mut IrMethod) -> bool {
             let blk = &mut method.blocks[bi];
             blk.stmts[i] = match &var {
                 IrExpr::Local(lv, _) => IrStmt::AssignLocal { dst: *lv, value },
-                IrExpr::StackReg(r, t) => IrStmt::AssignStackReg { reg: *r, ty: t.clone(), value },
+                IrExpr::StackReg(r, t) => IrStmt::AssignStackReg {
+                    reg: *r,
+                    ty: t.clone(),
+                    value,
+                },
                 _ => unreachable!(),
             };
             blk.stmts.remove(k);
@@ -1100,7 +1123,6 @@ fn substitute_temps(method: &mut IrMethod) -> bool {
     changed
 }
 
-
 /// The location a statement stores to, as an expression reading it back, when that read can be
 /// repeated safely (its receiver, array and index are small read-only expressions).
 fn store_read_back(s: &IrStmt) -> Option<(IrExpr, &IrExpr)> {
@@ -1144,7 +1166,9 @@ fn store_read_back(s: &IrStmt) -> Option<(IrExpr, &IrExpr)> {
 
 fn field_ir_type(desc: &str) -> Option<IrType> {
     let ft = lazarus_classfile::parse_field_descriptor(desc).ok()?;
-    Some(crate::lift::normalize_storage_type(&IrType::from_field_type(&ft)))
+    Some(crate::lift::normalize_storage_type(
+        &IrType::from_field_type(&ft),
+    ))
 }
 
 /// `$t = V; L = $t; ... uses of $t` → `L = V; ... uses read L` for a field, static or array
@@ -1164,12 +1188,17 @@ fn reuse_stored_values(method: &mut IrMethod) -> bool {
             };
             let (id, ty, value) = (*id, ty.clone(), value.clone());
             let n_uses = uses.get(&id).copied().unwrap_or(0);
-            if defs.get(&id) != Some(&1) || home.get(&id) != Some(&b.id) || n_uses < 2 || matches!(value, IrExpr::Alloc(_)) {
+            if defs.get(&id) != Some(&1)
+                || home.get(&id) != Some(&b.id)
+                || n_uses < 2
+                || matches!(value, IrExpr::Alloc(_))
+            {
                 i += 1;
                 continue;
             }
             // The first statement using the temp must store exactly it.
-            let Some(k) = (i + 1..b.stmts.len()).find(|&k| count_in_stmt(&b.stmts[k], id) > 0) else {
+            let Some(k) = (i + 1..b.stmts.len()).find(|&k| count_in_stmt(&b.stmts[k], id) > 0)
+            else {
                 i += 1;
                 continue;
             };
@@ -1177,7 +1206,10 @@ fn reuse_stored_values(method: &mut IrMethod) -> bool {
                 i += 1;
                 continue;
             };
-            if !matches!(stored, IrExpr::Temp(t, _) if *t == id) || count_in_stmt(&b.stmts[k], id) != 1 || read_back.ty() != ty {
+            if !matches!(stored, IrExpr::Temp(t, _) if *t == id)
+                || count_in_stmt(&b.stmts[k], id) != 1
+                || read_back.ty() != ty
+            {
                 i += 1;
                 continue;
             }
@@ -1218,7 +1250,13 @@ fn reuse_stored_values(method: &mut IrMethod) -> bool {
                         }
                         walk_ok
                     };
-                    let mut walk = OccurrenceWalk { id, before: Effects::default(), conditional: 0, visit: &mut visit, ok: true };
+                    let mut walk = OccurrenceWalk {
+                        id,
+                        before: Effects::default(),
+                        conditional: 0,
+                        visit: &mut visit,
+                        ok: true,
+                    };
                     walk.stmt(s);
                     if !walk_ok {
                         clean = false;
@@ -1238,7 +1276,13 @@ fn reuse_stored_values(method: &mut IrMethod) -> bool {
                     }
                     walk_ok
                 };
-                let mut walk = OccurrenceWalk { id, before: Effects::default(), conditional: 0, visit: &mut visit, ok: true };
+                let mut walk = OccurrenceWalk {
+                    id,
+                    before: Effects::default(),
+                    conditional: 0,
+                    visit: &mut visit,
+                    ok: true,
+                };
                 walk.term(&b.terminator);
                 clean = walk_ok;
             }
@@ -1265,7 +1309,12 @@ fn temp_inc_delta(e: &IrExpr, id: u32) -> Option<i32> {
         return None;
     };
     let d = match (op, lhs.as_ref(), rhs.as_ref()) {
-        (BinOp::IAdd, IrExpr::Temp(t, _), IrExpr::IntConst(c)) | (BinOp::IAdd, IrExpr::IntConst(c), IrExpr::Temp(t, _)) if *t == id => *c,
+        (BinOp::IAdd, IrExpr::Temp(t, _), IrExpr::IntConst(c))
+        | (BinOp::IAdd, IrExpr::IntConst(c), IrExpr::Temp(t, _))
+            if *t == id =>
+        {
+            *c
+        }
         (BinOp::ISub, IrExpr::Temp(t, _), IrExpr::IntConst(c)) if *t == id => -*c,
         _ => return None,
     };
@@ -1287,28 +1336,56 @@ fn fold_temp_post_increments(method: &mut IrMethod) -> bool {
                 continue;
             };
             let (id, value) = (*id, value.clone());
-            if defs.get(&id) != Some(&1) || home.get(&id) != Some(&b.id) || uses.get(&id) != Some(&2) {
+            if defs.get(&id) != Some(&1)
+                || home.get(&id) != Some(&b.id)
+                || uses.get(&id) != Some(&2)
+            {
                 i += 1;
                 continue;
             }
-            let Some(k) = (i + 1..b.stmts.len()).find(|&k| count_in_stmt(&b.stmts[k], id) > 0) else {
+            let Some(k) = (i + 1..b.stmts.len()).find(|&k| count_in_stmt(&b.stmts[k], id) > 0)
+            else {
                 i += 1;
                 continue;
             };
             let mut budget = 6;
             let post = match (&value, &b.stmts[k]) {
-                (IrExpr::Local(lv, IrType::Int), IrStmt::AssignLocal { dst, value: v }) if dst == lv => {
+                (IrExpr::Local(lv, IrType::Int), IrStmt::AssignLocal { dst, value: v })
+                    if dst == lv =>
+                {
                     temp_inc_delta(v, id).map(|delta| IrExpr::PostIncLocal { var: *lv, delta })
                 }
-                (IrExpr::GetStatic { field, ty: IrType::Int }, IrStmt::PutStatic { field: f2, value: v })
-                    if field == f2 && field.descriptor == "I" =>
-                {
-                    temp_inc_delta(v, id).map(|delta| IrExpr::PostIncStatic { field: field.clone(), delta })
+                (
+                    IrExpr::GetStatic {
+                        field,
+                        ty: IrType::Int,
+                    },
+                    IrStmt::PutStatic {
+                        field: f2,
+                        value: v,
+                    },
+                ) if field == f2 && field.descriptor == "I" => {
+                    temp_inc_delta(v, id).map(|delta| IrExpr::PostIncStatic {
+                        field: field.clone(),
+                        delta,
+                    })
                 }
                 (
-                    IrExpr::GetField { field, receiver, ty: IrType::Int },
-                    IrStmt::PutField { field: f2, receiver: r2, value: v },
-                ) if field == f2 && field.descriptor == "I" && receiver.as_ref() == r2 && duplicable(receiver, &mut budget) => {
+                    IrExpr::GetField {
+                        field,
+                        receiver,
+                        ty: IrType::Int,
+                    },
+                    IrStmt::PutField {
+                        field: f2,
+                        receiver: r2,
+                        value: v,
+                    },
+                ) if field == f2
+                    && field.descriptor == "I"
+                    && receiver.as_ref() == r2
+                    && duplicable(receiver, &mut budget) =>
+                {
                     temp_inc_delta(v, id).map(|delta| IrExpr::PostIncField {
                         receiver: receiver.clone(),
                         field: field.clone(),
@@ -1331,8 +1408,12 @@ fn fold_temp_post_increments(method: &mut IrMethod) -> bool {
             // definition to the use) and the write (from the store to the use).
             let loc = match &post {
                 IrExpr::PostIncLocal { var, .. } => Loc::Local(*var),
-                IrExpr::PostIncStatic { field, .. } => Loc::Static(field.owner.clone(), field.name.clone()),
-                IrExpr::PostIncField { field, .. } => Loc::Field(field.owner.clone(), field.name.clone()),
+                IrExpr::PostIncStatic { field, .. } => {
+                    Loc::Static(field.owner.clone(), field.name.clone())
+                }
+                IrExpr::PostIncField { field, .. } => {
+                    Loc::Field(field.owner.clone(), field.name.clone())
+                }
                 _ => unreachable!(),
             };
             let heap = !matches!(loc, Loc::Local(_));
@@ -1350,7 +1431,11 @@ fn fold_temp_post_increments(method: &mut IrMethod) -> bool {
                     && !between.writes.contains(&loc)
                     && !(heap && between.calls)
                     && !between.clobbers(&receiver_fx)
-                    && !(read_throws && (between.calls || between.writes_heap() || between.throws || in_try && !between.writes.is_empty()))
+                    && !(read_throws
+                        && (between.calls
+                            || between.writes_heap()
+                            || between.throws
+                            || in_try && !between.writes.is_empty()))
             }) == Some(1);
             // Write side: nothing between the store and the use may read `x` or be observable.
             let write_ok = read_ok
@@ -1396,7 +1481,6 @@ pub fn eliminate_temps(method: &mut IrMethod) -> bool {
     }
     any
 }
-
 
 fn stack_reads_in_expr(e: &IrExpr, out: &mut Vec<StackReg>) {
     visit_exprs(e, &mut |x| {
@@ -1660,7 +1744,11 @@ pub fn localize_stack_regs(method: &mut IrMethod) -> bool {
                 stmt_exprs(s).into_iter().any(|e| {
                     let mut hit = false;
                     visit_exprs(e, &mut |x| {
-                        if let IrExpr::Invoke { method, receiver: Some(r), .. } = x
+                        if let IrExpr::Invoke {
+                            method,
+                            receiver: Some(r),
+                            ..
+                        } = x
                             && method.name == "<init>"
                             && matches!(r.as_ref(), IrExpr::StackReg(rr, _) if *rr == reg)
                         {
@@ -1710,12 +1798,20 @@ fn sink_local_updates(method: &mut IrMethod) -> bool {
         let mut i = 0;
         while i < method.blocks[bi].stmts.len() {
             let b = &method.blocks[bi];
-            let IrStmt::AssignTemp { id, value: IrExpr::Local(lv, lty), .. } = &b.stmts[i] else {
+            let IrStmt::AssignTemp {
+                id,
+                value: IrExpr::Local(lv, lty),
+                ..
+            } = &b.stmts[i]
+            else {
                 i += 1;
                 continue;
             };
             let (id, lv, lty) = (*id, *lv, lty.clone());
-            if defs.get(&id) != Some(&1) || home.get(&id) != Some(&b.id) || uses.get(&id).copied().unwrap_or(0) < 2 {
+            if defs.get(&id) != Some(&1)
+                || home.get(&id) != Some(&b.id)
+                || uses.get(&id).copied().unwrap_or(0) < 2
+            {
                 i += 1;
                 continue;
             }
@@ -1726,7 +1822,9 @@ fn sink_local_updates(method: &mut IrMethod) -> bool {
             let loc = Loc::Local(lv);
             // The update: the first statement after the copy that writes the variable, which must
             // be a plain assignment to it (`x = x + 1` from `iinc`, or `x = $t + 1`).
-            let Some(k) = (i + 1..b.stmts.len()).find(|&k| stmt_effects(&b.stmts[k]).writes.contains(&loc)) else {
+            let Some(k) =
+                (i + 1..b.stmts.len()).find(|&k| stmt_effects(&b.stmts[k]).writes.contains(&loc))
+            else {
                 i += 1;
                 continue;
             };
@@ -1750,10 +1848,14 @@ fn sink_local_updates(method: &mut IrMethod) -> bool {
                 i += 1;
                 continue;
             }
-            let quiet_before = b.stmts[i + 1..k].iter().all(|s| !stmt_effects(s).writes.contains(&loc));
+            let quiet_before = b.stmts[i + 1..k]
+                .iter()
+                .all(|s| !stmt_effects(s).writes.contains(&loc));
             let quiet_after = b.stmts[k + 1..=last].iter().all(|s| {
                 let fx = stmt_effects(s);
-                !fx.reads.contains(&loc) && !fx.writes.contains(&loc) && !(in_try && (fx.throws || fx.calls))
+                !fx.reads.contains(&loc)
+                    && !fx.writes.contains(&loc)
+                    && !(in_try && (fx.throws || fx.calls))
             });
             if !quiet_before || !quiet_after {
                 i += 1;
@@ -1904,7 +2006,10 @@ fn substitute_this_copies(method: &mut IrMethod) -> bool {
     let mut inc: HashSet<LocalVar> = HashSet::new();
     for b in &method.blocks {
         for s in &b.stmts {
-            if let IrStmt::AssignLocal { dst, value: this @ IrExpr::This(_) } = s
+            if let IrStmt::AssignLocal {
+                dst,
+                value: this @ IrExpr::This(_),
+            } = s
                 && !candidates.iter().any(|(l, _)| l == dst)
             {
                 candidates.push((*dst, this.clone()));
@@ -1952,8 +2057,12 @@ fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> 
             _ => None,
         }
     };
-    let index: HashMap<u32, usize> =
-        method.blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+    let index: HashMap<u32, usize> = method
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
     let mut entry = vec![Reach::default(); method.blocks.len()];
     loop {
         let mut changed = false;
@@ -2011,16 +2120,18 @@ fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> 
     if replaced && !this_still_read {
         // No read sees `x = this` any more.
         for b in &mut method.blocks {
-            b.stmts.retain(|s| {
-                !matches!(s, IrStmt::AssignLocal { dst, value: IrExpr::This(_) } if *dst == lv)
-            });
+            b.stmts.retain(
+                |s| !matches!(s, IrStmt::AssignLocal { dst, value: IrExpr::This(_) } if *dst == lv),
+            );
         }
         let still_used = method.blocks.iter().any(|b| {
             b.stmts.iter().any(|s| {
                 matches!(s, IrStmt::AssignLocal { dst, .. } if *dst == lv)
                     || stmt_exprs(s).iter().any(|e| {
                         let mut found = false;
-                        visit_exprs(e, &mut |x| found |= matches!(x, IrExpr::Local(l, _) if *l == lv));
+                        visit_exprs(e, &mut |x| {
+                            found |= matches!(x, IrExpr::Local(l, _) if *l == lv)
+                        });
                         found
                     })
             })
@@ -2034,8 +2145,16 @@ fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> 
 
 /// Whether a local's name says nothing about it: none mapped, or a placeholder (`tmp2`, `var3`).
 fn has_placeholder_name(method: &IrMethod, lv: &LocalVar) -> bool {
-    let slot = method.slot_origins.get(&lv.slot).copied().unwrap_or(lv.slot);
-    let Some(name) = method.slot_names.get(&lv.slot).or_else(|| method.slot_names.get(&slot)) else {
+    let slot = method
+        .slot_origins
+        .get(&lv.slot)
+        .copied()
+        .unwrap_or(lv.slot);
+    let Some(name) = method
+        .slot_names
+        .get(&lv.slot)
+        .or_else(|| method.slot_names.get(&slot))
+    else {
         return true;
     };
     is_placeholder_name(name)
@@ -2106,7 +2225,10 @@ fn inline_adjacent_single_use_locals(method: &mut IrMethod) -> bool {
                 && !(b.is_handler_entry && i == 0)
                 && !matches!(value, IrExpr::Alloc(_) | IrExpr::StackReg(..));
             let returned_now = i + 1 == b.stmts.len()
-                && matches!(b.terminator, IrTerminator::Return(Some(_)) | IrTerminator::Throw(_));
+                && matches!(
+                    b.terminator,
+                    IrTerminator::Return(Some(_)) | IrTerminator::Throw(_)
+                );
             let candidate = candidate && (returned_now || has_placeholder_name(method, &lv));
             let ty = local_type(method, &lv);
             let (Some(ty), true) = (ty, candidate) else {
@@ -2115,7 +2237,8 @@ fn inline_adjacent_single_use_locals(method: &mut IrMethod) -> bool {
             };
             // Its one use, in the very next statement or the block's exit.
             let mut n_next = 0usize;
-            let mut count = |x: &IrExpr| n_next += matches!(x, IrExpr::Local(l, _) if *l == lv) as usize;
+            let mut count =
+                |x: &IrExpr| n_next += matches!(x, IrExpr::Local(l, _) if *l == lv) as usize;
             if i + 1 < b.stmts.len() {
                 for e in stmt_exprs(&b.stmts[i + 1]) {
                     visit_exprs(e, &mut count);

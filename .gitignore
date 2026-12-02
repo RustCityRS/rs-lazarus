@@ -1,6 +1,7 @@
 /target
 Cargo.lock
 /out
+/.openrs2
 /runtime/node_modules
 /runtime/dist
 *.log

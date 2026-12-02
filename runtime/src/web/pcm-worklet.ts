@@ -1,10 +1,11 @@
-// The AudioWorklet that plays the PCM a worker-hosted client writes to its `SourceDataLine`s.
-// The client's worker talks to it directly over a MessagePort (the page only sets that up), so
-// samples never pass through the page's main thread. Each line is a ring of stereo frames at the
-// line's own sample rate; the processor mixes the lines into the output, resampling linearly, and
-// regularly tells the worker how far each line has played, which paces the client's writes.
+// The AudioWorklet that plays the PCM a client writes to its `SourceDataLine`s. The client talks to
+// it directly over a MessagePort (`pcm-out.ts`; the page sets that up, `pcm-context.ts`): from the
+// page's main thread, or from the client's worker without passing through the page. Each line is a
+// ring of stereo frames at the line's own sample rate; the processor mixes the lines into the
+// output, resampling linearly, and regularly tells the client how far each line has played, which
+// paces the client's writes.
 
-/** Messages from the worker to the worklet. */
+/** Messages from the client to the worklet. */
 export type ToPcmWorklet =
     | { t: 'open'; id: number; rate: number }
     | { t: 'pcm'; id: number; frames: Float32Array }
@@ -23,10 +24,15 @@ export const PCM_WORKLET_NAME = 'lazarus-pcm';
 /** The processor's source, loaded with `audioWorklet.addModule` from a blob URL. */
 export const PCM_WORKLET_SOURCE = `
 const RING_FRAMES = 1 << 17;
+// A line never starts or stops mid-waveform, which clicks: it fades in when it starts (and after
+// running dry), and out when it is flushed, closed or runs dry, over this long.
+const FADE_SECONDS = 0.005;
 class LazarusPcm extends AudioWorkletProcessor {
     constructor() {
         super();
         this.lines = new Map();
+        /** closed lines, fading out what they still had */
+        this.closing = [];
         this.link = null;
         this.sinceReport = 0;
         this.port.onmessage = (e) => {
@@ -38,7 +44,12 @@ class LazarusPcm extends AudioWorkletProcessor {
     }
     onLine(m) {
         if (m.t === 'open') {
-            this.lines.set(m.id, { rate: m.rate, ring: new Float32Array(RING_FRAMES * 2), written: 0, pos: 0 });
+            if (!this.lines.has(m.id)) {
+                this.lines.set(m.id, {
+                    rate: m.rate, ring: new Float32Array(RING_FRAMES * 2), written: 0, pos: 0,
+                    gain: 0, skipTo: -1, lastL: 0, lastR: 0,
+                });
+            }
         } else if (m.t === 'pcm') {
             const line = this.lines.get(m.id);
             if (!line) return;
@@ -53,11 +64,58 @@ class LazarusPcm extends AudioWorkletProcessor {
             }
             line.written += n;
         } else if (m.t === 'flush') {
+            // what is queued fades out, then is skipped; what comes after plays from there
             const line = this.lines.get(m.id);
-            if (line) line.pos = line.written;
+            if (line) line.skipTo = line.written;
         } else if (m.t === 'close') {
-            this.lines.delete(m.id);
+            const line = this.lines.get(m.id);
+            if (line) {
+                this.lines.delete(m.id);
+                this.closing.push(line);
+            }
         }
+    }
+    mix(line, left, right, fadeStep, closing) {
+        const step = line.rate / sampleRate;
+        const ring = line.ring;
+        let pos = line.pos;
+        let gain = line.gain;
+        let l = line.lastL;
+        let r = line.lastR;
+        for (let i = 0; i < left.length; i++) {
+            const i0 = Math.floor(pos);
+            if (i0 + 1 < line.written) {
+                const frac = pos - i0;
+                const a = (i0 & (RING_FRAMES - 1)) << 1;
+                const b = ((i0 + 1) & (RING_FRAMES - 1)) << 1;
+                l = ring[a] + (ring[b] - ring[a]) * frac;
+                r = ring[a + 1] + (ring[b + 1] - ring[a + 1]) * frac;
+                pos += step;
+                gain = closing || line.skipTo >= 0 ? Math.max(0, gain - fadeStep) : Math.min(1, gain + fadeStep);
+            } else {
+                // out of samples: the last one fades rather than dropping to silence
+                gain = Math.max(0, gain - fadeStep);
+            }
+            if (gain > 0) {
+                if (right) {
+                    left[i] += l * gain;
+                    right[i] += r * gain;
+                } else {
+                    left[i] += (l + r) * 0.5 * gain;
+                }
+            }
+            if (gain <= 0) {
+                if (closing) break;
+                if (line.skipTo >= 0) {
+                    pos = Math.max(pos, line.skipTo);
+                    line.skipTo = -1;
+                }
+            }
+        }
+        line.pos = pos;
+        line.gain = gain;
+        line.lastL = l;
+        line.lastR = r;
     }
     process(_inputs, outputs) {
         const out = outputs[0];
@@ -65,33 +123,19 @@ class LazarusPcm extends AudioWorkletProcessor {
         const right = out.length > 1 ? out[1] : null;
         left.fill(0);
         if (right) right.fill(0);
-        for (const line of this.lines.values()) {
-            const step = line.rate / sampleRate;
-            const ring = line.ring;
-            let pos = line.pos;
-            for (let i = 0; i < left.length; i++) {
-                const i0 = Math.floor(pos);
-                if (i0 + 1 >= line.written) break;
-                const frac = pos - i0;
-                const a = (i0 & (RING_FRAMES - 1)) << 1;
-                const b = ((i0 + 1) & (RING_FRAMES - 1)) << 1;
-                const l = ring[a] + (ring[b] - ring[a]) * frac;
-                const r = ring[a + 1] + (ring[b + 1] - ring[a + 1]) * frac;
-                if (right) {
-                    left[i] += l;
-                    right[i] += r;
-                } else {
-                    left[i] += (l + r) * 0.5;
-                }
-                pos += step;
-            }
-            line.pos = pos;
+        const fadeStep = 1 / (FADE_SECONDS * sampleRate);
+        for (const line of this.lines.values()) this.mix(line, left, right, fadeStep, false);
+        for (let k = this.closing.length - 1; k >= 0; k--) {
+            const line = this.closing[k];
+            this.mix(line, left, right, fadeStep, true);
+            if (line.gain <= 0) this.closing.splice(k, 1);
         }
         this.sinceReport += left.length;
         if (this.link && this.sinceReport >= 1024) {
             this.sinceReport = 0;
             const lines = [];
-            for (const [id, line] of this.lines) lines.push({ id, played: Math.floor(line.pos) });
+            // flushed frames count as played, as the client's flush took them
+            for (const [id, line] of this.lines) lines.push({ id, played: Math.max(Math.floor(line.pos), line.skipTo) });
             this.link.postMessage({ t: 'played', lines, time: currentTime });
         }
         return true;

@@ -65,7 +65,9 @@ fn from_utf16_keeping_lone_surrogates(units: &[u16]) -> String {
             Ok(c) => out.push(c),
             Err(e) => {
                 let unit = e.unpaired_surrogate() as u32;
-                out.push(char::from_u32(LONE_SURROGATE_BASE + (unit - 0xD800)).unwrap_or('\u{FFFD}'));
+                out.push(
+                    char::from_u32(LONE_SURROGATE_BASE + (unit - 0xD800)).unwrap_or('\u{FFFD}'),
+                );
             }
         }
     }

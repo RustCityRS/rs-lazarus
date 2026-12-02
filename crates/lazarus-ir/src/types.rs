@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lazarus_classfile::{
-    BaseType, ClassFile, FieldType, MemberRef, NewArrayType, ReturnType,
-};
+use lazarus_classfile::{BaseType, ClassFile, FieldType, MemberRef, NewArrayType, ReturnType};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -207,13 +205,22 @@ impl ClassHierarchy {
             ("java/awt/Component", "java/lang/Object"),
             ("java/awt/event/KeyEvent", "java/awt/event/InputEvent"),
             ("java/awt/event/MouseEvent", "java/awt/event/InputEvent"),
-            ("java/awt/event/MouseWheelEvent", "java/awt/event/MouseEvent"),
+            (
+                "java/awt/event/MouseWheelEvent",
+                "java/awt/event/MouseEvent",
+            ),
             ("java/awt/event/InputEvent", "java/awt/event/ComponentEvent"),
             ("java/awt/event/FocusEvent", "java/awt/event/ComponentEvent"),
-            ("java/awt/event/WindowEvent", "java/awt/event/ComponentEvent"),
+            (
+                "java/awt/event/WindowEvent",
+                "java/awt/event/ComponentEvent",
+            ),
             ("java/awt/event/ComponentEvent", "java/awt/AWTEvent"),
             ("java/awt/AWTEvent", "java/util/EventObject"),
-            ("java/awt/image/DirectColorModel", "java/awt/image/ColorModel"),
+            (
+                "java/awt/image/DirectColorModel",
+                "java/awt/image/ColorModel",
+            ),
             ("java/awt/image/BufferedImage", "java/awt/Image"),
             ("java/io/DataInputStream", "java/io/FilterInputStream"),
             ("java/io/BufferedInputStream", "java/io/FilterInputStream"),
@@ -230,10 +237,22 @@ impl ClassHierarchy {
             ("java/io/FileNotFoundException", "java/io/IOException"),
             ("java/io/IOException", "java/lang/Exception"),
             ("java/lang/InterruptedException", "java/lang/Exception"),
-            ("java/lang/NullPointerException", "java/lang/RuntimeException"),
-            ("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"),
-            ("java/lang/IllegalArgumentException", "java/lang/RuntimeException"),
-            ("java/lang/IllegalStateException", "java/lang/RuntimeException"),
+            (
+                "java/lang/NullPointerException",
+                "java/lang/RuntimeException",
+            ),
+            (
+                "java/lang/ArrayIndexOutOfBoundsException",
+                "java/lang/RuntimeException",
+            ),
+            (
+                "java/lang/IllegalArgumentException",
+                "java/lang/RuntimeException",
+            ),
+            (
+                "java/lang/IllegalStateException",
+                "java/lang/RuntimeException",
+            ),
             ("java/lang/RuntimeException", "java/lang/Exception"),
             ("java/lang/Exception", "java/lang/Throwable"),
             ("java/lang/Error", "java/lang/Throwable"),
@@ -610,20 +629,9 @@ pub enum IrStmt {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum IrCondition {
-    IntCmp {
-        op: CmpOp,
-        lhs: IrExpr,
-        rhs: IrExpr,
-    },
-    RefCmp {
-        eq: bool,
-        lhs: IrExpr,
-        rhs: IrExpr,
-    },
-    IsNull {
-        is_null: bool,
-        expr: IrExpr,
-    },
+    IntCmp { op: CmpOp, lhs: IrExpr, rhs: IrExpr },
+    RefCmp { eq: bool, lhs: IrExpr, rhs: IrExpr },
+    IsNull { is_null: bool, expr: IrExpr },
     And(Box<IrCondition>, Box<IrCondition>),
     Or(Box<IrCondition>, Box<IrCondition>),
 }
@@ -636,11 +644,7 @@ impl IrCondition {
                 lhs,
                 rhs,
             },
-            IrCondition::RefCmp { eq, lhs, rhs } => IrCondition::RefCmp {
-                eq: !eq,
-                lhs,
-                rhs,
-            },
+            IrCondition::RefCmp { eq, lhs, rhs } => IrCondition::RefCmp { eq: !eq, lhs, rhs },
             IrCondition::IsNull { is_null, expr } => IrCondition::IsNull {
                 is_null: !is_null,
                 expr,

@@ -224,9 +224,7 @@ impl NameResolver {
         for (idx, (cls, name, desc)) in virtual_methods.iter().enumerate() {
             let ancestors = resolver.all_ancestors(cls);
             for anc in ancestors {
-                if let Some(&anc_idx) =
-                    virtual_index.get(&(anc, name.clone(), desc.clone()))
-                {
+                if let Some(&anc_idx) = virtual_index.get(&(anc, name.clone(), desc.clone())) {
                     dsu_union(&mut dsu, idx, anc_idx);
                 }
             }
@@ -314,18 +312,19 @@ impl NameResolver {
                         .superclass_chain(&cf.this_class)
                         .into_iter()
                         .any(|sup| {
-                            class_by_name
-                                .get(sup.as_str())
-                                .is_some_and(|scf| {
-                                    scf.methods.iter().any(|sm| {
-                                        is_virtual_method(sm)
-                                            && sm.name == m.name
-                                            && sm.descriptor == m.descriptor
-                                    })
+                            class_by_name.get(sup.as_str()).is_some_and(|scf| {
+                                scf.methods.iter().any(|sm| {
+                                    is_virtual_method(sm)
+                                        && sm.name == m.name
+                                        && sm.descriptor == m.descriptor
                                 })
+                            })
                         });
-                    let has_jdk_super =
-                        resolver.overrides_jdk_superclass_method(&cf.this_class, &m.name, &m.descriptor);
+                    let has_jdk_super = resolver.overrides_jdk_superclass_method(
+                        &cf.this_class,
+                        &m.name,
+                        &m.descriptor,
+                    );
                     let is_ov = has_internal_super || has_jdk_super;
 
                     let final_name = if is_jdk || is_ov {
@@ -432,7 +431,8 @@ impl NameResolver {
             let cm = set.classes.entry(cf.this_class.clone()).or_default();
             cm.mapped_name = rc.mapped_path.clone();
             for f in &cf.fields {
-                let rf = &self.fields[&(cf.this_class.clone(), f.name.clone(), f.descriptor.clone())];
+                let rf =
+                    &self.fields[&(cf.this_class.clone(), f.name.clone(), f.descriptor.clone())];
                 cm.fields.insert(
                     (f.name.clone(), f.descriptor.clone()),
                     FieldMapping {
@@ -649,7 +649,10 @@ fn is_known_jdk_method(anc: &str, name: &str, desc: &str) -> bool {
             ("addConsumer", "(Ljava/awt/image/ImageConsumer;)V")
                 | ("isConsumer", "(Ljava/awt/image/ImageConsumer;)Z")
                 | ("removeConsumer", "(Ljava/awt/image/ImageConsumer;)V")
-                | ("requestTopDownLeftRightResend", "(Ljava/awt/image/ImageConsumer;)V")
+                | (
+                    "requestTopDownLeftRightResend",
+                    "(Ljava/awt/image/ImageConsumer;)V"
+                )
                 | ("startProduction", "(Ljava/awt/image/ImageConsumer;)V")
         ),
         "java/awt/image/ImageObserver" => {
@@ -754,11 +757,7 @@ fn short_descriptor_tag(desc: &str) -> String {
             _ => {}
         }
     }
-    if out.is_empty() {
-        "m".to_string()
-    } else {
-        out
-    }
+    if out.is_empty() { "m".to_string() } else { out }
 }
 
 #[cfg(test)]
@@ -766,7 +765,12 @@ mod tests {
     use super::*;
     use lazarus_classfile::{AccessFlags, ClassFile, ConstantPool, FieldInfo, MethodInfo};
 
-    fn dummy_class(name: &str, sup: Option<&str>, ifaces: Vec<&str>, methods: Vec<(&str, &str)>) -> ClassFile {
+    fn dummy_class(
+        name: &str,
+        sup: Option<&str>,
+        ifaces: Vec<&str>,
+        methods: Vec<(&str, &str)>,
+    ) -> ClassFile {
         ClassFile {
             minor_version: 3,
             major_version: 45,
@@ -859,7 +863,10 @@ mod tests {
         ]);
         let parsed = MappingSet::parse_tsv(&text).unwrap();
         assert_eq!(parsed.classes["a"].mapped_name, "Client");
-        assert_eq!(parsed.classes["a"].fields[&("in".into(), "I".into())].mapped_name, "default");
+        assert_eq!(
+            parsed.classes["a"].fields[&("in".into(), "I".into())].mapped_name,
+            "default"
+        );
         let reparsed = MappingSet::parse_tsv(&parsed.to_tsv()).unwrap();
         let method = &reparsed.classes["a"].methods[&("b".into(), "(I)V".into())];
         assert_eq!(method.mapped_name, "draw");
@@ -915,7 +922,10 @@ mod tests {
             MappingSet::parse_tsv("tiny\t2\t0\tobf\tnamed\n"),
             Err(MappingError::InvalidHeader(_))
         ));
-        assert!(matches!(MappingSet::parse_tsv(""), Err(MappingError::InvalidHeader(_))));
+        assert!(matches!(
+            MappingSet::parse_tsv(""),
+            Err(MappingError::InvalidHeader(_))
+        ));
 
         let class = "class|a|||||Client|";
         let method = "method|a|b|()V|||run|";
@@ -926,16 +936,28 @@ mod tests {
         assert!(parse_error(&[class, class]).contains("line 3: class a is mapped twice"));
         assert!(parse_error(&[class, method, method]).contains("is mapped twice"));
         assert!(
-            parse_error(&[class, method, "local|a|b|()V|1|2|x|", "local|a|b|()V|1|2|y|"])
-                .contains("is mapped twice")
+            parse_error(&[
+                class,
+                method,
+                "local|a|b|()V|1|2|x|",
+                "local|a|b|()V|1|2|y|"
+            ])
+            .contains("is mapped twice")
         );
         assert!(parse_error(&[class, method, "local|a|b|()V|1||x|"]).contains("needs a `start`"));
-        assert!(parse_error(&[class, method, "param|a|b|()V|one||x|"]).contains("not a valid number"));
-        assert!(parse_error(&[class, method, "param|a|b|()V|1|2|x|"]).contains("must not have a `start`"));
+        assert!(
+            parse_error(&[class, method, "param|a|b|()V|one||x|"]).contains("not a valid number")
+        );
+        assert!(
+            parse_error(&[class, method, "param|a|b|()V|1|2|x|"])
+                .contains("must not have a `start`")
+        );
         assert!(parse_error(&[class, method, "param|a|b|()V|1||x|note"]).contains("`comment`"));
         assert!(parse_error(&["class|a||||||"]).contains("needs a `name`"));
         assert!(parse_error(&["class|a|||||Client||extra"]).contains("too many columns"));
-        assert!(parse_error(&[class, "field|a|b|I|||.bad|"]).contains("invalid qualified member name"));
+        assert!(
+            parse_error(&[class, "field|a|b|I|||.bad|"]).contains("invalid qualified member name")
+        );
     }
 
     #[test]
@@ -957,11 +979,15 @@ mod tests {
         // Round-trip preserves target_class in standard 8-column TSV
         let reparsed = MappingSet::parse_tsv(&parsed.to_tsv()).unwrap();
         assert_eq!(
-            reparsed.classes["a"].fields[&("f".into(), "I".into())].target_class.as_deref(),
+            reparsed.classes["a"].fields[&("f".into(), "I".into())]
+                .target_class
+                .as_deref(),
             Some("pkg/Beta")
         );
         assert_eq!(
-            reparsed.classes["a"].methods[&("m".into(), "()V".into())].target_class.as_deref(),
+            reparsed.classes["a"].methods[&("m".into(), "()V".into())]
+                .target_class
+                .as_deref(),
             Some("util/MathOps")
         );
 
@@ -975,15 +1001,21 @@ mod tests {
         );
         let parsed9 = MappingSet::parse_tsv(&nine_col).unwrap();
         assert_eq!(
-            parsed9.classes["a"].fields[&("f".into(), "I".into())].target_class.as_deref(),
+            parsed9.classes["a"].fields[&("f".into(), "I".into())]
+                .target_class
+                .as_deref(),
             Some("pkg/Beta")
         );
         assert_eq!(
-            parsed9.classes["a"].methods[&("m".into(), "()V".into())].target_class.as_deref(),
+            parsed9.classes["a"].methods[&("m".into(), "()V".into())]
+                .target_class
+                .as_deref(),
             Some("util/MathOps")
         );
         assert_eq!(
-            parsed9.classes["a"].methods[&("m".into(), "()V".into())].comment.as_deref(),
+            parsed9.classes["a"].methods[&("m".into(), "()V".into())]
+                .comment
+                .as_deref(),
             Some("note")
         );
     }

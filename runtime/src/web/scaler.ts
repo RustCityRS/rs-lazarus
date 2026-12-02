@@ -465,16 +465,21 @@ export function fitCanvasCss(srcW: number, srcH: number): { width: number; heigh
 }
 
 /**
- * Moves `element` (laid out by the page, e.g. centred) by under a screen pixel so its corner is on one: a canvas
- * shown one screen pixel per canvas pixel then is copied, not resampled across pixel boundaries.
+ * Moves `element` (a `position: relative` box laid out by the page, e.g. centred) by under a screen pixel so its
+ * corner is on one, and its canvases' measured bounds are whole screen pixels. It moves by layout offset
+ * (`left`/`top`), not a transform: Chrome already paints a canvas at a half-pixel layout position on the nearest
+ * whole pixel, and a transform's shift then moves that painted canvas off the pixel grid again, so the compositor
+ * resamples it (blurred, and through the upscaler's `pixelated` canvas a row dropped and one repeated every few).
  */
 export function snapToDevicePixels(element: HTMLElement): void {
-    element.style.transform = '';
+    element.style.left = '';
+    element.style.top = '';
     const dpr = window.devicePixelRatio || 1;
     const r = element.getBoundingClientRect();
     const dx = (Math.round(r.left * dpr) - r.left * dpr) / dpr;
     const dy = (Math.round(r.top * dpr) - r.top * dpr) / dpr;
-    if (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4) element.style.transform = `translate(${dx}px,${dy}px)`;
+    if (Math.abs(dx) > 1e-4) element.style.left = `${dx}px`;
+    if (Math.abs(dy) > 1e-4) element.style.top = `${dy}px`;
 }
 
 /** The device-pixel size of an element as displayed. */

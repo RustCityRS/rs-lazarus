@@ -622,10 +622,80 @@ export async function ensurePaged(path: string): Promise<FileMeta> {
     return promoted;
 }
 
+/** A cache limit that holds every file: what `loadAllPages` needs. */
+export const HOLD_ALL_BYTES = 0x7fffffff;
+/** Whether every page is in memory (`loadAllPages`): a page not stored then reads as zeros. */
+let holdingAll = false;
+
+/**
+ * Loads every page of every file into memory (with the cache limit HOLD_ALL_BYTES), so that reads
+ * never wait: where there is no disk worker, a client's synchronous reads (RandomAccessFile) are
+ * served from memory, and its writes go to memory and on to IndexedDB in the background.
+ */
+export function loadAllPages(): Promise<void> {
+    const db = idb;
+    if (db === null) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+        const done = (): void => {
+            holdingAll = true;
+            resolve();
+        };
+        try {
+            const cursorReq = db.transaction(PAGES_STORE, 'readonly').objectStore(PAGES_STORE).openCursor();
+            cursorReq.onsuccess = () => {
+                const c = cursorReq.result;
+                if (c === null) return done();
+                const key = String(c.key);
+                const hash = key.lastIndexOf('#');
+                const bytes = normalizeIdbBytes(c.value);
+                if (hash > 0 && bytes !== undefined) {
+                    const path = key.slice(0, hash);
+                    const index = Number(key.slice(hash + 1));
+                    const meta = fileMeta.get(path);
+                    if (meta?.paged && index < meta.pageCount && !lru.has(pageCacheKey(path, index))) {
+                        lruPut(pageCacheKey(path, index), bytes);
+                    }
+                }
+                c.continue();
+            };
+            cursorReq.onerror = () => done();
+        } catch {
+            done();
+        }
+    });
+}
+
+/**
+ * `ensurePaged` without waiting, for a file whose bytes are in memory: its pages, or null if its
+ * bytes are not (and it must be promoted with `ensurePaged`).
+ */
+export function ensurePagedSync(path: string): FileMeta | null {
+    const meta = fileMeta.get(path);
+    if (meta === undefined || meta.paged) return meta ?? null;
+    const whole = pinnedFiles.get(path) ?? lruGet(fileCacheKey(path));
+    if (whole === undefined && meta.size > 0) return null;
+    unpinFile(path);
+    lruDelete(fileCacheKey(path));
+    deleteIdbKey(FILES_STORE, path);
+    const size = whole?.byteLength ?? meta.size;
+    const pageCount = size > 0 ? Math.ceil(size / VIRTUAL_FS_PAGE_SIZE) : 0;
+    for (let p = 0; p < pageCount; p++) {
+        const start = p * VIRTUAL_FS_PAGE_SIZE;
+        const page = new Uint8Array(VIRTUAL_FS_PAGE_SIZE);
+        if (whole !== undefined) page.set(whole.subarray(start, Math.min(size, start + VIRTUAL_FS_PAGE_SIZE)), 0);
+        lruPut(pageCacheKey(path, p), page);
+        putIdbValue(PAGES_STORE, pageStorageKey(path, p), page);
+    }
+    const promoted: FileMeta = { size, paged: true, pageCount };
+    persistMeta(path, promoted);
+    return fileMeta.get(path) ?? promoted;
+}
+
 /**
  * `readRange` from memory alone, for Java's blocking reads where there is no OPFS (see
  * RandomAccessFile). Returns the number of bytes read (-1 at the end of the file), or `null` when
- * part of the range is not in memory: the missing pages are then loaded in the background.
+ * part of the range is not in memory: the missing pages are then loaded in the background (unless
+ * every page is held, when a page not stored reads as zeros, as `readPage` has it).
  */
 export function readRangeSync(path: string, pos: number, out: Int8Array, off: number, len: number): number | null {
     const eph = ephemeralFiles.get(path);
@@ -655,6 +725,10 @@ export function readRangeSync(path: string, pos: number, out: Int8Array, off: nu
     let resident = true;
     for (let p = first; p <= last; p++) {
         if (!lru.has(pageCacheKey(path, p))) {
+            if (holdingAll) {
+                lruPut(pageCacheKey(path, p), new Uint8Array(VIRTUAL_FS_PAGE_SIZE));
+                continue;
+            }
             resident = false;
             void readPage(path, p).then((page) => {
                 if (!lru.has(pageCacheKey(path, p))) lruPut(pageCacheKey(path, p), page);

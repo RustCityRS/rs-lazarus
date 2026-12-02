@@ -446,7 +446,11 @@ mod tests {
             instructions: ops
                 .into_iter()
                 .enumerate()
-                .map(|(i, op)| DecodedInstruction { pc: i as u32, len: 1, op })
+                .map(|(i, op)| DecodedInstruction {
+                    pc: i as u32,
+                    len: 1,
+                    op,
+                })
                 .collect(),
             exception_table,
             line_numbers: Vec::new(),
@@ -459,13 +463,24 @@ mod tests {
         use Instruction as I;
         // x = 0; use(x); y = 0; use(y)   -- both in slot 1
         let c = code(
-            vec![I::IConst(0), I::IStore(1), I::ILoad(1), I::Pop, I::IConst(0), I::IStore(1), I::ILoad(1), I::IReturn],
+            vec![
+                I::IConst(0),
+                I::IStore(1),
+                I::ILoad(1),
+                I::Pop,
+                I::IConst(0),
+                I::IStore(1),
+                I::ILoad(1),
+                I::IReturn,
+            ],
             Vec::new(),
         );
         let names = BTreeMap::from([((1u16, 2u32), "x".to_string()), ((1, 6), "y".to_string())]);
         let (out, slots) = split_locals_by_name(&c, &[], &BTreeMap::new(), &names);
         assert_eq!(out.instructions[2].op, I::ILoad(1));
-        let I::IStore(y) = out.instructions[5].op else { panic!() };
+        let I::IStore(y) = out.instructions[5].op else {
+            panic!()
+        };
         assert_ne!(y, 1);
         assert_eq!(out.instructions[6].op, I::ILoad(y));
         assert_eq!(slots[&1], "x");
@@ -477,7 +492,16 @@ mod tests {
         use Instruction as I;
         // a = 0; if (..) a = 1; return a   -- two defs, one variable even if the map disagrees
         let c = code(
-            vec![I::IConst(0), I::IStore(1), I::IConst(0), I::IfEq(6), I::IConst(1), I::IStore(1), I::ILoad(1), I::IReturn],
+            vec![
+                I::IConst(0),
+                I::IStore(1),
+                I::IConst(0),
+                I::IfEq(6),
+                I::IConst(1),
+                I::IStore(1),
+                I::ILoad(1),
+                I::IReturn,
+            ],
             Vec::new(),
         );
         let names = BTreeMap::from([((1u16, 2u32), "a".to_string()), ((1, 6), "b".to_string())]);
@@ -492,14 +516,23 @@ mod tests {
         use Instruction as I;
         // use(p0); p0slot = 0; use(tmp)
         let c = code(
-            vec![I::ILoad(0), I::Pop, I::IConst(0), I::IStore(0), I::ILoad(0), I::IReturn],
+            vec![
+                I::ILoad(0),
+                I::Pop,
+                I::IConst(0),
+                I::IStore(0),
+                I::ILoad(0),
+                I::IReturn,
+            ],
             Vec::new(),
         );
         let params = BTreeMap::from([(0u16, "dummy".to_string())]);
         let names = BTreeMap::from([((0u16, 4u32), "tmp".to_string())]);
         let (out, slots) = split_locals_by_name(&c, &[0], &params, &names);
         assert_eq!(out.instructions[0].op, I::ILoad(0));
-        let I::IStore(t) = out.instructions[3].op else { panic!() };
+        let I::IStore(t) = out.instructions[3].op else {
+            panic!()
+        };
         assert_ne!(t, 0);
         assert_eq!(slots[&t], "tmp");
         assert_eq!(slots[&0], "dummy");
@@ -510,9 +543,23 @@ mod tests {
         use Instruction as I;
         // v = 0; try { v = 1; } catch { return v }  -- the handler may observe either def
         let c = code(
-            vec![I::IConst(0), I::IStore(1), I::IConst(1), I::IStore(1), I::Return, I::Pop, I::ILoad(1), I::IReturn],
+            vec![
+                I::IConst(0),
+                I::IStore(1),
+                I::IConst(1),
+                I::IStore(1),
+                I::Return,
+                I::Pop,
+                I::ILoad(1),
+                I::IReturn,
+            ],
             // the protected range includes an instruction after the second store, which can still throw
-            vec![ExceptionEntry { start_pc: 2, end_pc: 5, handler_pc: 5, catch_type: None }],
+            vec![ExceptionEntry {
+                start_pc: 2,
+                end_pc: 5,
+                handler_pc: 5,
+                catch_type: None,
+            }],
         );
         let webs = local_webs(&c, &[]);
         assert_eq!(webs.len(), 1);

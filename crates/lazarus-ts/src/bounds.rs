@@ -27,7 +27,9 @@ use std::collections::{BTreeSet, HashSet};
 
 use lazarus_cfg::StructuredStmt;
 use lazarus_classfile::MemberRef;
-use lazarus_ir::{BinOp, CmpOp, IrCondition, IrExpr, IrStmt, IrType, LocalVar, StackReg, TypeBucket, UnOp};
+use lazarus_ir::{
+    BinOp, CmpOp, IrCondition, IrExpr, IrStmt, IrType, LocalVar, StackReg, TypeBucket, UnOp,
+};
 
 /// Array accesses (`IrExpr::ArrayLoad`, `IrStmt::ArrayStore`) of one structured method that cannot
 /// be out of bounds, by the address of their node.
@@ -323,9 +325,10 @@ impl Facts {
                     if i.max_value().is_some_and(|c| c < m as i64) {
                         return true;
                     }
-                    let below_const = self.0.iter().any(|f| {
-                        matches!(f, Fact::Lt(x, Key::Int(c)) if *x == i && *c <= m)
-                    });
+                    let below_const = self
+                        .0
+                        .iter()
+                        .any(|f| matches!(f, Fact::Lt(x, Key::Int(c)) if *x == i && *c <= m));
                     if below_const {
                         return true;
                     }
@@ -1013,7 +1016,9 @@ impl Analyzer<'_> {
                 // `x instanceof C` compared with 0
                 let test = match (lhs, rhs) {
                     (IrExpr::InstanceOf { expr, target }, IrExpr::IntConst(0))
-                    | (IrExpr::IntConst(0), IrExpr::InstanceOf { expr, target }) => Some((expr, target)),
+                    | (IrExpr::IntConst(0), IrExpr::InstanceOf { expr, target }) => {
+                        Some((expr, target))
+                    }
                     _ => None,
                 };
                 if let Some((x, IrType::Ref(class))) = test
@@ -1105,11 +1110,19 @@ impl Analyzer<'_> {
     /// something run during it (a lazy `$clinit()`) may have changed after they were read.
     fn fresh_value_info(&self, start: usize, value: &IrExpr, f: &Facts) -> ValueInfo {
         let mut info = self.value_info(value, f);
-        if info.key.as_ref().is_some_and(|k| self.killed_since(start, k)) {
+        if info
+            .key
+            .as_ref()
+            .is_some_and(|k| self.killed_since(start, k))
+        {
             info.key = None;
             info.below.clear();
         }
-        if info.len.as_ref().is_some_and(|k| self.killed_since(start, k)) {
+        if info
+            .len
+            .as_ref()
+            .is_some_and(|k| self.killed_since(start, k))
+        {
             info.len = None;
         }
         info
@@ -1575,7 +1588,10 @@ mod tests {
         let body = vec![
             use_cast(obj(1)),
             use_cast(obj(1)),
-            StructuredStmt::Ir(IrStmt::AssignLocal { dst: arr_local(1), value: obj(2) }),
+            StructuredStmt::Ir(IrStmt::AssignLocal {
+                dst: arr_local(1),
+                value: obj(2),
+            }),
             use_cast(obj(1)),
         ];
         assert_eq!(known_casts(&body), vec![false, true, false]);
@@ -1607,7 +1623,13 @@ mod tests {
             receiver: Box::new(IrExpr::This("M".into())),
             ty: IrType::Ref("Base".into()),
         };
-        let body = vec![use_cast(f()), use_cast(obj(1)), call(), use_cast(f()), use_cast(obj(1))];
+        let body = vec![
+            use_cast(f()),
+            use_cast(obj(1)),
+            call(),
+            use_cast(f()),
+            use_cast(obj(1)),
+        ];
         assert_eq!(known_casts(&body), vec![false, false, false, true]);
     }
 
@@ -1783,11 +1805,7 @@ mod tests {
         let body = vec![store(
             this_field("a"),
             int(1),
-            bin(
-                BinOp::IAdd,
-                call_expr,
-                load(this_field("a"), int(1)),
-            ),
+            bin(BinOp::IAdd, call_expr, load(this_field("a"), int(1))),
         )];
         // the load comes after the call and proves nothing about the array read before it
         assert_eq!(stores(&body), vec![false]);

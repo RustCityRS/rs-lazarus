@@ -129,8 +129,7 @@ pub fn is_jdk_interface(internal_name: &str) -> bool {
 /// Returns true if the given JVM internal class belongs to JOGL (`javax.media.opengl.*` or
 /// `com.sun.opengl.*`). Only revisions referencing JOGL classes initialize `@lazarus/rt/gpu`.
 pub fn is_jogl_class(internal_name: &str) -> bool {
-    internal_name.starts_with("javax/media/opengl/")
-        || internal_name.starts_with("com/sun/opengl/")
+    internal_name.starts_with("javax/media/opengl/") || internal_name.starts_with("com/sun/opengl/")
 }
 
 /// Tracks value & type imports needed by a single emitted `.ts` module so we emit

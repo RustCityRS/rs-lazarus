@@ -127,7 +127,10 @@ pub enum Instruction {
     LOr,
     IXor,
     LXor,
-    IInc { index: u16, delta: i16 },
+    IInc {
+        index: u16,
+        delta: i16,
+    },
 
     I2L,
     I2F,
@@ -198,7 +201,10 @@ pub enum Instruction {
     InvokeVirtual(u16),
     InvokeSpecial(u16),
     InvokeStatic(u16),
-    InvokeInterface { index: u16, count: u8 },
+    InvokeInterface {
+        index: u16,
+        count: u8,
+    },
     InvokeDynamic(u16),
 
     New(u16),
@@ -210,7 +216,10 @@ pub enum Instruction {
     InstanceOf(u16),
     MonitorEnter,
     MonitorExit,
-    MultiANewArray { index: u16, dimensions: u8 },
+    MultiANewArray {
+        index: u16,
+        dimensions: u8,
+    },
 }
 
 impl Instruction {
@@ -604,7 +613,7 @@ pub fn decode_bytecode(bytes: &[u8]) -> Result<Vec<DecodedInstruction>> {
                         return Err(ClassFileError::InvalidWideOpcode {
                             pc,
                             opcode: wide_op,
-                        })
+                        });
                     }
                 }
             }

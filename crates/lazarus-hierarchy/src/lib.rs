@@ -93,7 +93,8 @@ pub fn is_blocking_jdk_call(owner: &str, name: &str, _desc: &str) -> bool {
                 "java/io/InputStream" | "java/io/FilterInputStream" | "java/io/BufferedInputStream",
                 "read"
             )
-            // (`RandomAccessFile` reads are synchronous in the runtime: OPFS in the worker host.)
+            // (`RandomAccessFile` reads are synchronous in the runtime: a disk worker's OPFS files,
+            // reached through shared memory, or every file held in memory.)
             | (
                 "java/io/DataInputStream",
                 "read"
@@ -107,6 +108,9 @@ pub fn is_blocking_jdk_call(owner: &str, name: &str, _desc: &str) -> bool {
                     | "readUTF"
                     | "readLine"
             )
+            // (A method called reflectively may be `async`, e.g. 647's D3D toolkit constructor
+            // `cka.createToolkit` behind `naa.a`; its caller must await what `invoke` returns.)
+            | ("java/lang/reflect/Method", "invoke")
             | ("java/net/Socket", "<init>")
             | ("java/net/URL", "openStream" | "openConnection")
             | ("java/net/URLConnection", "getInputStream" | "connect")
@@ -180,11 +184,8 @@ pub fn compute_async_methods(classes: &[ClassFile]) -> BTreeSet<(String, String,
             let Some(code) = &m.code else {
                 continue;
             };
-            let caller_key: MethodKey = (
-                cf.this_class.clone(),
-                m.name.clone(),
-                m.descriptor.clone(),
-            );
+            let caller_key: MethodKey =
+                (cf.this_class.clone(), m.name.clone(), m.descriptor.clone());
             for ins in &code.instructions {
                 let idx = match &ins.op {
                     Instruction::InvokeVirtual(i)
@@ -214,10 +215,9 @@ pub fn compute_async_methods(classes: &[ClassFile]) -> BTreeSet<(String, String,
                         while let Some(ps) = parents.get(&cur) {
                             let Some(next) = ps.first() else { break };
                             cur = next.clone();
-                            if defined_virtual
-                                .get(&cur)
-                                .is_some_and(|s| s.contains(&(mref.name.clone(), mref.descriptor.clone())))
-                            {
+                            if defined_virtual.get(&cur).is_some_and(|s| {
+                                s.contains(&(mref.name.clone(), mref.descriptor.clone()))
+                            }) {
                                 target_owner = cur;
                                 break;
                             }
@@ -257,10 +257,7 @@ pub fn compute_async_methods(classes: &[ClassFile]) -> BTreeSet<(String, String,
                 if let Some(ch) = children.get(cur) {
                     for c in ch {
                         down.push(c.as_str());
-                        if defined_virtual
-                            .get(c)
-                            .is_some_and(|s| s.contains(&sig))
-                        {
+                        if defined_virtual.get(c).is_some_and(|s| s.contains(&sig)) {
                             let k = (c.clone(), sig.0.clone(), sig.1.clone());
                             if async_set.insert(k.clone()) {
                                 worklist.push(k);
@@ -275,10 +272,7 @@ pub fn compute_async_methods(classes: &[ClassFile]) -> BTreeSet<(String, String,
                 if let Some(ps) = parents.get(cur) {
                     for p in ps {
                         up.push(p.as_str());
-                        if defined_virtual
-                            .get(p)
-                            .is_some_and(|s| s.contains(&sig))
-                        {
+                        if defined_virtual.get(p).is_some_and(|s| s.contains(&sig)) {
                             let k = (p.clone(), sig.0.clone(), sig.1.clone());
                             if async_set.insert(k.clone()) {
                                 worklist.push(k);
@@ -517,11 +511,8 @@ pub fn audit_archive(archive: &LoadedArchive) -> AuditReport {
                 }
             }
 
-            let caller_key: MethodKey = (
-                cf.this_class.clone(),
-                m.name.clone(),
-                m.descriptor.clone(),
-            );
+            let caller_key: MethodKey =
+                (cf.this_class.clone(), m.name.clone(), m.descriptor.clone());
 
             if let Some(code) = &m.code {
                 total_instructions += code.instructions.len();
@@ -558,7 +549,11 @@ pub fn audit_archive(archive: &LoadedArchive) -> AuditReport {
                         | Instruction::GetField(idx)
                         | Instruction::PutField(idx) => {
                             if let Ok(fref) = cf.constant_pool.field_ref(*idx) {
-                                record_class_ref(&fref.owner, &internal_classes, &mut external_classes);
+                                record_class_ref(
+                                    &fref.owner,
+                                    &internal_classes,
+                                    &mut external_classes,
+                                );
                                 if let Some(owner) = class_name_from_type_entry(&fref.owner) {
                                     if !internal_classes.contains(owner) {
                                         external_fields.insert(format!(
@@ -579,12 +574,18 @@ pub fn audit_archive(archive: &LoadedArchive) -> AuditReport {
                         | Instruction::InvokeStatic(idx)
                         | Instruction::InvokeInterface { index: idx, .. } => {
                             if let Ok(mref) = cf.constant_pool.method_ref(*idx) {
-                                record_class_ref(&mref.owner, &internal_classes, &mut external_classes);
+                                record_class_ref(
+                                    &mref.owner,
+                                    &internal_classes,
+                                    &mut external_classes,
+                                );
                                 if let Some(owner) = class_name_from_type_entry(&mref.owner) {
                                     if !internal_classes.contains(owner) {
-                                        let sig = format!("{owner}.{}{}", mref.name, mref.descriptor);
+                                        let sig =
+                                            format!("{owner}.{}{}", mref.name, mref.descriptor);
                                         external_methods.insert(sig.clone());
-                                        if is_blocking_jdk_call(owner, &mref.name, &mref.descriptor) {
+                                        if is_blocking_jdk_call(owner, &mref.name, &mref.descriptor)
+                                        {
                                             blocking_call_sites.insert(sig);
                                             async_seeds.insert(caller_key.clone());
                                         }
@@ -674,7 +675,10 @@ pub fn audit_archive(archive: &LoadedArchive) -> AuditReport {
     let mut external_classes_by_category: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for cls in external_classes {
         let cat = categorize_external_class(&cls).to_string();
-        external_classes_by_category.entry(cat).or_default().push(cls);
+        external_classes_by_category
+            .entry(cat)
+            .or_default()
+            .push(cls);
     }
 
     let dependency_cycles = scc::find_cycles(&dep_graph);

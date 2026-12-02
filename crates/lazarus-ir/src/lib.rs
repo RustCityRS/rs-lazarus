@@ -12,8 +12,7 @@ pub use deobf::{
     find_readonly_params, find_unused_dummy_params, find_zkm_flow_flags,
     fold_post_deobf_opaque_predicates, hoist_field_initializers, hoist_late_static_initializers,
     inline_bitwise_op_wrappers, is_known_non_null_jdk_method, simplify_int_obfuscations,
-    strip_dead_write_only_fields,
-    strip_monitors,
+    strip_dead_write_only_fields, strip_monitors,
 };
 pub use lift::{LocalNames, lift_method, lift_method_named};
 pub use types::{

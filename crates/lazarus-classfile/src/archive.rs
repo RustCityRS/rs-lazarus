@@ -61,7 +61,9 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
                 Err(err) => parse_warnings.push(format!("{name}: {err}")),
             }
         } else {
-            if lower.ends_with(".pack") || lower.ends_with(".pack.gz") || lower.contains("inner.pack")
+            if lower.ends_with(".pack")
+                || lower.ends_with(".pack.gz")
+                || lower.contains("inner.pack")
             {
                 pack200_entries.push(name.clone());
             } else if lower.ends_with(".jar") {

@@ -72,7 +72,11 @@ pub fn vendor_runtime_std(
         let Ok(entry_src) = std::fs::read_to_string(src_dir.join(entry)) else {
             continue;
         };
-        let into = if entry == "page.ts" { &mut page_seeds } else { &mut seeds };
+        let into = if entry == "page.ts" {
+            &mut page_seeds
+        } else {
+            &mut seeds
+        };
         for spec in extract_relative_specifiers(&entry_src) {
             if let Some(sub) = spec.strip_prefix("./std/")
                 && let Some(resolved) = resolve_runtime_module(&rt_src, Path::new(""), sub)
@@ -207,8 +211,8 @@ fn runtime_closure(rt_src: &Path, seeds: &BTreeSet<String>) -> BTreeSet<String> 
 }
 
 /// Bundles and Terser-minifies `out_dir/src/boot.ts` -> `out_dir/dist/client.js` (no `.map` file)
-/// using `runtime/tools/bundle.ts`, which also puts the page's code (`src/page.ts`) inline in
-/// `out_dir/client.html` and in a matching `out_dir/dist/client.html`.
+/// using `runtime/tools/bundle.ts`, which also writes `out_dir/dist/client.html` (with the page's
+/// code from `src/page.ts` inline when there is one, for a client hosted in a worker).
 pub fn bundle_client(out_dir: &Path, explicit_runtime_path: Option<&str>) -> Result<()> {
     let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
         return Ok(());
@@ -349,12 +353,14 @@ fn compile_wasm_kernels(
         });
 
         if let Some(h) = h_bzip {
-            h.join()
-                .map_err(|_| crate::EmitError::Io(std::io::Error::other("js5-bzip thread panicked")))??;
+            h.join().map_err(|_| {
+                crate::EmitError::Io(std::io::Error::other("js5-bzip thread panicked"))
+            })??;
         }
         if let Some(h) = h_inflate {
-            h.join()
-                .map_err(|_| crate::EmitError::Io(std::io::Error::other("js5-inflate thread panicked")))??;
+            h.join().map_err(|_| {
+                crate::EmitError::Io(std::io::Error::other("js5-inflate thread panicked"))
+            })??;
         }
         if let Some(h) = h_whirlpool {
             h.join().map_err(|_| {
@@ -367,12 +373,14 @@ fn compile_wasm_kernels(
             .collect();
 
         if let Some(h) = h_midi {
-            h.join()
-                .map_err(|_| crate::EmitError::Io(std::io::Error::other("tinymidipcm thread panicked")))??;
+            h.join().map_err(|_| {
+                crate::EmitError::Io(std::io::Error::other("tinymidipcm thread panicked"))
+            })??;
         }
         for h in h_jni {
-            h.join()
-                .map_err(|_| crate::EmitError::Io(std::io::Error::other("JNI library thread panicked")))??;
+            h.join().map_err(|_| {
+                crate::EmitError::Io(std::io::Error::other("JNI library thread panicked"))
+            })??;
         }
         Ok(())
     })
@@ -583,8 +591,11 @@ impl DeclaredMembers {
             for m in &cf.methods {
                 own.insert(format!("{}{}", m.name, m.descriptor));
                 if m.access_flags.is_native() {
-                    out.natives
-                        .insert((cf.this_class.clone(), m.name.clone(), m.descriptor.clone()));
+                    out.natives.insert((
+                        cf.this_class.clone(),
+                        m.name.clone(),
+                        m.descriptor.clone(),
+                    ));
                 }
             }
             for f in &cf.fields {
@@ -700,7 +711,11 @@ pub fn jni_bindings_for(
                 missing.len(),
                 library.name,
                 shown.join(", "),
-                if missing.len() > shown.len() { ", ..." } else { "" }
+                if missing.len() > shown.len() {
+                    ", ..."
+                } else {
+                    ""
+                }
             );
         }
         if !binding.natives.is_empty() {
@@ -922,10 +937,16 @@ fn build_js5_inflate(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()>
     let z_s = zdir.to_string_lossy();
     let inf_s = inflater_c.to_string_lossy();
     let out_s = out_file.to_string_lossy();
-    let z_files: Vec<String> = ["inflate.c", "inftrees.c", "inffast.c", "adler32.c", "zutil.c"]
-        .iter()
-        .map(|f| zdir.join(f).to_string_lossy().into_owned())
-        .collect();
+    let z_files: Vec<String> = [
+        "inflate.c",
+        "inftrees.c",
+        "inffast.c",
+        "adler32.c",
+        "zutil.c",
+    ]
+    .iter()
+    .map(|f| zdir.join(f).to_string_lossy().into_owned())
+    .collect();
 
     let mut args: Vec<&str> = vec![
         "-target",
@@ -1040,7 +1061,10 @@ fn locate_ffmpeg(explicit: Option<&str>) -> Option<PathBuf> {
     }
     for py in ["python", "python3"] {
         if let Ok(out) = Command::new(py)
-            .args(["-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"])
+            .args([
+                "-c",
+                "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())",
+            ])
             .output()
             && out.status.success()
         {
@@ -1117,7 +1141,10 @@ fn pack_sf2_opus(sf2_path: &Path, explicit_ffmpeg: Option<&str>) -> Result<Vec<u
     let Some((smpl_off, smpl_len)) = find_sf2_smpl_chunk(&sf2) else {
         return Err(crate::EmitError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("{} is not a valid SF2 SoundFont (missing LIST(sdta)/smpl)", sf2_path.display()),
+            format!(
+                "{} is not a valid SF2 SoundFont (missing LIST(sdta)/smpl)",
+                sf2_path.display()
+            ),
         )));
     };
 
@@ -1157,7 +1184,10 @@ fn pack_sf2_opus(sf2_path: &Path, explicit_ffmpeg: Option<&str>) -> Result<Vec<u
     let output = status.map_err(|e| {
         crate::EmitError::Io(std::io::Error::new(
             e.kind(),
-            format!("failed to invoke `{}` for Opus encoding: {e}", ffmpeg.display()),
+            format!(
+                "failed to invoke `{}` for Opus encoding: {e}",
+                ffmpeg.display()
+            ),
         ))
     })?;
     if !output.status.success() {

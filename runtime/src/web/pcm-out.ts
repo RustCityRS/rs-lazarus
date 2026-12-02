@@ -1,9 +1,14 @@
-// The worker's end of the PCM worklet (`pcm-worklet.ts`): `SourceDataLine`s of a worker-hosted
-// client send their samples here, and the worklet's reports of how far each line has played come
-// back here. The page hands over the port once it has created the AudioContext.
+// The client's end of the PCM worklet (`pcm-worklet.ts`): the client's `SourceDataLine`s send their
+// samples here, and the worklet's reports of how far each line has played come back here. The page
+// connects the port once it has created the AudioContext (`pcm-context.ts`): on the same thread for
+// a client on the page's main thread, or handed to a client's worker.
 
 import type { FromPcmWorklet, ToPcmWorklet } from './pcm-worklet';
 
+/** Whether the host plays `SourceDataLine`s through the worklet (`enablePcmOut`). */
+let enabled = false;
+/** What sets the worklet up, run when the first line opens (a client that plays none needs none). */
+let starter: (() => void) | null = null;
 let port: MessagePort | null = null;
 let nextId = 1;
 const lines = new Set<PcmOut>();
@@ -20,7 +25,22 @@ function send(message: ToPcmWorklet, transfer: Transferable[] = []): void {
     port?.postMessage(message, transfer);
 }
 
-/** Connects the worklet's port (sent by the page) and opens the lines that already exist. */
+/**
+ * Plays the client's `SourceDataLine`s through the worklet: called by a host that sets the worklet
+ * up, which `start` does (once, when the first line opens; a worker's page does it unasked). Until
+ * the port is connected (sound is allowed), the lines pace their writes by the clock.
+ */
+export function enablePcmOut(start?: () => void): void {
+    enabled = true;
+    starter = start ?? null;
+}
+
+/** Whether `SourceDataLine`s play through the worklet (rather than scheduling their own buffers). */
+export function pcmOutEnabled(): boolean {
+    return enabled;
+}
+
+/** Connects the worklet's port (from the page) and opens the lines that already exist. */
 export function attachPcmPort(p: MessagePort): void {
     port = p;
     p.onmessage = (e: MessageEvent<FromPcmWorklet>) => {
@@ -36,6 +56,11 @@ export class PcmOut {
     private sent = 0;
 
     constructor(readonly rate: number) {
+        if (starter !== null) {
+            const start = starter;
+            starter = null;
+            start();
+        }
         lines.add(this);
         send({ t: 'open', id: this.id, rate });
     }

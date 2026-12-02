@@ -3,6 +3,7 @@ import {
     dirtyMetas,
     dirtyPages,
     ensurePaged,
+    ensurePagedSync,
     fileMeta,
     flushDirtySync,
     lru,
@@ -21,10 +22,12 @@ import { File } from './File';
 import { IOException } from './IOException';
 
 // java.io.RandomAccessFile
-// Reads are synchronous, as in Java. In a worker (the clients' host) the file is in OPFS, read and
-// written synchronously (see `opfs-fs.ts`). Without OPFS it is page-backed over IndexedDB with a
-// bounded 64 MB LRU page cache, and a read of a range not in memory (or still being written)
-// throws an IOException while its pages load, which a client's disk cache takes as "not cached".
+// Reads are synchronous, as in Java. The file is in OPFS, read and written synchronously (see
+// `opfs-fs.ts`): by the disk worker, through shared memory, for a client on the page's main thread
+// (or by the client's own worker). Without one it is page-backed over IndexedDB with every page held
+// in memory (`loadAllPages`); a read of a range not in memory (still being written, or with a
+// smaller page cache) throws an IOException while its pages load, which a client's disk cache
+// takes as "not cached".
 export class RandomAccessFile {
     private readonly path: string;
     private pos = 0;
@@ -145,7 +148,11 @@ export class RandomAccessFile {
         const writePos = this.pos;
         this.pos += payload.byteLength;
 
-        const existing = fileMeta.get(this.path);
+        let existing = fileMeta.get(this.path);
+        if (existing !== undefined && !existing.paged && this.pendingAsyncWrites === 0) {
+            // a small whole file in memory becomes pages now, so the write need not wait
+            existing = ensurePagedSync(this.path) ?? existing;
+        }
         const startPage = Math.floor(writePos / VIRTUAL_FS_PAGE_SIZE);
         const endPage = Math.floor((writePos + payload.byteLength - 1) / VIRTUAL_FS_PAGE_SIZE);
         if (this.pendingAsyncWrites === 0 && existing?.paged) {

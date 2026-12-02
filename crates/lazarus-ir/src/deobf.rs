@@ -122,7 +122,10 @@ pub struct NonNullSigs {
 /// ```
 /// Because every non-zero write is guarded by a condition that requires one of these flags to
 /// already be non-zero, none of them can ever become non-zero at runtime.
-pub fn find_zkm_flow_flags(classes: &[ClassFile], methods: &[IrMethod]) -> BTreeSet<StaticFieldKey> {
+pub fn find_zkm_flow_flags(
+    classes: &[ClassFile],
+    methods: &[IrMethod],
+) -> BTreeSet<StaticFieldKey> {
     // 1. Collect candidate static boolean/int fields without non-zero ConstantValue
     let mut candidates: BTreeSet<StaticFieldKey> = BTreeSet::new();
     let mut read_fields: BTreeSet<StaticFieldKey> = BTreeSet::new();
@@ -997,11 +1000,7 @@ fn find_closed_internal_methods(
                 })
             };
             if is_closed {
-                closed.insert((
-                    cf.this_class.clone(),
-                    m.name.clone(),
-                    m.descriptor.clone(),
-                ));
+                closed.insert((cf.this_class.clone(), m.name.clone(), m.descriptor.clone()));
             }
         }
     }
@@ -1498,7 +1497,9 @@ fn expr_invokes_class(e: &IrExpr, cls: &str) -> bool {
             ..
         } => {
             method.owner == cls
-                || receiver.as_deref().is_some_and(|r| expr_invokes_class(r, cls))
+                || receiver
+                    .as_deref()
+                    .is_some_and(|r| expr_invokes_class(r, cls))
                 || args.iter().any(|a| expr_invokes_class(a, cls))
         }
         IrExpr::NewObject { class, args, .. } => {
@@ -1602,9 +1603,7 @@ fn expr_reads_field(e: &IrExpr, key: &StaticFieldKey) -> bool {
         }
         | IrExpr::PostIncField {
             receiver, field, ..
-        } => {
-            (field.name == key.1 && field.descriptor == key.2) || expr_reads_field(receiver, key)
-        }
+        } => (field.name == key.1 && field.descriptor == key.2) || expr_reads_field(receiver, key),
         IrExpr::BinOp { lhs, rhs, .. } => expr_reads_field(lhs, key) || expr_reads_field(rhs, key),
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
@@ -1617,7 +1616,9 @@ fn expr_reads_field(e: &IrExpr, key: &StaticFieldKey) -> bool {
             expr_reads_field(array, key) || expr_reads_field(index, key)
         }
         IrExpr::Invoke { receiver, args, .. } => {
-            receiver.as_deref().is_some_and(|r| expr_reads_field(r, key))
+            receiver
+                .as_deref()
+                .is_some_and(|r| expr_reads_field(r, key))
                 || args.iter().any(|a| expr_reads_field(a, key))
         }
         IrExpr::NewExternal { args, .. }
@@ -1868,11 +1869,7 @@ fn build_closed_method_families(
                 continue;
             }
             if m.access_flags.is_static() || m.access_flags.is_private() || m.name == "<init>" {
-                let key = (
-                    cf.this_class.clone(),
-                    m.name.clone(),
-                    m.descriptor.clone(),
-                );
+                let key = (cf.this_class.clone(), m.name.clone(), m.descriptor.clone());
                 let fid = family_members.len();
                 family_members.push(vec![key.clone()]);
                 target_to_family.insert(key, fid);
@@ -2355,7 +2352,8 @@ fn eval_call_arg_range(
             eval_binop_domain(*op, &l, &r)
         }
         IrExpr::UnOp { op, operand, .. } => {
-            let v = eval_call_arg_range(operand, caller_ranges, const_fields, temp_ranges, hierarchy)?;
+            let v =
+                eval_call_arg_range(operand, caller_ranges, const_fields, temp_ranges, hierarchy)?;
             eval_unop_domain(*op, &v)
         }
         _ => eval_range_int(e, caller_ranges, const_fields, hierarchy),
@@ -3044,7 +3042,8 @@ fn fold_opaque_param_predicates(
             false_target,
         } = &mut b.terminator
         {
-            if let Some(val) = eval_range_cond(cond, &param_lv_to_range, const_int_fields, hierarchy)
+            if let Some(val) =
+                eval_range_cond(cond, &param_lv_to_range, const_int_fields, hierarchy)
             {
                 let target = if val { *true_target } else { *false_target };
                 b.terminator = IrTerminator::Goto(target);
@@ -3219,7 +3218,11 @@ fn eval_unop_domain(op: crate::types::UnOp, dom: &IntDomain) -> Option<IntDomain
     eval_unop_range(op, dom.bounds()).map(|(lo, hi)| IntDomain::Range(lo, hi))
 }
 
-fn eval_binop_domain(op: crate::types::BinOp, lhs: &IntDomain, rhs: &IntDomain) -> Option<IntDomain> {
+fn eval_binop_domain(
+    op: crate::types::BinOp,
+    lhs: &IntDomain,
+    rhs: &IntDomain,
+) -> Option<IntDomain> {
     use crate::types::BinOp;
     if let (IntDomain::Values(ls), IntDomain::Values(rs)) = (lhs, rhs)
         && ls.len().saturating_mul(rs.len()) <= 4096
@@ -3268,16 +3271,24 @@ fn eval_range_int(
     match e {
         IrExpr::IntConst(v) => Some(IntDomain::singleton(*v)),
         IrExpr::Local(lv, _) => ranges.get(lv).cloned(),
-        IrExpr::GetStatic { field, .. } => {
-            lookup_const_int_field(&field.owner, &field.name, &field.descriptor, const_fields, hierarchy)
-                .map(IntDomain::singleton)
-        }
+        IrExpr::GetStatic { field, .. } => lookup_const_int_field(
+            &field.owner,
+            &field.name,
+            &field.descriptor,
+            const_fields,
+            hierarchy,
+        )
+        .map(IntDomain::singleton),
         IrExpr::GetField {
             receiver, field, ..
-        } if matches!(receiver.as_ref(), IrExpr::This(_)) => {
-            lookup_const_int_field(&field.owner, &field.name, &field.descriptor, const_fields, hierarchy)
-                .map(IntDomain::singleton)
-        }
+        } if matches!(receiver.as_ref(), IrExpr::This(_)) => lookup_const_int_field(
+            &field.owner,
+            &field.name,
+            &field.descriptor,
+            const_fields,
+            hierarchy,
+        )
+        .map(IntDomain::singleton),
         IrExpr::UnOp { op, operand, .. } => {
             let v = eval_range_int(operand, ranges, const_fields, hierarchy)?;
             eval_unop_domain(*op, &v)
@@ -3646,7 +3657,12 @@ pub fn strip_dead_write_only_fields(
                         {
                             continue;
                         }
-                        collect_all_field_reads_stmt(s, &declared_fields, hierarchy, &mut read_fields);
+                        collect_all_field_reads_stmt(
+                            s,
+                            &declared_fields,
+                            hierarchy,
+                            &mut read_fields,
+                        );
                     }
                     collect_all_field_reads_term(
                         &b.terminator,
@@ -3773,7 +3789,12 @@ pub fn strip_dead_write_only_fields(
         for m in class_irs {
             for b in &m.blocks {
                 for s in &b.stmts {
-                    collect_all_field_reads_stmt(s, &declared_fields, hierarchy, &mut touched_fields);
+                    collect_all_field_reads_stmt(
+                        s,
+                        &declared_fields,
+                        hierarchy,
+                        &mut touched_fields,
+                    );
                     match s {
                         IrStmt::PutField { field, .. } | IrStmt::PutStatic { field, .. } => {
                             if let Some(k) = resolve_field_key(
@@ -3819,9 +3840,9 @@ fn dead_field_rhs_has_side_effect(
         IrExpr::NewArray { length, .. } => {
             !matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
         }
-        IrExpr::MultiANewArray { dims, .. } => {
-            !dims.iter().all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0))
-        }
+        IrExpr::MultiANewArray { dims, .. } => !dims
+            .iter()
+            .all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0)),
         IrExpr::ArrayInit { elements, .. } => elements
             .iter()
             .any(|el| dead_field_rhs_has_side_effect(el, pure_string_factories)),
@@ -4001,9 +4022,7 @@ fn find_pure_string_factories(
                         break;
                     }
                     if let Some(readers) = static_field_readers.get(&fk)
-                        && readers
-                            .iter()
-                            .any(|r| r != &ret_cls && r != &cf.this_class)
+                        && readers.iter().any(|r| r != &ret_cls && r != &cf.this_class)
                     {
                         is_pure = false;
                         break;
@@ -4086,11 +4105,17 @@ fn collect_static_reads_for_purity_expr(e: &IrExpr, out: &mut HashSet<StaticFiel
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             collect_static_reads_for_purity_expr(operand, out);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -4238,11 +4263,17 @@ fn collect_purity_calls_expr(e: &IrExpr, out: &mut Vec<(InvokeKind, String, Stri
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => collect_purity_calls_expr(operand, out),
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => collect_purity_calls_expr(operand, out),
         IrExpr::ArrayLoad { array, index, .. } => {
             collect_purity_calls_expr(array, out);
             collect_purity_calls_expr(index, out);
@@ -4268,10 +4299,7 @@ fn collect_purity_calls_expr(e: &IrExpr, out: &mut Vec<(InvokeKind, String, Stri
     }
 }
 
-fn collect_purity_calls_cond(
-    c: &IrCondition,
-    out: &mut Vec<(InvokeKind, String, String, String)>,
-) {
+fn collect_purity_calls_cond(c: &IrCondition, out: &mut Vec<(InvokeKind, String, String, String)>) {
     match c {
         IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
             collect_purity_calls_expr(lhs, out);
@@ -4410,15 +4438,13 @@ fn is_self_counter_stmt(
             }
             None
         }
-        IrStmt::Expr(IrExpr::PostIncStatic { field, .. }) => {
-            resolve_field_key(
-                &field.owner,
-                &field.name,
-                &field.descriptor,
-                declared,
-                hierarchy,
-            )
-        }
+        IrStmt::Expr(IrExpr::PostIncStatic { field, .. }) => resolve_field_key(
+            &field.owner,
+            &field.name,
+            &field.descriptor,
+            declared,
+            hierarchy,
+        ),
         IrStmt::Expr(IrExpr::PostIncField {
             receiver, field, ..
         }) if matches!(receiver.as_ref(), IrExpr::This(_)) => resolve_field_key(
@@ -4631,7 +4657,8 @@ pub fn find_unused_dummy_params(
     }
 
     // Precompute all target keys belonging to each family ID (declared + inherited targets)
-    let mut family_all_targets: Vec<Vec<MethodKey>> = vec![Vec::new(); families.family_members.len()];
+    let mut family_all_targets: Vec<Vec<MethodKey>> =
+        vec![Vec::new(); families.family_members.len()];
     for (tkey, &fid) in &families.target_to_family {
         family_all_targets[fid].push(tkey.clone());
     }
@@ -4659,7 +4686,8 @@ pub fn find_unused_dummy_params(
 
     // Collect per-family call counts and whether each arg index is side-effect-free at ALL call sites
     let mut family_call_count: Vec<usize> = vec![0; families.family_members.len()];
-    let mut family_arg_impure: Vec<HashSet<usize>> = vec![HashSet::new(); families.family_members.len()];
+    let mut family_arg_impure: Vec<HashSet<usize>> =
+        vec![HashSet::new(); families.family_members.len()];
     for m in &all_methods {
         for b in &m.blocks {
             for s in &b.stmts {
@@ -4729,10 +4757,7 @@ pub fn find_unused_dummy_params(
                 continue;
             }
 
-            let cur_dropped = dropped
-                .get(&members[0])
-                .cloned()
-                .unwrap_or_default();
+            let cur_dropped = dropped.get(&members[0]).cloned().unwrap_or_default();
             let mut candidate_drops: Vec<usize> = Vec::new();
             for idx in 0..param_count {
                 if cur_dropped.contains(&idx) {
@@ -5342,9 +5367,7 @@ fn collect_used_locals_skip_dropped_stmt(
         | IrStmt::PutStatic { value, .. }
         | IrStmt::Expr(value)
         | IrStmt::MonitorEnter(value)
-        | IrStmt::MonitorExit(value) => {
-            collect_used_locals_skip_dropped_expr(value, dropped, used)
-        }
+        | IrStmt::MonitorExit(value) => collect_used_locals_skip_dropped_expr(value, dropped, used),
         IrStmt::ArrayStore {
             array,
             index,
@@ -5563,9 +5586,9 @@ fn inspect_trace_expr(
                 && let IrType::Ref(rc) = ret_ty
                 && (rc == "java/lang/RuntimeException"
                     || hierarchy.is_subclass(rc, "java/lang/RuntimeException"))
-                && args
-                    .iter()
-                    .any(|a| matches!(a, IrExpr::StringConst(s) if s.contains('(') && s.ends_with(')')))
+                && args.iter().any(
+                    |a| matches!(a, IrExpr::StringConst(s) if s.contains('(') && s.ends_with(')')),
+                )
             {
                 *builds_string_trace = true;
             }
@@ -5704,9 +5727,9 @@ fn fold_zkm_flow_flags(method: &mut IrMethod, flow_flags: &BTreeSet<StaticFieldK
     let zero_locals = find_constant_zero_locals(method, flow_flags);
     if !zero_locals.is_empty() {
         for b in &mut method.blocks {
-            b.stmts.retain(|s| {
-                !matches!(s, IrStmt::AssignLocal { dst, .. } if zero_locals.contains(dst))
-            });
+            b.stmts.retain(
+                |s| !matches!(s, IrStmt::AssignLocal { dst, .. } if zero_locals.contains(dst)),
+            );
             for s in &mut b.stmts {
                 rewrite_stmt_exprs(s, &mut |e| replace_zero_locals_expr(e, &zero_locals));
             }
@@ -5989,22 +6012,27 @@ pub fn clean_sync_self_exception_edges(method: &mut IrMethod) -> bool {
         if !has_self_edge {
             continue;
         }
-        let non_throwing_handler = matches!(
-            b.terminator,
-            IrTerminator::Goto(_) | IrTerminator::Throw(_)
-        ) && b.stmts.iter().all(|s| match s {
-            IrStmt::MonitorExit(e) => matches!(
-                e,
-                IrExpr::Local(_, _) | IrExpr::Temp(_, _) | IrExpr::StackReg(_, _) | IrExpr::This(_)
-            ),
-            IrStmt::AssignLocal { value, .. }
-            | IrStmt::AssignTemp { value, .. }
-            | IrStmt::AssignStackReg { value, .. } => matches!(
-                value,
-                IrExpr::Local(_, _) | IrExpr::Temp(_, _) | IrExpr::StackReg(_, _) | IrExpr::This(_)
-            ),
-            _ => false,
-        });
+        let non_throwing_handler =
+            matches!(b.terminator, IrTerminator::Goto(_) | IrTerminator::Throw(_))
+                && b.stmts.iter().all(|s| match s {
+                    IrStmt::MonitorExit(e) => matches!(
+                        e,
+                        IrExpr::Local(_, _)
+                            | IrExpr::Temp(_, _)
+                            | IrExpr::StackReg(_, _)
+                            | IrExpr::This(_)
+                    ),
+                    IrStmt::AssignLocal { value, .. }
+                    | IrStmt::AssignTemp { value, .. }
+                    | IrStmt::AssignStackReg { value, .. } => matches!(
+                        value,
+                        IrExpr::Local(_, _)
+                            | IrExpr::Temp(_, _)
+                            | IrExpr::StackReg(_, _)
+                            | IrExpr::This(_)
+                    ),
+                    _ => false,
+                });
         if non_throwing_handler {
             b.exception_edges
                 .retain(|e| !(e.handler_block == b.id && e.catch_type.is_none()));
@@ -6177,18 +6205,20 @@ fn strip_noop_rethrow_handlers(method: &mut IrMethod, hierarchy: &ClassHierarchy
             Vec::with_capacity(b.exception_edges.len());
         for edge in b.exception_edges.iter().rev() {
             let can_strip = trivial_handlers.contains(&edge.handler_block)
-                && kept.iter().all(|later| match (&edge.catch_type, &later.catch_type) {
-                    // A catch-all handler shadows anything after it; only strip if nothing follows.
-                    (None, _) => false,
-                    // A later catch-all would catch exceptions that `edge` meant to rethrow.
-                    (Some(_), None) => false,
-                    // Both typed: safe to drop `edge` iff `edge`'s type and `later`'s type are disjoint.
-                    (Some(ci), Some(cj)) => {
-                        ci != cj
-                            && !hierarchy.is_subclass(ci, cj)
-                            && !hierarchy.is_subclass(cj, ci)
-                    }
-                });
+                && kept
+                    .iter()
+                    .all(|later| match (&edge.catch_type, &later.catch_type) {
+                        // A catch-all handler shadows anything after it; only strip if nothing follows.
+                        (None, _) => false,
+                        // A later catch-all would catch exceptions that `edge` meant to rethrow.
+                        (Some(_), None) => false,
+                        // Both typed: safe to drop `edge` iff `edge`'s type and `later`'s type are disjoint.
+                        (Some(ci), Some(cj)) => {
+                            ci != cj
+                                && !hierarchy.is_subclass(ci, cj)
+                                && !hierarchy.is_subclass(cj, ci)
+                        }
+                    });
             if can_strip {
                 changed = true;
             } else {
@@ -6360,7 +6390,9 @@ fn fold_internal_constructors(method: &mut IrMethod) -> bool {
                     receiver: Some(recv),
                     ..
                 }) if mref.name == "<init>" => match recv.as_ref() {
-                    IrExpr::Temp(tid, _) => Some((*tid, mref.owner.clone(), mref.descriptor.clone())),
+                    IrExpr::Temp(tid, _) => {
+                        Some((*tid, mref.owner.clone(), mref.descriptor.clone()))
+                    }
                     _ => None,
                 },
                 _ => None,
@@ -6391,13 +6423,11 @@ fn fold_internal_constructors(method: &mut IrMethod) -> bool {
                         _ => true,
                     };
                     if !used_between && !used_in_args {
-                        let args = match std::mem::replace(
-                            &mut b.stmts[i],
-                            IrStmt::Expr(IrExpr::Null),
-                        ) {
-                            IrStmt::Expr(IrExpr::Invoke { args, .. }) => args,
-                            _ => unreachable!(),
-                        };
+                        let args =
+                            match std::mem::replace(&mut b.stmts[i], IrStmt::Expr(IrExpr::Null)) {
+                                IrStmt::Expr(IrExpr::Invoke { args, .. }) => args,
+                                _ => unreachable!(),
+                            };
                         b.stmts[i] = IrStmt::AssignTemp {
                             id: tid,
                             ty: IrType::Ref(owner.clone()),
@@ -6427,15 +6457,13 @@ fn fold_internal_constructors(method: &mut IrMethod) -> bool {
                     && matches!(recv.as_ref(), IrExpr::Alloc(cls) if cls == &mref.owner)
             );
             if direct_ctor {
-                let (owner, desc, args) = match std::mem::replace(
-                    &mut b.stmts[i],
-                    IrStmt::Expr(IrExpr::Null),
-                ) {
-                    IrStmt::Expr(IrExpr::Invoke { method, args, .. }) => {
-                        (method.owner, method.descriptor, args)
-                    }
-                    _ => unreachable!(),
-                };
+                let (owner, desc, args) =
+                    match std::mem::replace(&mut b.stmts[i], IrStmt::Expr(IrExpr::Null)) {
+                        IrStmt::Expr(IrExpr::Invoke { method, args, .. }) => {
+                            (method.owner, method.descriptor, args)
+                        }
+                        _ => unreachable!(),
+                    };
                 b.stmts[i] = IrStmt::Expr(IrExpr::NewObject {
                     class: owner,
                     ctor_desc: desc,
@@ -6459,8 +6487,7 @@ fn match_sb_new(e: &IrExpr) -> Option<Vec<IrExpr>> {
         }
         if args.len() == 1 {
             // Skip `new StringBuffer(int capacity)` -- only keep initial String argument!
-            if matches!(args[0].ty(), crate::types::IrType::Ref(ref c) if c == "java/lang/String")
-            {
+            if matches!(args[0].ty(), crate::types::IrType::Ref(ref c) if c == "java/lang/String") {
                 return Some(vec![unwrap_string_valueof(args[0].clone())]);
             }
             return Some(Vec::new());
@@ -6840,11 +6867,7 @@ fn stmt_blocks_motion(val: &IrExpr, intervening: &IrStmt) -> bool {
                 receiver: r2,
                 field: f2,
                 value,
-            } => {
-                !(matches!(r2, IrExpr::This(_))
-                    && f1 != f2
-                    && !expr_has_side_effect(value))
-            }
+            } => !(matches!(r2, IrExpr::This(_)) && f1 != f2 && !expr_has_side_effect(value)),
             IrStmt::ArrayStore {
                 array,
                 index,
@@ -7043,19 +7066,23 @@ fn fold_post_increments(method: &mut IrMethod) -> bool {
                 // Only skip past a pure non-aliasing `AssignTemp` that doesn't touch `cand_tid`
                 // or the incremented field/local.
                 let can_skip = match &b.stmts[k] {
-                    IrStmt::AssignTemp { id: mid_id, value: mid_val, .. } if *mid_id != cand_tid => {
+                    IrStmt::AssignTemp {
+                        id: mid_id,
+                        value: mid_val,
+                        ..
+                    } if *mid_id != cand_tid => {
                         let mut mid_uses = HashMap::new();
                         count_temp_uses_expr(mid_val, &mut mid_uses);
                         let touches_tid = mid_uses.get(&cand_tid).copied().unwrap_or(0) > 0;
                         let touches_local =
                             cand_local.is_some_and(|lv| expr_mentions_local(mid_val, lv));
                         let ok_val = match mid_val {
-                            IrExpr::GetStatic { field: mf, .. } => {
-                                cand_field.as_ref() != Some(mf)
-                            }
-                            IrExpr::GetField { receiver: mr, field: mf, .. } => {
-                                mr.is_pure_atom() && cand_field.as_ref() != Some(mf)
-                            }
+                            IrExpr::GetStatic { field: mf, .. } => cand_field.as_ref() != Some(mf),
+                            IrExpr::GetField {
+                                receiver: mr,
+                                field: mf,
+                                ..
+                            } => mr.is_pure_atom() && cand_field.as_ref() != Some(mf),
                             _ => !expr_has_side_effect(mid_val),
                         };
                         !touches_tid && !touches_local && ok_val
@@ -7186,19 +7213,22 @@ fn expr_conflicts_postinc(
         IrExpr::Invoke { .. } | IrExpr::NewExternal { .. } | IrExpr::NewObject { .. } => {
             field.is_some()
         }
-        IrExpr::GetField { field: f, receiver, .. }
-        | IrExpr::PostIncField { field: f, receiver, .. } => {
-            field.is_some_and(|fg| fg == f) || expr_conflicts_postinc(receiver, field, lv)
+        IrExpr::GetField {
+            field: f, receiver, ..
         }
+        | IrExpr::PostIncField {
+            field: f, receiver, ..
+        } => field.is_some_and(|fg| fg == f) || expr_conflicts_postinc(receiver, field, lv),
         IrExpr::GetStatic { field: f, .. } | IrExpr::PostIncStatic { field: f, .. } => {
             field.is_some_and(|fg| fg == f)
         }
-        IrExpr::Local(l, _) | IrExpr::PostIncLocal { var: l, .. } => {
-            lv.is_some_and(|lg| lg == *l)
-        }
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
-            expr_conflicts_postinc(lhs, field, lv) || expr_conflicts_postinc(rhs, field, lv)
-        }
+        IrExpr::Local(l, _) | IrExpr::PostIncLocal { var: l, .. } => lv.is_some_and(|lg| lg == *l),
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => expr_conflicts_postinc(lhs, field, lv) || expr_conflicts_postinc(rhs, field, lv),
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
         | IrExpr::NewArray {
@@ -7208,9 +7238,7 @@ fn expr_conflicts_postinc(
         | IrExpr::InstanceOf { expr: operand, .. } => expr_conflicts_postinc(operand, field, lv),
         IrExpr::MultiANewArray { dims, .. }
         | IrExpr::ArrayInit { elements: dims, .. }
-        | IrExpr::StringConcat(dims) => {
-            dims.iter().any(|d| expr_conflicts_postinc(d, field, lv))
-        }
+        | IrExpr::StringConcat(dims) => dims.iter().any(|d| expr_conflicts_postinc(d, field, lv)),
         IrExpr::Ternary {
             cond,
             then_expr,
@@ -7361,7 +7389,9 @@ fn can_inline_effectful_into_cond(cond: &IrCondition, target: EffectTarget) -> b
 
 fn can_inline_effectful_into_term(term: &IrTerminator, target: EffectTarget) -> bool {
     match term {
-        IrTerminator::Return(Some(e)) | IrTerminator::Throw(e) | IrTerminator::Switch { expr: e, .. } => {
+        IrTerminator::Return(Some(e))
+        | IrTerminator::Throw(e)
+        | IrTerminator::Switch { expr: e, .. } => {
             is_first_effect_position(e, target) == EffectPos::FoundClean
         }
         IrTerminator::CondBranch { cond, .. } => can_inline_effectful_into_cond(cond, target),
@@ -7491,7 +7521,9 @@ fn expr_has_mutating_effect(e: &IrExpr) -> bool {
         | IrExpr::GetStatic { .. } => false,
         IrExpr::GetField { receiver, .. }
         | IrExpr::ArrayLength(receiver)
-        | IrExpr::UnOp { operand: receiver, .. }
+        | IrExpr::UnOp {
+            operand: receiver, ..
+        }
         | IrExpr::InstanceOf { expr: receiver, .. } => expr_has_mutating_effect(receiver),
         IrExpr::ArrayLoad { array, index, .. } => {
             expr_has_mutating_effect(array) || expr_has_mutating_effect(index)
@@ -7549,7 +7581,9 @@ fn can_inline_readonly_into_stmt(stmt: &IrStmt, target: EffectTarget) -> bool {
         | IrStmt::AssignTemp { value, .. }
         | IrStmt::AssignStackReg { value, .. }
         | IrStmt::PutStatic { value, .. }
-        | IrStmt::Expr(value) => is_before_mutation_position(value, target) == EffectPos::FoundClean,
+        | IrStmt::Expr(value) => {
+            is_before_mutation_position(value, target) == EffectPos::FoundClean
+        }
         IrStmt::PutField {
             receiver, value, ..
         } => match is_before_mutation_position(receiver, target) {
@@ -7593,9 +7627,7 @@ fn can_inline_readonly_into_cond(cond: &IrCondition, target: EffectTarget) -> bo
                 _ => false,
             }
         }
-        IrCondition::And(a, _) | IrCondition::Or(a, _) => {
-            can_inline_readonly_into_cond(a, target)
-        }
+        IrCondition::And(a, _) | IrCondition::Or(a, _) => can_inline_readonly_into_cond(a, target),
     }
 }
 
@@ -8379,7 +8411,8 @@ fn inline_single_use_locals_and_stacks(method: &mut IrMethod) -> bool {
                 let mut next_reads = HashMap::new();
                 count_local_reads_stmt(&b.stmts[i + 1], &mut next_reads);
                 if next_reads.get(&lv).copied().unwrap_or(0) == 1
-                    && (!expr_has_side_effect(&val) || can_inline_local_into_stmt(&b.stmts[i + 1], lv))
+                    && (!expr_has_side_effect(&val)
+                        || can_inline_local_into_stmt(&b.stmts[i + 1], lv))
                 {
                     rewrite_stmt_exprs(&mut b.stmts[i + 1], &mut |e| {
                         if let IrExpr::Local(l, _) = e
@@ -8774,7 +8807,8 @@ fn split_reused_ref_locals(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
                 let mut reads = HashMap::new();
                 count_local_reads_stmt(s, &mut reads);
                 if reads.contains_key(&lv) {
-                    let real: Vec<usize> = cur.iter().copied().filter(|&d| d < def_tys.len()).collect();
+                    let real: Vec<usize> =
+                        cur.iter().copied().filter(|&d| d < def_tys.len()).collect();
                     let has_undef = cur.contains(&undef_id);
                     if let Some(&first) = real.first() {
                         for &d in &real[1..] {
@@ -8847,7 +8881,11 @@ fn split_reused_ref_locals(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
                     };
                     next_slot = next_slot.saturating_add(1);
                     // the new slot still holds the source variable, so it keeps that name
-                    let origin = method.slot_origins.get(&lv.slot).copied().unwrap_or(lv.slot);
+                    let origin = method
+                        .slot_origins
+                        .get(&lv.slot)
+                        .copied()
+                        .unwrap_or(lv.slot);
                     method.slot_origins.insert(fresh.slot, origin);
                     method.locals.insert(fresh, concrete_ty.clone());
                     root_to_var.insert(*root, (fresh, concrete_ty));
@@ -8932,7 +8970,9 @@ fn expr_complexity(e: &IrExpr) -> usize {
         }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. } => 1 + expr_complexity(operand),
-        IrExpr::ArrayLoad { array, index, .. } => 1 + expr_complexity(array) + expr_complexity(index),
+        IrExpr::ArrayLoad { array, index, .. } => {
+            1 + expr_complexity(array) + expr_complexity(index)
+        }
         IrExpr::Invoke { receiver, args, .. } => {
             1 + receiver.as_ref().map_or(0, |r| expr_complexity(r))
                 + args.iter().map(expr_complexity).sum::<usize>()
@@ -8988,8 +9028,12 @@ fn local_dead_after(method: &IrMethod, bi: usize, k: usize, lv: LocalVar) -> boo
         c.contains_key(&lv)
     };
     let defines = |s: &IrStmt| matches!(s, IrStmt::AssignLocal { dst, .. } if *dst == lv);
-    let index: HashMap<u32, usize> =
-        method.blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+    let index: HashMap<u32, usize> = method
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id, i))
+        .collect();
     // Whether `lv` is live on entry to each block (a read before any assignment, or live after).
     let mut live_in = vec![false; method.blocks.len()];
     loop {
@@ -9613,7 +9657,12 @@ fn hoist_unobserved_static_inits(
             if std::mem::replace(&mut seen[i], true) {
                 continue;
             }
-            stack.extend(succ[i].iter().copied().filter(|&j| Some(j) != avoid && !seen[j]));
+            stack.extend(
+                succ[i]
+                    .iter()
+                    .copied()
+                    .filter(|&j| Some(j) != avoid && !seen[j]),
+            );
         }
         seen
     };
@@ -9629,12 +9678,16 @@ fn hoist_unobserved_static_inits(
     for b in blocks {
         for s in &b.stmts {
             if let IrStmt::PutStatic { field, .. } = s {
-                *stores.entry((field.name.clone(), field.descriptor.clone())).or_default() += 1;
+                *stores
+                    .entry((field.name.clone(), field.descriptor.clone()))
+                    .or_default() += 1;
             }
             for e in crate::temps::stmt_exprs(s) {
                 crate::temps::visit_exprs_pub(e, &mut |x| {
                     if let IrExpr::PostIncStatic { field, .. } = x {
-                        *stores.entry((field.name.clone(), field.descriptor.clone())).or_default() += 2;
+                        *stores
+                            .entry((field.name.clone(), field.descriptor.clone()))
+                            .or_default() += 2;
                     }
                 });
             }
@@ -9652,7 +9705,8 @@ fn hoist_unobserved_static_inits(
         }
         if b != 0 {
             let without = reach(&[0], Some(b));
-            if (0..n).any(|i| without[i] && matches!(blocks[i].terminator, IrTerminator::Return(_))) {
+            if (0..n).any(|i| without[i] && matches!(blocks[i].terminator, IrTerminator::Return(_)))
+            {
                 continue;
             }
         }
@@ -9672,8 +9726,14 @@ fn hoist_unobserved_static_inits(
                 && let Some(&at) = declared.get(&(field.name.as_str(), field.descriptor.as_str()))
                 && stores.get(&(field.name.clone(), field.descriptor.clone())) == Some(&1)
                 && !seen.noisy
-                && !seen.touched.contains(&(field.name.clone(), field.descriptor.clone()))
-                && !hoisted.contains_key(&(field.owner.clone(), field.name.clone(), field.descriptor.clone()))
+                && !seen
+                    .touched
+                    .contains(&(field.name.clone(), field.descriptor.clone()))
+                && !hoisted.contains_key(&(
+                    field.owner.clone(),
+                    field.name.clone(),
+                    field.descriptor.clone(),
+                ))
             {
                 // a static it reads already has its value at a declaration before this one,
                 // and nothing in `<clinit>` changes it
@@ -9683,7 +9743,11 @@ fn hoist_unobserved_static_inits(
                         && declared
                             .get(&(g.name.as_str(), g.descriptor.as_str()))
                             .is_some_and(|&i| i < at)
-                        && hoisted.contains_key(&(g.owner.clone(), g.name.clone(), g.descriptor.clone()))
+                        && hoisted.contains_key(&(
+                            g.owner.clone(),
+                            g.name.clone(),
+                            g.descriptor.clone(),
+                        ))
                         && (taken_fields.contains(&nd) || !stores.contains_key(&nd))
                 };
                 let size = |e: &IrExpr| match e {
@@ -9695,7 +9759,11 @@ fn hoist_unobserved_static_inits(
                     IrExpr::GetStatic { field, .. } => readable(field),
                     IrExpr::NewArray { length, .. } => size(length),
                     IrExpr::MultiANewArray { dims, .. } => dims.iter().all(size),
-                    IrExpr::NewObject { class, ctor_desc, args } if class == owner => {
+                    IrExpr::NewObject {
+                        class,
+                        ctor_desc,
+                        args,
+                    } if class == owner => {
                         let key = (class.clone(), ctor_desc.clone());
                         native_ctors.contains(&key)
                             && static_free.contains(&key)
@@ -9713,12 +9781,21 @@ fn hoist_unobserved_static_inits(
                             })
                     }
                     _ => {
-                        expr_is_hoistable_field_init(value, owner, true, native_ctors, val_import_graph)
-                            && constructs_quietly(value, quiet_ctors)
+                        expr_is_hoistable_field_init(
+                            value,
+                            owner,
+                            true,
+                            native_ctors,
+                            val_import_graph,
+                        ) && constructs_quietly(value, quiet_ctors)
                     }
                 };
                 if ok {
-                    let key = (field.owner.clone(), field.name.clone(), field.descriptor.clone());
+                    let key = (
+                        field.owner.clone(),
+                        field.name.clone(),
+                        field.descriptor.clone(),
+                    );
                     hoisted.insert(key, value.clone());
                     taken_fields.insert((field.name.clone(), field.descriptor.clone()));
                     taken.push((b, si));
@@ -9739,9 +9816,9 @@ fn hoist_unobserved_static_inits(
 fn constructs_quietly(e: &IrExpr, quiet_ctors: &HashSet<(String, String)>) -> bool {
     let mut ok = true;
     crate::temps::visit_exprs_pub(e, &mut |x| match x {
-        IrExpr::NewObject { class, ctor_desc, .. } => {
-            ok &= quiet_ctors.contains(&(class.clone(), ctor_desc.clone()))
-        }
+        IrExpr::NewObject {
+            class, ctor_desc, ..
+        } => ok &= quiet_ctors.contains(&(class.clone(), ctor_desc.clone())),
         IrExpr::Alloc(_) => ok = false,
         _ => {}
     });
@@ -9768,7 +9845,9 @@ fn find_quiet_constructors(
             let Some(&i) = by_name.get(c.as_str()) else {
                 return c == "java/lang/Object";
             };
-            if let Some(m) = lifted_by_class[i].iter().find(|m| m.method_name == "<clinit>")
+            if let Some(m) = lifted_by_class[i]
+                .iter()
+                .find(|m| m.method_name == "<clinit>")
                 && !only_sets_constants(m, &c)
             {
                 return false;
@@ -9840,7 +9919,9 @@ fn find_static_free_constructors(
             let Some(&i) = by_name.get(name.as_str()) else {
                 return name == "java/lang/Object";
             };
-            if let Some(m) = lifted_by_class[i].iter().find(|m| m.method_name == "<clinit>")
+            if let Some(m) = lifted_by_class[i]
+                .iter()
+                .find(|m| m.method_name == "<clinit>")
                 && !only_sets_constants(m, &name)
             {
                 return false;
@@ -9878,18 +9959,26 @@ fn find_static_free_constructors(
                     own |= matches!(st, IrStmt::PutStatic { field, .. } if field.owner == *class);
                     for e in crate::temps::stmt_exprs(st) {
                         crate::temps::visit_exprs_pub(e, &mut |x| match x {
-                            IrExpr::GetStatic { field, .. } | IrExpr::PostIncStatic { field, .. }
+                            IrExpr::GetStatic { field, .. }
+                            | IrExpr::PostIncStatic { field, .. }
                                 if field.owner == *class =>
                             {
                                 own = true
                             }
-                            IrExpr::NewObject { class: c, ctor_desc, .. } if c == class => {
+                            IrExpr::NewObject {
+                                class: c,
+                                ctor_desc,
+                                ..
+                            } if c == class => {
                                 own_ctor_ok &= before.contains(&(c.clone(), ctor_desc.clone()))
                             }
-                            IrExpr::Invoke { kind: InvokeKind::Special, method, .. }
-                                if method.name == "<init>" && method.owner == *class =>
-                            {
-                                own_ctor_ok &= before.contains(&(method.owner.clone(), method.descriptor.clone()))
+                            IrExpr::Invoke {
+                                kind: InvokeKind::Special,
+                                method,
+                                ..
+                            } if method.name == "<init>" && method.owner == *class => {
+                                own_ctor_ok &= before
+                                    .contains(&(method.owner.clone(), method.descriptor.clone()))
                             }
                             _ => {}
                         });
@@ -9916,9 +10005,9 @@ fn only_sets_constants(clinit: &IrMethod, class: &str) -> bool {
             | IrExpr::DoubleConst(_)
             | IrExpr::StringConst(_) => true,
             IrExpr::NewArray { length, .. } => matches!(**length, IrExpr::IntConst(n) if n >= 0),
-            IrExpr::MultiANewArray { dims, .. } => {
-                dims.iter().all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0))
-            }
+            IrExpr::MultiANewArray { dims, .. } => dims
+                .iter()
+                .all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0)),
             IrExpr::ArrayInit { elements, .. } => elements.iter().all(constant),
             _ => false,
         }
@@ -9944,15 +10033,22 @@ struct SeenBefore<'a> {
 
 impl<'a> SeenBefore<'a> {
     fn new(owner: &'a str, quiet_ctors: &'a HashSet<(String, String)>) -> Self {
-        SeenBefore { owner, quiet_ctors, touched: HashSet::new(), noisy: false }
+        SeenBefore {
+            owner,
+            quiet_ctors,
+            touched: HashSet::new(),
+            noisy: false,
+        }
     }
 
     fn quiet_ctor(&self, class: &str, desc: &str) -> bool {
-        self.quiet_ctors.contains(&(class.to_string(), desc.to_string()))
+        self.quiet_ctors
+            .contains(&(class.to_string(), desc.to_string()))
     }
 
     fn static_ref(&mut self, field: &lazarus_classfile::MemberRef) {
-        self.touched.insert((field.name.clone(), field.descriptor.clone()));
+        self.touched
+            .insert((field.name.clone(), field.descriptor.clone()));
         // touching another class's static may run its initializer
         if field.owner != self.owner && !field.owner.starts_with("java/") {
             self.noisy = true;
@@ -9967,7 +10063,10 @@ impl<'a> SeenBefore<'a> {
             IrExpr::Invoke { kind, method, .. } => {
                 let quiet = match kind {
                     InvokeKind::Static => {
-                        matches!(method.owner.as_str(), "java/lang/Math" | "java/lang/StrictMath")
+                        matches!(
+                            method.owner.as_str(),
+                            "java/lang/Math" | "java/lang/StrictMath"
+                        )
                     }
                     // a constructor's call of its superclass's
                     InvokeKind::Special => {
@@ -9986,7 +10085,9 @@ impl<'a> SeenBefore<'a> {
                     self.noisy = true;
                 }
             }
-            IrExpr::NewObject { class, ctor_desc, .. } => {
+            IrExpr::NewObject {
+                class, ctor_desc, ..
+            } => {
                 if !self.quiet_ctor(class, ctor_desc) {
                     self.noisy = true;
                 }
@@ -10019,11 +10120,7 @@ impl<'a> SeenBefore<'a> {
     }
 }
 
-fn graph_can_reach(
-    graph: &HashMap<String, HashSet<String>>,
-    start: &str,
-    target: &str,
-) -> bool {
+fn graph_can_reach(graph: &HashMap<String, HashSet<String>>, start: &str, target: &str) -> bool {
     let mut visited: HashSet<&str> = HashSet::new();
     let mut q: VecDeque<&str> = VecDeque::new();
     visited.insert(start);
@@ -10500,9 +10597,12 @@ fn stmt_calls_method_on_this(s: &IrStmt) -> bool {
             | IrExpr::MultiANewArray { dims: args, .. }
             | IrExpr::ArrayInit { elements: args, .. }
             | IrExpr::StringConcat(args) => args.iter().any(expr_calls_this),
-            IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
-                expr_calls_this(lhs) || expr_calls_this(rhs)
-            }
+            IrExpr::BinOp { lhs, rhs, .. }
+            | IrExpr::ArrayLoad {
+                array: lhs,
+                index: rhs,
+                ..
+            } => expr_calls_this(lhs) || expr_calls_this(rhs),
             IrExpr::UnOp { operand, .. }
             | IrExpr::ArrayLength(operand)
             | IrExpr::GetField {
@@ -10589,7 +10689,12 @@ fn collect_field_null_facts_expr(e: &IrExpr, null_checked: &mut HashSet<StaticFi
             collect_field_null_facts_expr(then_expr, null_checked);
             collect_field_null_facts_expr(else_expr, null_checked);
         }
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => {
             collect_field_null_facts_expr(lhs, null_checked);
             collect_field_null_facts_expr(rhs, null_checked);
         }
@@ -10740,7 +10845,13 @@ fn find_single_def_nn_locals(
         for s in &b0.stmts {
             if let IrStmt::AssignLocal { dst, value } = s
                 && assign_count.get(dst).copied().unwrap_or(0) == 1
-                && expr_is_definitely_non_null(value, &blk_locals, &blk_temps, nn_returns, nn_fields)
+                && expr_is_definitely_non_null(
+                    value,
+                    &blk_locals,
+                    &blk_temps,
+                    nn_returns,
+                    nn_fields,
+                )
             {
                 out.insert(*dst);
             }
@@ -10780,13 +10891,10 @@ pub fn is_known_non_null_jdk_method(owner: &str, name: &str) -> bool {
         "java/io/File" => matches!(name, "getPath" | "getAbsolutePath"),
         "java/awt/Toolkit" => matches!(name, "getDefaultToolkit" | "createImage"),
         "java/awt/Graphics" => matches!(name, "getClip"),
-        "java/awt/Component"
-        | "java/awt/Container"
-        | "java/awt/Panel"
-        | "java/awt/Frame"
-        | "java/awt/Window"
-        | "java/awt/Canvas"
-        | "java/applet/Applet" => matches!(name, "getFontMetrics" | "createImage"),
+        "java/awt/Component" | "java/awt/Container" | "java/awt/Panel" | "java/awt/Frame"
+        | "java/awt/Window" | "java/awt/Canvas" | "java/applet/Applet" => {
+            matches!(name, "getFontMetrics" | "createImage")
+        }
         _ => false,
     }
 }
@@ -10894,7 +11002,12 @@ fn collect_called_methods_expr(e: &IrExpr, out: &mut HashSet<MethodKey>) {
                 collect_called_methods_expr(a, out);
             }
         }
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => {
             collect_called_methods_expr(lhs, out);
             collect_called_methods_expr(rhs, out);
         }
@@ -11047,7 +11160,12 @@ fn check_call_args_nn_expr(
                 cur_cls = hierarchy.superclass(c);
             }
         }
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => {
             check_call_args_nn_expr(
                 lhs, nn_locals, nn_temps, nn_params, nn_returns, nn_fields, hierarchy, to_remove,
             );
@@ -11269,15 +11387,24 @@ fn collect_postinc_locals_expr(e: &IrExpr, written: &mut HashSet<LocalVar>) {
             written.insert(*var);
         }
         IrExpr::PostIncField { receiver, .. }
-        | IrExpr::UnOp { operand: receiver, .. }
+        | IrExpr::UnOp {
+            operand: receiver, ..
+        }
         | IrExpr::ArrayLength(receiver)
         | IrExpr::GetField { receiver, .. }
-        | IrExpr::NewArray { length: receiver, .. }
+        | IrExpr::NewArray {
+            length: receiver, ..
+        }
         | IrExpr::CheckCast { expr: receiver, .. }
         | IrExpr::InstanceOf { expr: receiver, .. } => {
             collect_postinc_locals_expr(receiver, written);
         }
-        IrExpr::BinOp { lhs, rhs, .. } | IrExpr::ArrayLoad { array: lhs, index: rhs, .. } => {
+        IrExpr::BinOp { lhs, rhs, .. }
+        | IrExpr::ArrayLoad {
+            array: lhs,
+            index: rhs,
+            ..
+        } => {
             collect_postinc_locals_expr(lhs, written);
             collect_postinc_locals_expr(rhs, written);
         }
@@ -11386,7 +11513,10 @@ pub fn inline_bitwise_op_wrappers(
             if ir.descriptor != "(II)I" && ir.descriptor != "(JJ)J" {
                 continue;
             }
-            if ir.blocks.len() != 1 || !ir.blocks[0].stmts.is_empty() || !ir.blocks[0].exception_edges.is_empty() {
+            if ir.blocks.len() != 1
+                || !ir.blocks[0].stmts.is_empty()
+                || !ir.blocks[0].exception_edges.is_empty()
+            {
                 continue;
             }
             if let IrTerminator::Return(Some(IrExpr::BinOp { op, lhs, rhs, ty })) =
@@ -11444,7 +11574,10 @@ pub fn inline_bitwise_op_wrappers(
     wrappers.into_keys().collect()
 }
 
-fn inline_wrappers_expr(e: &mut IrExpr, wrappers: &HashMap<MethodKey, (crate::types::BinOp, IrType)>) {
+fn inline_wrappers_expr(
+    e: &mut IrExpr,
+    wrappers: &HashMap<MethodKey, (crate::types::BinOp, IrType)>,
+) {
     match e {
         IrExpr::BinOp { lhs, rhs, .. } => {
             inline_wrappers_expr(lhs, wrappers);
@@ -11452,11 +11585,17 @@ fn inline_wrappers_expr(e: &mut IrExpr, wrappers: &HashMap<MethodKey, (crate::ty
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             inline_wrappers_expr(operand, wrappers);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -11655,11 +11794,17 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             changed |= simplify_int_expr(operand);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -11794,11 +11939,9 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
                         (BinOp::IShr, IrExpr::IntConst(a), IrExpr::IntConst(b)) => {
                             Some(IrExpr::IntConst(a.wrapping_shr((*b & 31) as u32)))
                         }
-                        (BinOp::IUShr, IrExpr::IntConst(a), IrExpr::IntConst(b)) => {
-                            Some(IrExpr::IntConst(
-                                ((*a as u32).wrapping_shr((*b & 31) as u32)) as i32,
-                            ))
-                        }
+                        (BinOp::IUShr, IrExpr::IntConst(a), IrExpr::IntConst(b)) => Some(
+                            IrExpr::IntConst(((*a as u32).wrapping_shr((*b & 31) as u32)) as i32),
+                        ),
                         (BinOp::LAdd, IrExpr::LongConst(a), IrExpr::LongConst(b)) => {
                             Some(IrExpr::LongConst(a.wrapping_add(*b)))
                         }
@@ -11823,11 +11966,9 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
                         (BinOp::LShr, IrExpr::LongConst(a), IrExpr::IntConst(b)) => {
                             Some(IrExpr::LongConst(a.wrapping_shr((*b & 63) as u32)))
                         }
-                        (BinOp::LUShr, IrExpr::LongConst(a), IrExpr::IntConst(b)) => {
-                            Some(IrExpr::LongConst(
-                                ((*a as u64).wrapping_shr((*b & 63) as u32)) as i64,
-                            ))
-                        }
+                        (BinOp::LUShr, IrExpr::LongConst(a), IrExpr::IntConst(b)) => Some(
+                            IrExpr::LongConst(((*a as u64).wrapping_shr((*b & 63) as u32)) as i64),
+                        ),
                         _ => None,
                     };
                 }
@@ -12503,9 +12644,8 @@ pub fn decode_jagstring_literals(classes: &[ClassFile], lifted_by_class: &mut [V
         }
     }
 
-    candidates.retain(|k, _| {
-        !disqualified.contains(k) && call_counts.get(k).copied().unwrap_or(0) > 0
-    });
+    candidates
+        .retain(|k, _| !disqualified.contains(k) && call_counts.get(k).copied().unwrap_or(0) > 0);
     if candidates.is_empty() {
         return;
     }
@@ -12552,10 +12692,7 @@ pub fn decode_jagstring_literals(classes: &[ClassFile], lifted_by_class: &mut [V
                 IrStmt::PutField {
                     field: dec.len_field.clone(),
                     receiver: IrExpr::Local(dec.obj_local, obj_ty),
-                    value: IrExpr::ArrayLength(Box::new(IrExpr::Local(
-                        dec.bytes_local,
-                        bytes_ty,
-                    ))),
+                    value: IrExpr::ArrayLength(Box::new(IrExpr::Local(dec.bytes_local, bytes_ty))),
                 },
             ];
             stmts.extend(dec.exit_stmts.iter().cloned());
@@ -12573,7 +12710,14 @@ pub fn decode_jagstring_literals(classes: &[ClassFile], lifted_by_class: &mut [V
     }
 }
 
-fn decode_jagstring_bytes(raw: &str, lo: i32, hi: i32, base: i32, off: i32, skip_nul: bool) -> String {
+fn decode_jagstring_bytes(
+    raw: &str,
+    lo: i32,
+    hi: i32,
+    base: i32,
+    off: i32,
+    skip_nul: bool,
+) -> String {
     let bytes: Vec<u8> = raw.chars().map(|c| (c as u32 & 0xff) as u8).collect();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -13003,11 +13147,17 @@ fn collect_locals_in_expr(e: &IrExpr, out: &mut HashSet<LocalVar>) {
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             collect_locals_in_expr(operand, out);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -13140,11 +13290,17 @@ fn check_jagstring_calls_expr(
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             check_jagstring_calls_expr(operand, candidates, counts, disqualified);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -13290,11 +13446,17 @@ fn rewrite_jagstring_calls_expr(e: &mut IrExpr, candidates: &HashMap<MethodKey, 
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField { receiver: operand, .. }
-        | IrExpr::NewArray { length: operand, .. }
+        | IrExpr::GetField {
+            receiver: operand, ..
+        }
+        | IrExpr::NewArray {
+            length: operand, ..
+        }
         | IrExpr::CheckCast { expr: operand, .. }
         | IrExpr::InstanceOf { expr: operand, .. }
-        | IrExpr::PostIncField { receiver: operand, .. } => {
+        | IrExpr::PostIncField {
+            receiver: operand, ..
+        } => {
             rewrite_jagstring_calls_expr(operand, candidates);
         }
         IrExpr::ArrayLoad { array, index, .. } => {
@@ -13429,7 +13591,9 @@ mod static_init_tests {
         ClassFile {
             minor_version: 0,
             major_version: 49,
-            constant_pool: ConstantPool { entries: Vec::new() },
+            constant_pool: ConstantPool {
+                entries: Vec::new(),
+            },
             access_flags: AccessFlags(AccessFlags::PUBLIC),
             this_class: "A".to_string(),
             super_class: Some("java/lang/Object".to_string()),
@@ -13461,7 +13625,10 @@ mod static_init_tests {
     }
 
     fn put(name: &str, value: IrExpr) -> IrStmt {
-        IrStmt::PutStatic { field: field("A", name), value }
+        IrStmt::PutStatic {
+            field: field("A", name),
+            value,
+        }
     }
 
     fn get(owner: &str, name: &str) -> IrExpr {
@@ -13472,7 +13639,10 @@ mod static_init_tests {
     }
 
     fn new_ints(n: IrExpr) -> IrExpr {
-        IrExpr::NewArray { elem: ArrayElemType::Int, length: Box::new(n) }
+        IrExpr::NewArray {
+            elem: ArrayElemType::Int,
+            length: Box::new(n),
+        }
     }
 
     fn block(id: u32, stmts: Vec<IrStmt>, terminator: IrTerminator) -> IrBlock {
@@ -13489,7 +13659,13 @@ mod static_init_tests {
 
     /// `<clinit>`: `first`; a loop running `body`; then `last`
     fn clinit(first: Vec<IrStmt>, body: Vec<IrStmt>, last: Vec<IrStmt>) -> IrMethod {
-        let i = IrExpr::Local(LocalVar { slot: 0, bucket: crate::types::TypeBucket::Int }, IrType::Int);
+        let i = IrExpr::Local(
+            LocalVar {
+                slot: 0,
+                bucket: crate::types::TypeBucket::Int,
+            },
+            IrType::Int,
+        );
         IrMethod {
             class_name: "A".to_string(),
             method_name: "<clinit>".to_string(),
@@ -13503,7 +13679,11 @@ mod static_init_tests {
                     1,
                     Vec::new(),
                     IrTerminator::CondBranch {
-                        cond: IrCondition::IntCmp { op: CmpOp::Lt, lhs: i, rhs: IrExpr::IntConst(8) },
+                        cond: IrCondition::IntCmp {
+                            op: CmpOp::Lt,
+                            lhs: i,
+                            rhs: IrExpr::IntConst(8),
+                        },
                         true_target: 2,
                         false_target: 3,
                     },
@@ -13531,7 +13711,15 @@ mod static_init_tests {
     fn run(cf: &ClassFile, mut m: IrMethod) -> (BTreeSet<String>, usize) {
         let mut hoisted = HashMap::new();
         let none = HashSet::new();
-        hoist_unobserved_static_inits(cf, &mut m, &mut hoisted, &none, &HashMap::new(), &none, &none);
+        hoist_unobserved_static_inits(
+            cf,
+            &mut m,
+            &mut hoisted,
+            &none,
+            &HashMap::new(),
+            &none,
+            &none,
+        );
         let names = hoisted.keys().map(|(_, n, _)| n.clone()).collect();
         (names, m.blocks.iter().map(|b| b.stmts.len()).sum())
     }
@@ -13540,21 +13728,41 @@ mod static_init_tests {
     fn a_store_after_a_loop_that_cannot_see_it_moves_to_the_declaration() {
         let cf = class(&["size", "table", "cache", "sized"]);
         let tail = || {
-            vec![put("cache", new_ints(IrExpr::IntConst(50))), put("sized", new_ints(get("A", "size")))]
+            vec![
+                put("cache", new_ints(IrExpr::IntConst(50))),
+                put("sized", new_ints(get("A", "size"))),
+            ]
         };
-        let size = || IrExpr::Local(LocalVar { slot: 1, bucket: crate::types::TypeBucket::Int }, IrType::Int);
+        let size = || {
+            IrExpr::Local(
+                LocalVar {
+                    slot: 1,
+                    bucket: crate::types::TypeBucket::Int,
+                },
+                IrType::Int,
+            )
+        };
         // `size` gets a value only `<clinit>` knows, so `sized`, which reads it, stays
         let m = clinit(
-            vec![put("size", size()), put("table", new_ints(IrExpr::IntConst(8)))],
+            vec![
+                put("size", size()),
+                put("table", new_ints(IrExpr::IntConst(8))),
+            ],
             vec![fill("table")],
             tail(),
         );
         let (names, left) = run(&cf, m);
-        assert_eq!(names, BTreeSet::from(["table".to_string(), "cache".to_string()]));
+        assert_eq!(
+            names,
+            BTreeSet::from(["table".to_string(), "cache".to_string()])
+        );
         assert_eq!(left, 3);
         // with a constant `size` (declared before `sized`), it moves too
         let m = clinit(
-            vec![put("size", IrExpr::IntConst(4)), put("table", new_ints(IrExpr::IntConst(8)))],
+            vec![
+                put("size", IrExpr::IntConst(4)),
+                put("table", new_ints(IrExpr::IntConst(8))),
+            ],
             vec![fill("table")],
             tail(),
         );
@@ -13569,7 +13777,9 @@ mod static_init_tests {
         // the loop reads `cache` (still null in Java)
         let reads = clinit(
             Vec::new(),
-            vec![IrStmt::Expr(IrExpr::ArrayLength(Box::new(get("A", "cache"))))],
+            vec![IrStmt::Expr(IrExpr::ArrayLength(Box::new(get(
+                "A", "cache",
+            ))))],
             vec![put("cache", new_ints(IrExpr::IntConst(50)))],
         );
         assert!(run(&cf, reads).0.is_empty());
@@ -13581,7 +13791,11 @@ mod static_init_tests {
         );
         assert!(run(&cf, other).0.is_empty());
         // the store is inside the loop
-        let looped = clinit(Vec::new(), vec![put("cache", new_ints(IrExpr::IntConst(50)))], Vec::new());
+        let looped = clinit(
+            Vec::new(),
+            vec![put("cache", new_ints(IrExpr::IntConst(50)))],
+            Vec::new(),
+        );
         assert!(run(&cf, looped).0.is_empty());
     }
 }

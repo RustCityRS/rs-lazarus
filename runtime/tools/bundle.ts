@@ -31,6 +31,31 @@ if (fs.existsSync(wasmDir)) {
     }
 }
 
+// The disk worker (`std/web/disk-worker.ts`), which holds the client's files in OPFS for a client on
+// the page's main thread: built on its own (from an entry that starts it) and baked into client.js
+// as a string (LAZARUS_DISK_WORKER), which the page starts from a blob URL.
+const diskWorkerModule = resolve(clientDir, 'src', 'std', 'web', 'disk-worker.ts');
+let diskWorker: string | undefined;
+if (fs.existsSync(diskWorkerModule)) {
+    const entry = resolve(clientDir, 'src', '.disk-worker-entry.ts');
+    fs.writeFileSync(entry, "import { runDiskWorker } from './std/web/disk-worker';\nrunDiskWorker();\n");
+    try {
+        const workerBuild = await Bun.build({
+            entrypoints: [entry],
+            target: 'browser',
+            minify: production,
+            drop: production ? ['console'] : [],
+        });
+        if (!workerBuild.success) {
+            for (const log of workerBuild.logs) console.error(log);
+            process.exit(1);
+        }
+        diskWorker = (await workerBuild.outputs[0].text()).replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n');
+    } finally {
+        fs.rmSync(entry, { force: true });
+    }
+}
+
 const build = await Bun.build({
     entrypoints: [entrypoint],
     target: 'browser',
@@ -39,7 +64,10 @@ const build = await Bun.build({
     sourcemap: 'external',
     minify: production,
     drop: production ? ['console'] : [],
-    define: { LAZARUS_WASM: JSON.stringify(bakedWasm) },
+    define: {
+        LAZARUS_WASM: JSON.stringify(bakedWasm),
+        ...(diskWorker !== undefined ? { LAZARUS_DISK_WORKER: JSON.stringify(diskWorker) } : {}),
+    },
 });
 
 if (!build.success) {
@@ -136,7 +164,9 @@ if (fs.existsSync(rootHtmlPath)) {
         fs.writeFileSync(rootHtmlPath, await withPageCode(rootHtml, 'dist/client.js'));
         fs.writeFileSync(resolve(distDir, 'client.html'), await withPageCode(rootHtml, 'client.js'));
     } else {
-        fs.writeFileSync(resolve(distDir, 'client.html'), rootHtml.replace('./dist/client.js', './client.js'));
+        // the client on the page's main thread: the page loads `client.js` itself, named exactly so
+        // (a host such as rs-majula's rewrites `"client.js"` to where it serves the script)
+        fs.writeFileSync(resolve(distDir, 'client.html'), rootHtml.replace('"./dist/client.js"', '"client.js"'));
     }
 }
 

@@ -1,0 +1,61 @@
+# On every tag: download the clients in .github/clients.json from the OpenRS2 archive, decompile
+# them, and replace each client/<name> branch with a single commit of the output (src/, dist/,
+# wasm/, tsconfig.json, package.json), dated when the client was built. See .github/scripts/clients.ts.
+name: Publish clients
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-clients
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.14
+
+      # unpack200, for clients the archive keeps as Pack200 (530 HD); JDK 14 and later lack it
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - uses: actions/cache@v4
+        with:
+          path: .openrs2
+          key: openrs2-${{ hashFiles('.github/clients.json') }}
+          restore-keys: openrs2-
+
+      - name: Fetch clients
+        run: bun .github/scripts/clients.ts fetch
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Build lazarus
+        run: cargo build --release
+
+      - name: Install runtime packages
+        working-directory: runtime
+        run: bun install --frozen-lockfile
+
+      - name: Decompile
+        run: bun .github/scripts/clients.ts decompile
+
+      - name: Publish branches
+        run: bun .github/scripts/clients.ts publish

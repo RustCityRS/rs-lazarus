@@ -491,7 +491,10 @@ fn simulate_type_step(
     hierarchy: &ClassHierarchy,
 ) {
     match op {
-        Instruction::Nop | Instruction::IInc { .. } | Instruction::Goto(_) | Instruction::Ret(_) => {}
+        Instruction::Nop
+        | Instruction::IInc { .. }
+        | Instruction::Goto(_)
+        | Instruction::Ret(_) => {}
         Instruction::AConstNull => stack.push(IrType::Null),
         Instruction::IConst(_) | Instruction::Bipush(_) | Instruction::Sipush(_) => {
             stack.push(IrType::Int);
@@ -922,7 +925,10 @@ fn simulate_type_step(
         }
         Instruction::ANewArray(idx) => {
             pop_ty(stack);
-            let raw = cf.constant_pool.class_name(*idx).unwrap_or("java/lang/Object");
+            let raw = cf
+                .constant_pool
+                .class_name(*idx)
+                .unwrap_or("java/lang/Object");
             let elem = parse_class_entry_as_elem(raw);
             stack.push(IrType::Array(Box::new(elem)));
         }
@@ -943,7 +949,10 @@ fn simulate_type_step(
         }
         Instruction::CheckCast(idx) => {
             pop_ty(stack);
-            let raw = cf.constant_pool.class_name(*idx).unwrap_or("java/lang/Object");
+            let raw = cf
+                .constant_pool
+                .class_name(*idx)
+                .unwrap_or("java/lang/Object");
             let ty = parse_class_entry_as_ir_type(raw);
             stack.push(ty);
         }
@@ -976,11 +985,7 @@ fn pop_expr(stack: &mut Vec<IrExpr>) -> IrExpr {
     stack.pop().unwrap_or(IrExpr::IntConst(0))
 }
 
-fn materialize_temp(
-    expr: IrExpr,
-    next_temp_id: &mut u32,
-    stmts: &mut Vec<IrStmt>,
-) -> IrExpr {
+fn materialize_temp(expr: IrExpr, next_temp_id: &mut u32, stmts: &mut Vec<IrStmt>) -> IrExpr {
     if expr.is_pure_atom() {
         return expr;
     }
@@ -1069,11 +1074,19 @@ fn lift_instruction(
                 Some(ConstantPoolEntry::Long(v)) => IrExpr::LongConst(*v),
                 Some(ConstantPoolEntry::Double(v)) => IrExpr::DoubleConst(*v),
                 Some(ConstantPoolEntry::String { string_index }) => {
-                    let s = cf.constant_pool.utf8(*string_index).unwrap_or("").to_string();
+                    let s = cf
+                        .constant_pool
+                        .utf8(*string_index)
+                        .unwrap_or("")
+                        .to_string();
                     IrExpr::StringConst(s)
                 }
                 Some(ConstantPoolEntry::Class { name_index }) => {
-                    let c = cf.constant_pool.utf8(*name_index).unwrap_or("java/lang/Object").to_string();
+                    let c = cf
+                        .constant_pool
+                        .utf8(*name_index)
+                        .unwrap_or("java/lang/Object")
+                        .to_string();
                     IrExpr::ClassConst(c)
                 }
                 _ => IrExpr::Null,
@@ -1172,7 +1185,10 @@ fn lift_instruction(
             };
             cur_locals.insert(lv, IrType::Int);
             record_local(all_locals, lv, IrType::Int, hierarchy);
-            stmts.push(IrStmt::AssignLocal { dst: lv, value: val });
+            stmts.push(IrStmt::AssignLocal {
+                dst: lv,
+                value: val,
+            });
         }
         Instruction::LStore(slot) => {
             let val = pop_expr(stack);
@@ -1183,7 +1199,10 @@ fn lift_instruction(
             };
             cur_locals.insert(lv, IrType::Long);
             record_local(all_locals, lv, IrType::Long, hierarchy);
-            stmts.push(IrStmt::AssignLocal { dst: lv, value: val });
+            stmts.push(IrStmt::AssignLocal {
+                dst: lv,
+                value: val,
+            });
         }
         Instruction::FStore(slot) => {
             let val = pop_expr(stack);
@@ -1194,7 +1213,10 @@ fn lift_instruction(
             };
             cur_locals.insert(lv, IrType::Float);
             record_local(all_locals, lv, IrType::Float, hierarchy);
-            stmts.push(IrStmt::AssignLocal { dst: lv, value: val });
+            stmts.push(IrStmt::AssignLocal {
+                dst: lv,
+                value: val,
+            });
         }
         Instruction::DStore(slot) => {
             let val = pop_expr(stack);
@@ -1205,7 +1227,10 @@ fn lift_instruction(
             };
             cur_locals.insert(lv, IrType::Double);
             record_local(all_locals, lv, IrType::Double, hierarchy);
-            stmts.push(IrStmt::AssignLocal { dst: lv, value: val });
+            stmts.push(IrStmt::AssignLocal {
+                dst: lv,
+                value: val,
+            });
         }
         Instruction::AStore(slot) => {
             let val = pop_expr(stack);
@@ -1217,7 +1242,10 @@ fn lift_instruction(
             let ty = normalize_storage_type(&val.ty());
             cur_locals.insert(lv, ty.clone());
             record_local(all_locals, lv, ty, hierarchy);
-            stmts.push(IrStmt::AssignLocal { dst: lv, value: val });
+            stmts.push(IrStmt::AssignLocal {
+                dst: lv,
+                value: val,
+            });
         }
 
         Instruction::IAStore => lift_array_store(ArrayElemType::Int, stack, next_temp_id, stmts),

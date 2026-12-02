@@ -37,7 +37,9 @@ use lazarus_cfg::StructuredStmt;
 use lazarus_ir::temps::{stmt_exprs_mut, visit_exprs_mut, visit_exprs_pub};
 use lazarus_ir::{ArrayElemType, BinOp, CmpOp, IrCondition, IrExpr, IrStmt, IrType, LocalVar};
 
-use crate::hoist::{for_each_child_body, has_dispatch, is_constructor_call, is_pure_jdk_call, is_quiet, max_temp};
+use crate::hoist::{
+    for_each_child_body, has_dispatch, is_constructor_call, is_pure_jdk_call, is_quiet, max_temp,
+};
 
 /// A variable an array or an index is held in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,7 +72,10 @@ struct Key {
 
 /// Element types a local holds exactly as the array would.
 fn kept(elem: &ArrayElemType) -> bool {
-    matches!(elem, ArrayElemType::Int | ArrayElemType::Long | ArrayElemType::Double)
+    matches!(
+        elem,
+        ArrayElemType::Int | ArrayElemType::Long | ArrayElemType::Double
+    )
 }
 
 /// Primitive element types: an array of one is never an array of another.
@@ -137,7 +142,11 @@ impl Cx<'_> {
 fn plain(stmts: &[StructuredStmt]) -> bool {
     stmts.iter().all(|s| match s {
         StructuredStmt::Ir(_) => true,
-        StructuredStmt::If { then_body, else_body, .. } => plain(then_body) && plain(else_body),
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => plain(then_body) && plain(else_body),
         _ => false,
     })
 }
@@ -151,8 +160,15 @@ fn stmt_exprs(st: &IrStmt) -> Vec<&IrExpr> {
         | IrStmt::Expr(value)
         | IrStmt::MonitorEnter(value)
         | IrStmt::MonitorExit(value) => vec![value],
-        IrStmt::ArrayStore { array, index, value, .. } => vec![array, index, value],
-        IrStmt::PutField { receiver, value, .. } => vec![receiver, value],
+        IrStmt::ArrayStore {
+            array,
+            index,
+            value,
+            ..
+        } => vec![array, index, value],
+        IrStmt::PutField {
+            receiver, value, ..
+        } => vec![receiver, value],
     }
 }
 
@@ -185,11 +201,19 @@ fn visit_cond_mut(c: &mut IrCondition, f: &mut dyn FnMut(&mut IrExpr)) {
 }
 
 /// Every statement and condition of a plain body.
-fn collect<'a>(stmts: &'a [StructuredStmt], irs: &mut Vec<&'a IrStmt>, conds: &mut Vec<&'a IrCondition>) {
+fn collect<'a>(
+    stmts: &'a [StructuredStmt],
+    irs: &mut Vec<&'a IrStmt>,
+    conds: &mut Vec<&'a IrCondition>,
+) {
     for s in stmts {
         match s {
             StructuredStmt::Ir(ir) => irs.push(ir),
-            StructuredStmt::If { cond, then_body, else_body } => {
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
                 conds.push(cond);
                 collect(then_body, irs, conds);
                 collect(else_body, irs, conds);
@@ -209,8 +233,15 @@ struct Access {
 
 fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> {
     let (body, cond, init, step) = match s {
-        StructuredStmt::While { cond, body } | StructuredStmt::DoWhile { body, cond } => (body, cond, None, None),
-        StructuredStmt::For { init, cond, step, body } => (body, cond, init.as_deref(), step.as_deref()),
+        StructuredStmt::While { cond, body } | StructuredStmt::DoWhile { body, cond } => {
+            (body, cond, None, None)
+        }
+        StructuredStmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => (body, cond, init.as_deref(), step.as_deref()),
         _ => return None,
     };
     if matches!(step, Some(IrStmt::ArrayStore { .. })) {
@@ -264,14 +295,27 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
     // The body's array accesses.
     let mut accesses: Vec<Access> = Vec::new();
     for st in &body_irs {
-        if let IrStmt::ArrayStore { elem, array, index, .. } = st {
-            accesses.push(Access { elem: elem.clone(), array: array.clone(), index: index.clone(), store: true });
+        if let IrStmt::ArrayStore {
+            elem, array, index, ..
+        } = st
+        {
+            accesses.push(Access {
+                elem: elem.clone(),
+                array: array.clone(),
+                index: index.clone(),
+                store: true,
+            });
         }
     }
     for e in &body_exprs {
         visit_exprs_pub(e, &mut |x| {
             if let IrExpr::ArrayLoad { elem, array, index } = x {
-                accesses.push(Access { elem: elem.clone(), array: (**array).clone(), index: (**index).clone(), store: false });
+                accesses.push(Access {
+                    elem: elem.clone(),
+                    array: (**array).clone(),
+                    index: (**index).clone(),
+                    store: false,
+                });
             }
         });
     }
@@ -291,7 +335,10 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
     for a in accesses.iter().filter(|a| primitive(&a.elem)) {
         match root(&a.array) {
             Some(r) => {
-                if type_of.insert(r, a.elem.clone()).is_some_and(|t| t != a.elem) {
+                if type_of
+                    .insert(r, a.elem.clone())
+                    .is_some_and(|t| t != a.elem)
+                {
                     return None;
                 }
                 roots_of.entry(a.elem.clone()).or_default().insert(r);
@@ -307,7 +354,10 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
 
     // Fixed elements of arrays the loop never stores into.
     let mut hoists: BTreeMap<(Var, Index), (u32, ArrayElemType)> = BTreeMap::new();
-    for a in accesses.iter().filter(|a| !a.store && primitive(&a.elem) && a.elem != ArrayElemType::Boolean) {
+    for a in accesses
+        .iter()
+        .filter(|a| !a.store && primitive(&a.elem) && a.elem != ArrayElemType::Boolean)
+    {
         if let Some(r) = root(&a.array)
             && !stored.contains(&r)
             && let Some(ix) = fixed(&a.index)
@@ -334,7 +384,11 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
         }
     }
     for (a, b) in &pairs {
-        checks.push(IrCondition::RefCmp { eq: false, lhs: sample[a].clone(), rhs: sample[b].clone() });
+        checks.push(IrCondition::RefCmp {
+            eq: false,
+            lhs: sample[a].clone(),
+            rhs: sample[b].clone(),
+        });
     }
     let index_expr = |ix: &Index| match ix {
         Index::Const(c) => IrExpr::IntConst(*c),
@@ -346,14 +400,25 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
     for (r, ix) in hoists.keys() {
         let arr = sample[r].clone();
         if not_null.insert(*r) {
-            checks.push(IrCondition::IsNull { is_null: false, expr: arr.clone() });
+            checks.push(IrCondition::IsNull {
+                is_null: false,
+                expr: arr.clone(),
+            });
         }
         if let Index::Var(v) = ix
             && not_negative.insert(*v)
         {
-            checks.push(IrCondition::IntCmp { op: CmpOp::Ge, lhs: index_expr(ix), rhs: IrExpr::IntConst(0) });
+            checks.push(IrCondition::IntCmp {
+                op: CmpOp::Ge,
+                lhs: index_expr(ix),
+                rhs: IrExpr::IntConst(0),
+            });
         }
-        checks.push(IrCondition::IntCmp { op: CmpOp::Lt, lhs: index_expr(ix), rhs: IrExpr::ArrayLength(Box::new(arr)) });
+        checks.push(IrCondition::IntCmp {
+            op: CmpOp::Lt,
+            lhs: index_expr(ix),
+            rhs: IrExpr::ArrayLength(Box::new(arr)),
+        });
     }
 
     // The copy: fixed elements from temps, then stores followed into later reads, then dead
@@ -363,7 +428,9 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
     replace_in_body(&mut fast, &mut |x| {
         let found = match x {
             IrExpr::ArrayLoad { elem, array, index } => match (root(array), fixed(index)) {
-                (Some(r), Some(ix)) => hoists.get(&(r, ix)).map(|(id, _)| IrExpr::Temp(*id, elem.to_ir_type())),
+                (Some(r), Some(ix)) => hoists
+                    .get(&(r, ix))
+                    .map(|(id, _)| IrExpr::Temp(*id, elem.to_ir_type())),
                 _ => None,
             },
             _ => None,
@@ -389,9 +456,17 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
 
     let fast_body = lower(nodes);
     let fast_loop = match s {
-        StructuredStmt::While { cond, .. } => StructuredStmt::While { cond: cond.clone(), body: fast_body },
-        StructuredStmt::DoWhile { cond, .. } => StructuredStmt::DoWhile { body: fast_body, cond: cond.clone() },
-        StructuredStmt::For { init, cond, step, .. } => StructuredStmt::For {
+        StructuredStmt::While { cond, .. } => StructuredStmt::While {
+            cond: cond.clone(),
+            body: fast_body,
+        },
+        StructuredStmt::DoWhile { cond, .. } => StructuredStmt::DoWhile {
+            body: fast_body,
+            cond: cond.clone(),
+        },
+        StructuredStmt::For {
+            init, cond, step, ..
+        } => StructuredStmt::For {
             init: init.clone(),
             cond: cond.clone(),
             step: step.clone(),
@@ -409,14 +484,22 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
         then_body.push(StructuredStmt::Ir(IrStmt::AssignTemp {
             id: *id,
             ty: elem.to_ir_type(),
-            value: IrExpr::ArrayLoad { elem: elem.clone(), array: Box::new(sample[r].clone()), index: Box::new(index_expr(ix)) },
+            value: IrExpr::ArrayLoad {
+                elem: elem.clone(),
+                array: Box::new(sample[r].clone()),
+                index: Box::new(index_expr(ix)),
+            },
         }));
     }
     then_body.push(fast_loop);
     let mut checks = checks.into_iter().rev();
     let last = checks.next()?;
     let cond = checks.fold(last, |acc, c| IrCondition::And(Box::new(c), Box::new(acc)));
-    Some(StructuredStmt::If { cond, then_body, else_body: vec![s.clone()] })
+    Some(StructuredStmt::If {
+        cond,
+        then_body,
+        else_body: vec![s.clone()],
+    })
 }
 
 fn replace_in_body(stmts: &mut [StructuredStmt], f: &mut dyn FnMut(&mut IrExpr)) {
@@ -427,7 +510,11 @@ fn replace_in_body(stmts: &mut [StructuredStmt], f: &mut dyn FnMut(&mut IrExpr))
                     visit_exprs_mut(e, f);
                 }
             }
-            StructuredStmt::If { cond, then_body, else_body } => {
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
                 visit_cond_mut(cond, f);
                 replace_in_body(then_body, f);
                 replace_in_body(else_body, f);
@@ -459,8 +546,18 @@ struct Fx {
 
 enum Node {
     Plain(IrStmt, Fx),
-    Store { stmt: IrStmt, key: Key, throws: bool, dropped: bool },
-    If { cond: IrCondition, fx: Fx, then_body: Vec<Node>, else_body: Vec<Node> },
+    Store {
+        stmt: IrStmt,
+        key: Key,
+        throws: bool,
+        dropped: bool,
+    },
+    If {
+        cond: IrCondition,
+        fx: Fx,
+        then_body: Vec<Node>,
+        else_body: Vec<Node>,
+    },
 }
 
 struct Forward<'a> {
@@ -486,7 +583,10 @@ impl Forward<'_> {
             IrExpr::IntConst(c) => Index::Const(*c),
             _ => Index::Var(var_of(index).filter(|v| !self.stepped.contains(v))?),
         };
-        Some(Key { root: self.root(array)?, index })
+        Some(Key {
+            root: self.root(array)?,
+            index,
+        })
     }
 
     fn block(&mut self, stmts: Vec<StructuredStmt>, st: &mut State) -> Option<Vec<Node>> {
@@ -494,7 +594,11 @@ impl Forward<'_> {
         for s in stmts {
             match s {
                 StructuredStmt::Ir(ir) => self.stmt(ir, st, &mut out),
-                StructuredStmt::If { mut cond, then_body, else_body } => {
+                StructuredStmt::If {
+                    mut cond,
+                    then_body,
+                    else_body,
+                } => {
                     let mut fx = Fx::default();
                     let mut acc = Vec::new();
                     self.cond(&mut cond, false, st, &mut fx, &mut acc);
@@ -503,9 +607,18 @@ impl Forward<'_> {
                     let mut b = st.clone();
                     let then_body = self.block(then_body, &mut a)?;
                     let else_body = self.block(else_body, &mut b)?;
-                    st.known = a.known.into_iter().filter(|(k, v)| b.known.get(k) == Some(v)).collect();
+                    st.known = a
+                        .known
+                        .into_iter()
+                        .filter(|(k, v)| b.known.get(k) == Some(v))
+                        .collect();
                     st.accessed = a.accessed.intersection(&b.accessed).copied().collect();
-                    out.push(Node::If { cond, fx, then_body, else_body });
+                    out.push(Node::If {
+                        cond,
+                        fx,
+                        then_body,
+                        else_body,
+                    });
                 }
                 _ => return None,
             }
@@ -516,7 +629,13 @@ impl Forward<'_> {
     fn stmt(&mut self, mut ir: IrStmt, st: &mut State, out: &mut Vec<Node>) {
         let mut fx = Fx::default();
         let mut acc = Vec::new();
-        if let IrStmt::ArrayStore { elem, array, index, value } = &mut ir {
+        if let IrStmt::ArrayStore {
+            elem,
+            array,
+            index,
+            value,
+        } = &mut ir
+        {
             self.expr(array, false, st, &mut fx, &mut acc);
             self.expr(index, false, st, &mut fx, &mut acc);
             self.expr(value, false, st, &mut fx, &mut acc);
@@ -541,10 +660,20 @@ impl Forward<'_> {
             let mut v = std::mem::replace(value, IrExpr::Temp(id, ty.clone()));
             if ty == IrType::Int {
                 // the array would hold it as a 32-bit integer
-                v = IrExpr::BinOp { op: BinOp::IOr, lhs: Box::new(v), rhs: Box::new(IrExpr::IntConst(0)), ty: IrType::Int };
+                v = IrExpr::BinOp {
+                    op: BinOp::IOr,
+                    lhs: Box::new(v),
+                    rhs: Box::new(IrExpr::IntConst(0)),
+                    ty: IrType::Int,
+                };
             }
             out.push(Node::Plain(IrStmt::AssignTemp { id, ty, value: v }, fx));
-            out.push(Node::Store { stmt: ir, key, throws, dropped: false });
+            out.push(Node::Store {
+                stmt: ir,
+                key,
+                throws,
+                dropped: false,
+            });
             st.known.insert(key, id);
             st.accessed.insert(key);
             return;
@@ -558,17 +687,23 @@ impl Forward<'_> {
                 self.expr(value, false, st, &mut fx, &mut acc);
                 fx.assigns = Some(Var::Temp(*id));
             }
-            IrStmt::AssignStackReg { value, .. } | IrStmt::PutStatic { value, .. } | IrStmt::Expr(value) => {
+            IrStmt::AssignStackReg { value, .. }
+            | IrStmt::PutStatic { value, .. }
+            | IrStmt::Expr(value) => {
                 self.expr(value, false, st, &mut fx, &mut acc);
             }
-            IrStmt::PutField { receiver, value, .. } => {
+            IrStmt::PutField {
+                receiver, value, ..
+            } => {
                 self.expr(receiver, false, st, &mut fx, &mut acc);
                 self.expr(value, false, st, &mut fx, &mut acc);
                 if !matches!(receiver, IrExpr::This(_)) {
                     fx.throws = true;
                 }
             }
-            IrStmt::MonitorEnter(_) | IrStmt::MonitorExit(_) | IrStmt::ArrayStore { .. } => fx.throws = true,
+            IrStmt::MonitorEnter(_) | IrStmt::MonitorExit(_) | IrStmt::ArrayStore { .. } => {
+                fx.throws = true
+            }
         }
         st.accessed.extend(acc);
         if let Some(v) = fx.assigns {
@@ -610,7 +745,9 @@ impl Forward<'_> {
             }
             IrExpr::ArrayLength(x) => {
                 self.expr(x, cond, st, fx, acc);
-                let seen = self.root(x).is_some_and(|r| st.accessed.iter().any(|k| k.root == r));
+                let seen = self
+                    .root(x)
+                    .is_some_and(|r| st.accessed.iter().any(|k| k.root == r));
                 if !seen {
                     fx.throws = true;
                 }
@@ -640,14 +777,23 @@ impl Forward<'_> {
             }
             IrExpr::Invoke { .. } => {
                 let pure = is_pure_jdk_call(e);
-                let IrExpr::Invoke { method, receiver, args, .. } = e else { unreachable!() };
+                let IrExpr::Invoke {
+                    method,
+                    receiver,
+                    args,
+                    ..
+                } = e
+                else {
+                    unreachable!()
+                };
                 if let Some(r) = receiver {
                     self.expr(r, cond, st, fx, acc);
                 }
                 for a in args.iter_mut() {
                     self.expr(a, cond, st, fx, acc);
                 }
-                let exact = method.name.ends_with("Exact") || matches!(method.name.as_str(), "floorDiv" | "floorMod");
+                let exact = method.name.ends_with("Exact")
+                    || matches!(method.name.as_str(), "floorDiv" | "floorMod");
                 if !pure || exact {
                     fx.throws = true;
                 }
@@ -662,7 +808,12 @@ impl Forward<'_> {
                 }
                 fx.throws = true;
             }
-            IrExpr::Ternary { cond: c, then_expr, else_expr, .. } => {
+            IrExpr::Ternary {
+                cond: c,
+                then_expr,
+                else_expr,
+                ..
+            } => {
                 self.cond(c, cond, st, fx, acc);
                 self.expr(then_expr, true, st, fx, acc);
                 self.expr(else_expr, true, st, fx, acc);
@@ -689,7 +840,14 @@ impl Forward<'_> {
         }
     }
 
-    fn cond(&mut self, c: &mut IrCondition, cond: bool, st: &State, fx: &mut Fx, acc: &mut Vec<Key>) {
+    fn cond(
+        &mut self,
+        c: &mut IrCondition,
+        cond: bool,
+        st: &State,
+        fx: &mut Fx,
+        acc: &mut Vec<Key>,
+    ) {
         match c {
             IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
                 self.expr(lhs, cond, st, fx, acc);
@@ -712,7 +870,12 @@ fn drop_dead_stores(nodes: &mut [Node], mut later: BTreeSet<Key>) -> (BTreeSet<K
     for n in nodes.iter_mut().rev() {
         match n {
             Node::Plain(_, fx) => apply(fx, &mut later),
-            Node::Store { key, throws, dropped: d, .. } => {
+            Node::Store {
+                key,
+                throws,
+                dropped: d,
+                ..
+            } => {
                 if !*throws && later.contains(key) {
                     *d = true;
                     dropped += 1;
@@ -723,7 +886,12 @@ fn drop_dead_stores(nodes: &mut [Node], mut later: BTreeSet<Key>) -> (BTreeSet<K
                     later.insert(*key);
                 }
             }
-            Node::If { fx, then_body, else_body, .. } => {
+            Node::If {
+                fx,
+                then_body,
+                else_body,
+                ..
+            } => {
                 let (a, da) = drop_dead_stores(then_body, later.clone());
                 let (b, db) = drop_dead_stores(else_body, later.clone());
                 dropped += da + db;
@@ -751,9 +919,18 @@ fn lower(nodes: Vec<Node>) -> Vec<StructuredStmt> {
     for n in nodes {
         match n {
             Node::Plain(ir, _) => out.push(StructuredStmt::Ir(ir)),
-            Node::Store { stmt, dropped: false, .. } => out.push(StructuredStmt::Ir(stmt)),
+            Node::Store {
+                stmt,
+                dropped: false,
+                ..
+            } => out.push(StructuredStmt::Ir(stmt)),
             Node::Store { dropped: true, .. } => {}
-            Node::If { cond, then_body, else_body, .. } => out.push(StructuredStmt::If {
+            Node::If {
+                cond,
+                then_body,
+                else_body,
+                ..
+            } => out.push(StructuredStmt::If {
                 cond,
                 then_body: lower(then_body),
                 else_body: lower(else_body),
@@ -777,29 +954,59 @@ mod tests {
         IrExpr::Temp(id, int_array())
     }
     fn lv(slot: u16) -> LocalVar {
-        LocalVar { slot, bucket: TypeBucket::Int }
+        LocalVar {
+            slot,
+            bucket: TypeBucket::Int,
+        }
     }
     fn local(slot: u16) -> IrExpr {
         IrExpr::Local(lv(slot), IrType::Int)
     }
     fn load(a: IrExpr, i: IrExpr) -> IrExpr {
-        IrExpr::ArrayLoad { elem: ArrayElemType::Int, array: Box::new(a), index: Box::new(i) }
+        IrExpr::ArrayLoad {
+            elem: ArrayElemType::Int,
+            array: Box::new(a),
+            index: Box::new(i),
+        }
     }
     fn store(a: IrExpr, i: IrExpr, v: IrExpr) -> StructuredStmt {
-        StructuredStmt::Ir(IrStmt::ArrayStore { elem: ArrayElemType::Int, array: a, index: i, value: v })
+        StructuredStmt::Ir(IrStmt::ArrayStore {
+            elem: ArrayElemType::Int,
+            array: a,
+            index: i,
+            value: v,
+        })
     }
     fn add(a: IrExpr, b: IrExpr) -> IrExpr {
-        IrExpr::BinOp { op: BinOp::IAdd, lhs: Box::new(a), rhs: Box::new(b), ty: IrType::Int }
+        IrExpr::BinOp {
+            op: BinOp::IAdd,
+            lhs: Box::new(a),
+            rhs: Box::new(b),
+            ty: IrType::Int,
+        }
     }
     fn set(slot: u16, v: IrExpr) -> StructuredStmt {
-        StructuredStmt::Ir(IrStmt::AssignLocal { dst: lv(slot), value: v })
+        StructuredStmt::Ir(IrStmt::AssignLocal {
+            dst: lv(slot),
+            value: v,
+        })
     }
     /// for (i = 0; i < labels.length; i++) { body }, with i local 1 and labels temp 9
     fn each_label(body: Vec<StructuredStmt>) -> StructuredStmt {
         StructuredStmt::For {
-            init: Some(Box::new(IrStmt::AssignLocal { dst: lv(1), value: IrExpr::IntConst(0) })),
-            cond: IrCondition::IntCmp { op: CmpOp::Lt, lhs: local(1), rhs: IrExpr::ArrayLength(Box::new(arr(9))) },
-            step: Some(Box::new(IrStmt::Expr(IrExpr::PostIncLocal { var: lv(1), delta: 1 }))),
+            init: Some(Box::new(IrStmt::AssignLocal {
+                dst: lv(1),
+                value: IrExpr::IntConst(0),
+            })),
+            cond: IrCondition::IntCmp {
+                op: CmpOp::Lt,
+                lhs: local(1),
+                rhs: IrExpr::ArrayLength(Box::new(arr(9))),
+            },
+            step: Some(Box::new(IrStmt::Expr(IrExpr::PostIncLocal {
+                var: lv(1),
+                delta: 1,
+            }))),
             body,
         }
     }
@@ -809,7 +1016,9 @@ mod tests {
     fn stores(stmts: &[StructuredStmt]) -> usize {
         let mut irs = Vec::new();
         collect(stmts, &mut irs, &mut Vec::new());
-        irs.into_iter().filter(|s| matches!(s, IrStmt::ArrayStore { .. })).count()
+        irs.into_iter()
+            .filter(|s| matches!(s, IrStmt::ArrayStore { .. }))
+            .count()
     }
     fn loads_of(stmts: &[StructuredStmt], id: u32) -> usize {
         let mut irs = Vec::new();
@@ -822,7 +1031,8 @@ mod tests {
         let mut n = 0;
         for e in es {
             visit_exprs_pub(e, &mut |x| {
-                if matches!(x, IrExpr::ArrayLoad { array, .. } if matches!(**array, IrExpr::Temp(t, _) if t == id)) {
+                if matches!(x, IrExpr::ArrayLoad { array, .. } if matches!(**array, IrExpr::Temp(t, _) if t == id))
+                {
                     n += 1;
                 }
             });
@@ -850,7 +1060,11 @@ mod tests {
             store(arr(1), v(), add(load(arr(1), v()), local(5))),
             store(arr(2), v(), add(load(arr(2), v()), local(5))),
             StructuredStmt::If {
-                cond: IrCondition::IntCmp { op: CmpOp::Ne, lhs: local(6), rhs: IrExpr::IntConst(0) },
+                cond: IrCondition::IntCmp {
+                    op: CmpOp::Ne,
+                    lhs: local(6),
+                    rhs: IrExpr::IntConst(0),
+                },
                 then_body: vec![
                     set(3, load(arr(3), local(6))),
                     store(arr(1), v(), add(load(arr(1), v()), local(3))),
@@ -868,11 +1082,24 @@ mod tests {
         let original = rotation();
         let mut body = vec![original.clone()];
         assert_eq!(run(&mut body), 1);
-        let StructuredStmt::If { then_body, else_body, .. } = &body[0] else { panic!("a checked copy expected") };
+        let StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } = &body[0]
+        else {
+            panic!("a checked copy expected")
+        };
         // the original loop runs when the check fails
         assert_eq!(else_body, &vec![original]);
         // sine[a] is read once, before the loop
-        assert!(matches!(&then_body[0], StructuredStmt::Ir(IrStmt::AssignTemp { value: IrExpr::ArrayLoad { .. }, .. })));
+        assert!(matches!(
+            &then_body[0],
+            StructuredStmt::Ir(IrStmt::AssignTemp {
+                value: IrExpr::ArrayLoad { .. },
+                ..
+            })
+        ));
         let fast = fast_loop(&body[0]);
         assert_eq!(loads_of(fast, 3), 0);
         // x and y are read once each; of six stores, the first store of x and the last two remain
@@ -890,7 +1117,11 @@ mod tests {
             store(arr(1), local(2), IrExpr::IntConst(1)),
             set(4, load(arr(2), local(1))),
             store(arr(1), local(2), add(load(arr(1), local(2)), local(4))),
-            store(arr(1), local(2), add(load(arr(1), local(2)), IrExpr::IntConst(1))),
+            store(
+                arr(1),
+                local(2),
+                add(load(arr(1), local(2)), IrExpr::IntConst(1)),
+            ),
         ]);
         let mut stmts = vec![body];
         assert_eq!(run(&mut stmts), 1);
@@ -913,10 +1144,16 @@ mod tests {
         ]);
         let mut stmts = vec![body];
         assert_eq!(run(&mut stmts), 1);
-        let StructuredStmt::If { cond, .. } = &stmts[0] else { panic!("a checked copy expected") };
+        let StructuredStmt::If { cond, .. } = &stmts[0] else {
+            panic!("a checked copy expected")
+        };
         let mut checked = Vec::new();
         cond_exprs(cond, &mut checked);
-        assert!(checked.iter().any(|e| matches!(e, IrExpr::ArrayLength(a) if **a == arr(2))));
+        assert!(
+            checked
+                .iter()
+                .any(|e| matches!(e, IrExpr::ArrayLength(a) if **a == arr(2)))
+        );
         let fast = fast_loop(&stmts[0]);
         assert_eq!(loads_of(fast, 2), 0);
         assert_eq!(stores(fast), 1);
@@ -926,26 +1163,67 @@ mod tests {
     fn a_loop_with_a_call_or_a_reassigned_array_is_left_alone() {
         let call = StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
             kind: lazarus_ir::InvokeKind::Static,
-            method: MemberRef { owner: "M".into(), name: "f".into(), descriptor: "()V".into(), is_interface: false },
+            method: MemberRef {
+                owner: "M".into(),
+                name: "f".into(),
+                descriptor: "()V".into(),
+                is_interface: false,
+            },
             receiver: None,
             args: vec![],
             ret_ty: IrType::Void,
         }));
-        let StructuredStmt::For { init, cond, step, mut body } = rotation() else { unreachable!() };
+        let StructuredStmt::For {
+            init,
+            cond,
+            step,
+            mut body,
+        } = rotation()
+        else {
+            unreachable!()
+        };
         body.push(call);
-        let mut with_call = vec![StructuredStmt::For { init, cond, step, body }];
+        let mut with_call = vec![StructuredStmt::For {
+            init,
+            cond,
+            step,
+            body,
+        }];
         assert_eq!(run(&mut with_call), 0);
 
-        let StructuredStmt::For { init, cond, step, mut body } = rotation() else { unreachable!() };
-        body.push(StructuredStmt::Ir(IrStmt::AssignTemp { id: 1, ty: int_array(), value: arr(2) }));
-        let mut reassigned = vec![StructuredStmt::For { init, cond, step, body }];
+        let StructuredStmt::For {
+            init,
+            cond,
+            step,
+            mut body,
+        } = rotation()
+        else {
+            unreachable!()
+        };
+        body.push(StructuredStmt::Ir(IrStmt::AssignTemp {
+            id: 1,
+            ty: int_array(),
+            value: arr(2),
+        }));
+        let mut reassigned = vec![StructuredStmt::For {
+            init,
+            cond,
+            step,
+            body,
+        }];
         assert_eq!(run(&mut reassigned), 0);
     }
 
     #[test]
     fn a_reassigned_index_ends_what_is_known() {
         // x[v] += 1; v = labels[i]; x[v] += 1 three times: the second v is another element
-        let inc = || store(arr(1), local(2), add(load(arr(1), local(2)), IrExpr::IntConst(1)));
+        let inc = || {
+            store(
+                arr(1),
+                local(2),
+                add(load(arr(1), local(2)), IrExpr::IntConst(1)),
+            )
+        };
         let body = each_label(vec![
             set(2, load(arr(9), local(1))),
             inc(),

@@ -1,15 +1,15 @@
 import type { AudioFormat } from './AudioFormat';
-import { pageLink } from '../../../web/page-link';
-import { PcmOut } from '../../../web/pcm-out';
+import { PcmOut, pcmOutEnabled } from '../../../web/pcm-out';
 
 function wallClockSec(): number {
     return (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
 }
 
 // javax.sound.sampled.SourceDataLine
-// On the page's main thread: Web Audio API scheduled PCM buffers with an exact 1.0x monotonic
-// playhead clock. In a worker: samples go to the page's PCM worklet (`web/pcm-out.ts`), which
-// reports how far it has played; until it plays (no user gesture yet), a wall clock paces writes.
+// Samples go to the page's PCM worklet (`web/pcm-out.ts`), which plays them on the audio thread
+// from its own buffer and reports how far it has played; until it plays (no user gesture yet), a
+// wall clock paces writes. Where the host has no worklet (a page that is not a secure context):
+// Web Audio API scheduled PCM buffers with an exact 1.0x monotonic playhead clock.
 export class SourceDataLine {
     private static readonly COALESCE_FRAMES = 1024;
 
@@ -27,7 +27,7 @@ export class SourceDataLine {
 
     private format: AudioFormat | null;
     private bufferBytes: number;
-    /** the worklet line, when the client runs in a worker */
+    /** the worklet line, when the host plays lines through the worklet */
     private out: PcmOut | null = null;
 
     constructor(format: AudioFormat | null, bufferBytes: number) {
@@ -70,7 +70,7 @@ export class SourceDataLine {
 
     private ensureContext(): AudioContext | null {
         if (this.ctx !== null) return this.ctx;
-        if (pageLink() !== null) return null;
+        if (pcmOutEnabled()) return null;
         const AudioCtx =
             typeof window !== 'undefined'
                 ? window.AudioContext ??
@@ -111,7 +111,7 @@ export class SourceDataLine {
         if (bufferSize !== undefined) this.bufferBytes = bufferSize | 0;
         this.opened = true;
         this.pendingFrames = 0;
-        if (pageLink() !== null) {
+        if (pcmOutEnabled()) {
             this.out?.close();
             this.out = new PcmOut(this.getSampleRate());
         }

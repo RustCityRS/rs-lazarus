@@ -17,7 +17,9 @@ pub enum Var {
 
 /// The variables of `body` read where they may not have been assigned yet.
 pub fn read_unassigned(body: &[StructuredStmt]) -> HashSet<Var> {
-    let mut da = Da { early: HashSet::new() };
+    let mut da = Da {
+        early: HashSet::new(),
+    };
     da.block(body, Some(HashSet::new()));
     da.early
 }
@@ -50,7 +52,11 @@ impl Da {
         let cur = st.unwrap_or_default();
         match s {
             StructuredStmt::Ir(ir) => Some(self.ir(ir, cur)),
-            StructuredStmt::If { cond, then_body, else_body } => {
+            StructuredStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
                 self.cond(cond, &cur);
                 let a = self.block(then_body, Some(cur.clone()));
                 let b = self.block(else_body, Some(cur));
@@ -63,7 +69,12 @@ impl Da {
                 self.block(body, Some(cur.clone()));
                 Some(cur)
             }
-            StructuredStmt::For { init, cond, step, body } => {
+            StructuredStmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
                 let cur = match init {
                     Some(i) => self.ir(i, cur),
                     None => cur,
@@ -84,7 +95,11 @@ impl Da {
                 self.block(body, Some(cur.clone()));
                 Some(cur)
             }
-            StructuredStmt::Switch { expr, cases, default } => {
+            StructuredStmt::Switch {
+                expr,
+                cases,
+                default,
+            } => {
                 self.expr(expr, &cur);
                 for (_, b) in cases {
                     self.block(b, Some(cur.clone()));
@@ -150,12 +165,19 @@ impl Da {
             | IrStmt::Expr(value)
             | IrStmt::MonitorEnter(value)
             | IrStmt::MonitorExit(value) => self.expr(value, &cur),
-            IrStmt::ArrayStore { array, index, value, .. } => {
+            IrStmt::ArrayStore {
+                array,
+                index,
+                value,
+                ..
+            } => {
                 self.expr(array, &cur);
                 self.expr(index, &cur);
                 self.expr(value, &cur);
             }
-            IrStmt::PutField { receiver, value, .. } => {
+            IrStmt::PutField {
+                receiver, value, ..
+            } => {
                 self.expr(receiver, &cur);
                 self.expr(value, &cur);
             }

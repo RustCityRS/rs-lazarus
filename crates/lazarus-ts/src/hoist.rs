@@ -27,18 +27,33 @@ use lazarus_ir::{InvokeKind, IrCondition, IrExpr, IrStmt};
 /// cannot wait and writes nothing the client can see (`Math.sqrt`, `Float.floatToRawIntBits`...).
 /// A call to one is no barrier for the loop passes, which otherwise treat a call as anything.
 pub(crate) fn is_pure_jdk_call(e: &IrExpr) -> bool {
-    let IrExpr::Invoke { kind: InvokeKind::Static, method, .. } = e else {
+    let IrExpr::Invoke {
+        kind: InvokeKind::Static,
+        method,
+        ..
+    } = e
+    else {
         return false;
     };
     match method.owner.as_str() {
         "java/lang/Math" | "java/lang/StrictMath" => true,
         "java/lang/Float" => matches!(
             method.name.as_str(),
-            "floatToRawIntBits" | "floatToIntBits" | "intBitsToFloat" | "isNaN" | "isInfinite" | "compare"
+            "floatToRawIntBits"
+                | "floatToIntBits"
+                | "intBitsToFloat"
+                | "isNaN"
+                | "isInfinite"
+                | "compare"
         ),
         "java/lang/Double" => matches!(
             method.name.as_str(),
-            "doubleToRawLongBits" | "doubleToLongBits" | "longBitsToDouble" | "isNaN" | "isInfinite" | "compare"
+            "doubleToRawLongBits"
+                | "doubleToLongBits"
+                | "longBitsToDouble"
+                | "isNaN"
+                | "isInfinite"
+                | "compare"
         ),
         "java/lang/Integer" | "java/lang/Long" => matches!(
             method.name.as_str(),
@@ -119,7 +134,11 @@ pub(crate) fn is_quiet(s: &StructuredStmt, this_class: &str, lazy: &BTreeSet<Str
 pub(crate) fn has_dispatch(stmts: &[StructuredStmt]) -> bool {
     stmts.iter().any(|s| match s {
         StructuredStmt::Dispatch { .. } => true,
-        StructuredStmt::If { then_body, else_body, .. } => has_dispatch(then_body) || has_dispatch(else_body),
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => has_dispatch(then_body) || has_dispatch(else_body),
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
@@ -173,7 +192,11 @@ impl Env<'_> {
                         *next_temp += 1;
                         let ty = read.ty();
                         map.insert(key, IrExpr::Temp(id, ty.clone()));
-                        pre.push(StructuredStmt::Ir(IrStmt::AssignTemp { id, ty, value: read }));
+                        pre.push(StructuredStmt::Ir(IrStmt::AssignTemp {
+                            id,
+                            ty,
+                            value: read,
+                        }));
                     }
                     if !pre.is_empty() {
                         replace_in_stmt(&mut stmts[i], &map);
@@ -201,22 +224,36 @@ impl Env<'_> {
                 if self.lazy_elsewhere(&field.owner) {
                     s.barrier = true;
                 } else {
-                    let key = (true, field.owner.clone(), field.name.clone(), field.descriptor.clone());
+                    let key = (
+                        true,
+                        field.owner.clone(),
+                        field.name.clone(),
+                        field.descriptor.clone(),
+                    );
                     s.reads.entry(key).or_insert_with(|| x.clone());
                 }
             }
-            IrExpr::GetField { field, receiver, .. } if matches!(**receiver, IrExpr::This(_)) => {
-                let key = (false, field.owner.clone(), field.name.clone(), field.descriptor.clone());
+            IrExpr::GetField {
+                field, receiver, ..
+            } if matches!(**receiver, IrExpr::This(_)) => {
+                let key = (
+                    false,
+                    field.owner.clone(),
+                    field.name.clone(),
+                    field.descriptor.clone(),
+                );
                 s.reads.entry(key).or_insert_with(|| x.clone());
             }
             IrExpr::PostIncField { field, .. } => {
-                s.written.insert((field.name.clone(), field.descriptor.clone()));
+                s.written
+                    .insert((field.name.clone(), field.descriptor.clone()));
             }
             IrExpr::PostIncStatic { field, .. } => {
                 if self.lazy_elsewhere(&field.owner) {
                     s.barrier = true;
                 }
-                s.written.insert((field.name.clone(), field.descriptor.clone()));
+                s.written
+                    .insert((field.name.clone(), field.descriptor.clone()));
             }
             e if is_pure_jdk_call(e) => {}
             IrExpr::Invoke { .. }
@@ -248,7 +285,12 @@ impl Env<'_> {
             | IrStmt::AssignTemp { value, .. }
             | IrStmt::AssignStackReg { value, .. }
             | IrStmt::Expr(value) => self.scan_expr(value, s),
-            IrStmt::ArrayStore { array, index, value, .. } => {
+            IrStmt::ArrayStore {
+                array,
+                index,
+                value,
+                ..
+            } => {
                 self.scan_expr(array, s);
                 self.scan_expr(index, s);
                 self.scan_expr(value, s);
@@ -257,11 +299,17 @@ impl Env<'_> {
                 if self.lazy_elsewhere(&field.owner) {
                     s.barrier = true;
                 }
-                s.written.insert((field.name.clone(), field.descriptor.clone()));
+                s.written
+                    .insert((field.name.clone(), field.descriptor.clone()));
                 self.scan_expr(value, s);
             }
-            IrStmt::PutField { field, receiver, value } => {
-                s.written.insert((field.name.clone(), field.descriptor.clone()));
+            IrStmt::PutField {
+                field,
+                receiver,
+                value,
+            } => {
+                s.written
+                    .insert((field.name.clone(), field.descriptor.clone()));
                 self.scan_expr(receiver, s);
                 self.scan_expr(value, s);
             }
@@ -273,7 +321,11 @@ impl Env<'_> {
         for st in stmts {
             match st {
                 StructuredStmt::Ir(i) => self.scan_ir(i, s),
-                StructuredStmt::If { cond, then_body, else_body } => {
+                StructuredStmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
                     self.scan_cond(cond, s);
                     self.scan_stmts(then_body, s);
                     self.scan_stmts(else_body, s);
@@ -282,7 +334,12 @@ impl Env<'_> {
                     self.scan_cond(cond, s);
                     self.scan_stmts(body, s);
                 }
-                StructuredStmt::For { init, cond, step, body } => {
+                StructuredStmt::For {
+                    init,
+                    cond,
+                    step,
+                    body,
+                } => {
                     if let Some(i) = init {
                         self.scan_ir(i, s);
                     }
@@ -293,7 +350,11 @@ impl Env<'_> {
                     self.scan_stmts(body, s);
                 }
                 StructuredStmt::Loop { body } => self.scan_stmts(body, s),
-                StructuredStmt::Switch { expr, cases, default } => {
+                StructuredStmt::Switch {
+                    expr,
+                    cases,
+                    default,
+                } => {
                     self.scan_expr(expr, s);
                     for (_, b) in cases {
                         self.scan_stmts(b, s);
@@ -306,7 +367,9 @@ impl Env<'_> {
                         self.scan_stmts(&c.body, s);
                     }
                 }
-                StructuredStmt::Labeled { body, .. } => self.scan_stmts(std::slice::from_ref(&**body), s),
+                StructuredStmt::Labeled { body, .. } => {
+                    self.scan_stmts(std::slice::from_ref(&**body), s)
+                }
                 StructuredStmt::Return(Some(e)) | StructuredStmt::Throw(e) => self.scan_expr(e, s),
                 StructuredStmt::ReturnBool(c) => self.scan_cond(c, s),
                 StructuredStmt::Return(None)
@@ -320,9 +383,16 @@ impl Env<'_> {
     }
 }
 
-pub(crate) fn for_each_child_body(s: &mut StructuredStmt, f: &mut dyn FnMut(&mut Vec<StructuredStmt>)) {
+pub(crate) fn for_each_child_body(
+    s: &mut StructuredStmt,
+    f: &mut dyn FnMut(&mut Vec<StructuredStmt>),
+) {
     match s {
-        StructuredStmt::If { then_body, else_body, .. } => {
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
             f(then_body);
             f(else_body);
         }
@@ -350,12 +420,15 @@ pub(crate) fn for_each_child_body(s: &mut StructuredStmt, f: &mut dyn FnMut(&mut
 fn hoisted(e: &IrExpr, map: &BTreeMap<Key, IrExpr>) -> Option<IrExpr> {
     let key = match e {
         IrExpr::GetStatic { field, .. } => (true, &field.owner, &field.name, &field.descriptor),
-        IrExpr::GetField { field, receiver, .. } if matches!(**receiver, IrExpr::This(_)) => {
+        IrExpr::GetField {
+            field, receiver, ..
+        } if matches!(**receiver, IrExpr::This(_)) => {
             (false, &field.owner, &field.name, &field.descriptor)
         }
         _ => return None,
     };
-    map.get(&(key.0, key.1.clone(), key.2.clone(), key.3.clone())).cloned()
+    map.get(&(key.0, key.1.clone(), key.2.clone(), key.3.clone()))
+        .cloned()
 }
 
 fn replace_expr(e: &mut IrExpr, map: &BTreeMap<Key, IrExpr>) {
@@ -389,10 +462,12 @@ fn replace_ir(st: &mut IrStmt, map: &BTreeMap<Key, IrExpr>) {
 fn replace_in_stmt(s: &mut StructuredStmt, map: &BTreeMap<Key, IrExpr>) {
     match s {
         StructuredStmt::Ir(i) => replace_ir(i, map),
-        StructuredStmt::If { cond, .. } | StructuredStmt::While { cond, .. } | StructuredStmt::DoWhile { cond, .. } => {
-            replace_cond(cond, map)
-        }
-        StructuredStmt::For { init, cond, step, .. } => {
+        StructuredStmt::If { cond, .. }
+        | StructuredStmt::While { cond, .. }
+        | StructuredStmt::DoWhile { cond, .. } => replace_cond(cond, map),
+        StructuredStmt::For {
+            init, cond, step, ..
+        } => {
             if let Some(i) = init {
                 replace_ir(i, map);
             }
@@ -450,16 +525,26 @@ pub(crate) fn max_temp(stmts: &[StructuredStmt]) -> Option<u32> {
         for s in stmts {
             match s {
                 StructuredStmt::Ir(i) => ir(i, see),
-                StructuredStmt::If { cond: c, then_body, else_body } => {
+                StructuredStmt::If {
+                    cond: c,
+                    then_body,
+                    else_body,
+                } => {
                     cond(c, see);
                     block(then_body, see);
                     block(else_body, see);
                 }
-                StructuredStmt::While { cond: c, body } | StructuredStmt::DoWhile { body, cond: c } => {
+                StructuredStmt::While { cond: c, body }
+                | StructuredStmt::DoWhile { body, cond: c } => {
                     cond(c, see);
                     block(body, see);
                 }
-                StructuredStmt::For { init, cond: c, step, body } => {
+                StructuredStmt::For {
+                    init,
+                    cond: c,
+                    step,
+                    body,
+                } => {
                     if let Some(i) = init {
                         ir(i, see);
                     }
@@ -470,7 +555,11 @@ pub(crate) fn max_temp(stmts: &[StructuredStmt]) -> Option<u32> {
                     block(body, see);
                 }
                 StructuredStmt::Loop { body } => block(body, see),
-                StructuredStmt::Switch { expr: e, cases, default } => {
+                StructuredStmt::Switch {
+                    expr: e,
+                    cases,
+                    default,
+                } => {
                     expr(e, see);
                     for (_, b) in cases {
                         block(b, see);
@@ -501,10 +590,18 @@ mod tests {
     use lazarus_ir::{ArrayElemType, CmpOp, IrType, LocalVar, TypeBucket};
 
     fn local(slot: u16) -> LocalVar {
-        LocalVar { slot, bucket: TypeBucket::Int }
+        LocalVar {
+            slot,
+            bucket: TypeBucket::Int,
+        }
     }
     fn member(owner: &str, name: &str) -> MemberRef {
-        MemberRef { owner: owner.into(), name: name.into(), descriptor: "[I".into(), is_interface: false }
+        MemberRef {
+            owner: owner.into(),
+            name: name.into(),
+            descriptor: "[I".into(),
+            is_interface: false,
+        }
     }
     fn this_field(name: &str) -> IrExpr {
         IrExpr::GetField {
@@ -514,7 +611,10 @@ mod tests {
         }
     }
     fn static_of(owner: &str, name: &str) -> IrExpr {
-        IrExpr::GetStatic { field: member(owner, name), ty: IrType::Array(Box::new(ArrayElemType::Int)) }
+        IrExpr::GetStatic {
+            field: member(owner, name),
+            ty: IrType::Array(Box::new(ArrayElemType::Int)),
+        }
     }
     /// `while (i < 10) { a[i] = b[i]; ...extra }`
     fn copy_loop(a: IrExpr, b: IrExpr, extra: Vec<StructuredStmt>) -> StructuredStmt {
@@ -523,15 +623,31 @@ mod tests {
             elem: ArrayElemType::Int,
             array: a,
             index: i(),
-            value: IrExpr::ArrayLoad { elem: ArrayElemType::Int, array: Box::new(b), index: Box::new(i()) },
+            value: IrExpr::ArrayLoad {
+                elem: ArrayElemType::Int,
+                array: Box::new(b),
+                index: Box::new(i()),
+            },
         })];
         body.extend(extra);
-        StructuredStmt::While { cond: IrCondition::IntCmp { op: CmpOp::Lt, lhs: i(), rhs: IrExpr::IntConst(10) }, body }
+        StructuredStmt::While {
+            cond: IrCondition::IntCmp {
+                op: CmpOp::Lt,
+                lhs: i(),
+                rhs: IrExpr::IntConst(10),
+            },
+            body,
+        }
     }
     fn call() -> StructuredStmt {
         StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
             kind: lazarus_ir::InvokeKind::Static,
-            method: MemberRef { owner: "M".into(), name: "f".into(), descriptor: "()V".into(), is_interface: false },
+            method: MemberRef {
+                owner: "M".into(),
+                name: "f".into(),
+                descriptor: "()V".into(),
+                is_interface: false,
+            },
             receiver: None,
             args: vec![],
             ret_ty: IrType::Void,
@@ -547,11 +663,21 @@ mod tests {
         let mut body = vec![copy_loop(this_field("a"), static_of("Other", "b"), vec![])];
         assert_eq!(hoist(&mut body, &[]), 2);
         assert_eq!(body.len(), 3);
-        assert!(body[..2].iter().all(|s| matches!(s, StructuredStmt::Ir(IrStmt::AssignTemp { .. }))));
-        let StructuredStmt::While { body: inner, .. } = &body[2] else { panic!("loop expected") };
-        let StructuredStmt::Ir(IrStmt::ArrayStore { array, value, .. }) = &inner[0] else { panic!("store expected") };
+        assert!(
+            body[..2]
+                .iter()
+                .all(|s| matches!(s, StructuredStmt::Ir(IrStmt::AssignTemp { .. })))
+        );
+        let StructuredStmt::While { body: inner, .. } = &body[2] else {
+            panic!("loop expected")
+        };
+        let StructuredStmt::Ir(IrStmt::ArrayStore { array, value, .. }) = &inner[0] else {
+            panic!("store expected")
+        };
         assert!(matches!(array, IrExpr::Temp(..)));
-        assert!(matches!(value, IrExpr::ArrayLoad { array, .. } if matches!(**array, IrExpr::Temp(..))));
+        assert!(
+            matches!(value, IrExpr::ArrayLoad { array, .. } if matches!(**array, IrExpr::Temp(..)))
+        );
     }
 
     #[test]
@@ -566,7 +692,12 @@ mod tests {
     fn a_pure_jdk_function_is_no_barrier() {
         let sqrt = StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
             kind: lazarus_ir::InvokeKind::Static,
-            method: MemberRef { owner: "java/lang/Math".into(), name: "sqrt".into(), descriptor: "(D)D".into(), is_interface: false },
+            method: MemberRef {
+                owner: "java/lang/Math".into(),
+                name: "sqrt".into(),
+                descriptor: "(D)D".into(),
+                is_interface: false,
+            },
             receiver: None,
             args: vec![IrExpr::DoubleConst(2.0)],
             ret_ty: IrType::Double,
@@ -587,7 +718,9 @@ mod tests {
         });
         let mut body = vec![copy_loop(this_field("a"), this_field("b"), vec![write])];
         assert_eq!(hoist(&mut body, &[]), 1);
-        let StructuredStmt::Ir(IrStmt::AssignTemp { value, .. }) = &body[0] else { panic!("hoisted read expected") };
+        let StructuredStmt::Ir(IrStmt::AssignTemp { value, .. }) = &body[0] else {
+            panic!("hoisted read expected")
+        };
         assert!(matches!(value, IrExpr::GetField { field, .. } if field.name == "b"));
     }
 }
