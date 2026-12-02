@@ -53,6 +53,7 @@ impl<'a> About<'a> {
     /// Puts the notice at the top of the project's source files and page, and writes its README.
     pub(crate) fn stamp(&self, out_dir: &Path) -> std::io::Result<()> {
         self.stamp_sources(&out_dir.join("src"))?;
+        self.stamp_tools(&out_dir.join("tools"))?;
         self.stamp_page(&out_dir.join("client.html"))?;
         self.write_readme(out_dir)
     }
@@ -94,10 +95,10 @@ impl<'a> About<'a> {
         ))
     }
 
-    /// The notice for a file of rs-lazarus's `std/src/`, at `path` below it.
+    /// The notice for a file copied from rs-lazarus's `std/`, at `path` (e.g. `std/src/web/host.ts`).
     fn std_notice(&self, path: &str) -> String {
         comment(&format!(
-            "Copied by rs-lazarus from its std/src/{path} into {}. Do not edit: regenerating the \
+            "Copied by rs-lazarus from its {path} into {}. Do not edit: regenerating the \
              client overwrites this file. To fix a problem, push the change to rs-lazarus's main \
              branch: {REPOSITORY}",
             self.origin(),
@@ -121,12 +122,31 @@ impl<'a> About<'a> {
                     stack.push((entry.path(), format!("{relative}/")));
                 } else if kind.is_file() && (name.ends_with(".ts") || name.ends_with(".wgsl")) {
                     let notice = match relative.strip_prefix("std/") {
-                        Some(path) => self.std_notice(path),
+                        Some(path) => self.std_notice(&format!("std/src/{path}")),
                         None => client_notice.clone(),
                     };
                     let text = std::fs::read_to_string(entry.path())?;
                     std::fs::write(entry.path(), format!("{notice}\n{}", without_notice(&text)))?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts the notice at the top of the bundler's files in `tools_dir` (from `std/tools/`).
+    fn stamp_tools(&self, tools_dir: &Path) -> std::io::Result<()> {
+        let Ok(entries) = std::fs::read_dir(tools_dir) else {
+            return Ok(());
+        };
+        for entry in entries {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if entry.file_type()?.is_file() && (name.ends_with(".ts") || name.ends_with(".js")) {
+                let notice = self.std_notice(&format!("std/tools/{name}"));
+                let text = std::fs::read_to_string(entry.path())?;
+                std::fs::write(entry.path(), format!("{notice}\n{}", without_notice(&text)))?;
             }
         }
         Ok(())
@@ -219,12 +239,21 @@ impl<'a> About<'a> {
              `main` branch. The same file documents the parameters above (its `applet` rows). The \
              change reaches this client when it is next regenerated.\n\
              \n\
+             ## Building\n\
+             \n\
+             `bun install`, then `bun run build` builds `dist/` from `src/`, `wasm/`, \
+             `client.html` and `jav_config.ws` with rs-lazarus's own bundler (`tools/`). \
+             `bun run typecheck` \
+             type-checks `src/`.\n\
+             \n\
              ## Contents\n\
              \n\
              - `dist/`: the page, `client.html` and `client.js`{config}\n\
              - `src/`: the client in TypeScript. `src/std/` is rs-lazarus's runtime, copied from \
              its `std/src/`\n\
-             - `wasm/`: the client's WebAssembly modules, built from rs-lazarus's `std/csrc/`\n",
+             - `wasm/`: the client's WebAssembly modules, built from rs-lazarus's `std/csrc/`\n\
+             - `tools/`: the bundler (Bun and Terser), copied from rs-lazarus's `std/tools/`\n\
+             - `client.html`, `jav_config.ws`: what `dist/`'s copies are built from\n",
             config = if has_config {
                 ", and an example `jav_config.ws`"
             } else {
@@ -453,7 +482,7 @@ mod tests {
         assert_eq!(once, twice);
         assert!(once.ends_with(source));
         assert_eq!(without_notice(source), source);
-        let std = format!("{}\n{}", about.std_notice("web/host.ts"), source);
+        let std = format!("{}\n{}", about.std_notice("std/src/web/host.ts"), source);
         assert_eq!(without_notice(&std), source);
     }
 
@@ -462,7 +491,7 @@ mod tests {
         let about = about();
         for notice in [
             about.client_notice(),
-            about.std_notice("natives/jagex3/sw3d.ts"),
+            about.std_notice("std/src/natives/jagex3/sw3d.ts"),
         ] {
             assert!(notice.lines().all(|l| l.len() <= 100), "{notice}");
             let text: Vec<&str> = notice.lines().map(|l| &l[3..]).collect();

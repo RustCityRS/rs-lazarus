@@ -1,8 +1,9 @@
 // Publishes decompiled clients. Each client in `.github/clients.json` is downloaded from the
 // OpenRS2 archive, decompiled with lazarus and pushed to its own branch, `client/<name>`, as a
 // single commit dated when the client was built. The commit holds the output's `dist/` (the
-// bundled page, which needs nothing else), what building it again takes (`src/`, `wasm/`,
-// `tsconfig.json` and `package.json`) and its README.
+// bundled page, which needs nothing else), what building it again takes (`src/`, `wasm/`, the
+// bundler in `tools/`, `client.html`, `jav_config.ws`, `tsconfig.json`, `package.json` and `bun.lock`) and its
+// README.
 //
 //   bun .github/scripts/clients.ts fetch       download the clients into .openrs2/ (files already there are kept)
 //   bun .github/scripts/clients.ts decompile   decompile them into out/<name> and type-check the output
@@ -47,7 +48,7 @@ interface Artifact {
 
 const ARCHIVE = 'https://archive.openrs2.org/clients';
 /** What of a client's output goes on its branch. */
-const PUBLISHED = ['README.md', 'src', 'dist', 'wasm', 'tsconfig.json', 'package.json'];
+const PUBLISHED = ['README.md', 'src', 'dist', 'wasm', 'tools', 'client.html', 'jav_config.ws', 'tsconfig.json', 'package.json', 'bun.lock'];
 const root = resolve(import.meta.dir, '../..');
 const clients: Client[] = JSON.parse(readFileSync(join(root, '.github/clients.json'), 'utf8'));
 const cache = resolve(root, process.env.OPENRS2_CACHE ?? '.openrs2');

@@ -883,7 +883,9 @@ pub fn emit_project(
         options.soundfont_path.as_deref(),
         options.ffmpeg_path.as_deref(),
     )?;
-    write_project_configs(out_dir)?;
+    // the bundler, so the client can build its dist/ by itself
+    let dev_deps = vendor::vendor_tools(out_dir, options.runtime_local_path.as_deref())?;
+    write_project_configs(out_dir, &dev_deps)?;
     // every file says it is generated, and where to change it
     // the client's jav_config.ws: the values of the mapping's `applet` rows
     let values: Vec<(String, String)> = mappings
@@ -913,17 +915,20 @@ pub fn emit_project(
         params,
     );
     about.stamp(out_dir)?;
-    if src_dir.join("boot.ts").is_file() {
-        vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
-    }
-    // the client's parameters, which a server serves next to the page
-    if !values.is_empty() {
+    // the client's parameters, which a server serves next to the page: the bundler copies them
+    // into dist/, as it does client.html
+    let config_path = out_dir.join("jav_config.ws");
+    if values.is_empty() {
+        let _ = std::fs::remove_file(&config_path);
+    } else {
         let text: String = values
             .iter()
             .map(|(name, value)| format!("param={name}={value}\n"))
             .collect();
-        std::fs::create_dir_all(out_dir.join("dist"))?;
-        std::fs::write(out_dir.join("dist").join("jav_config.ws"), text)?;
+        std::fs::write(&config_path, text)?;
+    }
+    if src_dir.join("boot.ts").is_file() {
+        vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
     }
 
     Ok(summary)
@@ -3895,16 +3900,22 @@ void bootApplet(applet, {init_cb}, {{
     Ok(())
 }
 
-/// The `@webgpu/types` a client with the GPU driver type-checks against (`std/src/gpu/index.ts`
-/// references them); the same version as in `std/package.json`.
-const WEBGPU_TYPES_VERSION: &str = "0.1.74";
-
-fn write_project_configs(out_dir: &Path) -> Result<()> {
-    let webgpu = if out_dir.join("src").join("std").join("gpu").is_dir() {
-        format!("    \"@webgpu/types\": \"{WEBGPU_TYPES_VERSION}\",\n")
-    } else {
-        String::new()
-    };
+/// Writes the client's `package.json` and `tsconfig.json`. Its dev dependencies are `std`'s
+/// (`dev_deps`, from `std/package.json`): what type-checking it and building its `dist/` take,
+/// leaving out `@webgpu/types` for a client without the GPU driver.
+fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)]) -> Result<()> {
+    let gpu = out_dir.join("src").join("std").join("gpu").is_dir();
+    let deps: Vec<String> = dev_deps
+        .iter()
+        .filter(|(name, _)| gpu || name != "@webgpu/types")
+        .map(|(name, version)| {
+            format!(
+                "    {}: {}",
+                serde_json::Value::from(name.as_str()),
+                serde_json::Value::from(version.as_str())
+            )
+        })
+        .collect();
     let pkg = format!(
         r#"{{
   "name": "lazarus-decompiled-client",
@@ -3912,13 +3923,14 @@ fn write_project_configs(out_dir: &Path) -> Result<()> {
   "type": "module",
   "scripts": {{
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/boot.ts --outdir dist --entry-naming client.js --target browser --minify"
+    "build": "bun tools/bundle.ts ."
   }},
   "devDependencies": {{
-{webgpu}    "typescript": "7.0.2"
+{}
   }}
 }}
-"#
+"#,
+        deps.join(",\n")
     );
     std::fs::write(out_dir.join("package.json"), pkg)?;
 

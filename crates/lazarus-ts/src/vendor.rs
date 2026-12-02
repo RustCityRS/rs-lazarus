@@ -210,6 +210,41 @@ fn runtime_closure(rt_src: &Path, seeds: &BTreeSet<String>) -> BTreeSet<String> 
     visited
 }
 
+/// Copies `std/tools/` (the bundler) into `out_dir/tools/`, so the client can build its `dist/` from
+/// its `src/` by itself, and returns `std/package.json`'s `devDependencies`, which that and
+/// type-checking it take, for the client's own `package.json`.
+pub fn vendor_tools(
+    out_dir: &Path,
+    explicit_runtime_path: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
+        return Ok(Vec::new());
+    };
+    let tools = out_dir.join("tools");
+    if tools.exists() {
+        std::fs::remove_dir_all(&tools)?;
+    }
+    std::fs::create_dir_all(&tools)?;
+    for entry in std::fs::read_dir(runtime_dir.join("tools"))? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), tools.join(entry.file_name()))?;
+        }
+    }
+    let package = std::fs::read_to_string(runtime_dir.join("package.json"))?;
+    let package: serde_json::Value = serde_json::from_str(&package).map_err(|e| {
+        crate::EmitError::Io(std::io::Error::other(format!("std/package.json: {e}")))
+    })?;
+    Ok(package["devDependencies"]
+        .as_object()
+        .map(|deps| {
+            deps.iter()
+                .filter_map(|(name, version)| Some((name.clone(), version.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// Bundles and Terser-minifies `out_dir/src/boot.ts` -> `out_dir/dist/client.js` (no `.map` file)
 /// using `std/tools/bundle.ts`, which also writes `out_dir/dist/client.html` (with the page's
 /// code from `src/page.ts` inline when there is one, for a client hosted in a worker).

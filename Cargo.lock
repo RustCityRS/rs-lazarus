@@ -288,6 +288,7 @@ dependencies = [
  "lazarus-hierarchy",
  "lazarus-ir",
  "lazarus-mapping",
+ "serde_json",
  "thiserror",
 ]
 

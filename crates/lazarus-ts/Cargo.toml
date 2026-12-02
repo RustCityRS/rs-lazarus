@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde_json.workspace = true
 lazarus-classfile.workspace = true
 lazarus-cfg.workspace = true
 lazarus-hierarchy.workspace = true
