@@ -3853,20 +3853,31 @@ void bootApplet(applet, {init_cb}, {{
     Ok(())
 }
 
+/// The `@webgpu/types` a client with the GPU driver type-checks against (`std/src/gpu/index.ts`
+/// references them); the same version as in `std/package.json`.
+const WEBGPU_TYPES_VERSION: &str = "0.1.74";
+
 fn write_project_configs(out_dir: &Path) -> Result<()> {
-    let pkg = r#"{
+    let webgpu = if out_dir.join("src").join("std").join("gpu").is_dir() {
+        format!("    \"@webgpu/types\": \"{WEBGPU_TYPES_VERSION}\",\n")
+    } else {
+        String::new()
+    };
+    let pkg = format!(
+        r#"{{
   "name": "lazarus-decompiled-client",
   "private": true,
   "type": "module",
-  "scripts": {
+  "scripts": {{
     "typecheck": "tsc --noEmit",
     "build": "bun build src/boot.ts --outdir dist --entry-naming client.js --target browser --minify"
-  },
-  "devDependencies": {
-    "typescript": "6.0.3"
-  }
-}
-"#;
+  }},
+  "devDependencies": {{
+{webgpu}    "typescript": "6.0.3"
+  }}
+}}
+"#
+    );
     std::fs::write(out_dir.join("package.json"), pkg)?;
 
     let tsconfig = r#"{

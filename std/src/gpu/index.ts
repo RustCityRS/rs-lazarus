@@ -1,4 +1,4 @@
-/// <reference path="../webgpu.d.ts" />
+/// <reference types="@webgpu/types" />
 /// <reference path="../wgsl/wgsl.d.ts" />
 import { Canvas } from '../java/awt/Canvas';
 import GLCapabilities from '../javax/media/opengl/GLCapabilities';

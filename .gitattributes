@@ -2,3 +2,4 @@
 * text=auto
 
 *.tsv text eol=lf
+*.sf2 binary

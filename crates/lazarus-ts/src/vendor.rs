@@ -39,7 +39,7 @@ pub fn locate_runtime_dir(explicit: Option<&str>) -> Option<PathBuf> {
 /// ONLY the C WASM kernels actually pulled in by the client's module graph via `zig cc`
 /// directly into `out_dir/wasm/`.
 ///
-/// Zero files are seeded blindly: `webgpu.d.ts`, `wgsl/*`, `gpu/*`, `natives/*`, and `web/audio.ts`
+/// Zero files are seeded blindly: `wgsl/*`, `gpu/*`, `natives/*`, and `web/audio.ts`
 /// are included strictly when reachable from the emitted client classes or `src/boot.ts`.
 #[allow(clippy::too_many_arguments)]
 pub fn vendor_runtime_std(
@@ -1300,7 +1300,7 @@ fn extract_relative_specifiers(ts_source: &str) -> Vec<String> {
     let mut specs = Vec::new();
     for line in ts_source.lines() {
         let trimmed = line.trim();
-        // `/// <reference path="../webgpu.d.ts" />`
+        // `/// <reference path="../wgsl/wgsl.d.ts" />`
         if let Some(rest) = trimmed.strip_prefix("///") {
             if let Some(idx) = rest.find("path=") {
                 let after = &rest[idx + 5..];
@@ -1349,7 +1349,7 @@ fn extract_quoted(s: &str) -> Option<String> {
 
 fn resolve_runtime_module(rt_src: &Path, from_dir: &Path, spec: &str) -> Option<String> {
     let joined = normalize_rel_path(&from_dir.join(spec))?;
-    // 1. Exact file (e.g. `../wgsl/sharpScale.wgsl` or `../webgpu.d.ts`)
+    // 1. Exact file (e.g. `../wgsl/sharpScale.wgsl` or `../wgsl/wgsl.d.ts`)
     if rt_src.join(&joined).is_file() {
         return Some(joined);
     }

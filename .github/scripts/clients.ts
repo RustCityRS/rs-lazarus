@@ -9,10 +9,12 @@
 //   bun .github/scripts/clients.ts publish     replace each client/<name> branch with one new commit
 //
 // A `clients.json` entry:
-//   name     the branch is `client/<name>`; also the revision label passed to lazarus
-//   client   the client's artifact id in the OpenRS2 archive (https://archive.openrs2.org/clients/<id>)
-//   overlay  optional artifact id of a loader whose classes replace stubs in the client (530 HD)
-//   mapping  optional mapping file, relative to the repository root
+//   name       the branch is `client/<name>`; also the revision label passed to lazarus
+//   client     the client's artifact id in the OpenRS2 archive (https://archive.openrs2.org/clients/<id>)
+//   overlay    optional artifact id of a loader whose classes replace stubs in the client (530 HD)
+//   mapping    optional mapping file, relative to the repository root
+//   soundfont  optional .sf2 baked into the client's MIDI synth (225, 289), relative to the
+//              repository root; encoding it takes ffmpeg
 //
 // Environment: LAZARUS (the lazarus binary, default target/release/lazarus), ZIG (read by
 // lazarus), OPENRS2_CACHE (default .openrs2), OUT (default out), REMOTE (default origin).
@@ -29,6 +31,7 @@ interface Client {
     client: number;
     overlay?: number;
     mapping?: string;
+    soundfont?: string;
 }
 
 /** What the OpenRS2 archive says about an artifact. */
@@ -118,8 +121,8 @@ async function fetchArtifact(id: number): Promise<void> {
     console.log(`${id}: build ${meta.build} ${meta.type} (${meta.format}), built ${meta.timestamp}`);
 }
 
-function run(cmd: string, args: string[]): void {
-    const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit' });
+function run(cmd: string, args: string[], cwd = root): void {
+    const r = spawnSync(cmd, args, { cwd, stdio: 'inherit' });
     if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${r.error ?? r.signal ?? `exit ${r.status}`}`);
 }
 
@@ -133,7 +136,10 @@ function decompile(): void {
         args.push('--std-path', relative(out, join(root, 'std')));
         if (c.overlay !== undefined) args.push('--overlay', jarPath(c.overlay));
         if (c.mapping) args.push('-m', join(root, c.mapping));
+        if (c.soundfont) args.push('--soundfont', join(root, c.soundfont));
         run(lazarus, args);
+        // the output's own packages (e.g. @webgpu/types), which its type-check needs
+        run('bun', ['install'], out);
         run('node', [tsc, '--noEmit', '-p', out]);
     }
 }

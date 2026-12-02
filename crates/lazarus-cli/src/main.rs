@@ -530,6 +530,16 @@ fn run_decompile(
         }
     }
 
+    // builds 600 to 647: the socket reader thread can stall on an empty buffer
+    match lazarus_classfile::fix_socket_reader_stall(&mut archive.classes) {
+        Ok(Some(fix)) => println!(
+            "Fixed the socket reader stall: {}.run()V at {} ({} -> {})",
+            fix.class, fix.pc, fix.from, fix.to
+        ),
+        Ok(None) => {}
+        Err(err) => eprintln!("warning: socket reader left as it is: {err}"),
+    }
+
     let mappings = match mapping_path {
         Some(p) => match std::fs::read_to_string(&p) {
             Ok(text) => match MappingSet::parse_tsv(&text) {

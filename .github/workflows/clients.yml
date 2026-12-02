@@ -47,6 +47,10 @@ jobs:
         with:
           version: 0.13.0
 
+      # encodes the soundfont baked into the MIDI synth of 225 and 289 (`soundfont` in clients.json)
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Build lazarus
         run: cargo build --release
 

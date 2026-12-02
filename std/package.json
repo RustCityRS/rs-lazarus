@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@webgpu/types": "0.1.74",
     "terser": "^5.51.4",
     "typescript": "6.0.3"
   }

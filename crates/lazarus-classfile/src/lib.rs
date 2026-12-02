@@ -4,6 +4,7 @@ pub mod classfile;
 pub mod descriptor;
 pub mod error;
 pub mod mutf8;
+pub mod socket_reader;
 
 pub use archive::{LoadedArchive, load_archive};
 pub use bytecode::{DecodedInstruction, Instruction, NewArrayType, decode_bytecode};
@@ -17,3 +18,4 @@ pub use descriptor::{
     parse_field_descriptor, parse_method_descriptor,
 };
 pub use error::{ClassFileError, Result};
+pub use socket_reader::{SocketReaderFix, fix_socket_reader_stall};
