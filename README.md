@@ -1,6 +1,6 @@
 # rs-lazarus
 
-Decompiles RuneScape 2 client JARs into strict TypeScript projects that run in the browser.
+Decompiles RuneScape client JARs into strict TypeScript projects that run in the browser.
 
 ## What it does
 
