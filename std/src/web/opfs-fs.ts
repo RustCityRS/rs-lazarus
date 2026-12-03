@@ -1,6 +1,6 @@
 // The client's files, kept in the Origin Private File System and read and written through
-// FileSystemSyncAccessHandles: every operation is synchronous, as Java's file I/O is, and file
-// contents stay on disk. The page keeps a bounded window for consecutive reads.
+// FileSystemSyncAccessHandles. Java sees synchronous reads and writes. The page reads ahead
+// and hands ordered batches of cache writes to the disk worker between dependent operations.
 //
 // The handles live in a worker: the disk worker (`disk-worker.ts`) for a client on the page's main
 // thread, whose calls here go to it through shared memory (`useDiskWorker`, `disk-link.ts`), or the
@@ -41,6 +41,7 @@ interface Entry {
 /** The page shares one read window across all Java handles to the same disk-worker file. */
 interface RemoteEntry {
     readonly id: number;
+    readonly cacheFile: boolean;
     size: number;
     window: Uint8Array | null;
     windowStart: number;
@@ -83,12 +84,24 @@ export function useDiskWorker(link: DiskLink, listing: readonly (readonly [strin
         recordParentDirs(path);
     }
     if (typeof window !== 'undefined') {
-        window.addEventListener('pagehide', (event) => {
-            opfsFlush();
-            if (!event.persisted) link.terminate();
-        });
+        let closed = false;
+        const flushOnHide = (closing: boolean) => {
+            // A reload can deliver visibilitychange after pagehide has terminated the worker.
+            if (closed) return;
+            try {
+                if (closing) {
+                    closed = true;
+                    link.terminate();
+                } else {
+                    link.flush();
+                }
+            } catch (error) {
+                console.warn('[opfs] flush failed:', error);
+            }
+        };
+        window.addEventListener('pagehide', (event) => flushOnHide(!event.persisted));
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) opfsFlush();
+            if (document.hidden) flushOnHide(false);
         });
     }
 }
@@ -311,7 +324,8 @@ function openRemote(link: DiskLink, norm: string, create: boolean): RemoteEntry 
     if (known !== undefined) return known;
     const { id, size } = link.open(norm, create);
     if (id < 0) return null;
-    const entry: RemoteEntry = { id, size, window: null, windowStart: 0, windowLength: 0, nextRead: -1 };
+    const cacheFile = /(?:^|\/)main_file_cache\.(?:dat2?|idx\d+)$/.test(norm);
+    const entry: RemoteEntry = { id, cacheFile, size, window: null, windowStart: 0, windowLength: 0, nextRead: -1 };
     remoteFiles.set(norm, entry);
     if (!fileMeta.has(norm)) {
         fileMeta.set(norm, { size, paged: false, pageCount: 0 });
@@ -413,7 +427,9 @@ export function opfsWrite(path: string, e: OpfsFile, pos: number, data: Int8Arra
         const link = disk!;
         for (let done = 0; done < len; ) {
             const n = Math.min(len - done, link.chunk);
-            link.write(e.id, pos + done, bytes.subarray(done, done + n));
+            const range = bytes.subarray(done, done + n);
+            if (e.cacheFile) link.writeCache(e.id, pos + done, range);
+            else link.write(e.id, pos + done, range);
             done += n;
         }
     } else if (e.handle !== null) {
@@ -547,14 +563,15 @@ function flushEntry(e: Entry): boolean {
 /** Makes every write so far durable (also called when the page is hidden or closed). */
 export function opfsFlush(): void {
     if (disk !== null) {
-        try {
-            disk.flush();
-        } catch (e) {
-            console.warn('[opfs] flush failed:', e);
-        }
+        disk.flush();
         return;
     }
     for (const e of files.values()) flushEntry(e);
+}
+
+/** Java handles share the OPFS file for its lifetime. Hand any last sectors to its worker on close. */
+export function opfsClose(file: OpfsFile): void {
+    if (isRemote(file) && file.cacheFile) disk!.drainWrites();
 }
 
 /**

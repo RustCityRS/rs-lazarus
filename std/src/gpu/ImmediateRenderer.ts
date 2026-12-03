@@ -341,6 +341,7 @@ export default class ImmediateRenderer {
         const useUiLayer =
             !depthTest &&
             standardBlend &&
+            (state.colorMask === 15 || (state.colorMask === 7 && targets.alphaBits === 0)) &&
             program === null &&
             !(vertices === 4 && triangles4(mode) && state.linearlyMagnified(0) && rotatedQuad(this.vertices)) &&
             (targets.scaleX > 1.001 || targets.scaleY > 1.001);
@@ -561,7 +562,7 @@ export default class ImmediateRenderer {
                         targets: [
                             {
                                 format: targetFormat,
-                                writeMask: state.colorMask & (useUiLayer || targets.alphaBits ? GPUColorWrite.ALL : GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE),
+                                writeMask: useUiLayer ? GPUColorWrite.ALL : state.colorMask & (targets.alphaBits ? GPUColorWrite.ALL : GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE),
                                 blend: blendState
                             }
                         ]

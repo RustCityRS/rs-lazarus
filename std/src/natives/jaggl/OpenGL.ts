@@ -9,7 +9,10 @@
 // with no buffer object bound, glMapBufferARB) read and write the shared native memory
 // (`natives/memory`) that jaclib's heaps and hw3d use.
 
-import { createCanvasGlContext, type WebGpuGL, type WebGpuContext, type WebGpuDrawable } from '../../gpu';
+import { createCanvasGlContext, renderWorkerOverlay } from '../../gpu';
+import { RemoteDrawable, workerGlDrawable } from '../../gpu/gl/render-client';
+import type { OpenGlDriver } from '../../gpu/gl/render-abi';
+import { GLCapabilities, type GLDrawable } from '../../gpu/GlTypes';
 import type Buffer from '../../java/nio/Buffer';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import GLContext from '../../javax/media/opengl/GLContext';
@@ -36,7 +39,7 @@ const JAGGL_EXTENSIONS = [
 
 /** One context's GL, plus what the address-taking calls need to know about its buffer objects. */
 class Context extends OpenGLContext {
-    readonly driver: WebGpuGL;
+    readonly driver: OpenGlDriver;
     private arrayBuffer = 0;
     private elementBuffer = 0;
     private readonly sizes = new Map<number, number>();
@@ -49,7 +52,7 @@ class Context extends OpenGLContext {
     private clientGeneration = memory.generation();
     private readonly vertexBuffers = new WeakMap<Uint8Array<ArrayBuffer>, ByteBuffer>();
 
-    constructor(driver: WebGpuGL) {
+    constructor(driver: OpenGlDriver) {
         super(driver);
         this.driver = driver;
     }
@@ -331,8 +334,8 @@ class Context extends OpenGLContext {
 // ---- Surfaces ------------------------------------------------------------------------------
 
 interface Surface {
-    readonly drawable: WebGpuDrawable;
-    readonly context: WebGpuContext;
+    readonly drawable: GLDrawable;
+    readonly context: GLContext;
     readonly gl: Context;
 }
 
@@ -364,6 +367,15 @@ function gl(): Context {
  */
 function createSurface(canvas: object | null, samples: number): Surface | null {
     if (canvas === null) return null;
+    const caps = new GLCapabilities();
+    caps.setSampleBuffers(samples >= 2);
+    caps.setNumSamples(samples);
+    const remote = workerGlDrawable(canvas, caps, renderWorkerOverlay);
+    if (remote) {
+        remote.setRealized(true);
+        const context = remote.createContext(null);
+        return { drawable: remote, context, gl: new Context(context.getGL() as OpenGlDriver) };
+    }
     const created = createCanvasGlContext(canvas, { samples, supersample: true });
     if (created === null) return null;
     return { drawable: created.drawable, context: created.context, gl: new Context(created.gl) };
@@ -424,8 +436,11 @@ const natives: Record<string, ScriptNative> = {
         instance.surfaces.delete(handle);
         dropSurface(surface);
     },
-    // The drawable follows its canvas's size by itself on the next frame.
-    'surfaceResized(J)V': () => {},
+    // jaggl/OpenGL.surfaceResized(J)V. Publish same-task AWT size changes before subsequent worker calls.
+    'surfaceResized(J)V': (self: object, handle: bigint) => {
+        const drawable = instances.get(jniGetField<bigint>(self, 'peer:J'))?.surfaces.get(handle)?.drawable;
+        if (drawable instanceof RemoteDrawable) drawable.syncSize();
+    },
     'attachPeer()Z': (self: object) => {
         const instance = instanceOf(self);
         return makeCurrent(instance.surfaces.get(instance.surface));

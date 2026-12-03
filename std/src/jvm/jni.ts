@@ -471,12 +471,26 @@ function libraryNameOf(path: string): string {
 export function jniLoadFile(path: string): void {
     const name = libraryNameOf(path);
     if (!loadedNames.includes(name)) loadedNames.push(name);
+    scriptInitializers.delete(name);
 }
 
 System.$loadHook = jniLoadFile;
 Class.registerMethodHook('java.lang.Runtime', 'load0', (_target, args) => {
     const path = args?.[1];
-    if (typeof path === 'string') jniLoadFile(path);
+    if (typeof path === 'string') {
+        const name = libraryNameOf(path);
+        const init = scriptInitializers.get(name);
+        if (init) {
+            // Method.invoke can suspend. Concurrent loads share initialization, and a synchronous
+            // System.load that linked the ordinary natives first keeps those bindings for all handles.
+            return init.pending ??= init.load().then(classes => {
+                if (classes && !loadedNames.includes(name)) scriptLibraries.set(name, new Map(Object.entries(classes)));
+                jniLoadFile(path);
+                return null;
+            }).finally(() => { init.pending = undefined; });
+        }
+        jniLoadFile(path);
+    }
     return null;
 });
 
@@ -543,14 +557,19 @@ export interface ScriptClass {
 }
 
 const scriptLibraries = new Map<string, ReadonlyMap<string, ScriptClass>>();
+type ScriptClasses = Readonly<Record<string, ScriptClass>>;
+const scriptInitializers = new Map<string, { load: () => Promise<ScriptClasses | null>; pending?: Promise<null> }>();
 
 /**
  * Makes a library implemented in TypeScript available under the name the client loads it by
  * (`jaggl` for `jaggl.dll` / `libjaggl.so`), as the natives of the classes it implements, keyed by
- * JVM internal name (`'jaggl/OpenGL'`).
+ * JVM internal name (`'jaggl/OpenGL'`). Runtime.load0 can initialize an optional asynchronous
+ * backend when Java loads this particular library. System.load uses the immediately available one.
  */
-export function registerScriptLibrary(name: string, classes: Readonly<Record<string, ScriptClass>>): void {
+export function registerScriptLibrary(name: string, classes: ScriptClasses, initialize?: () => Promise<ScriptClasses | null>): void {
+    if (initialize && scriptLibraries.has(name) && loadedNames.includes(name)) return;
     scriptLibraries.set(name, new Map(Object.entries(classes)));
+    if (initialize && !loadedNames.includes(name) && !scriptInitializers.has(name)) scriptInitializers.set(name, { load: initialize });
 }
 
 function findScript(owner: string, method: string, desc: string): ScriptNative | null {

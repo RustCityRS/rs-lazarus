@@ -3,6 +3,8 @@
 import { ensureWebGpuDevice } from '../../gpu';
 import { registerScriptLibrary } from '../../jvm/jni';
 import { OpenGL } from './OpenGL';
+import { prepareGlRenderer } from '../../gpu/gl/render-client';
+import { renderWorkerAvailable } from '../../gpu/worker/connection';
 
 export const JagglLibrary = {
     /**
@@ -11,7 +13,10 @@ export const JagglLibrary = {
      */
     async load(): Promise<boolean> {
         await ensureWebGpuDevice();
-        registerScriptLibrary('jaggl', { 'jaggl/OpenGL': OpenGL });
+        registerScriptLibrary('jaggl', { 'jaggl/OpenGL': OpenGL }, renderWorkerAvailable('gl') ? async () => {
+            await prepareGlRenderer();
+            return null;
+        } : undefined);
         return true;
     },
 };

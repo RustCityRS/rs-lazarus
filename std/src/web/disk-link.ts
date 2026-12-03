@@ -1,8 +1,6 @@
 // The page's side of its disk worker (`disk-worker.ts`): Java's file I/O is synchronous, and the page's
-// thread can neither read OPFS synchronously nor block, so each file operation is handed to the
-// worker through shared memory (`disk-protocol.ts`) and the page spins until the worker has done it,
-// typically well under a millisecond. Needs SharedArrayBuffer, so a cross-origin isolated page
-// (COOP same-origin, COEP require-corp).
+// thread can neither read OPFS synchronously nor block. Shared memory carries synchronous file
+// operations and lets the page hand off cache writes while the worker persists the previous batch.
 
 import {
     CTL_BYTES,
@@ -23,12 +21,14 @@ import {
     OP_READ,
     OP_SET_LENGTH,
     OP_WRITE,
+    OP_WRITE_BATCH,
     REQUEST,
     RESULT,
     STATE,
     type DiskWorkerReply,
     type DiskWorkerStart,
 } from './disk-protocol';
+import { CACHE_BATCH_BYTES, DiskWriteBatch } from './disk-write-batch';
 // The worker's program, which the bundler builds from `disk-worker.ts` and bakes into client.js as
 // LAZARUS_DISK_WORKER (this re-export only makes the module part of the client's runtime).
 export type { DiskWorkerProgram } from './disk-worker';
@@ -44,6 +44,9 @@ export class DiskLink {
     private readonly data: Uint8Array;
     private readonly encoder = new TextEncoder();
     private readonly decoder = new TextDecoder();
+    private queued: DiskWriteBatch;
+    private sent: DiskWriteBatch;
+    private scheduled = false;
 
     constructor(
         private readonly worker: Worker,
@@ -53,6 +56,12 @@ export class DiskLink {
         this.ctl = new Int32Array(ctl, 0, F64_OFFSET / 4);
         this.f64 = new Float64Array(ctl, F64_OFFSET, 2);
         this.data = new Uint8Array(data);
+        const capacity = Math.min(CACHE_BATCH_BYTES, this.data.length);
+        this.queued = new DiskWriteBatch(capacity);
+        this.sent = new DiskWriteBatch(capacity);
+        worker.onmessage = (event) => {
+            if (event.data?.t === 'wrote') this.publishReadyWrites();
+        };
     }
 
     /** The largest read or write one call carries. */
@@ -62,6 +71,7 @@ export class DiskLink {
 
     /** Opens `path` and returns its id and size, or -1 for a missing file. */
     open(path: string, create: boolean): { id: number; size: number } {
+        this.drainWrites();
         const len = this.putPath(path);
         const id = this.call(create ? OP_CREATE : OP_OPEN, 0, len);
         return { id, size: this.f64[F_SIZE] };
@@ -69,6 +79,7 @@ export class DiskLink {
 
     /** Reads up to `len` (at most `chunk`) bytes at `pos` into `out[off..]`: the count, -1 at the end. */
     read(id: number, pos: number, out: Uint8Array, len: number): number {
+        this.drainWrites();
         this.f64[F_POS] = pos;
         const n = this.call(OP_READ, id, len);
         if (n > 0) out.set(this.data.subarray(0, n));
@@ -77,21 +88,89 @@ export class DiskLink {
 
     /** Writes `bytes` (at most `chunk`) at `pos`. */
     write(id: number, pos: number, bytes: Uint8Array): void {
+        this.drainWrites();
         this.data.set(bytes);
         this.f64[F_POS] = pos;
         this.call(OP_WRITE, id, bytes.length);
     }
 
+    /** Cache sectors and indexes can share a worker request. Only a full second batch or a
+     * dependent operation has to wait while the worker is writing the first. */
+    writeCache(id: number, pos: number, bytes: Uint8Array): void {
+        if (this.sent.length && Atomics.load(this.ctl, STATE) === IDLE) this.finishBatch();
+        let done = this.queued.append(id, pos, bytes);
+        while (done < bytes.length) {
+            this.publishWrites();
+            const rest = bytes.subarray(done);
+            const n = this.queued.append(id, pos + done, rest);
+            if (n === 0) {
+                // A mailbox smaller than one batch record can still carry a plain write.
+                this.write(id, pos + done, rest);
+                return;
+            }
+            done += n;
+        }
+        if (!this.scheduled) {
+            this.scheduled = true;
+            setTimeout(() => {
+                this.scheduled = false;
+                this.publishReadyWrites();
+            }, 0);
+        }
+    }
+
+    /** Complete earlier writes before another operation can use their files or the shared mailbox. */
+    drainWrites(): void {
+        this.publishWrites();
+        this.finishBatch();
+    }
+
+    private publishReadyWrites(): void {
+        // A completion message can arrive after a synchronous caller has already reused the mailbox.
+        if (this.sent.length && Atomics.load(this.ctl, STATE) !== DONE) return;
+        try {
+            this.publishWrites();
+        } catch (error) {
+            console.warn('[disk] could not write the cache:', error);
+        }
+    }
+
+    private publishWrites(): void {
+        this.finishBatch();
+        if (!this.queued.length) return;
+        const spare = this.sent;
+        this.sent = this.queued;
+        this.queued = spare;
+        this.startBatch();
+    }
+
+    private startBatch(): void {
+        this.data.set(this.sent.bytes.subarray(0, this.sent.length));
+        this.start(OP_WRITE_BATCH, 0, this.sent.length);
+    }
+
+    private finishBatch(): void {
+        if (!this.sent.length) return;
+        // A failed request leaves the mailbox idle and the original batch intact. Replaying its
+        // positional writes is safe because every subsequent file operation passes this barrier.
+        if (Atomics.load(this.ctl, STATE) === IDLE) this.startBatch();
+        this.waitForResult(OP_WRITE_BATCH);
+        this.sent.length = 0;
+    }
+
     setLength(id: number, size: number): void {
+        this.drainWrites();
         this.f64[F_SIZE] = size;
         this.call(OP_SET_LENGTH, id, 0);
     }
 
     delete(path: string): boolean {
+        this.drainWrites();
         return this.call(OP_DELETE, 0, this.putPath(path)) === 1;
     }
 
     flush(): void {
+        this.drainWrites();
         this.call(OP_FLUSH, 0, 0);
     }
 
@@ -102,6 +181,11 @@ export class DiskLink {
     }
 
     private call(op: number, id: number, len: number): number {
+        this.start(op, id, len);
+        return this.waitForResult(op);
+    }
+
+    private start(op: number, id: number, len: number): void {
         const ctl = this.ctl;
         ctl[OP] = op;
         ctl[ID] = id;
@@ -109,6 +193,10 @@ export class DiskLink {
         ctl[FAILED] = 0;
         Atomics.store(ctl, STATE, REQUEST);
         Atomics.notify(ctl, STATE);
+    }
+
+    private waitForResult(op: number): number {
+        const ctl = this.ctl;
         let spins = 0;
         let since = 0;
         while (Atomics.load(ctl, STATE) !== DONE) {
@@ -131,7 +219,11 @@ export class DiskLink {
     }
 
     terminate(): void {
-        this.worker.terminate();
+        try {
+            this.flush();
+        } finally {
+            this.worker.terminate();
+        }
     }
 }
 
@@ -158,7 +250,7 @@ export async function startDiskWorker(
     const url = URL.createObjectURL(new Blob([LAZARUS_DISK_WORKER], { type: 'text/javascript' }));
     let worker: Worker;
     try {
-        worker = new Worker(url, { name: 'lazarus-disk' });
+        worker = new Worker(url);
     } catch (e) {
         URL.revokeObjectURL(url);
         console.warn('[disk] could not start the disk worker:', e);

@@ -728,7 +728,7 @@ export default class IndexedRenderer {
                 targets: [
                     {
                         format,
-                        writeMask: s.colorMask & (alphaBits ? GPUColorWrite.ALL : GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE),
+                        writeMask: ui ? GPUColorWrite.ALL : s.colorMask & (alphaBits ? GPUColorWrite.ALL : GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE),
                         // The UI layer keeps premultiplied colour for its composite (ImmediateRenderer's UI blend).
                         blend: !blend ? undefined : ui ? UI_BLEND : { color: blendState, alpha: { srcFactor: blendFactors[s.blendSrcAlpha], dstFactor: blendFactors[s.blendDstAlpha] } }
                     }
@@ -1078,20 +1078,18 @@ export default class IndexedRenderer {
             y0 = scissor ? Math.max(y, sc[1]) : y;
         const x1 = scissor ? Math.min(x + w, sc[0] + sc[2]) : x + w,
             y1 = scissor ? Math.min(y + h, sc[1] + sc[3]) : y + h;
-        // A supersampled window: 2D without depth goes to the logical-resolution UI layer, as ImmediateRenderer's does.
-        // Direct3D's sprites and text arrive here (the GL toolkit's come through immediate mode): drawn 1:1, as
-        // Direct3D draws them, and composited with sharpScale. On the display-resolution buffer their edges fall
-        // between pixels, and multisampled, a partly covered pixel samples past the sprite's edge in its texture: faint
-        // lines around sprites and ragged text with anti-aliasing on. A sprite drawn rotated (linearly magnified, turned
-        // by its world matrix: the minimap, the compass) stays on the display-resolution buffer, resampled there rather
-        // than at the window's resolution and then upscaled. Scaled ones stay in the layer: the minimap's scenery is
-        // drawn scaled into the window and read back one pixel per GL pixel (MinimapBuilder.buildBuffer).
+        // Draw sprites and glyphs on the client's pixel grid. Magnifying an atlas quad before sampling lets
+        // adjacent texels bleed into its edges. The logical layer holds premultiplied colour and coverage, so
+        // it needs all RGB channels even for an RGB-only back buffer. Fixed-function minimap rotations use
+        // the display grid, while MinimapBuilder's scaled scenery can still be read back at one pixel per GL pixel.
         const ui =
+            (target.scaleX > 1.001 || target.scaleY > 1.001) &&
             (flags & ServerFlag.Depth) === 0 &&
-            program === null &&
+            (s.colorMask === 15 || (s.colorMask === 7 && target.alphaBits === 0)) &&
             ((flags & ServerFlag.Blend) === 0 || (s.blendSrc === E.GL_SRC_ALPHA && s.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && (!s.separateAlpha || target.alphaBits === 0))) &&
-            !(s.linearlyMagnified(0) && s.modelviewRotated()) &&
-            (target.scaleX > 1.001 || target.scaleY > 1.001);
+            (program === null
+                ? !(s.linearlyMagnified(0) && s.modelviewRotated())
+                : !target.bottomUp && target.alphaBits === 0 && program.screenSprite?.(s) === true);
         const rect = ui
             ? glBoxToRect(x0, y0, x1 - x0, y1 - y0, target.logicalWidth, target.logicalHeight, this.clipRect, target.bottomUp)
             : glLogicalBoxToRect(x0, y0, x1 - x0, y1 - y0, target.scaleX, target.scaleY, target.width, target.height, this.clipRect, target.bottomUp);

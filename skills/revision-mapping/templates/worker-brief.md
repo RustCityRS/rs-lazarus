@@ -47,7 +47,8 @@ local	lb	a	(IZLjava/lang/String;ZII)V	7	30	e
 - client-ts (path: `python paths.py`, CLIENT_TS): `git -C <client-ts> show <branch>:src/...`. Its parameter order can
   differ from the jar: match parameters by use.
 - osclient-nxt (path: OSCLIENT_NXT; real Jagex names), and `python leaks.py ...` (local leaked symbol data). Leak
-  ids (packets, CS2) are scrambled per client: use names only.
+  ids (packets, CS2) are scrambled per client: use names only. Use a leak name only when no
+  counterpart in another mapping names the item; a mapped name stays even if a leak differs.
 
 ## Naming rules
 

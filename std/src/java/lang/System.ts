@@ -38,9 +38,9 @@ export class System {
         } else {
             const source = src as Int8Array;
             const dest = dst as Int8Array;
-            const size = source.BYTES_PER_ELEMENT;
-            new Uint8Array(dest.buffer, dest.byteOffset + to * size, length * size)
-                .set(new Uint8Array(source.buffer, source.byteOffset + from * size, length * size));
+            // Same-kind typed-array copies preserve raw float bits and overlapping storage.
+            if (dest === source) dest.copyWithin(to, from, from + length);
+            else dest.set(from === 0 && length === source.length ? source : source.subarray(from, from + length), to);
         }
     }
 

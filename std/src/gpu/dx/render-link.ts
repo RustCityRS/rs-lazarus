@@ -1,0 +1,15 @@
+import { RenderClient } from './render-client';
+import { RenderWriter } from './render-ring';
+import { connectRenderer, renderWorkerAvailable } from '../worker/connection';
+import type { ScriptClass } from '../../jvm/jni';
+// The decompiler vendors the worker's entry and its imports through this type-only edge.
+export type { RenderReplay } from './render-worker';
+
+/** Defers the worker device until Java loads jagdx through either COM binding. */
+export function prepareRenderBindings(): (() => Promise<Record<string, ScriptClass> | null>) | undefined {
+    if (!renderWorkerAvailable('jagdx')) return undefined;
+    return async () => {
+        const connection = await connectRenderer('jagdx');
+        return connection ? new RenderClient(connection.worker, new RenderWriter(connection.ring), connection.reply).bindings() : null;
+    };
+}

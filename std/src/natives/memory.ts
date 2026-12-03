@@ -29,6 +29,8 @@ const bases: number[] = [];
 const sizes: number[] = [];
 const blockViews = new Map<number, Uint8Array<ArrayBuffer>>();
 let scalarMemory = new DataView(wasmMemory.buffer);
+// A typed array's length becomes zero when WebAssembly replaces the backing buffer, even on a direct grow().
+let scalarHeap = new Uint8Array(scalarMemory.buffer);
 let scalarStart = 0;
 let scalarEnd = 0;
 const freeStarts: number[] = [];
@@ -169,6 +171,7 @@ export function blockContaining(address: bigint): Uint8Array<ArrayBuffer> {
 
 /** Whether [`address`, `address + length`) lies inside one block. */
 export function owns(address: number, length: number): boolean {
+    if (address >= scalarStart && address < scalarEnd && length >= 0 && length <= scalarEnd - address) return true;
     const index = find(address);
     return index >= 0 && length >= 0 && address - bases[index] + length <= sizes[index];
 }
@@ -176,15 +179,22 @@ export function owns(address: number, length: number): boolean {
 /** sun.misc.Unsafe scalar stores use absolute addresses and may be unaligned. Check the entire
  * write against its live allocation, reusing that allocation's bounds for consecutive stores. */
 export function scalarView(address: number, bytes: 1 | 2 | 4): DataView {
-    if (address < scalarStart || address + bytes > scalarEnd) {
-        const index = find(address);
-        if (index < 0 || address + bytes > bases[index] + sizes[index]) {
-            throw new RangeError(`native access of ${bytes} bytes at 0x${address.toString(16)} is outside any allocation`);
-        }
-        scalarStart = bases[index];
-        scalarEnd = scalarStart + sizes[index];
+    if (address >= scalarStart && address + bytes <= scalarEnd && scalarHeap.length !== 0) return scalarMemory;
+    return locateScalarView(address, bytes);
+}
+
+/** Finds the live allocation for a sun.misc.Unsafe store and renews both heap views after a grow. */
+function locateScalarView(address: number, bytes: 1 | 2 | 4): DataView {
+    const index = find(address);
+    if (index < 0 || address + bytes > bases[index] + sizes[index]) {
+        throw new RangeError(`native access of ${bytes} bytes at 0x${address.toString(16)} is outside any allocation`);
     }
-    if (scalarMemory.buffer.byteLength === 0) scalarMemory = new DataView(wasmMemory.buffer);
+    scalarStart = bases[index];
+    scalarEnd = scalarStart + sizes[index];
+    if (scalarHeap.length === 0) {
+        scalarMemory = new DataView(wasmMemory.buffer);
+        scalarHeap = new Uint8Array(scalarMemory.buffer);
+    }
     return scalarMemory;
 }
 
@@ -193,11 +203,15 @@ export function scalarView(address: number, bytes: 1 | 2 | 4): DataView {
  * read or write memory it does not own.
  */
 export function view(address: bigint, length: number): Uint8Array<ArrayBuffer> {
+    const bytes = tryView(address, length);
+    if (bytes === null) throw new RangeError(`native access of ${length} bytes at 0x${Number(address).toString(16)} is outside any allocation`);
+    return bytes;
+}
+
+/** jagdx.IDirect3DDevice.Set{Vertex,Pixel}ShaderConstantF validates the full pointer range before borrowing its bytes. */
+export function tryView(address: bigint, length: number): Uint8Array<ArrayBuffer> | null {
     const at = Number(address);
-    if (!owns(at, length)) {
-        throw new RangeError(`native access of ${length} bytes at 0x${at.toString(16)} is outside any allocation`);
-    }
-    return new Uint8Array(wasmMemory.buffer as ArrayBuffer, at, length);
+    return owns(at, length) ? new Uint8Array(wasmMemory.buffer as ArrayBuffer, at, length) : null;
 }
 
 /** The bytes from `address` to the end of its allocation. */

@@ -1,6 +1,6 @@
 // jagdx.IDirect3DDevice: the device's natives, over Direct3DDevice.
 
-import { Direct3DShaderError, translateDirect3DShader } from '../../gpu/Direct3DShader';
+import { Direct3DShaderError, translateDirect3DShader } from '../../gpu/dx/Direct3DShader';
 import { jniGetField, type ScriptClass } from '../../jvm/jni';
 import * as memory from '../memory';
 import * as peers from '../peers';
@@ -47,7 +47,7 @@ function attach(out: object | null, resource: peers.NativeObject | null): number
 }
 
 /** IDirect3DDevice9::CreateVertexShader and CreatePixelShader decode the cache bytecode. */
-function createShader(bytecode: Int8Array | null, stage: 'vertex' | 'pixel'): ShaderResource | null {
+export function createShader(bytecode: Int8Array | null, stage: 'vertex' | 'pixel'): ShaderResource | null {
     if (bytecode === null) return null;
     try {
         const shader = translateDirect3DShader(new Uint8Array(bytecode.buffer, bytecode.byteOffset, bytecode.length));
@@ -70,19 +70,17 @@ function handle(resource: peers.NativeObject | null): bigint {
 }
 
 /** IDirect3DDevice9::CreateVertexDeclaration reads D3DVERTEXELEMENT9 until D3DDECL_END. */
-function vertexDeclaration(address: bigint): bigint {
-    if (!address) return 0n;
-    const bytes = memory.tail(address);
+export function declarationElements(bytes: Uint8Array): VertexElement[] | null {
     const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     const elements: VertexElement[] = [];
     for (let at = 0; at + 8 <= bytes.length && elements.length <= 64; at += 8) {
         const stream = data.getUint16(at, true);
         const type = bytes[at + 4];
-        if (stream === 255 && type === 17) return handle(new DeclarationResource(elements));
-        if (stream >= 16 || type >= 17) return 0n;
+        if (stream === 255 && type === 17) return elements;
+        if (stream >= 16 || type >= 17) return null;
         elements.push({ stream, offset: data.getUint16(at + 2, true), type, method: bytes[at + 5], usage: bytes[at + 6], usageIndex: bytes[at + 7] });
     }
-    return 0n;
+    return null;
 }
 
 /** IDirect3DDevice9::Set{Pixel,Vertex}ShaderConstantF reads four little-endian floats per register. */
@@ -103,7 +101,10 @@ export const IDirect3DDevice: ScriptClass = {
         // 742 jagdx.IDirect3DDevice.CreateIndexBuffer(JIIII)J
         'CreateIndexBuffer(JIIII)J': (_cls, h, size, usage, format) => format === 101 || format === 102 ? handle(device(h).createBuffer(size, usage, format === 101 ? 2 : 4)) : 0n,
         // 742 jagdx.IDirect3DDevice.CreateVertexDeclaration(JJ)J
-        'CreateVertexDeclaration(JJ)J': (_cls, _h, address) => vertexDeclaration(address),
+        'CreateVertexDeclaration(JJ)J': (_cls, _h, address) => {
+            const elements = address && declarationElements(memory.tail(address));
+            return elements ? handle(new DeclarationResource(elements)) : 0n;
+        },
         // 742 jagdx.IDirect3DDevice.SetStreamSource(JIJII)I
         'SetStreamSource(JIJII)I': (_cls, h, stream, buffer, offset, stride) => device(h).setStreamSource(stream, peers.peerObject<GeometryResource>(buffer), offset, stride),
         // 742 jagdx.IDirect3DDevice.SetIndices(JJ)I

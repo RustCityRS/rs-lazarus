@@ -49,11 +49,14 @@ export function watchCursorDisplay(canvas: HTMLCanvasElement, refresh: () => voi
             // Screen coordinates can be rounded to whole DIP. Prefer a standard display
             // setting if it explains the measurement to within that rounding error.
             const quarter = Math.round(measured * 4) / 4;
-            screenDensities.set(win, quarter > 0 && Math.abs(pixels / quarter - screen) <= 1 ? quarter : measured);
+            const next = quarter > 0 && Math.abs(pixels / quarter - screen) <= 1 ? quarter : measured;
+            if (next !== density) {
+                screenDensities.set(win, next);
+                refresh();
+            }
         }
         win.removeEventListener('pointermove', measure, true);
         anchor = null;
-        refresh();
     }
     function resized(): void {
         anchor = null;

@@ -19,10 +19,9 @@ export interface FromPcmWorklet {
     time: number;
 }
 
-export const PCM_WORKLET_NAME = 'lazarus-pcm';
-
-/** The processor's source, loaded with `audioWorklet.addModule` from a blob URL. */
-export const PCM_WORKLET_SOURCE = `
+/** AudioWorklet.addModule registers the SourceDataLine mixer under its owner's blob UUID. */
+export function pcmWorkletSource(name: string): string {
+    return `
 const RING_FRAMES = 1 << 17;
 // A line never starts or stops mid-waveform, which clicks: it fades in when it starts (and after
 // running dry), and out when it is flushed, closed or runs dry, over this long.
@@ -141,5 +140,6 @@ class LazarusPcm extends AudioWorkletProcessor {
         return true;
     }
 }
-registerProcessor('${PCM_WORKLET_NAME}', LazarusPcm);
+registerProcessor(${JSON.stringify(name)}, LazarusPcm);
 `;
+}

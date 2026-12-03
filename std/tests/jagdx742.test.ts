@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
-import { direct3DProgram, translateDirect3DShader } from '../src/gpu/Direct3DShader';
+import { DIRECT3D_VERTEX_CONSTANT_BASE, direct3DProgram, translateDirect3DShader } from '../src/gpu/dx/Direct3DShader';
 import { GLX as GL } from '../src/gpu/GlEnums';
 import GpuDevice from '../src/gpu/GpuDevice';
 import IndexedRenderer from '../src/gpu/IndexedRenderer';
@@ -16,8 +16,12 @@ import * as memory from '../src/natives/memory';
 import { peerObject } from '../src/natives/peers';
 import { Unsafe } from '../src/sun/misc/Unsafe';
 
+/** Decode D3D9 instruction tokens through the same translator as the cache shaders. */
+function shader(...words: number[]) {
+    return translateDirect3DShader(new Uint8Array(Uint32Array.from([...words, 0xffff]).buffer));
+}
+
 test('D3D shader constants retain their values across linked layouts and indirect addressing', () => {
-    const shader = (...words: number[]) => translateDirect3DShader(new Uint8Array(Uint32Array.from([...words, 0xffff]).buffer));
     const vertex = shader(0xfffe0200, 0x02000001, 0xc00f0000, 0xa0e40002); // mov oPos, c2
     const pixel = shader(0xffff0200, 0x02000001, 0x800f0800, 0xa0e4001f); // mov oC0, c31
     const indexed = shader(0xfffe0200, 0x03000001, 0xc00f0000, 0xa0e42002, 0xb0000000); // mov oPos, c[a0.x+2]
@@ -34,6 +38,30 @@ test('D3D shader constants retain their values across linked layouts and indirec
     expect(pair.fragment!.body).toContain('u.regs[d3dPixelBase + 31]');
     expect(direct3DProgram(indexed, pixel, registers).registers.length).toBe(PROGRAM_REGISTER_FLOATS);
     expect(direct3DProgram(vertex, null, registers).registers.length).toBe(16);
+});
+
+test('D3D sprite shaders use the game pixel grid with an ordinary texture and an affine position', () => {
+    const position = [0x0200001f, 0x80000000, 0x900f0000]; // dcl_position v0
+    const batch = shader(0xfffe0200, ...position, 0x02000001, 0xc00f0000, 0x90e40000); // mov oPos, v0
+    const sprite = shader(0xfffe0200, ...position, 0x03000009, 0xc0080000, 0x90e40000, 0xa0e40003); // dp4 oPos.w, v0, c3
+    const pixel = shader(0xffff0200, 0x0200001f, 0x90000000, 0xa00f0800, // dcl_2d s0
+        0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000); // texld r0, t0, s0; mov oC0, r0
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE);
+    gl.glEnableClientState(GL.GL_VERTEX_ARRAY);
+    gl.state.vertexArray.size = 3;
+    const registers = new Float32Array(PROGRAM_REGISTER_FLOATS);
+    const row = (DIRECT3D_VERTEX_CONSTANT_BASE + 3) * 4;
+    const batched = direct3DProgram(batch, pixel, registers);
+    const transformed = direct3DProgram(sprite, pixel, registers);
+    expect(batched.screenSprite?.(gl.state)).toBe(false);
+    gl.glBindTexture(GL.GL_TEXTURE_2D, 1);
+    registers.set([0, 0, 0, 1], row);
+    expect(batched.screenSprite?.(gl.state)).toBe(true);
+    expect(transformed.screenSprite?.(gl.state)).toBe(true);
+    registers[row + 2] = 1; // A perspective draw reuses the same linked program.
+    expect(transformed.screenSprite?.(gl.state)).toBe(false);
+    gl.boundTexture(GL.GL_TEXTURE_2D).renderAttachment = true;
+    expect(batched.screenSprite?.(gl.state)).toBe(false);
 });
 
 test('counted Unsafe float stores preserve unaligned bits, forward overlap and a failing prefix', () => {

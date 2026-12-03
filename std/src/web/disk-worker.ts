@@ -22,12 +22,14 @@ import {
     OP_READ,
     OP_SET_LENGTH,
     OP_WRITE,
+    OP_WRITE_BATCH,
     REQUEST,
     RESULT,
     STATE,
     type DiskWorkerReply,
     type DiskWorkerStart,
 } from './disk-protocol';
+import { visitDiskWrites } from './disk-write-batch';
 import {
     initOpfs,
     opfsBusy,
@@ -118,6 +120,15 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                 opfsWrite(path, file, f64[F_POS], buf, 0, len);
                 return 0;
             }
+            case OP_WRITE_BATCH: {
+                const bytes = scratchFor(len).subarray(0, len);
+                bytes.set(data.subarray(0, len));
+                visitDiskWrites(bytes, (id, pos, range) => {
+                    const { path, file } = ids[id];
+                    opfsWrite(path, file, pos, range, 0, range.length);
+                });
+                return 0;
+            }
             case OP_SET_LENGTH: {
                 const { path, file } = ids[ctl[ID]];
                 opfsSetLength(path, file, f64[F_SIZE]);
@@ -157,6 +168,7 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                     continue;
                 }
             }
+            const batch = ctl[OP] === OP_WRITE_BATCH;
             try {
                 ctl[RESULT] = handle();
             } catch (e) {
@@ -166,6 +178,7 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                 ctl[FAILED] = 1;
             }
             Atomics.store(ctl, STATE, DONE);
+            if (batch) scope.postMessage({ t: 'wrote' });
             served++;
         }
         await turn();

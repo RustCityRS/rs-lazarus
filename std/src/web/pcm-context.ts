@@ -4,15 +4,54 @@
 // lines talk to the worklet from the same thread) and by the page of a client in a worker
 // (`page-audio.ts`, which hands the worker the worklet's port).
 
-import { PCM_WORKLET_NAME, PCM_WORKLET_SOURCE } from './pcm-worklet';
+import { pcmWorkletSource } from './pcm-worklet';
+
+type AudioWindow = Window & {
+    AudioContext?: typeof AudioContext;
+    webkitAudioContext?: typeof AudioContext;
+    AudioWorkletNode?: typeof AudioWorkletNode;
+};
 
 /** Whether this page can run the PCM worklet (AudioWorklet needs a secure context: https or localhost). */
 export function pcmWorkletSupported(): boolean {
     return typeof window !== 'undefined' && typeof AudioWorkletNode !== 'undefined';
 }
 
+/** Chromium's AudioWorklet thread takes its inspector URL from the AudioContext's owning document. */
+function preparePcmOwner(fallback: typeof AudioContext, ready: (ctor: typeof AudioContext, name: string) => void): void {
+    const frame = document.createElement('iframe');
+    const url = URL.createObjectURL(new Blob(['<!doctype html>'], { type: 'text/html' }));
+    const name = url.slice(url.lastIndexOf('/') + 1);
+    frame.hidden = true;
+    frame.allow = 'autoplay';
+    const finish = (ctor?: typeof AudioContext) => {
+        frame.onload = frame.onerror = null;
+        URL.revokeObjectURL(url);
+        if (!ctor) frame.remove();
+        ready(ctor ?? fallback, name);
+    };
+    frame.onload = () => {
+        let ctor: typeof AudioContext | undefined;
+        try {
+            const child = frame.contentWindow as AudioWindow | null;
+            if (child?.location.href === url && child.AudioWorkletNode) ctor = child.AudioContext ?? child.webkitAudioContext;
+        } catch {
+            // A host's frame-src policy can replace the blob document with an inaccessible error page.
+        }
+        finish(ctor);
+    };
+    frame.onerror = () => finish();
+    try {
+        frame.src = url;
+        (document.body ?? document.documentElement).appendChild(frame);
+    } catch {
+        finish();
+    }
+}
+
 export class PcmContext {
     private ctx: AudioContext | null = null;
+    private started = false;
 
     /**
      * `sendPort` gets the lines' end of the channel to the worklet, once there is one; `onRunning`
@@ -28,20 +67,27 @@ export class PcmContext {
     }
 
     start(): void {
-        const AudioCtx =
-            window.AudioContext ??
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
+        const page = window as AudioWindow;
+        const pageCtor = page.AudioContext ?? page.webkitAudioContext;
+        if (!pageCtor || this.started) return;
+        this.started = true;
+        let audioCtor: typeof AudioContext | undefined = pageCtor;
+        let processorName: string | undefined;
+        let requested = false;
         // An AudioContext runs only once the browser lets the page make sound: after a click or key on it,
         // or from the start when, say, a click on the same site opened it (the website, where a world is
         // picked). One made before then starts suspended and logs a warning, so it is made once sound is
         // allowed. The lines get the worklet's port then, and open the ones they already have (pcm-out).
         const open = () => {
+            if (!audioCtor) {
+                requested = true;
+                return;
+            }
             let ctx = this.ctx;
             if (ctx === null) {
-                ctx = new AudioCtx();
+                ctx = new audioCtor();
                 this.ctx = ctx;
-                void this.connectWorklet(ctx);
+                if (processorName) void this.connectWorklet(ctx, processorName);
             }
             const c = ctx;
             if (c.state === 'suspended') {
@@ -62,20 +108,29 @@ export class PcmContext {
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden && this.ctx !== null) open();
         });
+        if (pcmWorkletSupported()) {
+            audioCtor = undefined;
+            preparePcmOwner(pageCtor, (ctor, name) => {
+                audioCtor = ctor;
+                processorName = name;
+                if (requested) open();
+            });
+        }
         void soundAllowed().then((allowed) => {
             if (allowed) open();
         });
     }
 
-    private async connectWorklet(ctx: AudioContext): Promise<void> {
+    /** AudioWorkletNode uses the same registration name as the SourceDataLine processor in the module. */
+    private async connectWorklet(ctx: AudioContext, name: string): Promise<void> {
         if (ctx.audioWorklet === undefined) return;
-        const url = URL.createObjectURL(new Blob([PCM_WORKLET_SOURCE], { type: 'text/javascript' }));
+        const url = URL.createObjectURL(new Blob([pcmWorkletSource(name)], { type: 'text/javascript' }));
         try {
             await ctx.audioWorklet.addModule(url);
         } finally {
             URL.revokeObjectURL(url);
         }
-        const node = new AudioWorkletNode(ctx, PCM_WORKLET_NAME, {
+        const node = new AudioWorkletNode(ctx, name, {
             numberOfInputs: 0,
             numberOfOutputs: 1,
             outputChannelCount: [2],

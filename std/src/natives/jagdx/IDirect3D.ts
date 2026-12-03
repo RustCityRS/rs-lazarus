@@ -6,7 +6,7 @@ import GLContext from '../../javax/media/opengl/GLContext';
 import { jniGetField, jniSetField, type ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import Direct3DDevice from './Direct3DDevice';
-import { D3D_OK, D3DERR_NOTAVAILABLE, Direct3DResource, E_FAIL, textureFormat } from './resources';
+import { D3D_OK, D3DERR_NOTAVAILABLE, Direct3DResource, E_FAIL, renderTargetFormat, textureFormat } from './resources';
 
 const D3DFMT_X8R8G8B8 = 22;
 const D3DFMT_A8R8G8B8 = 21;
@@ -39,7 +39,7 @@ function deviceCaps(caps: object): void {
     set('MaxSimultaneousTextures', textureUnits());
     set('MaxActiveLights', 8);
     set('MaxStreams', 16);
-    set('VertexShaderVersion', 0xfffe0200); // vs_2_0: shaders run translated (gpu/Direct3DShader.ts)
+    set('VertexShaderVersion', 0xfffe0200); // vs_2_0: shaders run translated (gpu/dx/Direct3DShader.ts)
 }
 
 /** IDirect3D9::CreateDevice on the Java component's WebGPU drawable. */
@@ -111,7 +111,7 @@ export const IDirect3D: ScriptClass = {
             supported(backBufferFormat === D3DFMT_X8R8G8B8 || backBufferFormat === D3DFMT_A8R8G8B8),
         'CheckDeviceFormat(IIIIII)I': (_self: object, _adapter: number, _deviceType: number, _displayFormat: number, usage: number, _resourceType: number, format: number) => {
             if (usage & D3DUSAGE_DEPTHSTENCIL) return supported(DEPTH_FORMATS.has(format));
-            if (usage & D3DUSAGE_RENDERTARGET) return supported(format === D3DFMT_X8R8G8B8 || format === D3DFMT_A8R8G8B8 || format === 113);
+            if (usage & D3DUSAGE_RENDERTARGET) return supported(renderTargetFormat(format));
             return supported(textureFormat(format) !== null);
         },
         // WebGPU multisamples four times, which serves every level the client asks for.

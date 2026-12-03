@@ -16,10 +16,17 @@ export const GeometryBuffer: ScriptClass = {
         'init()V': (self: object) => {
             peers.attachPeer(self, new LockBufferStruct());
         },
-        'getAddress()J': (self: object) => lock(self).address,
+        // GeometryBuffer.getAddress()J also permits writes by Unsafe or another native library.
+        'getAddress()J': (self: object) => {
+            const buffer = lock(self);
+            if (buffer.geometryWrites) buffer.geometryWrites.addressExposed = true;
+            return buffer.address;
+        },
         'getSize()I': (self: object) => lock(self).size,
         'putub([BIII)V': (self: object, src: Int8Array, srcOffset: number, dstOffset: number, length: number) => {
-            memory.write(lock(self).address, dstOffset, src, srcOffset, length);
+            const buffer = lock(self);
+            memory.write(buffer.address, dstOffset, src, srcOffset, length);
+            if (length > 0) buffer.geometryWrites?.include(buffer.geometryOffset + dstOffset, length);
         },
         'getub([BIII)V': (self: object, dst: Int8Array, dstOffset: number, srcOffset: number, length: number) => {
             memory.read(lock(self).address, srcOffset, dst, dstOffset, length);

@@ -63,6 +63,8 @@ export interface TranslatedProgram {
     readonly registers: Float32Array;
     /** Whether the body reads t.normalMatrix. */
     readonly normalMatrix: boolean;
+    /** Whether this draw uses a D3D screen-space sprite transform and samples ordinary 2D images. */
+    screenSprite?(state: GlState): boolean;
     /** Refreshes the registers that mirror GL state, before a draw uploads them. */
     pack?(s: GlState): void;
 }

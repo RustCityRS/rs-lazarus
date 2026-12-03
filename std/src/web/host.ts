@@ -9,6 +9,8 @@ import { attachPcmPort, enablePcmOut } from './pcm-out';
 import { CanvasScaler } from './scaler';
 import { HOLD_ALL_BYTES, flushDirtySync, initVirtualFs, loadAllPages } from './virtual-fs';
 import { startWorkerDisplay } from './worker-display';
+import { trackCanvasCursor } from './canvas-cursor';
+import { exposeRenderWorkerStatus } from '../gpu/worker/status';
 
 export interface AppletBootConfig {
     canvasId?: string;
@@ -63,6 +65,8 @@ export async function bootApplet<T extends Applet>(
     if (!(canvas instanceof HTMLCanvasElement)) {
         throw new Error(`Missing <canvas id="${canvasId}"> element`);
     }
+    trackCanvasCursor(canvas);
+    exposeRenderWorkerStatus(canvas);
     if (config.enableScaler !== false && typeof window !== 'undefined' && typeof document !== 'undefined') {
         new CanvasScaler(canvas);
     }

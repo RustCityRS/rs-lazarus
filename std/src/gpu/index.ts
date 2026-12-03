@@ -6,9 +6,10 @@ import BrowserGlCanvas from './BrowserGlCanvas';
 import WorkerGlCanvas from './WorkerGlCanvas';
 import { workerGlSurface } from '../web/worker-display';
 import GpuDevice from './GpuDevice';
-import { defaultSurface, type WebGpuSurface } from './Presenter';
+import { defaultSurface, releasePresenter, type WebGpuSurface } from './Presenter';
 import { registerWebGpuDrawableFactory, WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory, webGpuCapsProfile } from './WebGpuDrawableFactory';
 import type WebGpuGL from './WebGpuGL';
+import { prepareGlRenderer, workerGlDrawable } from './gl/render-client';
 
 export { BrowserGlCanvas, GpuDevice, registerWebGpuDrawableFactory, webGpuCapsProfile, WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory };
 export type { default as GraphicsDriver } from './GraphicsDriver';
@@ -38,10 +39,20 @@ function overlayFor(target: object): BrowserGlCanvas | WorkerGlCanvas | null {
     return glCanvas;
 }
 
+/** Creates a fresh DOM overlay when the WebGPU drawable transfers to a dedicated render worker. */
+export function renderWorkerOverlay(target: object): BrowserGlCanvas | null {
+    const input = target instanceof Canvas ? target.$getHostCanvas() : null;
+    if (!input || typeof input.transferControlToOffscreen !== 'function') return null;
+    releasePresenter(target);
+    canvasOverlays.get(input)?.dispose();
+    canvasOverlays.delete(input);
+    return new BrowserGlCanvas(input);
+}
+
 // A canvas surface. Supersampled: the buffers have the overlay's display-pixel size and GL sees the canvas size as
 // its logical window. Otherwise the buffers have the canvas size and presenting scales them to the display.
-function canvasSurface(target: object, supersample: boolean): WebGpuSurface | null {
-    const glCanvas = overlayFor(target);
+export function canvasSurface(target: object, supersample: boolean): WebGpuSurface | null {
+    const glCanvas = target instanceof WorkerGlCanvas ? target : overlayFor(target);
     if (glCanvas === null) return defaultSurface(target);
     const base = defaultSurface(glCanvas);
     if (base === null) return null;
@@ -93,13 +104,14 @@ export function ensureWebGpuDevice(): Promise<GpuDevice | null> {
  * Called automatically at boot ONLY by revisions that reference JOGL (`javax/media/opengl/*`).
  */
 export async function initJoglWebGpu(): Promise<boolean> {
-    const device = await ensureWebGpuDevice();
+    const [device] = await Promise.all([ensureWebGpuDevice(), prepareGlRenderer()]);
     if (device === null) {
         return false;
     }
     return registerWebGpuDrawableFactory(webGpuCapsProfile(device.device.limits), {
         device,
         resolveSurface: target => canvasSurface(target, true),
+        workerDrawable: (target, caps) => workerGlDrawable(target, caps, renderWorkerOverlay),
     });
 }
 

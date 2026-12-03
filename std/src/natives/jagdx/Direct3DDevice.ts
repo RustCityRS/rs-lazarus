@@ -7,10 +7,10 @@
 // in world space, go to GL under VIEW. The projection's clip z moves from Direct3D's [0, w] to GL's
 // [-w, w], and the image half a pixel right and down: Direct3D 9 samples pixels at integer coordinates, GL
 // half a pixel on (the client draws 2D half a pixel up and left for Direct3D). Vertex and pixel shaders run
-// translated (gpu/Direct3DShader.ts) in place of the fixed-function vertex stage and texture stages.
+// translated (gpu/dx/Direct3DShader.ts) in place of the fixed-function vertex stage and texture stages.
 
 import type { WebGpuContext, WebGpuDrawable, WebGpuGL } from '../../gpu';
-import { DIRECT3D_PIXEL_CONSTANT_BASE, DIRECT3D_PIXEL_CONSTANTS, DIRECT3D_VERTEX_CONSTANT_BASE, DIRECT3D_VERTEX_CONSTANTS, direct3DProgram, type Direct3DShader } from '../../gpu/Direct3DShader';
+import { DIRECT3D_PIXEL_CONSTANT_BASE, DIRECT3D_PIXEL_CONSTANTS, DIRECT3D_VERTEX_CONSTANT_BASE, DIRECT3D_VERTEX_CONSTANTS, direct3DProgram, type Direct3DShader } from '../../gpu/dx/Direct3DShader';
 import { PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from '../../gpu/TranslatedProgram';
 import { GLX as E } from '../../gpu/GlEnums';
 import ByteBuffer from '../../java/nio/ByteBuffer';
@@ -22,7 +22,6 @@ import {
     D3DERR_INVALIDCALL,
     D3DLOCK_DISCARD,
     D3DLOCK_READONLY,
-    D3DUSAGE_AUTOGENMIPMAP,
     D3DUSAGE_DYNAMIC,
     DeclarationResource,
     GeometryResource,
@@ -31,9 +30,15 @@ import {
     type ShaderResource,
     SurfaceResource,
     TextureResource,
-    type TextureFormat,
     type TextureKind,
+    lockTextureRegion,
+    renderTargetFormat,
+    surfaceRectFits,
+    textureDescription,
     textureFormat,
+    textureTransferBytes,
+    unlockTextureRegion,
+    updateTextureLevel,
     type VertexElement,
 } from './resources';
 
@@ -1362,23 +1367,25 @@ export default class Direct3DDevice implements NativeObject {
     /** Copies `length` bytes of native memory at `address` into the buffer at `offset`. */
     updateBuffer(buffer: GeometryResource, offset: number, address: bigint, length: number): boolean {
         if (offset < 0 || length < 0 || offset + length > buffer.size) return false;
-        if (length === 0) return true;
+        if (length > 0) this.updateBufferBytes(buffer, offset, memory.view(address, length));
+        return true;
+    }
+
+    /** jagdx vertex and index buffer uploads copy the caller's bytes into the GL buffer before returning. */
+    updateBufferBytes(buffer: GeometryResource, offset: number, bytes: Uint8Array): void {
         const target = buffer.indexBytes !== 0 ? E.GL_ELEMENT_ARRAY_BUFFER : E.GL_ARRAY_BUFFER;
         this.gl.glBindBufferARB(target, buffer.name);
-        this.gl.glBufferSubDataARBBytes(target, offset, length, memory.view(address, length), 0);
-        return true;
+        this.gl.glBufferSubDataARBBytes(target, offset, bytes.length, bytes, 0);
     }
 
     /** IDirect3DDevice9::CreateTexture, CreateCubeTexture and CreateVolumeTexture. */
     createTexture(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number, pool = 0): TextureResource | null {
-        const format: TextureFormat | null = textureFormat(d3dFormat);
-        if (format === null || width <= 0 || height <= 0 || depth <= 0 || (kind === 'cube' && width !== height)) return null;
+        const description = textureDescription(kind, width, height, depth, levels, usage, d3dFormat, pool);
+        if (!description) return null;
+        const { format, autoMipmap, levels: count } = description;
         const gl = this.gl;
         const ids = new Int32Array(1);
         gl.glGenTextures(1, ids, 0);
-        const autoMipmap = (usage & D3DUSAGE_AUTOGENMIPMAP) !== 0;
-        const chain = 1 + Math.floor(Math.log2(Math.max(width, height, depth)));
-        const count = autoMipmap ? 1 : levels === 0 ? chain : Math.min(levels, chain);
         const texture = new TextureResource(this, ids[0], kind, format, width, height, depth, count, autoMipmap, pool);
         this.bindForUpdate(texture);
         for (let level = 0; level < count; level++) {
@@ -1403,13 +1410,11 @@ export default class Direct3DDevice implements NativeObject {
     /** 742 jagdx Upload/Download copies rows between a D3DLOCKED_RECT or D3DLOCKED_BOX and a direct buffer. */
     transferTexture(texture: TextureResource, upload: boolean, face: number, level: number, x: number, y: number, z: number,
         width: number, height: number, depth: number, pitch: number, address: bigint): number {
-        if (level < 0 || level >= texture.levels || face < 0 || face >= (texture.kind === 'cube' ? 6 : 1)) return D3DERR_INVALIDCALL;
+        const size = textureTransferBytes(texture, face, level, x, y, z, width, height, depth, pitch);
+        if (size < 0 || !memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
         const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
         const bpp = texture.format.bytes, row = width * bpp;
         if (!pitch) pitch = row;
-        if (x < 0 || y < 0 || z < 0 || width <= 0 || height <= 0 || depth <= 0 || x + width > w || y + height > h || z + depth > d || pitch < row) return D3DERR_INVALIDCALL;
-        const size = (depth * height - 1) * pitch + row;
-        if (!memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
         const bytes = memory.view(address, size);
         this.bindForUpdate(texture);
         const target = texture.kind === 'cube' ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : glTarget(texture.kind);
@@ -1446,12 +1451,8 @@ export default class Direct3DDevice implements NativeObject {
 
     /** IDirect3DDevice9::UpdateTexture copies matching mip levels from D3DPOOL_SYSTEMMEM to D3DPOOL_DEFAULT. */
     updateTexture(source: TextureResource, dest: TextureResource): number {
-        if (source.device !== this || dest.device !== this || source.pool !== 2 || dest.pool !== 0 ||
-            source.kind !== dest.kind || source.format !== dest.format || source.autoMipmap && !dest.autoMipmap) return D3DERR_INVALIDCALL;
-        let first = 0;
-        while (first < source.levels && (Math.max(1, source.width >> first) !== dest.width ||
-            Math.max(1, source.height >> first) !== dest.height || Math.max(1, source.depth >> first) !== dest.depth)) first++;
-        if (first + dest.levels > source.levels || (!dest.autoMipmap && first + dest.levels !== source.levels)) return D3DERR_INVALIDCALL;
+        const first = updateTextureLevel(source, dest);
+        if (source.device !== this || dest.device !== this || first < 0) return D3DERR_INVALIDCALL;
         const scratch = memory.allocate(dest.width * dest.height * dest.depth * dest.format.bytes);
         try {
             for (let face = 0; face < (dest.kind === 'cube' ? 6 : 1); face++) {
@@ -1498,7 +1499,7 @@ export default class Direct3DDevice implements NativeObject {
 
     /** IDirect3DDevice9::CreateRenderTarget/CreateDepthStencilSurface allocate a color or depth renderbuffer. */
     createSurface(depth: boolean, w: number, h: number, format: number, samples: number): bigint {
-        if (w <= 0 || h <= 0) return 0n;
+        if (w <= 0 || h <= 0 || (!depth && !renderTargetFormat(format))) return 0n;
         const internal = depth ? (format === 80 ? E.GL_DEPTH_COMPONENT16 : E.GL_DEPTH_COMPONENT24) : textureFormat(format)?.internal;
         if (!internal) return 0n;
         const ids = new Int32Array(1);
@@ -1568,40 +1569,18 @@ export default class Direct3DDevice implements NativeObject {
 
     /** Lock{Rect,Box}: tightly packed native memory for the region, uploaded by unlockTexture. */
     lockTexture(texture: TextureResource, face: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, flags: number, out: LockBufferStruct): number {
-        const key = face * 16 + level;
-        if (texture.locks.has(key) || level < 0 || level >= Math.max(1, texture.levels) || face < 0 || face > 5) return D3DERR_INVALIDCALL;
-        const w = Math.max(1, texture.width >> level);
-        const h = Math.max(1, texture.height >> level);
-        const d = Math.max(1, texture.depth >> level);
-        if (width <= 0 || height <= 0) {
-            [x, y, width, height] = [0, 0, w, h];
-        }
-        if (depth <= 0) [z, depth] = [0, d];
-        if (x < 0 || y < 0 || z < 0 || x + width > w || y + height > h || z + depth > d) return D3DERR_INVALIDCALL;
-        const rowPitch = width * texture.format.bytes;
-        const slicePitch = rowPitch * height;
-        const size = slicePitch * depth;
-        const address = memory.allocate(size);
-        texture.locks.set(key, { address, offset: 0, length: size, readOnly: (flags & D3DLOCK_READONLY) !== 0, x, y, z, width, height, depth });
-        out.set(address, size, rowPitch, slicePitch);
-        return D3D_OK;
+        return lockTextureRegion(texture, texture.locks, face, level, x, y, z, width, height, depth, flags, out);
     }
 
+    /** jagdx.UnlockRect/UnlockBox commits the previously locked face or volume region. */
     unlockTexture(texture: TextureResource, face: number, level: number): boolean {
-        const key = face * 16 + level;
-        const lock = texture.locks.get(key);
-        if (lock === undefined) return false;
-        texture.locks.delete(key);
-        try {
-            return lock.readOnly || this.transferTexture(texture, true, face, level, lock.x, lock.y, lock.z, lock.width, lock.height, lock.depth, 0, lock.address) === D3D_OK;
-        } finally {
-            memory.free(lock.address);
-        }
+        return unlockTextureRegion(texture.locks, face, level, lock =>
+            this.transferTexture(texture, true, face, level, lock.x, lock.y, lock.z, lock.width, lock.height, lock.depth, 0, lock.address));
     }
 
     /** 742 IDirect3DSurface.Upload/Download on a lockable render target or D3DPOOL_SYSTEMMEM surface. */
     transferSurface(surface: SurfaceResource, upload: boolean, x: number, y: number, w: number, h: number, pitch: number, address: bigint): number {
-        if (surface.kind === 'depth' || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > surface.width || y + h > surface.height) return D3DERR_INVALIDCALL;
+        if (surface.kind === 'depth' || !surfaceRectFits(surface, x, y, w, h)) return D3DERR_INVALIDCALL;
         const tex = peerObject<TextureResource>(surface.textureHandle);
         if (tex) return this.transferTexture(tex, upload, 0, surface.level, x, y, 0, w, h, 1, pitch, address);
         if (surface.format !== 21 && surface.format !== 22) return D3DERR_INVALIDCALL;
@@ -1644,8 +1623,7 @@ export default class Direct3DDevice implements NativeObject {
 
     /** IDirect3DDevice9::StretchRect and GetRenderTargetData, including MSAA resolves and texture-level destinations. */
     stretchRect(src: SurfaceResource, sx: number, sy: number, sw: number, sh: number, dst: SurfaceResource, dx: number, dy: number, dw: number, dh: number, filter = 1): number {
-        if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 ||
-            sx + sw > src.width || sy + sh > src.height || dx + dw > dst.width || dy + dh > dst.height || src.kind === 'depth' || dst.kind === 'depth') return D3DERR_INVALIDCALL;
+        if (!surfaceRectFits(src, sx, sy, sw, sh) || !surfaceRectFits(dst, dx, dy, dw, dh) || src.kind === 'depth' || dst.kind === 'depth') return D3DERR_INVALIDCALL;
         if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
         if (dst.kind === 'memory' || src.kind === 'memory') {
             if (sw !== dw || sh !== dh) return D3DERR_INVALIDCALL;

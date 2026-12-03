@@ -27,7 +27,8 @@ Run commands from `SKILL/scripts`. Write only `WORK/frag/REV/<task>.tsv` and
      names.
 4. **Decide by behaviour:** what it reads and writes, who calls it (`show.py REV callers ...`),
    which strings and constants it uses. A name must describe what the code does in this revision.
-   A leak name is a strong choice when the behaviour matches.
+   If `show.py` prints a counterpart that another mapping names, use that name. Only when no
+   mapping names the item is a leak name a strong choice, and then only if the behaviour matches.
 5. **Unnamed class:** give it the package path the revision's layout uses for the concept
    (`SKILL/references/format-and-conventions.md`; for runetek5-era revisions, where runetek5 keeps
    it: `leaks.py libs.game.runetek5 --files osrs-paths`). Otherwise put it beside its closest named

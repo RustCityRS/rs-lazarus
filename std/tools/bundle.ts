@@ -31,14 +31,22 @@ if (fs.existsSync(wasmDir)) {
     }
 }
 
-// The disk worker (`std/web/disk-worker.ts`), which holds the client's files in OPFS for a client on
-// the page's main thread: built on its own (from an entry that starts it) and baked into client.js
-// as a string (LAZARUS_DISK_WORKER), which the page starts from a blob URL.
-const diskWorkerModule = resolve(clientDir, 'src', 'std', 'web', 'disk-worker.ts');
-let diskWorker: string | undefined;
-if (fs.existsSync(diskWorkerModule)) {
-    const entry = resolve(clientDir, 'src', '.disk-worker-entry.ts');
-    fs.writeFileSync(entry, "import { runDiskWorker } from './std/web/disk-worker';\nrunDiskWorker();\n");
+type WorkerEntry = { module: string; start: string; backend?: 'gl' | 'jagdx' };
+
+/** Bakes a vendored runtime worker into client.js so the deployed applet needs no additional script URL. */
+async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> {
+    if (!entries.length) return undefined;
+    const first = entries[0];
+    const entry = resolve(clientDir, 'src', '.' + first.start + '.' + process.pid + '.ts');
+    const code = entries.map(({ module, start }) => `import { ${start} } from './${module}';`);
+    if (first.backend) {
+        code.push("import { listenForRenderer } from './std/gpu/worker/connection';");
+        const backends = entries.map(({ backend, start }) => `${backend}: ${start}`).join(', ');
+        code.push(`listenForRenderer({ ${backends} });`);
+    } else {
+        code.push(`${first.start}();`);
+    }
+    fs.writeFileSync(entry, code.join('\n') + '\n');
     try {
         const workerBuild = await Bun.build({
             entrypoints: [entry],
@@ -47,14 +55,27 @@ if (fs.existsSync(diskWorkerModule)) {
             drop: production ? ['console'] : [],
         });
         if (!workerBuild.success) {
-            for (const log of workerBuild.logs) console.error(log);
-            process.exit(1);
+            throw new Error(workerBuild.logs.map(String).join('\n'));
         }
-        diskWorker = (await workerBuild.outputs[0].text()).replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n');
+        return (await workerBuild.outputs[0].text()).replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, '\n');
     } finally {
         fs.rmSync(entry, { force: true });
     }
 }
+
+// The generated boot entry preloads the graphics libraries used by this applet.
+const boot = fs.readFileSync(entrypoint, 'utf8');
+const hasGl = boot.includes('initJoglWebGpu') || boot.includes('JagglLibrary');
+const hasDx = boot.includes('JagdxLibrary');
+const dx: WorkerEntry = { module: 'std/gpu/dx/render-worker', start: 'runRenderWorker', backend: 'jagdx' };
+const gl: WorkerEntry = { module: 'std/gpu/gl/render-worker', start: 'runGlWorker', backend: 'gl' };
+const disk: WorkerEntry = { module: 'std/web/disk-worker', start: 'runDiskWorker' };
+const bakeGl = hasGl && fs.existsSync(resolve(clientDir, 'src', gl.module + '.ts'));
+const bakeDx = hasDx && fs.existsSync(resolve(clientDir, 'src', dx.module + '.ts'));
+const [diskWorker, renderWorker] = await Promise.all([
+    fs.existsSync(resolve(clientDir, 'src', disk.module + '.ts')) ? buildWorker([disk]) : undefined,
+    buildWorker([...(bakeGl ? [gl] : []), ...(bakeDx ? [dx] : [])]),
+]);
 
 const build = await Bun.build({
     entrypoints: [entrypoint],
@@ -67,6 +88,8 @@ const build = await Bun.build({
     define: {
         LAZARUS_WASM: JSON.stringify(bakedWasm),
         ...(diskWorker !== undefined ? { LAZARUS_DISK_WORKER: JSON.stringify(diskWorker) } : {}),
+        LAZARUS_RENDER_WORKER: renderWorker === undefined ? 'undefined' : JSON.stringify(renderWorker),
+        LAZARUS_RENDER_APIS: String(Number(bakeGl) | Number(bakeDx) << 1),
     },
 });
 

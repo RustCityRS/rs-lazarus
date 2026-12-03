@@ -1,6 +1,20 @@
-import type { PageLink } from '../web/page-link';
+import type { PageState } from '../web/page-link';
 import type { GlCanvas } from './compat';
 import { releasePresenter } from './Presenter';
+
+/** The part of the page display link used by the GL drawable and dedicated render workers. */
+interface CanvasHost {
+    readonly state: Pick<PageState, 'glBackingWidth' | 'glBackingHeight'>;
+    post(message: { t: 'gl-surface'; visible: boolean }): void;
+}
+
+/** The worker's logical and backing dimensions start with the transfer and advance in graphics command order. */
+export function transferredGlSurface(canvas: OffscreenCanvas, sizes: Int32Array) {
+    const [width, height, glBackingWidth, glBackingHeight] = sizes;
+    const state = { width, height, glBackingWidth, glBackingHeight };
+    const surface = new WorkerGlCanvas(canvas, state, { state, post() {} });
+    return Object.assign(state, { surface });
+}
 
 // The WebGPU surface for a client running in a worker: the page lays a canvas over the client's
 // own and hands it over as an OffscreenCanvas (see `web/page-host.ts`), so this is the worker's
@@ -17,7 +31,7 @@ export default class WorkerGlCanvas implements GlCanvas {
     constructor(
         private readonly surface: OffscreenCanvas,
         private input: { readonly width: number; readonly height: number },
-        private readonly link: PageLink,
+        private readonly link: CanvasHost,
     ) {
         this.backingWidth = surface.width;
         this.backingHeight = surface.height;

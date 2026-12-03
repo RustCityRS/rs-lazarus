@@ -35,6 +35,9 @@ constructors) and its own tables (rs-majula `content/<rev>/pack/*.pack`).
 
 ## How to use them for naming
 
+Only for items no other mapping names. A name the matcher carried over, or a counterpart's name
+in a hand-made mapping or finished draft, stays even when the leaks spell it differently.
+
 - **A C++ class's member names** (camelCase them for Java methods):
   `python leaks.py --members PlayerModel`, `--members ClientScriptOpCode`.
 - **Where a class goes:** `python leaks.py 'libs\.game\.runetek5' --files osrs-paths`, plus the

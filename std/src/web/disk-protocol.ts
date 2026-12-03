@@ -1,7 +1,7 @@
 // The protocol between the page and its disk worker (`disk-worker.ts`, reached through `disk-link.ts`):
 // one request at a time, in shared memory. The page writes a request's arguments, sets STATE to
-// REQUEST and wakes the worker, then spins until the worker sets DONE (the page's thread may not
-// block in Atomics.wait); it reads the answer and sets STATE back to IDLE.
+// REQUEST and wakes the worker. Synchronous calls wait for DONE. A cache write batch can stay in
+// flight while the game runs. The page consumes DONE before reusing the shared mailbox.
 //
 // Control block (`ctl`, CTL_BYTES): Int32 slots STATE, OP, ID, LEN, RESULT, FAILED, then two Float64
 // slots at byte F64_OFFSET: F_POS (a file position) and F_SIZE (a file size). Data block (`data`,
@@ -43,6 +43,8 @@ export const OP_SET_LENGTH = 5;
 export const OP_DELETE = 6;
 /** makes every write so far durable */
 export const OP_FLUSH = 7;
+/** LEN bytes of ordered file writes encoded by DiskWriteBatch */
+export const OP_WRITE_BATCH = 8;
 
 /** The worker's first message: what the page sends to start it. */
 export interface DiskWorkerStart {

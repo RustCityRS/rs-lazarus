@@ -88,6 +88,8 @@ The output directory holds `src/` (the client and the runtime modules it uses), 
 node std/node_modules/typescript/bin/tsc --noEmit -p out/rs2/647
 ```
 
+In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or DirectX worker and its completed frame count. It reads `off` when the client draws without a dedicated render worker.
+
 ### Add a revision
 
 Create `clients/rs2/<revision>/` and put the game JAR there as `client.jar`. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.

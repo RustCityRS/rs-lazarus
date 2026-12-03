@@ -49,6 +49,14 @@ function readbackFor(gpu: GpuDevice, width: number, height: number): Readback {
     return readback;
 }
 
+/** Primes the worker's CPU canvas while the page can service Chromium's first 2D raster allocation.
+ * A later synchronous jagdx Download can then draw and read pixels while the page waits for it. */
+export function prepareWorkerReadback(gpu: GpuDevice): void {
+    const { reader } = readbackFor(gpu, 1, 1);
+    reader.fillRect(0, 0, 1, 1);
+    reader.getImageData(0, 0, 1, 1);
+}
+
 const bytePipelines = new WeakMap<GPUDevice, GPURenderPipeline>();
 
 // OpenGL glGetTexImage is synchronous. Encode three raw storage bytes per opaque canvas pixel

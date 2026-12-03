@@ -18,7 +18,9 @@
 // Anything else (ps_1_x, vs_3_0, ps_3_0, flow control, predication) is rejected with a Direct3DShaderError,
 // which the device reports as D3DERR_INVALIDCALL: the client then goes without the effect.
 
-import type { SamplerDimension, TranslatedFragment, TranslatedProgram } from './TranslatedProgram';
+import type { SamplerDimension, TranslatedFragment, TranslatedProgram } from '../TranslatedProgram';
+import { GLX as E } from '../GlEnums';
+import { textureTargetSlot } from '../GlState';
 
 export class Direct3DShaderError extends Error {}
 
@@ -39,6 +41,8 @@ export interface Direct3DShader {
     readonly constantCount: number;
     /** Vertex shaders: input register -> declaration. */
     readonly inputs: ReadonlyMap<number, ShaderInput>;
+    /** Clip W forwarded from POSITION0.w, or the float constant dotted with POSITION0 to produce it. */
+    readonly positionW?: 'vertex' | number;
     /** Pixel shaders: sampler register -> texture dimension. */
     readonly samplers: ReadonlyMap<number, SamplerDimension>;
     /** ps_3_0: input register -> the varying it reads (ps_2_x reads colours as v#, coordinates as t#). */
@@ -92,6 +96,28 @@ function inputFallback(usage: number, index: number): string {
     return 'vec4f(0.0, 0.0, 0.0, 1.0)';
 }
 
+/** D3D9 screen-space sprite draws sample ordinary 2D images with no perspective division across the sprite. */
+function screenSpriteTest(vs: Direct3DShader, ps: Direct3DShader | null, registers: Float32Array): TranslatedProgram['screenSprite'] {
+    if (vs.positionW === undefined || !ps?.samplers.size) return undefined;
+    for (const { usage } of vs.inputs.values()) {
+        if (usage !== D3DDECLUSAGE_POSITION && usage !== D3DDECLUSAGE_TEXCOORD && usage !== D3DDECLUSAGE_COLOR) return undefined;
+    }
+    for (const dimension of ps.samplers.values()) if (dimension !== '2d') return undefined;
+    const units = [...ps.samplers.keys()];
+    const slot = textureTargetSlot(E.GL_TEXTURE_2D);
+    const w = vs.positionW === 'vertex' ? undefined : (DIRECT3D_VERTEX_CONSTANT_BASE + vs.positionW) * 4;
+    return state => {
+        // FLOAT2/3 declarations supply w=1. Read the live matrix row when the shader transforms its positions.
+        if (!state.vertexArray.enabled || state.vertexArray.size > 3) return false;
+        if (w !== undefined && (registers[w] !== 0 || registers[w + 1] !== 0 || registers[w + 2] !== 0 || registers[w + 3] !== 1)) return false;
+        for (const unit of units) {
+            const image = state.units[unit]?.boundObjects[slot];
+            if (!image || image.renderAttachment) return false;
+        }
+        return true;
+    };
+}
+
 /**
  * A vertex shader and optional pixel shader as the program indexed draws run, over the device's
  * registers (PROGRAM_REGISTER_FLOATS floats, laid out as above).
@@ -121,6 +147,7 @@ export function direct3DProgram(vs: Direct3DShader, ps: Direct3DShader | null, r
         globals: DIRECT3D_SHADER_HELPERS + '\nconst d3dPixelBase = ' + pixelBase + ';\n',
         vertex: { inputs, body: vs.body, direct3D: true },
         fragment,
+        screenSprite: screenSpriteTest(vs, ps, registers),
         varyings: [],
         registers: constants,
         pack: pixelConstants.length ? () => {
@@ -194,6 +221,7 @@ export function translateDirect3DShader(bytes: Uint8Array): Direct3DShader {
 
 class Translator {
     private readonly inputs = new Map<number, ShaderInput>();
+    private positionW?: Direct3DShader['positionW'];
     /** vs_3_0: output register -> the output it is declared as. */
     private readonly outputs = new Map<number, string>();
     private readonly pixelInputs = new Map<number, string>();
@@ -243,7 +271,8 @@ class Translator {
         for (const r of [...this.temps].sort((a, b) => a - b)) prologue += 'var r' + r + ' = vec4f(0.0);\n';
         if (this.usesAddress) prologue += 'var addr = vec4i(0);\n';
         if ([...this.outputs.values()].includes('oSink')) prologue += 'var oSink = vec4f(0.0);\n';
-        return { id: nextId++, stage: this.stage, major: this.major, minor: this.minor, constantCount: this.constantCount, inputs: this.inputs, samplers: this.samplers, pixelInputs: this.pixelInputs, body: prologue + this.code };
+        const positionW = typeof this.positionW === 'number' && this.defs.has(this.positionW) ? undefined : this.positionW;
+        return { id: nextId++, stage: this.stage, major: this.major, minor: this.minor, constantCount: this.constantCount, inputs: this.inputs, positionW, samplers: this.samplers, pixelInputs: this.pixelInputs, body: prologue + this.code };
     }
 
     // ---- operands ----------------------------------------------------------------------------
@@ -399,6 +428,21 @@ class Translator {
 
     // ---- instructions ------------------------------------------------------------------------
 
+    /** Records the source of oPos.w for the D3D9 MOV, DP4 and M4x4 screen-space vertex transforms. */
+    private clipWSource(opcode: number, dst: number, srcs: Source[]): Direct3DShader['positionW'] {
+        // The identity transform requires an unmodified destination and direct, unmodified XYZW sources.
+        if ((dst >>> 20 & 0xff) !== 0 || srcs.some(({ token }) => (token >>> 16 & 0xfff) !== 0xe4 || (token & 0x2000) !== 0)) return undefined;
+        let input = srcs[0]?.token;
+        let row = srcs[1]?.token;
+        if (opcode === 9 && regType(input) === CONST) [input, row] = [row, input];
+        if (regType(input) !== INPUT) return undefined;
+        const semantic = this.inputs.get(regNumber(input));
+        if (semantic?.usage !== D3DDECLUSAGE_POSITION || semantic.index !== 0) return undefined;
+        if (opcode === 1) return 'vertex';
+        if ((opcode === 9 || opcode === 20) && regType(row) === CONST) return regNumber(row) + (opcode === 20 ? 3 : 0);
+        return undefined;
+    }
+
     private instruction(opcode: number, controls: number, params: Uint32Array): void {
         switch (opcode) {
             case 0: // nop
@@ -425,6 +469,9 @@ class Translator {
         }
         if (OPCODE_NAMES[opcode] !== undefined) throw new Direct3DShaderError('unsupported instruction ' + OPCODE_NAMES[opcode]);
         const { dst, srcs } = this.operands(params);
+        if (this.stage === 'vertex' && (dst & 0x00080000) && (regType(dst) === RASTOUT || regType(dst) === TEXCRDOUT) && this.destination(dst) === 'oPos') {
+            this.positionW = this.clipWSource(opcode, dst, srcs);
+        }
         const s = (i: number) => {
             if (i >= srcs.length) throw new Direct3DShaderError('instruction ' + opcode + ' lacks source ' + i);
             return this.source(srcs[i]);

@@ -15,8 +15,8 @@
 // user functions, function-like macros, texture lookups under fragment control flow
 // that depends on more than uniforms, gl_FragCoord and gl_FrontFacing.
 
-import type GlState from './GlState';
-import { PROGRAM_REGISTERS, type ProgramInput, type SamplerDimension, type TranslatedProgram } from './TranslatedProgram';
+import type GlState from '../GlState';
+import { PROGRAM_REGISTERS, type ProgramInput, type SamplerDimension, type TranslatedProgram } from '../TranslatedProgram';
 
 export class GlslError extends Error {}
 

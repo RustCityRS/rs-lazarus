@@ -403,6 +403,13 @@ export class MaterialState {
 
 const FLOAT_FORMATS: readonly GPUVertexFormat[] = ['float32', 'float32', 'float32x2', 'float32x3', 'float32x4'];
 
+/** OpenGL 2.1 §2.8, byte width of a component in a client vertex array. */
+export function vertexComponentBytes(type: number): number {
+    if (type === E.GL_FLOAT || type === E.GL_INT || type === E.GL_UNSIGNED_INT) return 4;
+    if (type === E.GL_SHORT || type === E.GL_UNSIGNED_SHORT) return 2;
+    return type === E.GL_DOUBLE ? 8 : 1;
+}
+
 // A client array pointer. GL captures the ARRAY_BUFFER binding when the pointer is specified: with a buffer bound, the
 // pointer is a byte offset into it; otherwise it addresses client memory (a TS NIO Buffer, read from its position).
 export class ArrayPointer {
@@ -419,9 +426,7 @@ export class ArrayPointer {
 
     // OpenGL 2.1 ?2.8, byte size of one component of a vertex attribute.
     get componentBytes(): number {
-        if (this.type === E.GL_FLOAT || this.type === E.GL_INT || this.type === E.GL_UNSIGNED_INT) return 4;
-        if (this.type === E.GL_SHORT || this.type === E.GL_UNSIGNED_SHORT) return 2;
-        return this.type === E.GL_DOUBLE ? 8 : 1;
+        return vertexComponentBytes(this.type);
     }
 
     // OpenGL 2.1 ?2.8, formats WebGPU can consume directly as floating-point attributes.

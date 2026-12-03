@@ -17,7 +17,7 @@ import {
     readRangeSync,
     scheduleDirtyFlush,
 } from '../../web/virtual-fs';
-import { opfsActive, opfsOpen, opfsRead, opfsSetLength, opfsWrite, type OpfsFile } from '../../web/opfs-fs';
+import { opfsActive, opfsClose, opfsOpen, opfsRead, opfsSetLength, opfsWrite, type OpfsFile } from '../../web/opfs-fs';
 import { File } from './File';
 import { IOException } from './IOException';
 
@@ -241,8 +241,10 @@ export class RandomAccessFile {
 
     // java.io.RandomAccessFile.close()V
     close(): void {
-        // an OPFS file stays open for the next RandomAccessFile on it; writes flush on their own
-        if (this.opfs !== null) return;
+        if (this.opfs !== null) {
+            opfsClose(this.opfs);
+            return;
+        }
         void flushDirtySync();
     }
 }

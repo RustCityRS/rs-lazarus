@@ -1,5 +1,5 @@
 import { GLX as E } from './GlEnums';
-import { GlslError, GlslLinked, parseGlsl, type GlslShader as ParsedShader } from './GlslTranslator';
+import { GlslError, GlslLinked, parseGlsl, type GlslShader as ParsedShader } from './gl/GlslTranslator';
 import { PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from './TranslatedProgram';
 
 // GL_ARB_shader_objects / GL_ARB_fragment_shader: GLSL shader and program objects. Host code, not a Java port.

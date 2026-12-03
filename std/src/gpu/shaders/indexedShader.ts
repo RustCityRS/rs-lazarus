@@ -18,7 +18,7 @@ export const MODEL_TRANSFORMS_PER_PAGE = 128;
 // Under a shader program the program's stages run instead (translatedIndexedShader).
 // `opaqueUi`: an unblended draw into the supersampled window's UI layer, which composites by alpha: it writes alpha 1.
 export function indexedShader(s: GlState, slots: number[], stages: IndexedStage[], program: TranslatedProgram | null = null, floatingTarget = false, opaqueUi = false): string {
-    if (program !== null) return translatedIndexedShader(s, slots, stages, program, floatingTarget);
+    if (program !== null) return translatedIndexedShader(s, slots, stages, program, floatingTarget, opaqueUi);
     const input = (slot: number, fallback: string) => (slots.includes(slot) ? 'a' + slot : fallback);
     const args = slots.map(slot => '@location(' + slot + ') a' + slot + ':vec4f').join(',');
     const { bindings, body } = fragmentOperations(

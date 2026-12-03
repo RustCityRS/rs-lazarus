@@ -16,7 +16,7 @@ function glFogFactor(s: GlState, c: string): string {
     return 'exp(-pow(u.fogParams.z * ' + c + ', 2.0))';
 }
 
-export function translatedIndexedShader(s: GlState, slots: number[], stages: IndexedStage[], program: TranslatedProgram, floatingTarget: boolean): string {
+export function translatedIndexedShader(s: GlState, slots: number[], stages: IndexedStage[], program: TranslatedProgram, floatingTarget: boolean, opaqueUi = false): string {
     const d3d = program.vertex.direct3D;
     const alphaFunc = s.isEnabled(E.GL_ALPHA_TEST) ? s.alphaFunc : E.GL_ALWAYS;
     const fixed = fragmentOperations(
@@ -60,6 +60,9 @@ export function translatedIndexedShader(s: GlState, slots: number[], stages: Ind
         const factor = d3d ? 'v.fog' : glFogFactor(s, 'abs(v.fog)');
         fragment += 'outColor = vec4f(mix(u.fogColor.rgb, outColor.rgb, saturate(' + factor + ')), outColor.a);\n';
     }
+
+    // An unblended write to the RGB window covers the destination even when the shader outputs zero alpha.
+    if (opaqueUi) fragment += 'outColor.a = 1.0;\n';
 
     let inputs = '';
     for (const input of program.vertex.inputs) {

@@ -1,7 +1,7 @@
 // The native objects behind jagdx's peers (natives/peers): Direct3D 9 resources and the plain structs
 // the client fills or reads (lights, lock buffers, vertex element lists).
 
-import type { Direct3DShader } from '../../gpu/Direct3DShader';
+import type { Direct3DShader } from '../../gpu/dx/Direct3DShader';
 import { addRef, peerObject, release, type NativeObject } from '../peers';
 import * as memory from '../memory';
 import type Direct3DDevice from './Direct3DDevice';
@@ -50,6 +50,16 @@ export function textureFormat(d3d: number): TextureFormat | null {
     return TEXTURE_FORMATS.get(d3d) ?? null;
 }
 
+/** The color formats supported by IDirect3D9::CheckDeviceFormat for D3DUSAGE_RENDERTARGET. */
+export function renderTargetFormat(format: number): boolean {
+    return format === 21 || format === 22 || format === 113;
+}
+
+/** IDirect3DDevice9::StretchRect and surface uploads/downloads require nonempty in-bounds rectangles. */
+export function surfaceRectFits(surface: { width: number; height: number }, x: number, y: number, w: number, h: number): boolean {
+    return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= surface.width && y + h <= surface.height;
+}
+
 /** A buffer the client locked: native memory it writes, uploaded when it unlocks. */
 export interface Lock {
     readonly address: bigint;
@@ -88,11 +98,80 @@ export class GeometryResource implements NativeObject {
 
 export type TextureKind = '2d' | 'cube' | '3d';
 
+/** IDirect3DDevice9::CreateTexture, CreateCubeTexture and CreateVolumeTexture allocation parameters. */
+export function textureDescription(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number, pool: number) {
+    const format = textureFormat(d3dFormat);
+    if (!format || width <= 0 || height <= 0 || depth <= 0 || (kind === 'cube' && width !== height)) return null;
+    const autoMipmap = (usage & D3DUSAGE_AUTOGENMIPMAP) !== 0;
+    const chain = 1 + Math.floor(Math.log2(Math.max(width, height, depth)));
+    return { kind, width, height, depth, levels: autoMipmap ? 1 : levels === 0 ? chain : Math.min(levels, chain), format, autoMipmap, pool };
+}
+
+export type TextureDescription = NonNullable<ReturnType<typeof textureDescription>>;
+
+/** The first source mip copied by IDirect3DDevice9::UpdateTexture, or -1 for incompatible textures. */
+export function updateTextureLevel(source: TextureDescription, dest: TextureDescription): number {
+    if (source.pool !== 2 || dest.pool !== 0 || source.kind !== dest.kind || source.format !== dest.format || source.autoMipmap && !dest.autoMipmap) return -1;
+    let first = 0;
+    while (first < source.levels && (Math.max(1, source.width >> first) !== dest.width ||
+        Math.max(1, source.height >> first) !== dest.height || Math.max(1, source.depth >> first) !== dest.depth)) first++;
+    return first + dest.levels > source.levels || (!dest.autoMipmap && first + dest.levels !== source.levels) ? -1 : first;
+}
+
+/** Bounds and byte pitches of 742's jagdx texture Upload and Download calls. */
+export function textureTransferBytes(texture: TextureDescription, face: number, level: number, x: number, y: number, z: number,
+    width: number, height: number, depth: number, pitch: number): number {
+    if (level < 0 || level >= texture.levels || face < 0 || face >= (texture.kind === 'cube' ? 6 : 1)) return -1;
+    const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
+    const row = width * texture.format.bytes;
+    if (!pitch) pitch = row;
+    if (x < 0 || y < 0 || z < 0 || width <= 0 || height <= 0 || depth <= 0 || x + width > w || y + height > h || z + depth > d || pitch < row) return -1;
+    return (depth * height - 1) * pitch + row;
+}
+
+export interface TextureLock extends Lock {
+    x: number;
+    y: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+}
+
+/** jagdx.IDirect3DTexture/IDirect3DCubeTexture.LockRect and IDirect3DVolumeTexture.LockBox expose a packed PixelBuffer. */
+export function lockTextureRegion(texture: TextureDescription, locks: Map<number, TextureLock>, face: number, level: number,
+    x: number, y: number, z: number, width: number, height: number, depth: number, flags: number, out: LockBufferStruct): number {
+    const key = face * 16 + level;
+    if (locks.has(key) || level < 0 || level >= Math.max(1, texture.levels) || face < 0 || face > 5) return D3DERR_INVALIDCALL;
+    const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
+    if (width <= 0 || height <= 0) [x, y, width, height] = [0, 0, w, h];
+    if (depth <= 0) [z, depth] = [0, d];
+    if (x < 0 || y < 0 || z < 0 || x + width > w || y + height > h || z + depth > d) return D3DERR_INVALIDCALL;
+    const rowPitch = width * texture.format.bytes, slicePitch = rowPitch * height, size = slicePitch * depth;
+    const address = memory.allocate(size);
+    locks.set(key, { address, offset: 0, length: size, readOnly: (flags & D3DLOCK_READONLY) !== 0, x, y, z, width, height, depth });
+    out.set(address, size, rowPitch, slicePitch);
+    return D3D_OK;
+}
+
+/** jagdx UnlockRect/UnlockBox uploads writable pixels and releases the matching face and mip lock. */
+export function unlockTextureRegion(locks: Map<number, TextureLock>, face: number, level: number, upload: (lock: TextureLock) => number): boolean {
+    const key = face * 16 + level;
+    const lock = locks.get(key);
+    if (!lock) return false;
+    locks.delete(key);
+    try {
+        return lock.readOnly || upload(lock) === D3D_OK;
+    } finally {
+        memory.free(lock.address);
+    }
+}
+
 /** IDirect3DTexture, IDirect3DCubeTexture, IDirect3DVolumeTexture: a GL texture object. */
 export class TextureResource implements NativeObject {
     refs?: number;
     /** Locks by face * 16 + level. */
-    readonly locks = new Map<number, Lock & { x: number; y: number; z: number; width: number; height: number; depth: number }>();
+    readonly locks = new Map<number, TextureLock>();
     /** Whether the GL texture has levels beyond 0 (a mipmapping sampler then uses them). */
     mipmapped: boolean;
     // The sampler parameters last given to the GL texture.
@@ -242,6 +321,30 @@ export class LightStruct implements NativeObject {
     phi = 0;
 }
 
+/** Bytes written through GeometryBuffer.putub since the worker received its copy of a Direct3D buffer. */
+export class GeometryWrites {
+    first = 0;
+    addressExposed = false;
+
+    /** The first upload establishes the worker's copy of the native lock storage. */
+    constructor(public end: number) {}
+
+    /** Covers successful writes and the zeroing required by a non-dynamic D3DLOCK_DISCARD. */
+    include(offset: number, length: number): void {
+        this.first = Math.min(this.first, offset);
+        this.end = Math.max(this.end, offset + length);
+    }
+
+    /** Retires a published range. A partial lock can leave writes on either side for a later unlock. */
+    published(first: number, end: number): void {
+        if (first <= this.first && end >= this.end) {
+            this.first = Infinity;
+            this.end = 0;
+        } else if (first <= this.first && end > this.first) this.first = end;
+        else if (end >= this.end && first < this.end) this.end = first;
+    }
+}
+
 /** jagdx.GeometryBuffer / jagdx.PixelBuffer: where the last lock put the client's bytes. */
 export class LockBufferStruct implements NativeObject {
     refs?: number;
@@ -249,12 +352,16 @@ export class LockBufferStruct implements NativeObject {
     size = 0;
     rowPitch = 0;
     slicePitch = 0;
+    geometryWrites?: GeometryWrites;
+    geometryOffset = 0;
 
+    /** Lock, LockRect and LockBox replace the Java buffer's view of the previous lock. */
     set(address: bigint, size: number, rowPitch = 0, slicePitch = 0): void {
         this.address = address;
         this.size = size;
         this.rowPitch = rowPitch;
         this.slicePitch = slicePitch;
+        this.geometryWrites = undefined;
     }
 }
 

@@ -27,6 +27,8 @@ export interface WebGpuFactoryOptions {
     readonly device?: GpuDevice | null;
     // Resolves a getGLDrawable target to a surface (default: defaultSurface in Presenter.ts).
     readonly resolveSurface?: (target: object) => WebGpuSurface | null;
+    /** Page JOGL factory can transfer a drawable to the dedicated renderer before creating a local surface. */
+    readonly workerDrawable?: (target: object, caps: GLCapabilities) => GLDrawable | null;
 }
 
 // The game queries the GL implementation. Native GL vendor strings would select
@@ -80,12 +82,15 @@ export class WebGpuDrawableFactory extends GLDrawableFactory {
     // javax.media.opengl.GLDrawableFactory.getGLDrawable(Ljava/lang/Object;Ljavax/media/opengl/GLCapabilities;Ljavax/media/opengl/GLCapabilitiesChooser;)Ljavax/media/opengl/GLDrawable;
     getGLDrawable(target: object | null, capabilities: GLCapabilities | null, _chooser: GLCapabilitiesChooser | null): GLDrawable {
         if (target === null) throw new Error('IllegalArgumentException: Null target');
+        const caps = capabilities === null ? new GLCapabilities() : capabilities.clone();
+        const remote = this.options.workerDrawable?.(target, caps);
+        if (remote) return remote;
         const surface = (this.options.resolveSurface ?? defaultSurface)(target);
         if (surface === null) {
             const type = (target as { constructor?: { name?: string } }).constructor?.name ?? typeof target;
             throw new Error('IllegalArgumentException: GLDrawables not supported for objects of type ' + type + ' (only Components are supported in this implementation)');
         }
-        return new WebGpuDrawable(this, target, surface, capabilities === null ? new GLCapabilities() : capabilities.clone());
+        return new WebGpuDrawable(this, target, surface, caps);
     }
 }
 

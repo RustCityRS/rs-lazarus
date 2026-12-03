@@ -1,10 +1,33 @@
 import { expect, test } from 'bun:test';
+import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
+import { ArrayStoreException } from '../src/java/lang/ArrayStoreException';
+import { System } from '../src/java/lang/System';
 import { ConcurrentModificationException } from '../src/java/util/ConcurrentModificationException';
 import { HashMap } from '../src/java/util/HashMap';
 import { HashSet } from '../src/java/util/HashSet';
 import { Hashtable } from '../src/java/util/Hashtable';
 import { Vector } from '../src/java/util/Vector';
 import { ConcurrentLinkedQueue } from '../src/java/util/concurrent/ConcurrentLinkedQueue';
+
+test('System.arraycopy preserves raw float bits across overlapping primitive arrays', () => {
+    const initial = [0x7f800123, 0x80000000, 0xffc54321, 0x3f800000, 0];
+    const words = Uint32Array.from(initial);
+    const floats = new Float32Array(words.buffer);
+    System.arraycopy(floats, 0, floats, 1, 4);
+    expect(Array.from(words)).toEqual([initial[0], ...initial.slice(0, 4)]);
+    words.set(initial);
+    System.arraycopy(floats.subarray(1), 0, floats.subarray(0, 4), 0, 4);
+    expect(Array.from(words)).toEqual([...initial.slice(1), initial[4]]);
+    words.set(initial);
+    System.arraycopy(floats.subarray(0, 4), 1, floats.subarray(2), 0, 3);
+    expect(Array.from(words)).toEqual([...initial.slice(0, 2), ...initial.slice(1, 4)]);
+    const longs = new BigInt64Array(3);
+    System.arraycopy(BigInt64Array.of(-1n, 0x7fffffffffffffffn), 0, longs, 1, 2);
+    System.arraycopy(longs, 3, longs, 3, 0);
+    expect(Array.from(longs)).toEqual([0n, -1n, 0x7fffffffffffffffn]);
+    expect(() => System.arraycopy(longs, 1, longs, 0, 3)).toThrow(ArrayIndexOutOfBoundsException);
+    expect(() => System.arraycopy(longs, 0, floats, 0, 0)).toThrow(ArrayStoreException);
+});
 
 test('map views track replacements, removals and structural changes', () => {
     for (const map of [new HashMap<string, number>(), new Hashtable<string, number>()]) {

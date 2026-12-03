@@ -7379,17 +7379,21 @@ fn emit_class(
 
     // Collect fields read/written by a safe synchronous `finalize()V` so they live in a detached
     // `$fin` state bag registered with `FinalizationRegistry` via `ObjectOps.trackFinalizer`.
-    // A `finalize()V` using `this` itself keeps every field in the bag instead, for the stand-in
-    // that runs it after collection (`collect_finalizer_stand_ins`).
-    let fin_stand_in = finalizer_stand_ins.contains(&cf.this_class);
-    let fin_field_keys: BTreeSet<(String, String, String)> = if fin_stand_in {
+    // A finalizer that passes `this` to other code needs the full stand-in after collection.
+    let can_use_stand_in = finalizer_stand_ins.contains(&cf.this_class);
+    let detached = collect_finalizer_fields(cf, lifted_methods, async_methods, can_use_stand_in);
+    let fin_stand_in = can_use_stand_in && detached.is_none();
+    let mut fin_callback = "finalize";
+    let fin_field_keys = if fin_stand_in {
         cf.fields
             .iter()
             .filter(|f| !f.access_flags.is_static())
             .map(|f| (cf.this_class.clone(), f.name.clone(), f.descriptor.clone()))
             .collect()
-    } else if !is_interface {
-        collect_finalizer_fields(cf, lifted_methods, async_methods).unwrap_or_default()
+    } else if !is_interface && let Some((callback, fields)) = detached {
+        fin_callback =
+            &resolver.methods[&(cf.this_class.clone(), callback.to_owned(), "()V".into())].ts_name;
+        fields
     } else {
         BTreeSet::new()
     };
@@ -7502,7 +7506,7 @@ fn emit_class(
         imports.use_jvm_val("ObjectOps");
         let _ = writeln!(
             fin_text,
-            "    private readonly $fin: {{ {} }} = ObjectOps.trackFinalizer(this, {{ {} }}, {}.prototype.finalize);",
+            "    private readonly $fin: {{ {} }} = ObjectOps.trackFinalizer(this, {{ {} }}, {}.prototype.{fin_callback});",
             fin_type_entries.join("; "),
             fin_init_entries.join(", "),
             rc.ts_name,
@@ -7949,7 +7953,7 @@ fn collect_finalizer_stand_ins(
             "()V".to_string(),
         );
         if async_methods.contains(&key)
-            || collect_finalizer_fields(cf, irs, async_methods).is_some()
+            || collect_finalizer_fields(cf, irs, async_methods, false).is_some()
         {
             continue;
         }
@@ -7982,15 +7986,58 @@ fn collect_finalizer_stand_ins(
     stand_ins
 }
 
-/// Inspects a class's `finalize()V` method (if synchronous and non-empty). Returns the set of
-/// own instance fields accessed on `this` if `finalize()` never lets `this` escape (only accesses
-/// own instance fields and optionally calls `java/lang/Object.finalize()V`).
-fn collect_finalizer_fields(
+/// A Java final class can delegate its entire finalize()V to one of its own cleanup methods.
+/// Keep the Java method intact and run that same cleanup on the detached fields after collection.
+fn finalizer_delegate<'a>(
     cf: &ClassFile,
-    lifted_methods: &[IrMethod],
+    finalize: &IrMethod,
+    methods: &'a [IrMethod],
+) -> Option<&'a IrMethod> {
+    let [block] = finalize.blocks.as_slice() else {
+        return None;
+    };
+    let [
+        IrStmt::Expr(IrExpr::Invoke {
+            kind: InvokeKind::Virtual | InvokeKind::Special,
+            method,
+            receiver: Some(receiver),
+            args,
+            ..
+        }),
+    ] = block.stmts.as_slice()
+    else {
+        return None;
+    };
+    if !cf.access_flags.is_final()
+        || !matches!(block.terminator, IrTerminator::Return(None))
+        || !block.exception_edges.is_empty()
+        || !matches!(receiver.as_ref(), IrExpr::This(_))
+        || method.owner != cf.this_class
+        || method.descriptor != "()V"
+        || !args.is_empty()
+    {
+        return None;
+    }
+    cf.methods.iter().zip(methods).find_map(|(m, ir)| {
+        (m.name == method.name
+            && m.descriptor == method.descriptor
+            && m.code.is_some()
+            && !m
+                .access_flags
+                .has(AccessFlags::STATIC | AccessFlags::SUPER_OR_SYNCHRONIZED))
+        .then_some(ir)
+    })
+}
+
+/// Finds the synchronous finalize()V callback and the fields of its receiver it can observe.
+/// Keeping only those fields avoids a registry -> unused field -> original object retention cycle.
+fn collect_finalizer_fields<'a>(
+    cf: &ClassFile,
+    lifted_methods: &'a [IrMethod],
     async_methods: &BTreeSet<(String, String, String)>,
-) -> Option<BTreeSet<(String, String, String)>> {
-    let (_, ir) = cf
+    allow_delegate: bool,
+) -> Option<(&'a str, BTreeSet<fields::FieldKey>)> {
+    let (finalize, ir) = cf
         .methods
         .iter()
         .zip(lifted_methods.iter())
@@ -8003,6 +8050,24 @@ fn collect_finalizer_fields(
         "()V".to_string(),
     );
     if async_methods.contains(&mkey) {
+        return None;
+    }
+    let ir = if allow_delegate
+        && !finalize
+            .access_flags
+            .has(AccessFlags::SUPER_OR_SYNCHRONIZED)
+    {
+        finalizer_delegate(cf, ir, lifted_methods).unwrap_or(ir)
+    } else {
+        ir
+    };
+    if ir.method_name != "finalize"
+        && async_methods.contains(&(
+            cf.this_class.clone(),
+            ir.method_name.clone(),
+            ir.descriptor.clone(),
+        ))
+    {
         return None;
     }
     let own_instance_fields: BTreeSet<(String, String, String)> = cf
@@ -8244,7 +8309,51 @@ fn collect_finalizer_fields(
     if used_fields.is_empty() {
         None
     } else {
-        Some(used_fields)
+        Some((&ir.method_name, used_fields))
+    }
+}
+
+#[cfg(test)]
+mod finalizer_tests {
+    use super::*;
+
+    /// 742 aaj.finalize() delegates to ba(), which queues the two native shader handles on its toolkit.
+    #[test]
+    fn delegated_cleanup_omits_the_effect_that_owns_the_program() {
+        let jar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../clients/rs2/742/client.jar");
+        let mut program = lazarus_classfile::archive::load_archive(jar)
+            .unwrap()
+            .classes
+            .into_iter()
+            .find(|cf| cf.this_class == "aaj")
+            .unwrap();
+        program
+            .methods
+            .retain(|m| m.name == "finalize" || m.name == "ba");
+        let hierarchy = ClassHierarchy::from_classes(std::slice::from_ref(&program));
+        let classes = BTreeSet::from([program.this_class.clone()]);
+        let methods: Vec<_> = program
+            .methods
+            .iter()
+            .map(|m| lift_method_named(&program, m, &classes, &hierarchy, None).unwrap())
+            .collect();
+        let synchronous = BTreeSet::new();
+        let (callback, fields) =
+            collect_finalizer_fields(&program, &methods, &synchronous, true).unwrap();
+        assert_eq!(callback, "ba");
+        assert_eq!(
+            fields
+                .into_iter()
+                .map(|(_, name, _)| name)
+                .collect::<Vec<_>>(),
+            ["a", "o", "p"]
+        );
+        assert!(collect_finalizer_fields(&program, &methods, &synchronous, false).is_none());
+
+        let asynchronous = BTreeSet::from([("aaj".into(), "ba".into(), "()V".into())]);
+        assert!(collect_finalizer_fields(&program, &methods, &asynchronous, true).is_none());
+        program.access_flags.0 &= !AccessFlags::FINAL;
+        assert!(collect_finalizer_fields(&program, &methods, &synchronous, true).is_none());
     }
 }
 

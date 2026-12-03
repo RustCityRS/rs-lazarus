@@ -2,6 +2,8 @@ import { canvasContentBounds } from '../web/canvas-bounds';
 import type { GlCanvas } from './compat';
 import type SurfaceTargets from './SurfaceTargets';
 import { releasePresenter } from './Presenter';
+import { identifyWorkerSurface } from './worker/status';
+import type { RenderRing } from './worker/ring';
 
 // Browser host for tf's AWT drawable. The existing canvas keeps its 2D context and owns mouse and keyboard input.
 export default class BrowserGlCanvas implements GlCanvas {
@@ -12,7 +14,8 @@ export default class BrowserGlCanvas implements GlCanvas {
     private context: GPUCanvasContext | null = null;
     private disposed = false;
     private visible = true;
-    private lastInputLayoutStyle = '';
+    private readonly layoutStyles = new WeakMap<HTMLElement, string>();
+    private reportSize?: (w: number, h: number, backingW: number, backingH: number) => void;
     private lastSyncedW = -1;
     private lastSyncedH = -1;
 
@@ -107,40 +110,54 @@ export default class BrowserGlCanvas implements GlCanvas {
         this.sync();
     }
 
-    private inputLayoutKey(): string {
-        const s = this.input.style;
-        if (!s) return '';
-        return `${s.left}|${s.top}|${s.width}|${s.height}|${s.marginLeft}|${s.marginTop}|${s.padding}|${s.border}|${s.boxSizing}|${s.display}|${s.visibility}|${s.zIndex}|${s.transform}|${s.position}|${this.input.hidden}`;
+    /** Gives the render worker the backing store while the page handles CSS positioning and AWT input. */
+    transfer(reportSize: (w: number, h: number, backingW: number, backingH: number) => void): OffscreenCanvas {
+        const surface = this.surface.transferControlToOffscreen();
+        this.reportSize = reportSize;
+        reportSize(this.input.width, this.input.height, surface.width, surface.height);
+        return surface;
+    }
+
+    /** Successful GL drawable or D3D device creation makes this overlay available to the page's worker status. */
+    identifyWorker(backend: 'OpenGL' | 'DirectX', ring: RenderRing): void {
+        identifyWorkerSurface(this.input, this.surface, backend, ring);
+    }
+
+    /** Inline styles that can affect the WebGPU overlay. The native cursor can change on any observed ancestor. */
+    private layoutKey(element: HTMLElement): string {
+        const style = element.style;
+        let key = '';
+        for (let i = 0; i < style.length; i++) {
+            const name = style.item(i);
+            if (name !== 'cursor') key += name + ':' + style.getPropertyValue(name) + '!' + style.getPropertyPriority(name) + ';';
+        }
+        return key;
     }
 
     private readonly onMutation = (records: MutationRecord[]): void => {
         if (this.disposed) return;
-        // Skip full layout sync when only style.cursor mutated on the input canvas (every pointermove).
-        let cursorOnly = records.length > 0;
-        for (let i = 0; i < records.length; i++) {
-            const r = records[i];
-            if (r.type !== 'attributes' || r.attributeName !== 'style' || r.target !== this.input) {
-                cursorOnly = false;
-                break;
+        let layoutChanged = false;
+        for (const record of records) {
+            if (record.type === 'attributes' && record.attributeName === 'style') {
+                const element = record.target as HTMLElement;
+                const key = this.layoutKey(element);
+                if (key === this.layoutStyles.get(element)) continue;
+                this.layoutStyles.set(element, key);
             }
+            layoutChanged = true;
         }
-        if (cursorOnly) {
-            const layoutKey = this.inputLayoutKey();
-            if (layoutKey === this.lastInputLayoutStyle) return;
-            this.lastInputLayoutStyle = layoutKey;
-        }
-        this.sync();
+        if (layoutChanged) this.sync();
     };
 
     private observe(): void {
         const view = this.input.ownerDocument.defaultView;
         if (!view) return;
-        this.lastInputLayoutStyle = this.inputLayoutKey();
         view.addEventListener('resize', this.sync);
         view.addEventListener('scroll', this.sync, true);
         if (typeof ResizeObserver !== 'undefined') this.resize = new ResizeObserver(this.sync);
         if (typeof MutationObserver !== 'undefined') this.mutation = new MutationObserver(this.onMutation);
         for (let node: HTMLElement | null = this.input; node !== null; node = node.parentElement) {
+            this.layoutStyles.set(node, this.layoutKey(node));
             this.resize?.observe(node);
             this.mutation?.observe(node, { attributes: true, childList: node === this.input.parentElement });
         }
@@ -198,8 +215,12 @@ export default class BrowserGlCanvas implements GlCanvas {
             backingW = Math.max(1, Math.round(backingW * scale));
             backingH = Math.max(1, Math.round(backingH * scale));
         }
-        if (surface.width !== backingW) surface.width = backingW;
-        if (surface.height !== backingH) surface.height = backingH;
+        if (this.reportSize) {
+            this.reportSize(input.width, input.height, backingW, backingH);
+        } else {
+            if (surface.width !== backingW) surface.width = backingW;
+            if (surface.height !== backingH) surface.height = backingH;
+        }
 
         // Both elements share their ancestor transforms and scroll containers. Measure the surface's actual origin
         // so this also works when its CSS containing block is further up the tree than its immediate parent.

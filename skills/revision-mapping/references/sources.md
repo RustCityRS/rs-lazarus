@@ -28,6 +28,8 @@ Ranked by how much they settle.
    - Use it for names of things neither mapping has, and for where classes go. Bodies are
      machine-reconstructed: some files (`FriendPrivacy.h`) are garbled.
 6. **Leaked-client symbols** (`data/leaks/`, searched with `scripts/leaks.py`, never fetched).
+   - Only for items no other mapping (source 1) names. A mapped name stays even when a leak
+     spells it differently.
    - Real Jagex names: the OSRS macOS client's full symbol table, strings and build paths, and the
      NXT client's function list.
    - CS2 command and packet name lists: names only. **Their ids are scrambled per client and per

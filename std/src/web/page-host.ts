@@ -6,7 +6,8 @@
 
 import { Cursor } from '../java/awt/Cursor';
 import { setSuppressFocusLostUntil } from './awt-host';
-import { applyCanvasCursor, cursorImageUrl, refreshCanvasCursor } from './canvas-cursor';
+import { applyCanvasCursor, cursorImageUrl, refreshCanvasCursor, trackCanvasCursor } from './canvas-cursor';
+import { exposeRenderWorkerStatus } from '../gpu/worker/status';
 import { PageAudio } from './page-audio';
 import { attachPageInput } from './page-input';
 import type { FromPage, PageInit, PageState, ToPage } from './page-link';
@@ -41,6 +42,8 @@ export function startPageHost(config: PageHostConfig): Worker {
     if (!(canvas instanceof HTMLCanvasElement)) {
         throw new Error(`Missing <canvas id="${canvasId}"> element`);
     }
+    trackCanvasCursor(canvas);
+    exposeRenderWorkerStatus(canvas);
 
     // The canvas and the two surfaces over it share a box, so the surfaces need no layout of their own.
     const wrap = document.createElement('div');

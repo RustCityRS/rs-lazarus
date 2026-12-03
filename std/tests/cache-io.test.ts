@@ -1,10 +1,16 @@
 import { expect, spyOn, test } from 'bun:test';
+import { RandomAccessFile } from '../src/java/io/RandomAccessFile';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { CRC32 } from '../src/java/util/zip/CRC32';
 import { ObjectOps } from '../src/jvm/object';
 import { setFiberPriority, sleepInternal } from '../src/jvm/thread-scheduler';
-import type { DiskLink } from '../src/web/disk-link';
-import { opfsOpen, opfsRead, opfsSetLength, opfsWrite, useDiskWorker } from '../src/web/opfs-fs';
+import { DiskLink } from '../src/web/disk-link';
+import {
+    CTL_BYTES, DONE, F64_OFFSET, F_POS, F_SIZE, FAILED, ID, LEN, OP, OP_CREATE, OP_DELETE, OP_FLUSH,
+    OP_OPEN, OP_READ, OP_SET_LENGTH, OP_WRITE, OP_WRITE_BATCH, RESULT, STATE,
+} from '../src/web/disk-protocol';
+import { visitDiskWrites } from '../src/web/disk-write-batch';
+import { opfsDelete, opfsFlush, opfsOpen, opfsRead, opfsSetLength, opfsWrite, useDiskWorker } from '../src/web/opfs-fs';
 
 /** A browser task: the scheduler's browser-turn probe runs, so the browser has just had a turn. */
 const browserTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -137,6 +143,255 @@ test('a sequential OPFS scan grows its read window and a distant seek starts sma
     opfsRead(file, 2 * 1024 * 1024, block, 0, block.length);
     opfsRead(file, 2 * 1024 * 1024 + block.length, block, 0, block.length);
     expect(reads.slice(-2)).toEqual([4096, 65536]);
+});
+
+/** Run the page's actual mailbox against an in-memory disk. A test may hold a batch in flight
+ * and explicitly deliver its completion while the game continues to issue cache writes. */
+function cacheMailbox(io: Pick<DiskLink, 'open' | 'write'> & Partial<Pick<DiskLink, 'read' | 'flush' | 'setLength' | 'delete' | 'terminate'>>) {
+    const control = new SharedArrayBuffer(CTL_BYTES);
+    const data = new SharedArrayBuffer(1 << 20);
+    const ctl = new Int32Array(control, 0, F64_OFFSET / 4);
+    const f64 = new Float64Array(control, F64_OFFSET, 2);
+    const bytes = new Uint8Array(data);
+    const decoder = new TextDecoder();
+    const worker = { onmessage: null, terminate: () => io.terminate?.() } as unknown as Worker;
+    const link = new DiskLink(worker, control, data);
+    const batches: number[] = [];
+    let hold = false;
+    function complete() {
+        const len = ctl[LEN];
+        ctl[RESULT] = 0;
+        try {
+            switch (ctl[OP]) {
+                case OP_OPEN:
+                case OP_CREATE: {
+                    const file = io.open(decoder.decode(bytes.slice(0, len)), ctl[OP] === OP_CREATE);
+                    ctl[RESULT] = file.id;
+                    f64[F_SIZE] = file.size;
+                    break;
+                }
+                case OP_WRITE_BATCH:
+                    visitDiskWrites(bytes.subarray(0, len), (id, pos, range) => io.write(id, pos, range));
+                    break;
+                case OP_WRITE: io.write(ctl[ID], f64[F_POS], bytes.subarray(0, len)); break;
+                case OP_READ: ctl[RESULT] = io.read!(ctl[ID], f64[F_POS], bytes, len); break;
+                case OP_SET_LENGTH: io.setLength!(ctl[ID], f64[F_SIZE]); break;
+                case OP_FLUSH: io.flush!(); break;
+                case OP_DELETE: ctl[RESULT] = Number(io.delete!(decoder.decode(bytes.slice(0, len)))); break;
+            }
+        } catch (error) {
+            const message = new TextEncoder().encode(String(error));
+            bytes.set(message);
+            ctl[RESULT] = message.length;
+            ctl[FAILED] = 1;
+        }
+        Atomics.store(ctl, STATE, DONE);
+    }
+    const notify = Atomics.notify;
+    const mock = spyOn(Atomics, 'notify').mockImplementation((array, index, count) => {
+        if (array.buffer !== control) return notify(array, index, count);
+        if (ctl[OP] === OP_WRITE_BATCH) {
+            batches.push(ctl[LEN]);
+            if (hold) return 0;
+        }
+        complete();
+        return 0;
+    });
+    useDiskWorker(link, []);
+    return {
+        batches,
+        holdBatch: () => { hold = true; },
+        releaseBatch: () => {
+            hold = false;
+            complete();
+            worker.onmessage?.(new MessageEvent('message', { data: { t: 'wrote' } }));
+        },
+        restore: () => mock.mockRestore(),
+    };
+}
+
+test('JS5 sector headers and payloads share bounded worker requests and retain their bytes', async () => {
+    const path = '/cache-download/main_file_cache.dat2';
+    const chunk = 64 * 1024;
+    const storage = new Uint8Array(520 * 256);
+    const writes: number[] = [];
+    const disk = {
+        open: () => ({ id: 1, size: 0 }),
+        write(_id: number, pos: number, bytes: Uint8Array) {
+            writes.push(bytes.length);
+            storage.set(bytes, pos);
+        },
+    };
+    const mailbox = cacheMailbox(disk);
+    try {
+        const file = new RandomAccessFile(path, 'rw');
+        const header = new Int8Array(8);
+        const payload = new Int8Array(514);
+        for (let sector = 0; sector < 256; sector++) {
+            header.fill(sector);
+            payload.fill(255 - sector, 1, 513);
+            file.write(header);
+            file.write(payload, 1, 512);
+        }
+        expect(file.length()).toBe(BigInt(storage.length));
+        header.fill(0);
+        payload.fill(0);
+        await browserTurn();
+        file.close();
+        expect(mailbox.batches.length).toBe(3);
+        expect(Math.max(...mailbox.batches)).toBeLessThanOrEqual(chunk);
+        expect(writes.length).toBe(3);
+        expect(Math.max(...writes)).toBeLessThanOrEqual(chunk);
+        expect(writes.reduce((sum, bytes) => sum + bytes, 0)).toBe(storage.length);
+        for (let sector = 0; sector < 256; sector++) {
+            const at = sector * 520;
+            expect(storage.subarray(at, at + 8).every(b => b === sector)).toBe(true);
+            expect(storage.subarray(at + 8, at + 520).every(b => b === 255 - sector)).toBe(true);
+        }
+        const overwrite = new RandomAccessFile(path, 'rw');
+        const large = new Int8Array(100_000).fill(-12);
+        overwrite.seek(8192n);
+        overwrite.write(large);
+        large.fill(0);
+        overwrite.close();
+        expect(mailbox.batches.length).toBe(5);
+        expect(storage.subarray(8192, 108192).every(b => b === 244)).toBe(true);
+    } finally {
+        mailbox.restore();
+    }
+});
+
+test('buffered sectors respect seeks, other handles and files, truncation, close, flush and delete', async () => {
+    const path = '/cache-ordering/main_file_cache.dat';
+    const index = '/cache-ordering/main_file_cache.idx0';
+    const storage = new Uint8Array(32).fill(99);
+    const ops: string[] = [];
+    let failIndex = false;
+    const disk = {
+        open: (p: string) => ({ id: p === path ? 1 : p === index ? 2 : 3, size: storage.length }),
+        write(id: number, pos: number, bytes: Uint8Array) {
+            if (failIndex && id === 2) throw new Error('disk full');
+            ops.push(`write ${id} ${pos} ${bytes.length}`);
+            if (id === 1) storage.set(bytes, pos);
+        },
+        read(_id: number, pos: number, out: Uint8Array, len: number) {
+            ops.push('read');
+            out.set(storage.subarray(pos, pos + len));
+            return len;
+        },
+        setLength() { ops.push('truncate'); },
+        flush() { ops.push('flush'); },
+        delete() { ops.push('delete'); return true; },
+    };
+    const mailbox = cacheMailbox(disk);
+    try {
+        const a = new RandomAccessFile(path, 'rw');
+        const b = new RandomAccessFile(path, 'rw');
+        const idx = new RandomAccessFile(index, 'rw');
+        const preferences = new RandomAccessFile('/cache-ordering/preferences', 'rw');
+        a.write(Int8Array.of(1, 2, 3));
+        b.seek(7n);
+        b.write(Int8Array.of(4, 5));
+        expect(ops).toEqual([]);
+        a.seek(2n);
+        const read = new Int8Array(7);
+        a.readFully(read);
+        expect([...read]).toEqual([3, 99, 99, 99, 99, 4, 5]);
+        expect(ops).toEqual(['write 1 0 3', 'write 1 7 2', 'read']);
+        a.write(6);
+        idx.write(1);
+        a.write(7);
+        b.setLength(11n);
+        expect(ops.slice(-4)).toEqual(['write 1 9 1', 'write 2 0 1', 'write 1 10 1', 'truncate']);
+        a.write(8);
+        a.close();
+        expect(ops.at(-1)).toBe('write 1 11 1');
+        b.write(9);
+        idx.write(2);
+        failIndex = true;
+        expect(() => opfsFlush()).toThrow('disk full');
+        failIndex = false;
+        opfsFlush();
+        expect(storage[9]).toBe(9);
+        expect(ops.slice(-4)).toEqual(['write 1 9 1', 'write 1 9 1', 'write 2 1 1', 'flush']);
+        b.write(10);
+        preferences.write(1);
+        expect(ops.slice(-2)).toEqual(['write 1 10 1', 'write 3 0 1']);
+        b.write(11);
+        expect(opfsDelete(path)).toBe(true);
+        await browserTurn();
+        expect(ops.slice(-2)).toEqual(['write 1 11 1', 'delete']);
+    } finally {
+        mailbox.restore();
+    }
+});
+
+test('a busy worker lets the game queue the next cache write and its completion publishes that write', async () => {
+    const writes: number[] = [];
+    const mailbox = cacheMailbox({
+        open: () => ({ id: 7, size: 0 }),
+        write: (_id, _pos, bytes) => { writes.push(...bytes); },
+    });
+    try {
+        const file = new RandomAccessFile('/cache-in-flight/main_file_cache.dat2', 'rw');
+        mailbox.holdBatch();
+        file.write(12);
+        await browserTurn();
+        expect(mailbox.batches.length).toBe(1);
+        file.write(23);
+        await browserTurn();
+        expect(writes).toEqual([]);
+        expect(mailbox.batches.length).toBe(1);
+        mailbox.releaseBatch();
+        file.close();
+        expect(mailbox.batches.length).toBe(2);
+        expect(writes).toEqual([12, 23]);
+    } finally {
+        mailbox.restore();
+    }
+});
+
+test('refresh saves the final cache writes and ignores visibility events after the worker stops', async () => {
+    const page = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: doc });
+    const calls: string[] = [];
+    const mailbox = cacheMailbox({
+        open: () => ({ id: 1, size: 0 }),
+        write: (_id, _pos, bytes) => { calls.push(`write ${bytes[0]}`); },
+        flush: () => { calls.push('flush'); },
+        terminate: () => { calls.push('stop'); },
+    });
+    try {
+        const file = new RandomAccessFile('/refresh/main_file_cache.dat2', 'rw');
+        file.write(1);
+        doc.hidden = true;
+        doc.dispatchEvent(new Event('visibilitychange'));
+        expect(calls.splice(0)).toEqual(['write 1', 'flush']);
+
+        // A document held in the back/forward cache keeps its worker for the next pageshow.
+        page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+        page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        doc.hidden = false;
+        doc.dispatchEvent(new Event('visibilitychange'));
+        expect(calls.splice(0)).toEqual(['flush']);
+
+        file.write(2);
+        page.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
+        doc.hidden = true;
+        doc.dispatchEvent(new Event('visibilitychange'));
+        await browserTurn();
+        expect(calls).toEqual(['write 2', 'flush', 'stop']);
+    } finally {
+        mailbox.restore();
+        if (prevDocument) Object.defineProperty(globalThis, 'document', prevDocument);
+        else Reflect.deleteProperty(globalThis, 'document');
+        if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
+        else Reflect.deleteProperty(globalThis, 'window');
+    }
 });
 
 test('java.util.zip.CRC32 agrees on whole arrays, offsets, tails and incremental updates', () => {

@@ -118,6 +118,11 @@ must reach 0 errors before the fan-out and before `promote.py`. Regenerate `out/
 - the NXT client's function list;
 - two CS2 command-name lists and the client/server packet-name lists.
 
+**Leaks fill gaps only.** Use a leak name only for an item no other mapping names: not a name the
+matcher carried over, and not a counterpart's name in a hand-made mapping or finished draft
+(`show.py` prints the counterparts). Where a mapping already names an item, keep that name even
+when a leak spells it differently; never rename a mapped item to match the leaks.
+
 **Use the local copies only. Never fetch anything from the internet for this.** Search them with
 `scripts/leaks.py`:
 

@@ -48,8 +48,9 @@ sources, use both (primary + secondary). Also match the secondary into the prima
      draft.
    - **Never use ids from the leaked lists or from another revision: packet and CS2 ids are
      scrambled in every client and revision.** Names and spellings can come from anywhere.
-4. **Vocabulary for the workers:** for each named class, `leaks.py --members <Class>`. Save the
-   lists under WORK so workers can read them instead of searching.
+4. **Vocabulary for the workers:** for each named class, `leaks.py --members <Class>`. It is only
+   for items no other mapping names: a name carried over from a mapping is never replaced by a
+   leak name. Save the lists under WORK so workers can read them instead of searching.
 5. **Override families:** a name on one member of a family names the whole family when lazarus
    emits it. Keep a family inside one task when splitting.
 6. **Re-measure:** `merge.py`, `tasks.py <T> --kinds class,field,method` (names first), and
