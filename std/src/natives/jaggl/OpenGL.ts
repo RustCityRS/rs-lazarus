@@ -9,7 +9,7 @@
 // with no buffer object bound, glMapBufferARB) read and write the shared native memory
 // (`natives/memory`) that jaclib's heaps and hw3d use.
 
-import { createCanvasGlContext, type GraphicsDriver, type WebGpuContext, type WebGpuDrawable } from '../../gpu';
+import { createCanvasGlContext, type WebGpuGL, type WebGpuContext, type WebGpuDrawable } from '../../gpu';
 import type Buffer from '../../java/nio/Buffer';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import GLContext from '../../javax/media/opengl/GLContext';
@@ -29,11 +29,14 @@ const GL_TEXTURE_WRAP_S = 0x2802;
 const GL_TEXTURE_WRAP_T = 0x2803;
 const GL_REPEAT = 0x2901;
 const GL_MIRRORED_REPEAT = 0x8370;
-const JAGGL_EXTENSIONS = ['GL_ARB_texture_rectangle', 'GL_EXT_framebuffer_object', 'GL_ARB_shader_objects', 'GL_ARB_fragment_shader', 'GL_ARB_texture_float'];
+const JAGGL_EXTENSIONS = [
+    'GL_ARB_texture_rectangle', 'GL_ARB_texture_non_power_of_two', 'GL_EXT_framebuffer_object',
+    'GL_ARB_shader_objects', 'GL_ARB_fragment_shader', 'GL_ARB_texture_float', 'GL_EXT_texture_compression_s3tc'
+];
 
 /** One context's GL, plus what the address-taking calls need to know about its buffer objects. */
 class Context extends OpenGLContext {
-    readonly driver: GraphicsDriver;
+    readonly driver: WebGpuGL;
     private arrayBuffer = 0;
     private elementBuffer = 0;
     private readonly sizes = new Map<number, number>();
@@ -44,8 +47,9 @@ class Context extends OpenGLContext {
     // after growth points them again.
     private readonly clientArrays = new Map<string, () => void>();
     private clientGeneration = memory.generation();
+    private readonly vertexBuffers = new WeakMap<Uint8Array<ArrayBuffer>, ByteBuffer>();
 
-    constructor(driver: GraphicsDriver) {
+    constructor(driver: WebGpuGL) {
         super(driver);
         this.driver = driver;
     }
@@ -58,6 +62,18 @@ class Context extends OpenGLContext {
     private client(address: bigint): Buffer {
         const bytes = memory.tail(address);
         return ByteBuffer.wrap(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length));
+    }
+
+    /** jaggl gl*Pointer: latch the byte position in the native allocation shared by interleaved vertex attributes. */
+    private vertexBuffer(address: bigint): ByteBuffer {
+        const block = memory.blockContaining(address);
+        let buffer = this.vertexBuffers.get(block);
+        if (!buffer) {
+            buffer = ByteBuffer.wrap(new Int8Array(block.buffer, block.byteOffset, block.byteLength));
+            this.vertexBuffers.set(block, buffer);
+        }
+        buffer.position(Number(address) - block.byteOffset);
+        return buffer;
     }
 
     override glBindBufferARB(target: number, buffer: number): void {
@@ -106,13 +122,15 @@ class Context extends OpenGLContext {
     // draws, not here: the clients load texture matrices of their own, some from display lists, and a
     // unit can hold a rectangle texture while it samples a cube map.
 
-    private static target(target: number): number {
+    // GL_ARB_texture_rectangle uses the driver's marked 2D texture for each rectangle target.
+    static target(target: number): number {
         return target === GL_TEXTURE_RECTANGLE ? GL_TEXTURE_2D : target;
     }
 
-    // Rectangle textures (above), and what the driver implements beyond the caps profile JOGL clients share:
-    // framebuffer objects, GLSL fragment shaders (ShaderObjects.ts) and float textures, which post-processing and
-    // bloom need. GL_ARB_vertex_shader is already in the base list: GLSL vertex shaders are translated too.
+    // 742 jaggl/OpenGL.glGetString(I)Ljava/lang/String;
+    // GLX selects normalized sampler2D coordinates for non-power-of-two sprites and masks when
+    // the driver advertises the texture sizes it accepts. jaggl also exposes the framebuffer,
+    // shader, and texture formats the WebGPU driver implements beyond the JOGL profile.
     override glGetString(name: number): string | null {
         const value = super.glGetString(name);
         if (name !== GL_EXTENSIONS || value === null) return value;
@@ -230,22 +248,30 @@ class Context extends OpenGLContext {
     }
 
     // Array pointers and indices: an offset into the bound buffer object, or else an address.
+    // 742 jaggl/OpenGL.glVertexAttribPointer(IIIZIJ)V
+    glVertexAttribPointer(index: number, size: number, type: number, normalized: boolean, stride: number, pointer: bigint): void {
+        const key = 'attrib' + index;
+        this.clientArrays.delete(key);
+        if (this.arrayBuffer !== 0) this.driver.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+        else this.pointClient(key, () => this.driver.glVertexAttribPointer(index, size, type, normalized, stride, this.vertexBuffer(pointer)));
+    }
+
     override glVertexPointer(size: number, type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('vertex');
         if (this.arrayBuffer !== 0) super.glVertexPointer(size, type, stride, pointer);
-        else this.pointClient('vertex', () => this.driver.glVertexPointer(size, type, stride, this.client(pointer)));
+        else this.pointClient('vertex', () => this.driver.glVertexPointer(size, type, stride, this.vertexBuffer(pointer)));
     }
 
     override glNormalPointer(type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('normal');
         if (this.arrayBuffer !== 0) super.glNormalPointer(type, stride, pointer);
-        else this.pointClient('normal', () => this.driver.glNormalPointer(type, stride, this.client(pointer)));
+        else this.pointClient('normal', () => this.driver.glNormalPointer(type, stride, this.vertexBuffer(pointer)));
     }
 
     override glColorPointer(size: number, type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('color');
         if (this.arrayBuffer !== 0) super.glColorPointer(size, type, stride, pointer);
-        else this.pointClient('color', () => this.driver.glColorPointer(size, type, stride, this.client(pointer)));
+        else this.pointClient('color', () => this.driver.glColorPointer(size, type, stride, this.vertexBuffer(pointer)));
     }
 
     override glTexCoordPointer(size: number, type: number, stride: number, pointer: bigint): void {
@@ -255,7 +281,7 @@ class Context extends OpenGLContext {
         else
             this.pointClient('texcoord' + unit, () => {
                 this.driver.glClientActiveTexture(unit);
-                this.driver.glTexCoordPointer(size, type, stride, this.client(pointer));
+                this.driver.glTexCoordPointer(size, type, stride, this.vertexBuffer(pointer));
             });
     }
 
@@ -415,6 +441,108 @@ const natives: Record<string, ScriptNative> = {
         const instance = instanceOf(self);
         instance.surfaces.get(instance.surface)?.drawable.swapBuffers();
     },
+    // 742 jaggl/OpenGL.glGetTexImage(IIII[B)V
+    'glGetTexImage(IIII[B)V': (_, target: number, level: number, format: number, type: number, pixels: Int8Array) =>
+        gl().driver.glGetTexImage(Context.target(target), level, format, type, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength)),
+    // 742 jaggl/OpenGL.glGetTexImageub(IIII[BI)V
+    'glGetTexImageub(IIII[BI)V': (_, target: number, level: number, format: number, type: number, pixels: Int8Array, offset: number) =>
+        gl().driver.glGetTexImage(Context.target(target), level, format, type, new Uint8Array(pixels.buffer, pixels.byteOffset + offset, pixels.byteLength - offset)),
+    // 647 and 742 jaggl/OpenGL.glGetTexImagei(IIII[II)V, offset in Java ints.
+    'glGetTexImagei(IIII[II)V': (_, target: number, level: number, format: number, type: number, pixels: Int32Array, offset: number) =>
+        gl().driver.glGetTexImage(Context.target(target), level, format, type, new Uint8Array(pixels.buffer, pixels.byteOffset + offset * 4, pixels.byteLength - offset * 4)),
+    // 742 jaggl/OpenGL.glCompressedTexImage2Dub(IIIIIII[BI)V
+    'glCompressedTexImage2Dub(IIIIIII[BI)V': (_, target: number, level: number, format: number, w: number, h: number, border: number, size: number, bytes: Int8Array, offset: number) =>
+        gl().driver.glCompressedTexImage2Dub(Context.target(target), level, format, w, h, border, size, bytes, offset),
+    // 742 jaggl/OpenGL.glEnableVertexAttribArray(I)V
+    'glEnableVertexAttribArray(I)V': (_, index: number) => gl().driver.setVertexAttribArray(index, true),
+    // 742 jaggl/OpenGL.glDisableVertexAttribArray(I)V
+    'glDisableVertexAttribArray(I)V': (_, index: number) => gl().driver.setVertexAttribArray(index, false),
+    // 742 jaggl/OpenGL.glBindAttribLocation(IILjava/lang/String;)V
+    'glBindAttribLocation(IILjava/lang/String;)V': (_, program: number, index: number, name: string) => gl().driver.glBindAttribLocation(program, index, name),
+    // 742 jaggl/OpenGL.glGetAttribLocation(ILjava/lang/String;)I
+    'glGetAttribLocation(ILjava/lang/String;)I': (_, program: number, name: string) => gl().driver.glGetAttribLocation(program, name),
+    // 742 jaggl/OpenGL.glDepthRange(FF)V
+    'glDepthRange(FF)V': (_, near: number, far: number) => gl().driver.glDepthRange(near, far),
+    // 742 jaggl/OpenGL.glBlendFuncSeparate(IIII)V
+    'glBlendFuncSeparate(IIII)V': (_, src: number, dst: number, srcAlpha: number, dstAlpha: number) => gl().driver.glBlendFuncSeparate(src, dst, srcAlpha, dstAlpha),
+    // 742 jaggl/OpenGL.glBlendColor(FFFF)V
+    'glBlendColor(FFFF)V': (_, r: number, g: number, b: number, a: number) => gl().driver.glBlendColor(r, g, b, a),
+    // 742 jaggl/OpenGL.glStencilFunc(III)V
+    'glStencilFunc(III)V': (_, func: number, ref: number, mask: number) => gl().driver.glStencilFunc(func, ref, mask),
+    // 742 jaggl/OpenGL.glStencilOp(III)V
+    'glStencilOp(III)V': (_, fail: number, depthFail: number, depthPass: number) => gl().driver.glStencilOp(fail, depthFail, depthPass),
+    // 742 jaggl/OpenGL.glGetTexLevelParameteriv(III)I
+    'glGetTexLevelParameteriv(III)I': (_, target: number, level: number, pname: number) => gl().driver.texLevelParameter(Context.target(target), level, pname),
+    // 742 jaggl/OpenGL.glGetTexLevelParameterfv(III)F
+    'glGetTexLevelParameterfv(III)F': (_, target: number, level: number, pname: number) => gl().driver.texLevelParameter(Context.target(target), level, pname),
+    // 742 jaggl/OpenGL.swapBuffers(J)V
+    'swapBuffers(J)V': (self: object, surface: bigint) => instanceOf(self).surfaces.get(surface)?.drawable.swapBuffers(),
+    // 742 jaggl/OpenGL.glCreateProgram()I
+    'glCreateProgram()I': () => Number(gl().glCreateProgramObjectARB()),
+    // 742 jaggl/OpenGL.glCreateShader(I)I
+    'glCreateShader(I)I': (_, type: number) => Number(gl().glCreateShaderObjectARB(type)),
+    // 742 jaggl/OpenGL.glDeleteProgram(I)V
+    'glDeleteProgram(I)V': (_, id: number) => {
+        if (id !== 0 && current?.driver.validShaderObject(id, true)) current.glDeleteObjectARB(BigInt(id));
+    },
+    // 742 jaggl/OpenGL.glDeleteShader(I)V
+    'glDeleteShader(I)V': (_, id: number) => {
+        if (id !== 0 && current?.driver.validShaderObject(id, false)) current.glDeleteObjectARB(BigInt(id));
+    },
+    // 742 jaggl/OpenGL.glShaderSource(ILjava/lang/String;)V
+    'glShaderSource(ILjava/lang/String;)V': (_, shader: number, source: string) => gl().glShaderSourceARB(BigInt(shader), source),
+    // 742 jaggl/OpenGL.glCompileShader(I)V
+    'glCompileShader(I)V': (_, shader: number) => gl().glCompileShaderARB(BigInt(shader)),
+    // 742 jaggl/OpenGL.glAttachShader(II)V
+    'glAttachShader(II)V': (_, program: number, shader: number) => gl().glAttachObjectARB(BigInt(program), BigInt(shader)),
+    // 742 jaggl/OpenGL.glDetachShader(II)V
+    'glDetachShader(II)V': (_, program: number, shader: number) => gl().glDetachObjectARB(BigInt(program), BigInt(shader)),
+    // 742 jaggl/OpenGL.glLinkProgram(I)V
+    'glLinkProgram(I)V': (_, program: number) => gl().glLinkProgramARB(BigInt(program)),
+    // 742 jaggl/OpenGL.glUseProgram(I)V
+    'glUseProgram(I)V': (_, program: number) => gl().glUseProgramObjectARB(BigInt(program)),
+    // 742 jaggl/OpenGL.glGetUniformLocation(ILjava/lang/String;)I
+    'glGetUniformLocation(ILjava/lang/String;)I': (_, program: number, name: string) => gl().glGetUniformLocationARB(BigInt(program), name),
+    // 742 jaggl/OpenGL.glGetProgramiv(II[II)V
+    'glGetProgramiv(II[II)V': (_, id: number, pname: number, out: Int32Array, offset: number) => {
+        if (gl().driver.validShaderObject(id, true)) gl().glGetObjectParameterivARB(BigInt(id), pname, out, offset);
+    },
+    // 742 jaggl/OpenGL.glGetProgramInfoLog(II[II[BI)V
+    'glGetProgramInfoLog(II[II[BI)V': (_, id: number, size: number, length: Int32Array, lengthOffset: number, log: Int8Array, logOffset: number) => {
+        if (gl().driver.validShaderObject(id, true)) gl().glGetInfoLogARB(BigInt(id), size, length, lengthOffset, log, logOffset);
+    },
+    // 742 jaggl/OpenGL.glGetShaderiv(II[II)V
+    'glGetShaderiv(II[II)V': (_, id: number, pname: number, out: Int32Array, offset: number) => {
+        if (gl().driver.validShaderObject(id, false)) gl().glGetObjectParameterivARB(BigInt(id), pname, out, offset);
+    },
+    // 742 jaggl/OpenGL.glGetShaderInfoLog(II[II[BI)V
+    'glGetShaderInfoLog(II[II[BI)V': (_, id: number, size: number, length: Int32Array, lengthOffset: number, log: Int8Array, logOffset: number) => {
+        if (gl().driver.validShaderObject(id, false)) gl().glGetInfoLogARB(BigInt(id), size, length, lengthOffset, log, logOffset);
+    },
+    // 742 jaggl/OpenGL.glUniform1i(II)V
+    'glUniform1i(II)V': (_, location: number, x: number) => gl().glUniform1iARB(location, x),
+    // 742 jaggl/OpenGL.glUniform1f(IF)V
+    'glUniform1f(IF)V': (_, location: number, x: number) => gl().glUniform1fARB(location, x),
+    // 742 jaggl/OpenGL.glUniform2f(IFF)V
+    'glUniform2f(IFF)V': (_, location: number, x: number, y: number) => gl().glUniform2fARB(location, x, y),
+    // 742 jaggl/OpenGL.glUniform3f(IFFF)V
+    'glUniform3f(IFFF)V': (_, location: number, x: number, y: number, z: number) => gl().glUniform3fARB(location, x, y, z),
+    // 742 jaggl/OpenGL.glUniform4f(IFFFF)V
+    'glUniform4f(IFFFF)V': (_, location: number, x: number, y: number, z: number, w: number) => gl().glUniform4fARB(location, x, y, z, w),
+    // 742 jaggl/OpenGL.glUniformMatrix2fv(IIZ[FI)V
+    'glUniformMatrix2fv(IIZ[FI)V': (_, location: number, count: number, transpose: boolean, values: Float32Array, offset: number) => gl().glUniformMatrix2fvARB(location, count, transpose, values, offset),
+    // 742 jaggl/OpenGL.glUniformMatrix3fv(IIZ[FI)V
+    'glUniformMatrix3fv(IIZ[FI)V': (_, location: number, count: number, transpose: boolean, values: Float32Array, offset: number) => gl().glUniformMatrix3fvARB(location, count, transpose, values, offset),
+    // 742 jaggl/OpenGL.glUniformMatrix4fv(IIZ[FI)V
+    'glUniformMatrix4fv(IIZ[FI)V': (_, location: number, count: number, transpose: boolean, values: Float32Array, offset: number) => gl().glUniformMatrix4fvARB(location, count, transpose, values, offset),
+    // 742 jaggl/OpenGL.glUniform1fv(II[FI)V
+    'glUniform1fv(II[FI)V': (_, location: number, count: number, value: Float32Array, offset: number) => gl().driver.glUniformfv(location, 1, count, value, offset),
+    // 742 jaggl/OpenGL.glUniform2fv(II[FI)V
+    'glUniform2fv(II[FI)V': (_, location: number, count: number, value: Float32Array, offset: number) => gl().driver.glUniformfv(location, 2, count, value, offset),
+    // 742 jaggl/OpenGL.glUniform3fv(II[FI)V
+    'glUniform3fv(II[FI)V': (_, location: number, count: number, value: Float32Array, offset: number) => gl().driver.glUniformfv(location, 3, count, value, offset),
+    // 742 jaggl/OpenGL.glUniform4fv(II[FI)V
+    'glUniform4fv(II[FI)V': (_, location: number, count: number, value: Float32Array, offset: number) => gl().driver.glUniformfv(location, 4, count, value, offset),
     // The browser paces frames itself.
     'setSwapInterval(I)V': () => {},
     'release()V': (self: object) => {
@@ -471,6 +599,9 @@ export const OpenGL: ScriptClass = {
     resolve(name: string, descriptor: string): ScriptNative | null {
         if (!name.startsWith('gl')) return null;
         const method = (Context.prototype as unknown as Record<string, unknown>)[name];
-        return typeof method === 'function' ? forwarder(method as GlMethod, arity(descriptor)) : null;
+        if (typeof method !== 'function') return null;
+        // WGL drops GL calls without a current context. 742 deletes its FBOs after releasing the drawable.
+        if (name.startsWith('glDelete')) return (_cls, ...args) => { if (current) (method as GlMethod).apply(current, args); };
+        return forwarder(method as GlMethod, arity(descriptor));
     },
 };

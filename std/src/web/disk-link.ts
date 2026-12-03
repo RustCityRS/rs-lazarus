@@ -60,7 +60,7 @@ export class DiskLink {
         return this.data.length;
     }
 
-    /** Opens `path`: its id and size, or -1 when missing (and not `create`), -2 when another tab holds it. */
+    /** Opens `path` and returns its id and size, or -1 for a missing file. */
     open(path: string, create: boolean): { id: number; size: number } {
         const len = this.putPath(path);
         const id = this.call(create ? OP_CREATE : OP_OPEN, 0, len);
@@ -144,7 +144,7 @@ export class DiskLink {
 export async function startDiskWorker(
     namespace: string,
     migrateFrom: string,
-): Promise<{ link: DiskLink; files: readonly (readonly [string, number, boolean])[] } | null> {
+): Promise<{ link: DiskLink; files: readonly (readonly [string, number])[] } | null> {
     if (
         typeof LAZARUS_DISK_WORKER !== 'string' ||
         typeof SharedArrayBuffer === 'undefined' ||

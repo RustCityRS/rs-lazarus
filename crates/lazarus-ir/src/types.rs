@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lazarus_classfile::{BaseType, ClassFile, FieldType, MemberRef, NewArrayType, ReturnType};
+use lazarus_classfile::{
+    AccessFlags, BaseType, ClassFile, FieldType, MemberRef, NewArrayType, ReturnType,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -182,17 +184,34 @@ impl IrType {
     }
 }
 
-/// Lightweight class hierarchy lookup for computing LCA types during IR lifting.
+/// The superclass, direct superinterfaces and field declarations from a JVM class file.
+#[derive(Debug, Clone, Default)]
+struct HierarchyClass {
+    superclass: Option<String>,
+    interfaces: Vec<String>,
+    fields: BTreeMap<String, Vec<(String, AccessFlags)>>,
+}
+
+/// Class hierarchy used for type joins and field resolution during IR lifting.
 #[derive(Debug, Clone, Default)]
 pub struct ClassHierarchy {
-    super_map: BTreeMap<String, Option<String>>,
+    classes: BTreeMap<String, HierarchyClass>,
 }
 
 impl ClassHierarchy {
     pub fn from_classes(classes: &[ClassFile]) -> Self {
-        let mut super_map = BTreeMap::new();
+        let mut hierarchy = Self::default();
         for cf in classes {
-            super_map.insert(cf.this_class.clone(), cf.super_class.clone());
+            let class = hierarchy.classes.entry(cf.this_class.clone()).or_default();
+            class.superclass = cf.super_class.clone();
+            class.interfaces = cf.interfaces.clone();
+            for field in &cf.fields {
+                class
+                    .fields
+                    .entry(field.name.clone())
+                    .or_default()
+                    .push((field.descriptor.clone(), field.access_flags));
+            }
         }
         // Seed common JDK hierarchy edges so LCA between JDK classes is accurate
         let jdk_edges = [
@@ -260,11 +279,15 @@ impl ClassHierarchy {
             ("java/util/GregorianCalendar", "java/util/Calendar"),
         ];
         for (sub, sup) in jdk_edges {
-            super_map
+            hierarchy
+                .classes
                 .entry(sub.to_string())
-                .or_insert_with(|| Some(sup.to_string()));
+                .or_insert_with(|| HierarchyClass {
+                    superclass: Some(sup.to_string()),
+                    ..Default::default()
+                });
         }
-        Self { super_map }
+        hierarchy
     }
 
     pub fn lca(&self, a: &str, b: &str) -> String {
@@ -277,7 +300,7 @@ impl ClassHierarchy {
             if !ancestors_a.insert(c.clone()) {
                 break;
             }
-            cur = self.super_map.get(&c).and_then(|s| s.clone());
+            cur = self.superclass(&c).map(str::to_owned);
         }
 
         let mut cur = Some(b.to_string());
@@ -289,14 +312,60 @@ impl ClassHierarchy {
             if !seen.insert(c.clone()) {
                 break;
             }
-            cur = self.super_map.get(&c).and_then(|s| s.clone());
+            cur = self.superclass(&c).map(str::to_owned);
         }
 
         "java/lang/Object".to_string()
     }
 
     pub fn superclass(&self, cls: &str) -> Option<&str> {
-        self.super_map.get(cls).and_then(|s| s.as_deref())
+        self.classes.get(cls)?.superclass.as_deref()
+    }
+
+    /// JVMS §5.4.3.2. Both getstatic and putstatic access the declaring class's single field,
+    /// even when the constant pool names a subclass. Keep external references as supplied.
+    pub(crate) fn resolve_static_field(&self, mut field: MemberRef) -> MemberRef {
+        let owner = self.field_owner(&field);
+        if owner != field.owner {
+            field.owner = owner.to_owned();
+        }
+        field
+    }
+
+    pub(crate) fn field_owner<'a>(&'a self, field: &'a MemberRef) -> &'a str {
+        self.declaring_field(&field.owner, field, &mut BTreeSet::new())
+            .map_or(field.owner.as_str(), |(owner, _)| owner)
+    }
+
+    /// A read of a volatile or unresolved field must be preserved when its result is unused.
+    pub fn is_nonvolatile_field(&self, field: &MemberRef) -> bool {
+        self.declaring_field(&field.owner, field, &mut BTreeSet::new())
+            .is_some_and(|(_, flags)| !flags.has(AccessFlags::VOLATILE_OR_BRIDGE))
+    }
+
+    /// JVMS §5.4.3.2 lookup order is the named class, its superinterfaces, then its superclass.
+    fn declaring_field<'a>(
+        &'a self,
+        owner: &str,
+        field: &MemberRef,
+        seen: &mut BTreeSet<&'a str>,
+    ) -> Option<(&'a str, AccessFlags)> {
+        let (owner, class) = self.classes.get_key_value(owner)?;
+        if let Some((_, flags)) = class
+            .fields
+            .get(&field.name)
+            .and_then(|decls| decls.iter().find(|(desc, _)| desc == &field.descriptor))
+        {
+            return Some((owner, *flags));
+        }
+        if !seen.insert(owner) {
+            return None;
+        }
+        class
+            .interfaces
+            .iter()
+            .chain(&class.superclass)
+            .find_map(|parent| self.declaring_field(parent, field, seen))
     }
 
     /// Returns true if `sub` is equal to `sup` or transitively extends `sup`
@@ -314,7 +383,7 @@ impl ClassHierarchy {
             if !seen.insert(c.clone()) {
                 break;
             }
-            cur = self.super_map.get(&c).and_then(|s| s.clone());
+            cur = self.superclass(&c).map(str::to_owned);
         }
         false
     }

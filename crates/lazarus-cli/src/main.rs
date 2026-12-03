@@ -524,6 +524,21 @@ fn read_jav_config(input: &Path, explicit: Option<PathBuf>) -> Result<Option<Vec
     }
 }
 
+/// Where a mapping file sits below the repository's `clients/` folder (`clients/rs2/742/mapping.tsv`),
+/// which the generated files' notice names so a reader knows where to send a fix.
+fn repository_mapping_path(path: &Path) -> Option<String> {
+    let full = path.canonicalize().ok()?;
+    let parts: Vec<String> = full
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let at = parts.iter().rposition(|part| part == "clients")?;
+    (at + 1 < parts.len()).then(|| parts[at..].join("/"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_decompile(
     input: PathBuf,
@@ -548,8 +563,8 @@ fn run_decompile(
         }
     };
 
-    if let Some(ov_path) = overlay_path {
-        let overlay = match load_archive(&ov_path) {
+    if let Some(ov_path) = &overlay_path {
+        let overlay = match load_archive(ov_path) {
             Ok(a) => a,
             Err(err) => {
                 eprintln!("error loading overlay {}: {err}", ov_path.display());
@@ -579,6 +594,7 @@ fn run_decompile(
         Err(err) => eprintln!("warning: socket reader left as it is: {err}"),
     }
 
+    let mapping_repo_path = mapping_path.as_deref().and_then(repository_mapping_path);
     let mappings = match mapping_path {
         Some(p) => match std::fs::read_to_string(&p) {
             Ok(text) => match MappingSet::parse_tsv(&text) {
@@ -600,8 +616,20 @@ fn run_decompile(
         Ok(config) => config,
         Err(code) => return code,
     };
+    let mut resources = std::collections::BTreeMap::new();
+    if archive.classes.iter().any(|cf| cf.constant_pool.entries.iter().any(|entry|
+        matches!(entry, lazarus_classfile::ConstantPoolEntry::Utf8(s) if s == "getResourceAsStream"))) {
+        for path in std::iter::once(&input).chain(overlay_path.iter()) {
+            match lazarus_classfile::archive::classpath_resources(path) {
+                Ok(entries) => resources.extend(entries),
+                Err(err) => { eprintln!("error reading resources in {}: {err}", path.display()); return ExitCode::FAILURE; }
+            }
+        }
+    }
     let options = EmitOptions {
+        resources,
         revision_label: rev,
+        mapping_path: mapping_repo_path,
         runtime_package: "@lazarus/rt".to_string(),
         runtime_local_path: std_path,
         unscatter_statics: if no_unscatter { Some(false) } else { None },

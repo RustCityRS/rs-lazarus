@@ -1,8 +1,7 @@
 import { GL } from '../../../../../../javax/media/opengl/GL';
 import GLException from '../../../../../../javax/media/opengl/GLException';
 import ByteBuffer from '../../../../../../java/nio/ByteBuffer';
-import { JavaError } from '../../../../../../jvm/exceptions';
-import { arrayAtF32, arrayAtI32, arrayPutI32, requireNonNull } from '../../../../../../jvm/arrays';
+import { JavaError, arrayAtF32, arrayAtI32, arrayPutI32, requireNonNull } from '../../../../../../jvm';
 import BuildMipmap from './BuildMipmap';
 import type PixelStorageModes from './PixelStorageModes';
 

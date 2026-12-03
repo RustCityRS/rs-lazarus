@@ -6,6 +6,7 @@ import { BufferedImage } from './image/BufferedImage';
 import { decodeYccaJpeg, isYccaJpeg } from './jpeg';
 import type { Point } from './Point';
 import { cursorImageUrl } from '../../web/canvas-cursor';
+import { ImageDecodeError, ImageWasm, isPng, type WasmImage } from '../../natives/image';
 
 // java.awt.Toolkit
 export class Toolkit {
@@ -45,8 +46,18 @@ export class Toolkit {
         if (!data || typeof Blob === 'undefined' || typeof createImageBitmap === 'undefined') {
             return img;
         }
-        const bytes = new Uint8Array(data.length);
-        for (let i = 0; i < data.length; i++) bytes[i] = data[i] & 0xff;
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.length);
+        // PNG and JPEG decode at once with libjpeg and zlib (image-decode.wasm), as in Java.
+        const wasm = typeof ImageData === 'undefined' ? null : decodeWithWasm(bytes);
+        if (wasm !== null) {
+            const idata = new ImageData(new Uint8ClampedArray(wasm.data.buffer), wasm.width, wasm.height);
+            img.width = wasm.width;
+            img.height = wasm.height;
+            img.imageData = idata;
+            img.rgbaBytes = idata.data;
+            img.decodePromise = Promise.resolve();
+            return img;
+        }
         // Jagex's YCbCr + alpha JPEGs: a browser would decode them as CMYK (wrong colours).
         if (isYccaJpeg(bytes)) {
             const decoded = decodeYccaJpeg(bytes);
@@ -60,7 +71,7 @@ export class Toolkit {
                 return img;
             }
         }
-        const blob = new Blob([bytes]);
+        const blob = new Blob([bytes.slice()]);
         img.decodePromise = (async () => {
             const bitmap = await createImageBitmap(blob);
             img.width = bitmap.width;
@@ -84,6 +95,19 @@ export class Toolkit {
             bitmap.close();
         })();
         return img;
+    }
+}
+
+/** A PNG or JPEG file as RGBA, or null to leave it to the other decoders (also when the module is not loaded). */
+function decodeWithWasm(bytes: Uint8Array): WasmImage | null {
+    if (!ImageWasm.isLoaded()) return null;
+    const format = isPng(bytes) ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpeg' : null;
+    if (format === null) return null;
+    try {
+        return ImageWasm.decode(bytes, format, true);
+    } catch (error) {
+        if (error instanceof ImageDecodeError) return null;
+        throw error;
     }
 }
 

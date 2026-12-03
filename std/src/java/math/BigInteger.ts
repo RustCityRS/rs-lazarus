@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../jvm/arrays';
+import { requireNonNull } from '../../jvm';
 
 // java.math.BigInteger
 // Exact two's-complement big-endian Int8Array conversion and modPow backed by JS bigint.

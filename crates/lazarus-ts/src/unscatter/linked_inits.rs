@@ -954,7 +954,7 @@ pub(super) fn plan(
 /// startup code takes it as it is.
 pub(super) fn merge_clinit(src: &IrMethod, dst: &IrMethod) -> Result<IrMethod, &'static str> {
     if dst.blocks.len() != 1 || !matches!(dst.blocks[0].terminator, IrTerminator::Return(None)) {
-        return Err("the destination's initialiser has control flow of its own");
+        return append_clinit(src, dst);
     }
     if dst.blocks[0].stmts.is_empty() {
         let mut merged = src.clone();
@@ -983,6 +983,139 @@ pub(super) fn merge_clinit(src: &IrMethod, dst: &IrMethod) -> Result<IrMethod, &
     merged.blocks[0]
         .stmts
         .splice(0..0, dst.blocks[0].stmts.iter().cloned());
+    Ok(merged)
+}
+
+/// Renumbers every temporary, local variable and stack register of `method` upwards.
+fn shift_names(method: &mut IrMethod, temp_shift: u32, slot_shift: u16) {
+    let mut rename = |e: &mut IrExpr| match e {
+        IrExpr::Temp(id, _) => *id += temp_shift,
+        IrExpr::Local(local, _) => local.slot += slot_shift,
+        IrExpr::StackReg(reg, _) => reg.slot += slot_shift,
+        IrExpr::PostIncLocal { var, .. } => var.slot += slot_shift,
+        _ => {}
+    };
+    for block in &mut method.blocks {
+        for stmt in &mut block.stmts {
+            match stmt {
+                IrStmt::AssignLocal { dst, .. } => dst.slot += slot_shift,
+                IrStmt::AssignTemp { id, .. } => *id += temp_shift,
+                IrStmt::AssignStackReg { reg, .. } => reg.slot += slot_shift,
+                _ => {}
+            }
+            walk_stmt(stmt, &mut rename);
+        }
+        match &mut block.terminator {
+            IrTerminator::CondBranch { cond, .. } => walk_cond(cond, &mut rename),
+            IrTerminator::Switch { expr, .. }
+            | IrTerminator::Return(Some(expr))
+            | IrTerminator::Throw(expr) => walk_expr(expr, &mut rename),
+            _ => {}
+        }
+    }
+    method.locals = std::mem::take(&mut method.locals)
+        .into_iter()
+        .map(|(mut local, ty)| {
+            local.slot += slot_shift;
+            (local, ty)
+        })
+        .collect();
+    method.stack_regs = std::mem::take(&mut method.stack_regs)
+        .into_iter()
+        .map(|(mut reg, ty)| {
+            reg.slot += slot_shift;
+            (reg, ty)
+        })
+        .collect();
+    method.slot_names = std::mem::take(&mut method.slot_names)
+        .into_iter()
+        .map(|(slot, name)| (slot + slot_shift, name))
+        .collect();
+    method.slot_origins = std::mem::take(&mut method.slot_origins)
+        .into_iter()
+        .map(|(a, b)| (a + slot_shift, b + slot_shift))
+        .collect();
+}
+
+/// The moved code runs after a destination initialiser that has control flow of its own: every
+/// way out of the destination's code leads on into the moved code's entry block. Nothing is
+/// shared between the two bodies (temporaries, locals, stack registers), so no renaming is needed.
+fn append_clinit(src: &IrMethod, dst: &IrMethod) -> Result<IrMethod, &'static str> {
+    let Some(entry) = src.blocks.first() else {
+        return Err("the moved initialiser has no code");
+    };
+    if !open_at_the_front(src) {
+        return Err("the moved initialiser's first block is a loop or try entry");
+    }
+    let temps = |method: &IrMethod| -> HashSet<u32> {
+        method
+            .blocks
+            .iter()
+            .flat_map(|block| &block.stmts)
+            .flat_map(|stmt| refs_of(stmt).temps)
+            .collect()
+    };
+    // number the moved code's temporaries, locals and stack registers above the destination's
+    let temp_shift = temps(dst).into_iter().max().map_or(0, |id| id + 1);
+    let slot_shift = dst
+        .locals
+        .keys()
+        .map(|l| l.slot)
+        .chain(dst.stack_regs.keys().map(|r| r.slot))
+        .chain(dst.slot_names.keys().copied())
+        .chain(dst.slot_origins.iter().flat_map(|(a, b)| [*a, *b]))
+        .max()
+        .map_or(0, |slot| slot + 1);
+    let mut src = src.clone();
+    shift_names(&mut src, temp_shift, slot_shift);
+    let src = &src;
+    let offset = dst.blocks.iter().map(|b| b.id).max().map_or(0, |id| id + 1);
+    let entry_id = entry.id + offset;
+    let mut merged = dst.clone();
+    let mut exits = 0;
+    for block in &mut merged.blocks {
+        if matches!(block.terminator, IrTerminator::Return(None)) {
+            block.terminator = IrTerminator::Goto(entry_id);
+            exits += 1;
+        }
+    }
+    if exits == 0 {
+        return Err("the destination's initialiser never finishes normally");
+    }
+    for block in &src.blocks {
+        let mut block = block.clone();
+        block.id += offset;
+        match &mut block.terminator {
+            IrTerminator::Goto(t) => *t += offset,
+            IrTerminator::CondBranch {
+                true_target,
+                false_target,
+                ..
+            } => {
+                *true_target += offset;
+                *false_target += offset;
+            }
+            IrTerminator::Switch {
+                cases,
+                default_target,
+                ..
+            } => {
+                *default_target += offset;
+                for case in cases {
+                    case.1 += offset;
+                }
+            }
+            _ => {}
+        }
+        for edge in &mut block.exception_edges {
+            edge.handler_block += offset;
+        }
+        merged.blocks.push(block);
+    }
+    merged.locals.extend(src.locals.clone());
+    merged.stack_regs.extend(src.stack_regs.clone());
+    merged.slot_names.extend(src.slot_names.clone());
+    merged.slot_origins.extend(src.slot_origins.clone());
     Ok(merged)
 }
 
@@ -1398,6 +1531,56 @@ mod tests {
         );
         assert_eq!(plan.blocked.len(), 2, "{:?}", plan.blocked);
         assert_eq!(assigned(&after["src"]), ["a", "b"]);
+    }
+
+    #[test]
+    fn code_follows_a_destination_that_has_control_flow() {
+        let branch = IrTerminator::CondBranch {
+            cond: IrCondition::IsNull {
+                is_null: true,
+                expr: IrExpr::Null,
+            },
+            true_target: 1,
+            false_target: 2,
+        };
+        let destination = clinit(
+            "dst",
+            vec![
+                block(0, vec![put("dst", "own", IrExpr::IntConst(1))], branch),
+                block(
+                    1,
+                    vec![put("dst", "left", IrExpr::IntConst(2))],
+                    IrTerminator::Goto(3),
+                ),
+                block(
+                    2,
+                    vec![put("dst", "right", IrExpr::IntConst(3))],
+                    IrTerminator::Goto(3),
+                ),
+                block(3, Vec::new(), IrTerminator::Return(None)),
+            ],
+        );
+        let source = clinit(
+            "src",
+            vec![
+                block(
+                    0,
+                    vec![put("src", "first", IrExpr::IntConst(4))],
+                    IrTerminator::Goto(1),
+                ),
+                block(1, Vec::new(), IrTerminator::Return(None)),
+            ],
+        );
+        let merged = merge_clinit(&source, &destination).expect("it can follow");
+        assert_eq!(assigned(&merged), ["own", "left", "right", "first"]);
+        assert_eq!(merged.class_name, "dst");
+        // the destination's way out leads into the moved code, whose own jump was renumbered
+        assert!(matches!(merged.blocks[3].terminator, IrTerminator::Goto(4)));
+        assert!(matches!(merged.blocks[4].terminator, IrTerminator::Goto(5)));
+        assert!(matches!(
+            merged.blocks[5].terminator,
+            IrTerminator::Return(None)
+        ));
     }
 
     #[test]

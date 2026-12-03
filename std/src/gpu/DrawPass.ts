@@ -1,3 +1,6 @@
+import { GLX as E } from './GlEnums';
+import type GlState from './GlState';
+
 // A render pass keeps these WebGPU settings until another command changes them or the pass ends.
 // All drawing into a drawable shares this state, including scissored clears and pixel transfers.
 
@@ -21,6 +24,7 @@ export default class DrawPass {
     private indexFormat?: GPUIndexFormat;
     private indexOffset = NaN;
     private indexSize = NaN;
+    private readonly blendConstant = new Float32Array(4).fill(NaN);
     private readonly viewport = new Float64Array(6).fill(NaN);
     private readonly scissor = new Float64Array(4).fill(NaN);
     private immediateCount = 0;
@@ -86,6 +90,19 @@ export default class DrawPass {
         this.indexSize = sizeValue;
     }
 
+    // OpenGL glBlendColor / WebGPU GPURenderPassEncoder.setBlendConstant.
+    setBlendConstant(state: GlState): void {
+        const { blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendColor } = state;
+        if (Math.max(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha) < E.GL_CONSTANT_COLOR) return;
+        const alphaRgb = blendSrc >= E.GL_CONSTANT_ALPHA || blendDst >= E.GL_CONSTANT_ALPHA;
+        const a = blendColor[3], r = alphaRgb ? a : blendColor[0], g = alphaRgb ? a : blendColor[1], b = alphaRgb ? a : blendColor[2];
+        const last = this.blendConstant;
+        if (last[0] === r && last[1] === g && last[2] === b && last[3] === a) return;
+        this.flushImmediate();
+        this.encoder.setBlendConstant({ r, g, b, a });
+        last.set([r, g, b, a]);
+    }
+
     setViewport(x: number, y: number, w: number, h: number, min: number, max: number): void {
         const v = this.viewport;
         if (v[0] === x && v[1] === y && v[2] === w && v[3] === h && v[4] === min && v[5] === max) return;
@@ -129,14 +146,14 @@ export default class DrawPass {
         }
     }
 
-    draw(count: number, firstVertex = 0): void {
+    draw(count: number, firstVertex = 0, firstInstance = 0): void {
         this.flushImmediate();
-        this.encoder.draw(count, 1, firstVertex);
+        this.encoder.draw(count, 1, firstVertex, firstInstance);
     }
 
-    drawIndexed(count: number, firstIndex: number, baseVertex = 0): void {
+    drawIndexed(count: number, firstIndex: number, baseVertex = 0, firstInstance = 0): void {
         this.flushImmediate();
-        this.encoder.drawIndexed(count, 1, firstIndex, baseVertex);
+        this.encoder.drawIndexed(count, 1, firstIndex, baseVertex, firstInstance);
     }
 
     end(): void {

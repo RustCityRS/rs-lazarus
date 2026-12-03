@@ -1,9 +1,7 @@
 import { GL } from '../../../../../../javax/media/opengl/GL';
 import type ByteBuffer from '../../../../../../java/nio/ByteBuffer';
 import type ShortBuffer from '../../../../../../java/nio/ShortBuffer';
-import { JavaError } from '../../../../../../jvm/exceptions';
-import { doubleToInt, intRemainder } from '../../../../../../jvm/math';
-import { arrayAtF32, requireNonNull } from '../../../../../../jvm/arrays';
+import { JavaError, arrayAtF32, doubleToInt, intRemainder, requireNonNull } from '../../../../../../jvm';
 import type Extract from './Extract';
 import Extract1010102 from './Extract1010102';
 import Extract1555rev from './Extract1555rev';

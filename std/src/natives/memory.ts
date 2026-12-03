@@ -27,6 +27,10 @@ export function nativeMemory(): WebAssembly.Memory {
 // Blocks in use, ascending by base (parallel arrays), and the free ranges, ascending and coalesced.
 const bases: number[] = [];
 const sizes: number[] = [];
+const blockViews = new Map<number, Uint8Array<ArrayBuffer>>();
+let scalarMemory = new DataView(wasmMemory.buffer);
+let scalarStart = 0;
+let scalarEnd = 0;
 const freeStarts: number[] = [];
 const freeEnds: number[] = [];
 let top = RESERVED;
@@ -82,6 +86,7 @@ function reserve(span: number): number {
         // At least half again, so growth (which replaces the ArrayBuffer) stays rare.
         const want = Math.max(base + span, Math.min(MAXIMUM_PAGES * PAGE, Math.floor(have * 1.5)));
         wasmMemory.grow(Math.ceil((want - have) / PAGE));
+        blockViews.clear();
         grown++;
     }
     top = base + span;
@@ -104,6 +109,8 @@ export function free(address: bigint): void {
     const base = Number(address);
     const index = find(base);
     if (index < 0 || bases[index] !== base) return;
+    blockViews.delete(base);
+    if (base === scalarStart) scalarEnd = scalarStart = 0;
     const end = base + Math.ceil(Math.max(sizes[index], 1) / ALIGN) * ALIGN;
     bases.splice(index, 1);
     sizes.splice(index, 1);
@@ -147,10 +154,38 @@ export function blockAt(address: bigint): Uint8Array<ArrayBuffer> | null {
     return size < 0 ? null : new Uint8Array(wasmMemory.buffer as ArrayBuffer, Number(address), size);
 }
 
+/** The live allocation containing a jaggl client pointer. Pointers into one allocation share a view until memory grows. */
+export function blockContaining(address: bigint): Uint8Array<ArrayBuffer> {
+    const index = find(Number(address));
+    if (index < 0) throw new RangeError(`native address 0x${address.toString(16)} is outside any allocation`);
+    const base = bases[index];
+    let block = blockViews.get(base);
+    if (block === undefined) {
+        block = new Uint8Array(wasmMemory.buffer as ArrayBuffer, base, sizes[index]);
+        blockViews.set(base, block);
+    }
+    return block;
+}
+
 /** Whether [`address`, `address + length`) lies inside one block. */
 export function owns(address: number, length: number): boolean {
     const index = find(address);
     return index >= 0 && length >= 0 && address - bases[index] + length <= sizes[index];
+}
+
+/** sun.misc.Unsafe scalar stores use absolute addresses and may be unaligned. Check the entire
+ * write against its live allocation, reusing that allocation's bounds for consecutive stores. */
+export function scalarView(address: number, bytes: 1 | 2 | 4): DataView {
+    if (address < scalarStart || address + bytes > scalarEnd) {
+        const index = find(address);
+        if (index < 0 || address + bytes > bases[index] + sizes[index]) {
+            throw new RangeError(`native access of ${bytes} bytes at 0x${address.toString(16)} is outside any allocation`);
+        }
+        scalarStart = bases[index];
+        scalarEnd = scalarStart + sizes[index];
+    }
+    if (scalarMemory.buffer.byteLength === 0) scalarMemory = new DataView(wasmMemory.buffer);
+    return scalarMemory;
 }
 
 /**

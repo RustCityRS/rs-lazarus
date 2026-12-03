@@ -113,8 +113,11 @@ export const StringOps = {
             String.fromCharCode(newChar & 0xffff),
         );
     },
-    toLowerCase(s: string | null): string {
-        return requireNonNull(s).toLowerCase();
+    // java.lang.String.toLowerCase()Ljava/lang/String;
+    // java.lang.String.toLowerCase(Ljava/util/Locale;)Ljava/lang/String;
+    toLowerCase(s: string | null, locale?: { tag: string } | null): string {
+        const str = requireNonNull(s);
+        return locale === undefined ? str.toLowerCase() : str.toLocaleLowerCase(requireNonNull(locale).tag || undefined);
     },
     toUpperCase(s: string | null): string {
         return requireNonNull(s).toUpperCase();

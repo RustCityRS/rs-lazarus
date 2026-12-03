@@ -2,11 +2,12 @@
 
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
-import { geometry } from './IDirect3DVertexBuffer';
+import { bufferTransfers, geometry } from './IDirect3DVertexBuffer';
 import { D3DERR_INVALIDCALL, type LockBufferStruct } from './resources';
 
 export const IDirect3DIndexBuffer: ScriptClass = {
     natives: {
+        ...bufferTransfers,
         'Lock(IIILjagdx/GeometryBuffer;)I': (self: object, offset: number, length: number, flags: number, out: object | null) => {
             const buffer = geometry(self);
             const lock = peers.nativeOf<LockBufferStruct>(out);

@@ -47,6 +47,44 @@ export function copyElements(src: Uint8Array, srcLittleEndian: boolean, dst: Dat
     }
 }
 
+/** Storage shared by a java.nio buffer and its slices and typed views. JNI may move it to native memory once. */
+export class BufferStorage {
+    private byteView: Uint8Array;
+    private dataView: DataView;
+    private nativeView?: () => Uint8Array;
+
+    /** java.nio.Buffer's underlying byte storage. */
+    constructor(data: DataView) {
+        this.dataView = data;
+        this.byteView = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+
+    /** JNI GetDirectBufferAddress. Keep all existing views attached to the same native allocation. */
+    pin(allocate: (source: Uint8Array) => () => Uint8Array): void {
+        if (this.nativeView) return;
+        this.nativeView = allocate(this.byteView);
+        this.refresh();
+    }
+
+    /** A WebAssembly memory growth detaches the previous views while preserving the address. */
+    private refresh(): void {
+        this.byteView = this.nativeView!();
+        this.dataView = new DataView(this.byteView.buffer, this.byteView.byteOffset, this.byteView.byteLength);
+    }
+
+    /** java.nio's bulk byte access to this allocation. */
+    get bytes(): Uint8Array {
+        if (this.nativeView && this.byteView.buffer.byteLength === 0) this.refresh();
+        return this.byteView;
+    }
+
+    /** java.nio's signed and endian-aware scalar access to this allocation. */
+    get data(): DataView {
+        if (this.nativeView && this.byteView.buffer.byteLength === 0) this.refresh();
+        return this.dataView;
+    }
+}
+
 // java.nio.Buffer
 export default abstract class Buffer {
     // java.nio.Buffer.mark:I
@@ -61,9 +99,17 @@ export default abstract class Buffer {
     // java.nio.Buffer.capacity:I
     private readonly capacityField: number;
 
+    readonly storage: BufferStorage;
+
+    /** java.nio.Buffer's view of its shared storage. */
+    protected get data(): DataView {
+        return this.storage.data;
+    }
+
     // java.nio.Buffer.<init>(IIIILjava/lang/foreign/MemorySegment;)V (the segment is always null here)
-    protected constructor(mark: number, pos: number, lim: number, cap: number) {
+    protected constructor(mark: number, pos: number, lim: number, cap: number, data: DataView | BufferStorage) {
         if (cap < 0) throw createCapacityException(cap);
+        this.storage = data instanceof BufferStorage ? data : new BufferStorage(data);
         this.capacityField = cap;
         this.limit(lim);
         this.position(pos);

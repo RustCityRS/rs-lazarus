@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../jvm/arrays';
+import { requireNonNull } from '../../jvm';
 import { Class } from './Class';
 import { Number as LangNumber } from './Number';
 import { NumberFormatException } from './NumberFormatException';
@@ -7,6 +7,32 @@ import { NumberFormatException } from './NumberFormatException';
 export class Integer extends LangNumber {
     // java.lang.Integer.TYPE:Ljava/lang/Class;
     static readonly TYPE: Class = Class.forName('int');
+    private static readonly cache = Array.from({ length: 256 }, (_, i) => new Integer(i - 128));
+
+    // java.lang.Integer.valueOf(I)Ljava/lang/Integer;
+    static override valueOf(value: number): Integer {
+        return value >= -128 && value <= 127 ? Integer.cache[value + 128] : new Integer(value);
+    }
+
+    // java.lang.Integer.toHexString(I)Ljava/lang/String;
+    static toHexString(value: number): string {
+        return (value >>> 0).toString(16);
+    }
+
+    // java.lang.Integer.equals(Ljava/lang/Object;)Z
+    equals(other: unknown): boolean {
+        return other instanceof Integer && this.value === other.value;
+    }
+
+    // java.lang.Integer.hashCode()I
+    hashCode(): number {
+        return this.value;
+    }
+
+    // java.lang.Integer.toString()Ljava/lang/String;
+    override toString(): string {
+        return String(this.value);
+    }
     // java.lang.Integer.value:I
     private readonly value: number;
 

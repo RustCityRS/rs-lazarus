@@ -11,9 +11,11 @@ Decompiles RuneScape 2 client JARs into strict TypeScript projects that run in t
   - Jagex's `catch (RuntimeException)` error-reporting wrappers
   - ZKM flow flags and opaque predicates, including those that check dummy parameters
   - unused dummy parameters and write-only fields
+  - methods nothing calls: later clients' obfuscator keeps the original of most methods beside the copy it gives a dummy parameter (more than half of 742's methods). Natives, JNI callbacks, reflection targets and JDK overrides stay.
   - XOR/NOT-obfuscated integer arithmetic and bitwise-operator wrapper methods
   - encoded string literals
 - Moves statics that the obfuscator scattered into unrelated classes back to the class they belong to.
+- Follows the applet's `destroy()` callback and inlines groups of single-use static helpers that only clear references. Shutdown keeps the original field writes in order, and helpers exposed through reflection or JNI keep their declarations.
 - Simplifies the IR: folds constant branches, merges blocks, collapses `StringBuffer` chains into string concatenation, folds array initializers and post-increments, and removes the temporaries the lifter introduced.
 - Rebuilds control flow as `if`/`while`/`for`/`switch`/`try` with labeled `break`/`continue`, falling back to a `$pc` switch loop only for irreducible regions.
 - Applies the mapping file (packages, classes, fields, methods, parameters, locals) and carries names across override groups. Unmapped names get Fernflower-style defaults (`class_1`, `method_1`, `var1`, `arg0`).
@@ -33,7 +35,7 @@ Decompiles RuneScape 2 client JARs into strict TypeScript projects that run in t
   - class members in a fixed order: statics first, then fields, the constructor and methods, each sorted by access, with `readonly` fields before mutable ones
 - Swaps JDK and native classes (`java.*`, `jaggl`, `jagdx`, `jaclib`, `jagtheora`, ...) for the TypeScript runtime and copies in only the runtime modules the client uses.
 - Compiles the C WASM kernels the client needs with `zig cc` (software and hardware 3D, bzip2, inflate, Whirlpool, Theora, MIDI synth), optionally with an Opus-encoded SoundFont baked in.
-- Writes the boot code, reflection and JNI tables, `tsconfig.json`, `package.json` and `client.html`, bundles and minifies them into `dist/client.js`, and deletes stale files left by earlier runs.
+- Writes the boot code, reflection and JNI tables, `tsconfig.json`, `package.json` and `client.html`, bundles and minifies the client into `dist/client.js`, and deletes stale files left by earlier runs.
 
 ## Usage
 
@@ -42,7 +44,7 @@ Decompiles RuneScape 2 client JARs into strict TypeScript projects that run in t
 - Rust 1.95 or newer (the workspace uses edition 2024)
 - [Bun](https://bun.sh), on `PATH` or named by the `BUN` environment variable, to bundle the client
 - [zig](https://ziglang.org), to compile the WASM kernels. It is found through `--zig`, the `ZIG` environment variable, `PATH`, or the Python `ziglang` package.
-- the runtime's packages (TypeScript and Terser), installed once with `bun install` in `std/`
+- the runtime's packages, installed with `bun install` in `std/`
 - `ffmpeg`, only when using `--soundfont`
 
 ### Build
@@ -63,18 +65,7 @@ This writes `dist/`, including `jav_config.ws`. If a launcher config sits beside
 
 With just a JAR, Lazarus finds fixed names passed to `Applet.getParameter` and supplies starter values for familiar settings. Other detected names appear as commented `# param=name=` lines. Set your world's values in the generated config before bundling.
 
-Use a revision mapping for readable names and to override the starter settings.
-
-```sh
-lazarus decompile path/to/647/client.jar -o out/647 --rev 647 -m mappings/647.tsv
-```
-
-530 is the HD client. Its loader JAR holds the real versions of classes that are stubs in the main JAR:
-
-```sh
-lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loader_gl.jar \
-    -o out/530 --rev 530 -m mappings/530.tsv
-```
+For a client included in this repository, run the command in its revision README from that folder. It uses the local JAR and mapping and writes to `out/rs2/<revision>/`. The 530 HD command also includes the loader overlay. [Client folders](clients/) · [530 build command](clients/rs2/530/README.md)
 
 | Option                   | Meaning                                                                                      |
 |--------------------------|----------------------------------------------------------------------------------------------|
@@ -93,9 +84,19 @@ lazarus decompile path/to/530/hd/runescape_gl.jar --overlay path/to/530/hd/loade
 The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws`, `tools/` (the bundler, so `bun install && bun run build` rebuilds `dist/` there), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client reads the `jav_config.ws` served next to the page. The page's query string can override its values. Each output's README lists the parameters. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
 
 ```sh
-(cd out/647 && bun install)
-node std/node_modules/typescript/bin/tsc --noEmit -p out/647
+(cd out/rs2/647 && bun install)
+node std/node_modules/typescript/bin/tsc --noEmit -p out/rs2/647
 ```
+
+### Add a revision
+
+Create `clients/rs2/<revision>/` and put the game JAR there as `client.jar`. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
+
+```sh
+../../../target/release/lazarus init-mapping client.jar -o mapping.tsv
+```
+
+Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
 
 ### Other commands
 
@@ -104,10 +105,7 @@ node std/node_modules/typescript/bin/tsc --noEmit -p out/647
 # output, --show-apis for the full list of referenced external methods and fields)
 lazarus audit path/to/client.jar [more.jar ...]
 
-# Generate a mapping with Fernflower-style names and the detected applet parameters
-lazarus init-mapping path/to/client.jar -o mappings/new.tsv
-
 # Show which scattered statics would move and where, without decompiling
 # (--overlay and -m as for decompile; --verbose lists individual moves, up to --limit, default 40)
-lazarus analyze-statics path/to/client.jar -m mappings/647.tsv --verbose
+lazarus analyze-statics clients/rs2/647/client.jar -m clients/rs2/647/mapping.tsv --verbose
 ```

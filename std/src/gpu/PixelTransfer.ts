@@ -15,13 +15,13 @@ const transferParamsI32 = new Int32Array(transferParamsF32.buffer, 16, 8);
 const transferParamsBytes = new Uint8Array(transferParamsF32.buffer);
 const transferRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
-function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat): GPURenderPipeline {
+function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat, hasDepth: boolean): GPURenderPipeline {
     let cache = pipelines.get(gpu);
     if (cache === undefined) {
         cache = new Map();
         pipelines.set(gpu, cache);
     }
-    const key = samples + (format === COLOR_FORMAT ? 0 : 8);
+    const key = samples + (format === COLOR_FORMAT ? 0 : 8) + (hasDepth ? 0 : 16);
     let result = cache.get(key);
     if (result === undefined) {
         const shader = gpu.device.createShaderModule({ label: 'gl-pixel-transfer', code: pixelTransferWgsl });
@@ -31,7 +31,7 @@ function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat): GP
             vertex: { module: shader, entryPoint: 'vs' },
             fragment: { module: shader, entryPoint: 'fs', targets: [{ format }] },
             primitive: { topology: 'triangle-list' },
-            depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' },
+            depthStencil: hasDepth ? { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' } : undefined,
             multisample: { count: samples }
         });
         cache.set(key, result);
@@ -41,7 +41,8 @@ function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat): GP
 
 export function transferPixels(state: GlState, targets: SurfaceTargets, source: GPUTexture, x: number, y: number, width: number, height: number, fromFramebuffer: boolean, opaque: boolean): void {
     const enabledMask = state.enabled.mask;
-    if ((enabledMask & UNSUPPORTED_FRAGMENT_TESTS) !== 0) throw new GlUnsupported('fragment tests on a pixel transfer are not supported');
+    const tests = targets.hasDepth ? UNSUPPORTED_FRAGMENT_TESTS : UNSUPPORTED_FRAGMENT_TESTS & ~ServerFlag.Depth;
+    if ((enabledMask & tests) !== 0) throw new GlUnsupported('fragment tests on a pixel transfer are not supported');
     // A supersampled window (rs-lazarus): GL coordinates are logical, the buffers physical.
     const sx = targets.scaleX;
     const sy = targets.scaleY;
@@ -96,7 +97,7 @@ export function transferPixels(state: GlState, targets: SurfaceTargets, source: 
     transferParamsI32[7] = opaque ? 1 : 0;
     const gpu = targets.gpu;
     const slot = gpu.uniform(transferParamsBytes);
-    const pipe = pipeline(gpu, targets.sampleCount, targets.format);
+    const pipe = pipeline(gpu, targets.sampleCount, targets.format, targets.hasDepth);
     const group = gpu.device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [

@@ -1,6 +1,5 @@
 /target
 /out
-/.openrs2
 /std/node_modules
 /std/dist
 *.log
@@ -8,3 +7,4 @@
 Thumbs.db
 *.stackdump
 .idea
+*.pkl

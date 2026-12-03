@@ -1,6 +1,3 @@
-# On every tag: download the clients in .github/clients.json from the OpenRS2 archive, decompile
-# them, and replace each client/<name> branch with a single commit of the output (src/, dist/,
-# wasm/, tsconfig.json, package.json), dated when the client was built. See .github/scripts/clients.ts.
 name: Publish clients
 
 on:
@@ -24,21 +21,6 @@ jobs:
         with:
           bun-version: 1.2.14
 
-      # unpack200, for clients the archive keeps as Pack200 (530 HD); JDK 14 and later lack it
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '8'
-
-      - uses: actions/cache@v4
-        with:
-          path: .openrs2
-          key: openrs2-${{ hashFiles('.github/clients.json') }}
-          restore-keys: openrs2-
-
-      - name: Fetch clients
-        run: bun .github/scripts/clients.ts fetch
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -47,7 +29,6 @@ jobs:
         with:
           version: 0.13.0
 
-      # encodes the soundfont baked into the MIDI synth of 225 and 289 (`soundfont` in clients.json)
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
@@ -59,7 +40,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Decompile
-        run: bun .github/scripts/clients.ts decompile
+        run: python3 .github/scripts/clients.py decompile
 
       - name: Publish branches
-        run: bun .github/scripts/clients.ts publish
+        run: python3 .github/scripts/clients.py publish

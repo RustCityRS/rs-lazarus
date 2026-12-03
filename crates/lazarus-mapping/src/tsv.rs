@@ -12,6 +12,7 @@
 //! | `local`  | `class`, `member`, `desc`, `slot`, `start`, `name`               |
 //! | `jni`    | `class`, `member`, `desc`, `name` (`library:...`, see below)     |
 //! | `sync`   | `class`, `member`, `desc` (a method that must not block, see below) |
+//! | `maybe_async` | `class`, `member`, `desc` (a static method that suspends only on a blocking path) |
 //! | `applet` | `name` (an applet parameter, `name` or `name=value`, see below)   |
 //!
 //! `class`, `member` and `desc` are the obfuscated class, member and JVM descriptor; `name` is the
@@ -45,6 +46,9 @@
 //! methods do not wait, and `Object.wait` throws rather than block. A method that uses the result of
 //! such a call cannot be synchronous; the decompiler warns and keeps it `async`. The `comment` says
 //! why the method may skip the wait.
+//!
+//! A `maybe_async` row keeps every Java wait. A call returns its result directly if it finishes
+//! synchronously, or a Promise if it suspends. This is useful for per-component and per-opcode calls.
 //!
 //! An `applet` row documents an applet parameter the client reads (`Applet.getParameter`): `name`
 //! is the parameter, or `parameter=value` for one the client's `jav_config.ws` sets, and `comment`
@@ -157,6 +161,9 @@ pub struct ClassMapping {
     /// Methods marked by a `sync` row: `(obf_method_name, obf_descriptor) -> comment`
     #[serde(default)]
     pub sync: BTreeMap<(String, String), Option<String>>,
+    /// Hot static methods that return a Promise only when their execution actually suspends.
+    #[serde(default)]
+    pub maybe_async: BTreeMap<(String, String), Option<String>>,
     pub comment: Option<String>,
 }
 
@@ -457,19 +464,31 @@ impl MappingSet {
                     )));
                 }
             }
-            "sync" => {
+            kind @ ("sync" | "maybe_async") => {
                 row.expect(&[CLASS, MEMBER, DESC], true, false)?;
                 if !row.cells[DESC].starts_with('(') {
                     return Err(row.error(format!(
-                        "sync row {} is not a method",
+                        "{kind} row {} is not a method",
                         row.describe_member()
                     )));
                 }
                 let comment = row.comment();
                 let class = self.class_of(row)?;
-                if class.sync.insert(row.member_key(), comment).is_some() {
+                let key = row.member_key();
+                let (rows, other) = if kind == "sync" {
+                    (&mut class.sync, &class.maybe_async)
+                } else {
+                    (&mut class.maybe_async, &class.sync)
+                };
+                if other.contains_key(&key) {
+                    return Err(row.error(format!(
+                        "{} has conflicting sync and maybe_async rows",
+                        row.describe_member()
+                    )));
+                }
+                if rows.insert(key, comment).is_some() {
                     return Err(
-                        row.error(format!("{} is marked sync twice", row.describe_member()))
+                        row.error(format!("{} is marked {kind} twice", row.describe_member()))
                     );
                 }
             }
@@ -585,6 +604,10 @@ impl MappingSet {
                 let comment = escaped(comment);
                 push(["sync", class, member, desc, "", "", "", &comment]);
             }
+            for ((member, desc), comment) in &cm.maybe_async {
+                let comment = escaped(comment);
+                push(["maybe_async", class, member, desc, "", "", "", &comment]);
+            }
         }
         for (name, param) in &self.applet {
             let comment = escaped(&param.comment);
@@ -683,7 +706,8 @@ mod tests {
         let text = format!(
             "{TSV_HEADER}\nclass\tvl\t\t\t\t\tModelLitImpl\t\n\
              sync\tvl\tf\t()V\t\t\t\tone render thread in the browser\n\
-             sync\tvl\tg\t()V\t\t\t\t\n"
+             sync\tvl\tg\t()V\t\t\t\t\n\
+             maybe_async\tvl\th\t(I)I\t\t\t\topcode dispatch\n"
         );
         let set = MappingSet::parse_tsv(&text).unwrap();
         let sync = &set.classes["vl"].sync;
@@ -694,6 +718,10 @@ mod tests {
         assert_eq!(sync[&("g".into(), "()V".into())], None);
         let again = MappingSet::parse_tsv(&set.to_tsv()).unwrap();
         assert_eq!(again.classes["vl"].sync, set.classes["vl"].sync);
+        assert_eq!(
+            again.classes["vl"].maybe_async[&("h".into(), "(I)I".into())].as_deref(),
+            Some("opcode dispatch")
+        );
 
         let class = format!("{TSV_HEADER}\nclass\tvl\t\t\t\t\tModelLitImpl\t\n");
         for bad in [
@@ -701,6 +729,9 @@ mod tests {
             "sync\tvl\tf\tI\t\t\t\t",
             "sync\tvl\tf\t()V\t\t\t\t\nsync\tvl\tf\t()V\t\t\t\t",
             "sync\tvl\t\t()V\t\t\t\t",
+            "maybe_async\tvl\tf\t()V\t\t\t\t\nmaybe_async\tvl\tf\t()V\t\t\t\t",
+            "sync\tvl\tf\t()V\t\t\t\t\nmaybe_async\tvl\tf\t()V\t\t\t\t",
+            "maybe_async\tvl\tf\t()V\t\t\t\t\nsync\tvl\tf\t()V\t\t\t\t",
         ] {
             assert!(
                 MappingSet::parse_tsv(&format!("{class}{bad}\n")).is_err(),

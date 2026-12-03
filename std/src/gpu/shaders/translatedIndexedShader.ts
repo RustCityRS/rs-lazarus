@@ -1,7 +1,7 @@
 import { GLX as E } from '../GlEnums';
 import type GlState from '../GlState';
-import { PROGRAM_REGISTERS, type TranslatedProgram } from '../TranslatedProgram';
-import { fragmentOperations } from './immediateShader';
+import type { TranslatedProgram } from '../TranslatedProgram';
+import { expandFormat, fragmentOperations } from './immediateShader';
 import type { IndexedStage } from './indexedShader';
 
 // An indexed draw under a translated program (TranslatedProgram.ts): the program's vertex stage, then its
@@ -44,6 +44,9 @@ export function translatedIndexedShader(s: GlState, slots: number[], stages: Ind
     if (program.fragment !== null) {
         bindings = '';
         for (const [unit, dimension] of program.fragment.samplers) {
+            // GL base internal formats and D3D9 A8/L8/A8L8 expand the stored WebGPU channels on every shader sample.
+            const format = stages.find(stage => stage.unit === unit)?.format ?? E.GL_RGBA;
+            bindings += 'fn sampleColor' + unit + '(raw: vec4f) -> vec4f { return ' + expandFormat('raw', format) + '; }\n';
             bindings += '@group(0) @binding(' + 2 * unit + ') var texture' + unit + ': ' + VIEW[dimension] + ';\n';
             bindings += '@group(0) @binding(' + (2 * unit + 1) + ') var sampler' + unit + ': sampler;\n';
         }
@@ -77,7 +80,7 @@ export function translatedIndexedShader(s: GlState, slots: number[], stages: Ind
         ? // Direct3D 9 samples pixels at their integer coordinates, GL and WebGPU half a pixel on: u.regs[0]
           // moves the clip position half a pixel of the Direct3D viewport. Clip z is Direct3D's [0, w], WebGPU's.
           'let clip = vec4f(oPos.xy + oPos.w * u.regs[0].xy, oPos.z, oPos.w);\nout.position = vec4f(clip.xy * u.viewport.xy + clip.w * u.viewport.zw, clip.z, clip.w);\n'
-        : 'out.position = vec4f(oPos.xy * u.viewport.xy + oPos.w * u.viewport.zw, (oPos.z + oPos.w) * 0.5, oPos.w);\n';
+        : 'out.position = vec4f(oPos.xy * u.viewport.xy + oPos.w * u.viewport.zw, (' + (s.depthNear > s.depthFar ? '-' : '') + 'oPos.z + oPos.w) * 0.5, oPos.w);\n';
 
     return (
         bindings +
@@ -89,16 +92,16 @@ struct Uniforms {
     materialAmbient: vec4f, materialDiffuse: vec4f, emission: vec4f, sceneAmbient: vec4f,
     fogColor: vec4f, fogParams: vec4f, currentTex: array<vec4f,3>, planes: array<vec4f,12>,
     envColors: array<vec4f,3>,
-    regs: array<vec4f,${PROGRAM_REGISTERS}>,
+    regs: array<vec4f,${program.registers.length / 4}>,
 }
 
 @group(1) @binding(0) var<uniform> u: Uniforms;
 
-struct Transform {
+${d3d ? '' : `struct Transform {
     modelview: mat4x4f, normalMatrix: mat4x4f,
 }
 
-@group(1) @binding(1) var<uniform> t: Transform;
+@group(1) @binding(1) var<uniform> t: Transform;`}
 
 struct Varying {
     @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) fog: f32,

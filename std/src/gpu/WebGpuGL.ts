@@ -1,14 +1,16 @@
 import { blendCubeMaps } from './CubeMapBlend';
-import { blitRegion, copyWindowToTexture, generateMipmaps, generateMipmaps3d } from './FramebufferCopy';
+import { blitRegion, stretchRegion, copyWindowToTexture, generateMipmaps, generateMipmaps3d } from './FramebufferCopy';
 import { type Attachment, FramebufferObject, RenderbufferObject } from './FramebufferObject';
 import { GlslProgram, GlslShader } from './ShaderObjects';
-import { readWindowPixels } from './PixelReadback';
+import { decodeS3tc, s3tcBlockBytes } from './S3tc';
+import { packTextureImage } from './TextureReadback';
+import { readTextureBytes, readWindowPixels } from './PixelReadback';
 import ByteBuffer from '../java/nio/ByteBuffer';
 import ClassicBloom from './ClassicBloom';
 import type Buffer from '../java/nio/Buffer';
 import FloatBuffer from '../java/nio/FloatBuffer';
 import { bufferByteView } from '../java/nio/BufferBytes';
-import { arrayAtI32, arrayPutF32, arrayPutI32, requireNonNull } from '../jvm/arrays';
+import { arrayAtI32, arrayPutF32, arrayPutI32, requireNonNull } from '../jvm';
 import { GLException, type GL, type GLbitfield, type GLboolean, type GLclampd, type GLclampf, type GLdouble, type GLenum, type GLfloat, type GLint, type GLintptrARB, type GLsizei, type GLsizeiptrARB, type GLubyte, type GLuint } from './GlTypes';
 import { type CapsProfile, profileHasExtension, validateCapsProfile } from './CapsProfile';
 import { bitsToFloat } from './GlTraceHelpers';
@@ -113,6 +115,8 @@ const PIXEL_STORE = new Set<number>([
     E.GL_UNPACK_SKIP_ROWS,
     E.GL_UNPACK_SKIP_PIXELS,
     E.GL_UNPACK_ALIGNMENT,
+    E.GL_PACK_SKIP_IMAGES,
+    E.GL_PACK_IMAGE_HEIGHT,
     E.GL_PACK_SWAP_BYTES,
     E.GL_PACK_LSB_FIRST,
     E.GL_PACK_ROW_LENGTH,
@@ -126,11 +130,11 @@ function isCompareFunc(func: number): boolean {
 }
 
 function isBlendSrc(factor: number): boolean {
-    return factor === 0 || factor === 1 || (factor >= 768 && factor <= 776 && (factor | 0) === factor);
+    return factor === 0 || factor === 1 || (factor >= E.GL_CONSTANT_COLOR && factor <= E.GL_ONE_MINUS_CONSTANT_ALPHA) || (factor >= 768 && factor <= 776 && (factor | 0) === factor);
 }
 
 function isBlendDst(factor: number): boolean {
-    return factor === 0 || factor === 1 || (factor >= 768 && factor <= 775 && (factor | 0) === factor);
+    return factor === 0 || factor === 1 || (factor >= E.GL_CONSTANT_COLOR && factor <= E.GL_ONE_MINUS_CONSTANT_ALPHA) || (factor >= 768 && factor <= 775 && (factor | 0) === factor);
 }
 
 function isMinFilter(param: number): boolean {
@@ -752,19 +756,55 @@ export default class WebGpuGL implements GL {
         if (texture.rectangle && level === 0) this.state.uniformRevision++;
     }
 
+    // 742 jaggl/OpenGL.glDepthRange(FF)V
+    glDepthRange(near: number, far: number): void {
+        this.emit(() => {
+            this.state.depthNear = clamp01(near);
+            this.state.depthFar = clamp01(far);
+            this.state.uniformRevision++;
+        });
+    }
+
+    // 742 jaggl/OpenGL.glStencilFunc(III)V. These depth-only drawables have zero stencil bits,
+    // so the reference clamps to zero and all fragments pass the stencil test (GL 2.1 ?4.1.4).
+    glStencilFunc(func: number, _ref: number, mask: number): void {
+        if (!isCompareFunc(func)) return this.state.setError(E.GL_INVALID_ENUM);
+        this.emit(() => {
+            this.state.stencilFunc = func;
+            this.state.stencilMask = mask;
+        });
+    }
+
+    // 742 jaggl/OpenGL.glStencilOp(III)V
+    glStencilOp(fail: number, depthFail: number, depthPass: number): void {
+        const ops: readonly number[] = [E.GL_ZERO, E.GL_KEEP, E.GL_REPLACE, E.GL_INCR, E.GL_DECR, E.GL_INVERT, E.GL_INCR_WRAP, E.GL_DECR_WRAP];
+        if (![fail, depthFail, depthPass].every(op => ops.includes(op))) return this.state.setError(E.GL_INVALID_ENUM);
+        this.emit(() => {
+            this.state.stencilFail = fail;
+            this.state.stencilDepthFail = depthFail;
+            this.state.stencilDepthPass = depthPass;
+        });
+    }
+
+    // 742 jaggl/OpenGL.glBlendColor(FFFF)V
+    glBlendColor(r: number, g: number, b: number, a: number): void {
+        this.emit(() => this.state.blendColor.set([clamp01(r), clamp01(g), clamp01(b), clamp01(a)]));
+    }
+
     // javax.media.opengl.GL.glBlendFunc(II)V
     glBlendFunc(sfactor: GLenum, dfactor: GLenum): void {
-        if (!isBlendSrc(sfactor)) throw unsupported('glBlendFunc sfactor', sfactor);
-        if (!isBlendDst(dfactor)) throw unsupported('glBlendFunc dfactor', dfactor);
-        if (this.compiling === null) {
-            this.state.blendSrc = sfactor;
-            this.state.blendDst = dfactor;
-        } else {
-            this.pushCompiled(() => {
-                this.state.blendSrc = sfactor;
-                this.state.blendDst = dfactor;
-            });
-        }
+        this.glBlendFuncSeparate(sfactor, dfactor, sfactor, dfactor);
+    }
+
+    // 742 jaggl/OpenGL.glBlendFuncSeparate(IIII)V
+    glBlendFuncSeparate(src: number, dst: number, srcAlpha: number, dstAlpha: number): void {
+        if (!isBlendSrc(src) || !isBlendDst(dst) || !isBlendSrc(srcAlpha) || !isBlendDst(dstAlpha)) return this.state.setError(E.GL_INVALID_ENUM);
+        this.emit(() => {
+            this.state.blendSrc = src;
+            this.state.blendDst = dst;
+            this.state.blendSrcAlpha = srcAlpha;
+            this.state.blendDstAlpha = dstAlpha;
+        });
     }
 
     // javax.media.opengl.GL.glBufferDataARB(IILjava/nio/Buffer;I)V
@@ -885,7 +925,7 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glClear(I)V
     glClear(mask: GLbitfield): void {
-        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT)) !== 0) throw unsupported('glClear mask', mask);
+        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT | E.GL_STENCIL_BUFFER_BIT)) !== 0) throw unsupported('glClear mask', mask);
         if (this.compiling === null) this.execClear(mask);
         else this.pushCompiled(() => this.execClear(mask));
     }
@@ -1068,6 +1108,28 @@ export default class WebGpuGL implements GL {
         this.setPointer(this.state.colorArray, sz, type, stride, ptr, bgra);
     }
 
+    // 742 jaggl/OpenGL.glVertexAttribPointer(IIIZIJ)V, captured at pointer specification.
+    glVertexAttribPointer(index: number, size: number, type: number, normalized: boolean, stride: number, ptr: Buffer | bigint): void {
+        const p = this.state.genericArrays[index];
+        if (!p || size < 1 || size > 4 || stride < 0) return this.state.setError(E.GL_INVALID_VALUE);
+        if ((type < E.GL_BYTE || type > E.GL_FLOAT) && type !== E.GL_DOUBLE) return this.state.setError(E.GL_INVALID_ENUM);
+        this.setPointer(p, size, type, stride, ptr);
+        if (p.normalized !== normalized) {
+            p.normalized = normalized;
+            this.indexed.invalidateVertexInput();
+        }
+    }
+
+    // 742 jaggl/OpenGL.glEnableVertexAttribArray(I)V and glDisableVertexAttribArray(I)V.
+    setVertexAttribArray(index: number, enabled: boolean): void {
+        const p = this.state.genericArrays[index];
+        if (!p) return this.state.setError(E.GL_INVALID_VALUE);
+        if (p.enabled === enabled) return;
+        p.enabled = enabled;
+        this.state.genericArrayMask = enabled ? this.state.genericArrayMask | (1 << index) : this.state.genericArrayMask & ~(1 << index);
+        this.indexed.invalidateVertexInput();
+    }
+
     // Client state (not compiled). The long form is an offset into the ARRAY_BUFFER bound now; the Buffer form
     // addresses client memory from the buffer's position.
     private setPointer(p: ArrayPointer, size: number, type: number, stride: number, ptr: Buffer | null | bigint, bgra = false): void {
@@ -1166,6 +1228,7 @@ export default class WebGpuGL implements GL {
                 s.elementArrayBufferBinding = 0;
                 this.boundElementBuffer = null;
             }
+            for (const p of s.genericArrays) if (p.buffer === name) p.buffer = 0;
             if (s.vertexArray.buffer === name) s.vertexArray.buffer = 0;
             if (s.normalArray.buffer === name) s.normalArray.buffer = 0;
             if (s.colorArray.buffer === name) s.colorArray.buffer = 0;
@@ -1303,12 +1366,21 @@ export default class WebGpuGL implements GL {
     /** quads the quad index buffer covers */
     private quadCapacity = 0;
 
+    /**
+     * OpenGL and D3D9 vertex shaders can compute position from another attribute. The 742
+     * bloom passes supply only a TEXCOORD containing an index into three shader constants.
+     */
+    private hasVertexInput(): boolean {
+        return this.state.vertexArray.enabled || this.state.genericArrayMask !== 0 || this.direct3DProgram !== null
+            || this.glslProgram?.hasVertexShader() === true || (this.state.enabled.mask & ServerFlag.VertexProgram) !== 0;
+    }
+
     glDrawArrays(mode: number, first: number, count: number): void {
         if (first < 0 || count < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (!count || !this.state.vertexArray.enabled) return;
+        if (!count || !this.hasVertexInput()) return;
         const host = this.requireHost();
         if (mode === E.GL_QUADS) {
             // GL_QUADS (the 647 GL toolkit's billboards and particles): two triangles per quad,
@@ -1370,7 +1442,7 @@ export default class WebGpuGL implements GL {
     }
 
     drawDirect3DIndices(primitive: number, baseVertex: number, firstIndex: number, primitives: number, indexBytes = 2): void {
-        if (primitives === 0 || !this.state.vertexArray.enabled) return;
+        if (primitives === 0 || !this.hasVertexInput()) return;
         const host = this.requireHost();
         if (primitive === 6) {
             if (indexBytes !== 2) throw new GlUnsupported('32-bit indexed triangle fan');
@@ -1422,10 +1494,15 @@ export default class WebGpuGL implements GL {
      * The program indexed draws run, translated: jagdx's Direct3D shaders, else the GLSL program in use when it
      * has a vertex shader, else the bound ARB vertex program while GL_VERTEX_PROGRAM_ARB is enabled.
      */
-    translatedProgram(): TranslatedProgram | null {
+    translatedProgram(): TranslatedProgram | null | undefined {
         if (this.direct3DProgram !== null) return this.direct3DProgram;
         const glsl = this.glslProgram;
-        if (glsl !== null && glsl.hasVertexShader()) return glsl.indexedProgram();
+        if (glsl !== null && glsl.hasVertexShader()) {
+            const program = glsl.indexedProgram();
+            if (program) return program;
+            this.state.setError(E.GL_INVALID_OPERATION);
+            return undefined;
+        }
         if ((this.state.enabled.mask & ServerFlag.VertexProgram) === 0) return null;
         const program = this.programs.get(this.state.vertexProgramBinding)?.translated;
         if (program == null) throw new GlUnsupported('indexed draw with an unloaded vertex program');
@@ -1466,7 +1543,7 @@ export default class WebGpuGL implements GL {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (count === 0 || !this.state.vertexArray.enabled) return;
+        if (count === 0 || !this.hasVertexInput()) return;
         const indexBytes = type === E.GL_UNSIGNED_SHORT ? 2 : 4;
         if (typeof indices === 'bigint') {
             this.indexed.drawOffset(this, this.requireHost(), count, Number(indices), indexBytes);
@@ -1689,6 +1766,10 @@ export default class WebGpuGL implements GL {
     // The binary32 bits glGetFloatv writes for pname, or null when it writes nothing. LIGHT_MODEL_AMBIENT is the
     // mirror's state; everything else is the profile's static answer, as NullGL gives it.
     private floatAnswer(pname: number): number[] | null {
+        if (pname === E.GL_DEPTH_RANGE || pname === E.GL_BLEND_COLOR) {
+            const floats = pname === E.GL_DEPTH_RANGE ? Float32Array.of(this.state.depthNear, this.state.depthFar) : this.state.blendColor;
+            return [...new Uint32Array(floats.buffer, floats.byteOffset, floats.length)];
+        }
         if (pname === E.GL_LIGHT_MODEL_AMBIENT) {
             const a = this.state.lightModelAmbient;
             return [...new Uint32Array(a.buffer, a.byteOffset, 4)];
@@ -1709,6 +1790,16 @@ export default class WebGpuGL implements GL {
         if (pname === E.GL_DRAW_BUFFER) values = [this.drawFramebuffer?.drawBuffer ?? s.drawBuffer];
         else if (pname === E.GL_READ_BUFFER) values = [this.readFramebuffer?.readBuffer ?? s.readBuffer];
         else if (pname === E.GL_VIEWPORT) values = [s.viewport[0] - this.captureDx, s.viewport[1] - this.captureDy, s.viewport[2], s.viewport[3]];
+        else if (pname === E.GL_STENCIL_BITS || pname === E.GL_STENCIL_REF) values = [0];
+        else if (pname === E.GL_STENCIL_TEST) values = [Number(s.isEnabled(pname))];
+        else if (pname === E.GL_NUM_COMPRESSED_TEXTURE_FORMATS) values = [4];
+        else if (pname === E.GL_COMPRESSED_TEXTURE_FORMATS) values = [E.GL_COMPRESSED_RGB_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT5_EXT];
+        else if (pname === E.GL_MAX_VERTEX_ATTRIBS) values = [s.genericArrays.length];
+        else if (pname === E.GL_STENCIL_FUNC) values = [s.stencilFunc];
+        else if (pname === E.GL_STENCIL_VALUE_MASK) values = [s.stencilMask];
+        else if (pname === E.GL_STENCIL_FAIL) values = [s.stencilFail];
+        else if (pname === E.GL_STENCIL_PASS_DEPTH_FAIL) values = [s.stencilDepthFail];
+        else if (pname === E.GL_STENCIL_PASS_DEPTH_PASS) values = [s.stencilDepthPass];
         else if (pname === E.GL_PROGRAM_ERROR_POSITION_ARB) values = [this.programErrorPosition];
         else if (s.pixelStore.has(pname)) values = [requireNonNull(s.pixelStore.get(pname))];
         else values = this.profile.integers[String(pname)];
@@ -1730,7 +1821,8 @@ export default class WebGpuGL implements GL {
         arrayPutI32(params, params_offset, this.texLevelParameter(target, level, pname));
     }
 
-    private texLevelParameter(target: number, level: number, pname: number): number {
+    // OpenGL 2.1 glGetTexLevelParameter{if}v, shared by JOGL and jaggl.
+    texLevelParameter(target: number, level: number, pname: number): number {
         if (target === PROXY_TEXTURE_1D || target === PROXY_TEXTURE_2D || target === PROXY_TEXTURE_3D || target === PROXY_TEXTURE_CUBE_MAP) {
             return this.proxyQuery(target, level, pname);
         }
@@ -1743,6 +1835,12 @@ export default class WebGpuGL implements GL {
         if (pname === E.GL_TEXTURE_DEPTH) return img.depth;
         if (pname === E.GL_TEXTURE_INTERNAL_FORMAT) return img.internalFormat;
         if (pname === E.GL_TEXTURE_BORDER) return img.border;
+        if (pname === E.GL_TEXTURE_COMPRESSED) return Number(s3tcBlockBytes(img.internalFormat) !== 0);
+        if (pname === E.GL_TEXTURE_COMPRESSED_IMAGE_SIZE) {
+            const block = s3tcBlockBytes(img.internalFormat);
+            if (!block) this.state.setError(E.GL_INVALID_OPERATION);
+            return Math.ceil(img.width / 4) * Math.ceil(img.height / 4) * block;
+        }
         return 0;
     }
 
@@ -2348,12 +2446,48 @@ export default class WebGpuGL implements GL {
         this.texImage(target, level, internalformat, width, height, depth, border, format, type, pixels);
     }
 
+    // 742 jaggl/OpenGL.glGetTexImage(IIII[B)V, glGetTexImageub(IIII[BI)V and glGetTexImagei(IIII[II)V.
+    glGetTexImage(target: number, level: number, format: number, type: number, out: Uint8Array): void {
+        const cube = isCubeFace(target);
+        if (!cube && target !== E.GL_TEXTURE_1D && target !== E.GL_TEXTURE_2D && target !== E.GL_TEXTURE_3D) return this.state.setError(E.GL_INVALID_ENUM);
+        if (level < 0) return this.state.setError(E.GL_INVALID_VALUE);
+        const texture = this.boundTexture(cube ? E.GL_TEXTURE_CUBE_MAP : target as TextureTarget);
+        const face = cube ? cubeFaceIndex(target) : 0;
+        const img = texture.images[face].get(level);
+        if (!img) return;
+        let bytes = img.data;
+        if (bytes === null) {
+            this.drawFramebuffer?.flushUi();
+            const resident = img.detached?.texture ?? texture.gpu;
+            if (!resident) return this.state.setError(E.GL_INVALID_OPERATION);
+            bytes = readTextureBytes(this.requireHost().gpu, resident, img.detached ? 0 : level,
+                img.detached ? 0 : face, img.width, img.height, img.depth, bytesPerTexel(img.base, img.internalFormat));
+        }
+        const error = packTextureImage(img, bytes, format, type, this.state.pixelStore, out, target === E.GL_TEXTURE_3D);
+        if (error) this.state.setError(error);
+    }
+
+    // 742 jaggl/OpenGL.glCompressedTexImage2Dub(IIIIIII[BI)V (EXT_texture_compression_s3tc).
+    glCompressedTexImage2Dub(target: number, level: number, format: number, width: number, height: number, border: number, size: number, data: Int8Array | null, offset: number): void {
+        const block = s3tcBlockBytes(format);
+        const cube = isCubeFace(target);
+        if (!block || (!cube && target !== E.GL_TEXTURE_2D)) return this.state.setError(E.GL_INVALID_ENUM);
+        const bytes = Math.ceil(width / 4) * Math.ceil(height / 4) * block;
+        if (level < 0 || border !== 0 || width < 0 || height < 0 || (cube && width !== height) ||
+            size !== bytes || offset < 0 || (data !== null && bytes > data.length - offset)) return this.state.setError(E.GL_INVALID_VALUE);
+        const source = data === null ? new Uint8Array(bytes) : new Uint8Array(data.buffer, data.byteOffset + offset, bytes);
+        const image: LevelImage = { width, height, depth: 1, border, internalFormat: format,
+            base: format === E.GL_COMPRESSED_RGB_S3TC_DXT1_EXT ? E.GL_RGB : E.GL_RGBA,
+            data: decodeS3tc(format, width, height, source) };
+        this.emit(() => this.setBoundImage(cube ? E.GL_TEXTURE_CUBE_MAP : E.GL_TEXTURE_2D, cube ? cubeFaceIndex(target) : 0, level, image));
+    }
+
     // A non-proxy image specification. The client bytes are unpacked now (pixel store current at the call), so a
     // compiled glTexImage keeps the image as it was when compiled, as GL does.
     private texImage(target: number, level: number, internalformat: number, width: number, height: number, depth: number, border: number, format: number, type: number, pixels: Buffer | null): void {
         const base = baseFormat(internalformat);
         const hdr = isFloatFormat(internalformat);
-        if (hdr ? format !== E.GL_RGBA || (type !== E.GL_FLOAT && !(pixels === null && type === E.GL_UNSIGNED_BYTE)) : type !== E.GL_UNSIGNED_BYTE) throw unsupported('texture pixel type', type);
+        if (hdr ? format !== E.GL_RGBA || (type !== E.GL_FLOAT && type !== E.GL_HALF_FLOAT && type !== E.GL_UNSIGNED_BYTE) : type !== E.GL_UNSIGNED_BYTE) throw unsupported('texture pixel type', type);
         const components = componentCount(format);
         if (border !== 0) throw unsupported('texture border', border);
         if (level < 0 || width < 0 || height < 0 || depth < 0 || (isCubeFace(target) && width !== height)) {
@@ -2378,7 +2512,7 @@ export default class WebGpuGL implements GL {
         }
         let data: Uint8Array<ArrayBuffer>;
         if (hdr) {
-            data = unpackRgba16f(source, width, height, depth, unpack);
+            data = unpackRgba16f(source, width, height, depth, unpack, type);
         } else if (source === null) {
             data = new Uint8Array(width * height * depth * bytesPerTexel(base, internalformat));
             if (base === E.GL_RGB) {
@@ -2476,6 +2610,24 @@ export default class WebGpuGL implements GL {
         if (s.deleted && ![...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(s))) this.glslObjects.delete(shader);
     }
 
+    // 742 jaggl/OpenGL.glBindAttribLocation(IILjava/lang/String;)V. Bindings take effect at link time.
+    glBindAttribLocation(id: number, index: number, name: string): void {
+        const program = this.glslProgramObject(BigInt(id));
+        if (!program || name.startsWith('gl_')) return this.state.setError(E.GL_INVALID_OPERATION);
+        if (index < 0 || index >= this.state.genericArrays.length) return this.state.setError(E.GL_INVALID_VALUE);
+        program.attributeBindings.set(name, index);
+    }
+
+    // 742 jaggl/OpenGL.glGetAttribLocation(ILjava/lang/String;)I
+    glGetAttribLocation(id: number, name: string): number {
+        const program = this.glslProgramObject(BigInt(id));
+        if (!program?.linked) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+            return -1;
+        }
+        return program.attributeLocation(name);
+    }
+
     glLinkProgramARB(program: bigint): void {
         const p = this.glslProgramObject(program);
         if (p === null) this.state.setError(E.GL_INVALID_OPERATION);
@@ -2483,13 +2635,11 @@ export default class WebGpuGL implements GL {
     }
 
     glUseProgramObjectARB(program: bigint): void {
-        if (program === 0n) {
-            this.glslCurrent = null;
-            return;
-        }
-        const p = this.glslProgramObject(program);
-        if (p === null || !p.linked) this.state.setError(E.GL_INVALID_OPERATION);
-        else this.glslCurrent = p;
+        const next = this.glslProgramObject(program);
+        if (program !== 0n && !next?.linked) return this.state.setError(E.GL_INVALID_OPERATION);
+        const old = this.glslCurrent;
+        this.glslCurrent = next;
+        if (old?.deleted && old !== next) this.glDeleteObjectARB(old.handle);
     }
 
     glDeleteObjectARB(obj: bigint): void {
@@ -2500,6 +2650,18 @@ export default class WebGpuGL implements GL {
         if (object === this.glslCurrent) return;
         if (object instanceof GlslShader && [...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(object))) return;
         this.glslObjects.delete(obj);
+        if (object instanceof GlslProgram) {
+            for (const shader of object.shaders) if (shader.deleted) this.glDeleteObjectARB(shader.handle);
+            object.shaders.clear();
+        }
+    }
+
+    // OpenGL 2.0 core object queries/deletion distinguish shader and program names.
+    validShaderObject(id: number, program: boolean): boolean {
+        const obj = this.glslObjects.get(BigInt(id));
+        if (obj && (obj instanceof GlslProgram) === program) return true;
+        this.state.setError(obj ? E.GL_INVALID_OPERATION : E.GL_INVALID_VALUE);
+        return false;
     }
 
     glGetObjectParameterivARB(obj: bigint, pname: GLenum, params: Int32Array, offset: number): void {
@@ -2524,15 +2686,31 @@ export default class WebGpuGL implements GL {
             case E.GL_OBJECT_LINK_STATUS_ARB:
                 params[offset] = object instanceof GlslProgram && object.linked ? 1 : 0;
                 return;
+            case E.GL_SHADER_SOURCE_LENGTH:
+                params[offset] = object instanceof GlslShader && object.source ? object.source.length + 1 : 0;
+                return;
+            case E.GL_ATTACHED_SHADERS:
+                params[offset] = object instanceof GlslProgram ? object.shaders.size : 0;
+                return;
+            case E.GL_ACTIVE_ATTRIBUTES:
+            case E.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH:
+            case E.GL_ACTIVE_UNIFORMS:
+            case E.GL_ACTIVE_UNIFORM_MAX_LENGTH:
+                params[offset] = object instanceof GlslProgram ? object.activeParameter(pname) : 0;
+                return;
+            case E.GL_VALIDATE_STATUS:
+                params[offset] = 0; // jaggl exposes no ValidateProgram entry point.
+                return;
             case E.GL_OBJECT_INFO_LOG_LENGTH_ARB:
                 params[offset] = object.log.length === 0 ? 0 : object.log.length + 1;
                 return;
             default:
-                throw unsupported('glGetObjectParameterivARB pname', pname);
+                this.state.setError(E.GL_INVALID_ENUM);
         }
     }
 
     glGetInfoLogARB(obj: bigint, maxLength: GLsizei, length: Int32Array | null, lengthOffset: number, infoLog: Uint8Array | Int8Array, infoLogOffset: number): void {
+        if (maxLength < 0) return this.state.setError(E.GL_INVALID_VALUE);
         const object = this.glslObjects.get(obj);
         const log = object?.log ?? '';
         const n = Math.max(0, Math.min(log.length, maxLength - 1));
@@ -2568,6 +2746,18 @@ export default class WebGpuGL implements GL {
         }
         if (!this.glslCurrent.setUniformMatrix(location, columns, count, transpose, value, offset)) this.state.setError(E.GL_INVALID_OPERATION);
         this.state.uniformRevision++;
+    }
+
+    // 742 jaggl/OpenGL.glUniform{1,2,3,4}fv(II[FI)V, offset in floats.
+    glUniformfv(location: number, width: number, count: number, value: Float32Array, offset: number): void {
+        if (location === -1) return;
+        if (this.glslCurrent?.setUniformVectors(location, width, count, value, offset)) {
+            this.state.uniformRevision++;
+        } else if (count < 0 || offset < 0 || count * width > value.length - offset) {
+            this.state.setError(E.GL_INVALID_VALUE);
+        } else {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        }
     }
 
     glUniform1iARB(location: GLint, v0: GLint): void {
@@ -2619,6 +2809,27 @@ export default class WebGpuGL implements GL {
             this.framebuffers.set(name, new FramebufferObject(name));
             framebuffers[offset + i] = name;
         }
+    }
+
+    /** IDirect3DDevice9::StretchRect on the bound read/draw surfaces in D3D top-left coordinates. */
+    stretchDirect3DSurfaces(sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, linear: boolean): boolean {
+        const gpu = this.requireHost().gpu, window = this.windowTargets();
+        this.readFramebuffer?.flushUi();
+        this.drawFramebuffer?.flushUi();
+        window.flushUi();
+        const size = { width: window.logicalWidth, height: window.logicalHeight, level: 0, layer: 0 };
+        const src = this.readFramebuffer ? this.readFramebuffer.readSource(gpu) : { ...size, texture: window.resolved() };
+        const dst = this.drawFramebuffer ? this.drawFramebuffer.drawDestination(gpu) : { ...size, texture: window.backTexture };
+        return !!src && !!dst && stretchRegion(gpu, src, dst, sx, sy, sw, sh, dx, dy, dw, dh, linear ? 'linear' : 'nearest');
+    }
+
+    /** IDirect3DDevice9::SetRenderTarget uses D3D's top-down surface storage for offscreen draws as well. */
+    createDirect3DFramebuffer(): number {
+        const name = this.nextFramebuffer++;
+        const fbo = new FramebufferObject(name);
+        fbo.bottomUp = false;
+        this.framebuffers.set(name, fbo);
+        return name;
     }
 
     glDeleteFramebuffersEXT(n: GLsizei, framebuffers: Int32Array, offset: number): void {
@@ -2930,7 +3141,7 @@ export default class WebGpuGL implements GL {
         if (this.readFramebuffer !== null) {
             const source = this.readFramebuffer.readSource(host.gpu);
             // GL reads a multisample framebuffer only through glBlitFramebufferEXT (GL_INVALID_OPERATION otherwise).
-            return source === null || source.texture.sampleCount > 1 ? null : { ...source, bottomUp: true };
+            return source === null || source.texture.sampleCount > 1 ? null : { ...source, bottomUp: this.readFramebuffer.bottomUp };
         }
         const targets = this.bloomWindow ? requireNonNull(this.bloom).capture : this.windowTargets();
         const front = this.state.readBuffer === E.GL_FRONT || this.state.readBuffer === E.GL_FRONT_LEFT;
@@ -3017,7 +3228,8 @@ export default class WebGpuGL implements GL {
     }
 
     private texSubImage(target: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, format: number, type: number, pixels: Buffer | null): void {
-        if (type !== E.GL_UNSIGNED_BYTE) throw unsupported('texture pixel type', type);
+        const scalarBytes = type === E.GL_HALF_FLOAT ? 2 : type === E.GL_FLOAT ? 4 : 1;
+        if (type !== E.GL_UNSIGNED_BYTE && (scalarBytes === 1 || format !== E.GL_RGBA)) throw unsupported('texture pixel type', type);
         if (pixels === null || width < 0 || height < 0 || depth < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
@@ -3031,16 +3243,18 @@ export default class WebGpuGL implements GL {
         };
         const objTarget: TextureTarget = isCubeFace(target) ? E.GL_TEXTURE_CUBE_MAP : (target as TextureTarget);
         const face = isCubeFace(target) ? cubeFaceIndex(target) : 0;
-        // Unpacked now: the client refills its pixel arrays as soon as the call returns.
-        const packed = unpackImage(clientBytes(pixels), width, height, depth, componentCount(format), unpack);
+        // glTexSubImage consumes the client pixels before returning. A display list must keep them for every replay.
+        const packed = unpackImage(clientBytes(pixels), width, height, depth, componentCount(format) * scalarBytes, unpack, this.compiling === null);
         const apply = (): void => {
             const texture = this.boundTexture(objTarget);
-            const base = texture.images[face].get(level)?.base;
-            if (base === undefined) {
-                this.state.setError(E.GL_INVALID_OPERATION);
-                return;
-            }
-            const texels = convertPixels(packed.slice(), format, base);
+            const image = texture.images[face].get(level);
+            if (!image) return this.state.setError(E.GL_INVALID_OPERATION);
+            const base = image.base, hdr = isFloatFormat(image.internalFormat);
+            if (scalarBytes > 1 && !hdr) return this.state.setError(E.GL_INVALID_OPERATION);
+            // Matching formats already have the GPU layout, except GL_RGB which uses opaque RGBA storage.
+            const converted = format === base && base !== E.GL_RGB ? packed : convertPixels(new Uint8Array(packed), format, base);
+            const texels = hdr && type !== E.GL_HALF_FLOAT
+                ? unpackRgba16f(converted, width, height, depth, { alignment: 1, rowLength: 0, skipRows: 0, skipPixels: 0 }, type) : converted;
             const error = texture.subImage(this.host?.gpu ?? null, face, level, x, y, z, width, height, depth, texels);
             if (error !== 0) this.state.setError(error);
         };

@@ -28,6 +28,7 @@ pub fn locate_runtime_dir(explicit: Option<&str>) -> Option<PathBuf> {
         PathBuf::from("std"),
         PathBuf::from("../std"),
         PathBuf::from("../../std"),
+        PathBuf::from("../../../std"),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
     ];
     candidates
@@ -68,7 +69,13 @@ pub fn vendor_runtime_std(
     // vendored, but it does not make the client need a WASM kernel (the page's player for old
     // clients' signlink music reaches the MIDI synthesizer, which only those clients use).
     let mut page_seeds: BTreeSet<String> = BTreeSet::new();
-    for entry in ["boot.ts", "page.ts", "$reflection.ts", "$jni.ts"] {
+    for entry in [
+        "boot.ts",
+        "page.ts",
+        "$reflection.ts",
+        "$jni.ts",
+        "$resources.ts",
+    ] {
         let Ok(entry_src) = std::fs::read_to_string(src_dir.join(entry)) else {
             continue;
         };
@@ -150,11 +157,18 @@ pub fn vendor_runtime_std(
     let need_inflate = client_visited.contains("natives/inflate.ts");
     let need_midi = client_visited.contains("natives/midi.ts");
     let need_whirlpool = client_visited.contains("natives/whirlpool.ts");
+    let need_image = client_visited.contains("natives/image.ts");
     let out_wasm = out_dir.join("wasm");
     if out_wasm.exists() {
         std::fs::remove_dir_all(&out_wasm)?;
     }
-    if need_bzip || need_inflate || need_midi || need_whirlpool || !jni_libraries.is_empty() {
+    if need_bzip
+        || need_inflate
+        || need_midi
+        || need_whirlpool
+        || need_image
+        || !jni_libraries.is_empty()
+    {
         let csrc_dir = runtime_dir.join("csrc");
         if csrc_dir.is_dir() {
             compile_wasm_kernels(
@@ -167,6 +181,7 @@ pub fn vendor_runtime_std(
                 need_inflate,
                 need_midi,
                 need_whirlpool,
+                need_image,
                 jni_libraries,
             )?;
         }
@@ -245,33 +260,35 @@ pub fn vendor_tools(
         .unwrap_or_default())
 }
 
-/// Bundles and Terser-minifies `out_dir/src/boot.ts` -> `out_dir/dist/client.js` (no `.map` file)
-/// using `std/tools/bundle.ts`, which also writes `out_dir/dist/client.html` (with the page's
-/// code from `src/page.ts` inline when there is one, for a client hosted in a worker).
+/// Runs `std/tools/bundle.ts` to build the browser client in `dist/` from the emitted sources.
 pub fn bundle_client(out_dir: &Path, explicit_runtime_path: Option<&str>) -> Result<()> {
-    let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
-        return Ok(());
-    };
-    let bundler = runtime_dir.join("tools").join("bundle.ts");
+    let runtime_dir = locate_runtime_dir(explicit_runtime_path).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "could not locate std/ (pass --std-path)",
+        )
+    })?;
+    let bundler = runtime_dir.join("tools/bundle.ts");
     if !bundler.is_file() {
         return Ok(());
     }
-    let bun = std::env::var("BUN").unwrap_or_else(|_| "bun".to_string());
+    let bun = std::env::var_os("BUN").unwrap_or_else(|| "bun".into());
     let output = Command::new(&bun)
-        .arg(&bundler)
+        .arg(bundler)
         .arg(out_dir)
         .output()
         .map_err(|e| {
-            crate::EmitError::Io(std::io::Error::new(
+            let bun = bun.to_string_lossy();
+            std::io::Error::new(
                 e.kind(),
                 format!("failed to invoke `{bun}` to bundle client.js: {e}"),
-            ))
+            )
         })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(crate::EmitError::Io(std::io::Error::other(format!(
-            "`bun` client bundler failed (exit {:?}):\n{stdout}{stderr}",
+            "failed to bundle client.js (exit {:?}):\n{stdout}{stderr}",
             output.status.code()
         ))));
     }
@@ -357,6 +374,7 @@ fn compile_wasm_kernels(
     need_inflate: bool,
     need_midi: bool,
     need_whirlpool: bool,
+    need_image: bool,
     jni_libraries: &[&JniLibrary],
 ) -> Result<()> {
     let Some(zig) = locate_zig(explicit_zig_path) else {
@@ -375,6 +393,8 @@ fn compile_wasm_kernels(
             need_inflate.then(|| scope.spawn(|| build_js5_inflate(&zig, csrc_dir, out_wasm)));
         let h_whirlpool =
             need_whirlpool.then(|| scope.spawn(|| build_js5_whirlpool(&zig, csrc_dir, out_wasm)));
+        let h_image =
+            need_image.then(|| scope.spawn(|| build_image_decode(&zig, csrc_dir, out_wasm)));
         let h_midi = need_midi.then(|| {
             scope.spawn(|| {
                 build_tinymidipcm(
@@ -400,6 +420,11 @@ fn compile_wasm_kernels(
         if let Some(h) = h_whirlpool {
             h.join().map_err(|_| {
                 crate::EmitError::Io(std::io::Error::other("js5-whirlpool thread panicked"))
+            })??;
+        }
+        if let Some(h) = h_image {
+            h.join().map_err(|_| {
+                crate::EmitError::Io(std::io::Error::other("image-decode thread panicked"))
             })??;
         }
         let h_jni: Vec<_> = jni_libraries
@@ -957,6 +982,152 @@ fn build_js5_bzip(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
         )
     })();
     let _ = std::fs::remove_file(&obj);
+    res
+}
+
+/// The IJG libjpeg 6b sources a decoder links (`std/csrc/image-decode/jpeg-6b`): jerror.c and
+/// jdatasrc.c are replaced by decoder.c's error manager and memory source.
+const LIBJPEG_DECODER: [&str; 24] = [
+    "jdapimin.c",
+    "jdapistd.c",
+    "jcomapi.c",
+    "jdcoefct.c",
+    "jdcolor.c",
+    "jddctmgr.c",
+    "jdhuff.c",
+    "jdinput.c",
+    "jdmainct.c",
+    "jdmarker.c",
+    "jdmaster.c",
+    "jdmerge.c",
+    "jdphuff.c",
+    "jdpostct.c",
+    "jdsample.c",
+    "jidctint.c",
+    "jidctfst.c",
+    "jidctflt.c",
+    "jidctred.c",
+    "jquant1.c",
+    "jquant2.c",
+    "jutils.c",
+    "jmemmgr.c",
+    "jmemnobs.c",
+];
+
+/// PNG (over js5-inflate's zlib) and JPEG (libjpeg 6b) decoding for ImageIO and
+/// Toolkit.createImage (`std/csrc/image-decode`, `std/src/natives/image.ts`). Each file compiles
+/// against wasi-libc's headers; the link has no libc: decoder.c supplies malloc, and
+/// -mbulk-memory makes memcpy and memset instructions.
+fn build_image_decode(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
+    let dir = csrc_dir.join("image-decode");
+    let decoder_c = dir.join("decoder.c");
+    if !decoder_c.is_file() {
+        return Ok(());
+    }
+    let jpeg_dir = dir.join("jpeg-6b");
+    let zlib_dir = csrc_dir.join("js5-inflate").join("zlib");
+    let mut sources = vec![decoder_c];
+    sources.extend(LIBJPEG_DECODER.iter().map(|f| jpeg_dir.join(f)));
+    sources.extend(
+        [
+            "inflate.c",
+            "inftrees.c",
+            "inffast.c",
+            "adler32.c",
+            "zutil.c",
+        ]
+        .iter()
+        .map(|f| zlib_dir.join(f)),
+    );
+    let obj_dir = out_wasm.join("image-decode-obj");
+    std::fs::create_dir_all(&obj_dir)?;
+    let includes = [&dir, &jpeg_dir, &zlib_dir].map(|d| d.to_string_lossy().into_owned());
+    let objects: Vec<_> = sources
+        .iter()
+        .map(|s| {
+            obj_dir
+                .join(s.file_stem().unwrap_or_default())
+                .with_extension("o")
+        })
+        .collect();
+    let res = (|| -> Result<()> {
+        std::thread::scope(|scope| -> Result<()> {
+            let jobs: Vec<_> = sources
+                .iter()
+                .zip(&objects)
+                .map(|(source, object)| {
+                    let includes = &includes;
+                    scope.spawn(move || {
+                        let src = source.to_string_lossy();
+                        let obj = object.to_string_lossy();
+                        run_zig_cc(
+                            zig,
+                            &[
+                                "-target",
+                                "wasm32-wasi",
+                                "-O3",
+                                "-flto",
+                                "-mbulk-memory",
+                                "-fno-ident",
+                                "-Wno-shift-negative-value",
+                                "-DZ_SOLO",
+                                "-DNO_GZIP",
+                                "-DZLIB_CONST",
+                                "-I",
+                                &includes[0],
+                                "-I",
+                                &includes[1],
+                                "-I",
+                                &includes[2],
+                                "-c",
+                                &src,
+                                "-o",
+                                &obj,
+                            ],
+                            "image-decode.wasm",
+                        )
+                    })
+                })
+                .collect();
+            for job in jobs {
+                job.join().map_err(|_| {
+                    crate::EmitError::Io(std::io::Error::other("image-decode compile panicked"))
+                })??;
+            }
+            Ok(())
+        })?;
+        let out_file = out_wasm.join("image-decode.wasm");
+        let out_s = out_file.to_string_lossy().into_owned();
+        let object_s: Vec<String> = objects
+            .iter()
+            .map(|o| o.to_string_lossy().into_owned())
+            .collect();
+        let mut args: Vec<&str> = vec![
+            "-target",
+            "wasm32-freestanding",
+            "-O3",
+            "-flto",
+            "-mbulk-memory",
+            "-nostdlib",
+            "-Wl,--no-entry",
+            "-Wl,--strip-all",
+            "-Wl,-z,stack-size=65536",
+            "-Wl,--export-memory",
+            "-Wl,--export=input",
+            "-Wl,--export=output",
+            "-Wl,--export=width",
+            "-Wl,--export=height",
+            "-Wl,--export=components",
+            "-Wl,--export=jpeg_error",
+            "-Wl,--export=decode_png",
+            "-Wl,--export=decode_jpeg",
+        ];
+        args.extend(object_s.iter().map(String::as_str));
+        args.push("-o");
+        args.push(&out_s);
+        run_zig_cc(zig, &args, "image-decode.wasm")
+    })();
+    let _ = std::fs::remove_dir_all(&obj_dir);
     res
 }
 

@@ -1,4 +1,4 @@
-import { requireNonNull } from '../jvm/arrays';
+import { requireNonNull } from '../jvm';
 import { GLX as E, GlUnsupported } from './GlEnums';
 import GlState, { ServerFlag, transformPoint } from './GlState';
 import { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
@@ -53,6 +53,10 @@ function rotatedQuad(input: Float32Array): boolean {
     return Math.abs(dx) > 1e-6 && Math.abs(dy) > 1e-6;
 }
 export const blendFactors: Record<number, GPUBlendFactor> = {
+    [E.GL_CONSTANT_COLOR]: 'constant',
+    [E.GL_ONE_MINUS_CONSTANT_COLOR]: 'one-minus-constant',
+    [E.GL_CONSTANT_ALPHA]: 'constant',
+    [E.GL_ONE_MINUS_CONSTANT_ALPHA]: 'one-minus-constant',
     [E.GL_ZERO]: 'zero',
     [E.GL_ONE]: 'one',
     [E.GL_SRC_COLOR]: 'src',
@@ -72,6 +76,8 @@ type PipelineField = number | boolean | string | undefined;
 interface PipelineState {
     pipeline: GPURenderPipeline;
     textureLayout: GPUBindGroupLayout | null;
+    uniformLayout?: GPUBindGroupLayout;
+    uniformGroups?: WeakMap<GPUBuffer, GPUBindGroup>;
 }
 
 const QUAD_ORDER = [0, 1, 2, 0, 2, 3] as const;
@@ -324,9 +330,10 @@ export default class ImmediateRenderer {
         const depthTest = (flags & ServerFlag.Depth) !== 0;
         // Supersampled window: 2D drawing without depth goes to the logical-resolution UI layer, which composites
         // premultiplied, so only unblended or standard alpha-blended draws can use it.
-        const standardBlend = !blending || (state.blendSrc === E.GL_SRC_ALPHA && state.blendDst === E.GL_ONE_MINUS_SRC_ALPHA);
+        const standardBlend = !blending || (state.blendSrc === E.GL_SRC_ALPHA && state.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && (!state.separateAlpha || targets.alphaBits === 0));
         // A GLSL program samples the texture of each unit its samplers name (of the sampler's target), enabled or not.
         const program = this.untextured ? null : gl.glslProgram;
+        const uniforms = program?.fragmentUniforms;
         // A GLSL program's output (bloom's composite) is not premultiplied UI: it goes to the back buffer. So does a
         // sprite drawn rotated (linearly magnified, its edges off the axes: the minimap, the compass), resampled at
         // display resolution rather than at the window's and then upscaled. Scaled ones stay in the layer: the
@@ -404,7 +411,7 @@ export default class ImmediateRenderer {
             // GL clips against ±w in Z, WebGPU against [0,w]. Map a possibly off-surface GL viewport onto the full target.
             input[src] = (input[src] * vw) / lw + w * translateX;
             input[src + 1] = flipY * ((input[src + 1] * vh) / lh + w * translateY);
-            input[src + 2] = (input[src + 2] + w) * 0.5;
+            input[src + 2] = (w + (state.depthNear > state.depthFar ? -input[src + 2] : input[src + 2])) * 0.5;
         }
         // GL_MULTISAMPLE off on a multisampled surface (GLToolkit's fillRect and drawRectangle): GL covers whole pixels
         // by their centres and writes every sample of them. WebGPU cannot turn multisampling off for a draw, so filled
@@ -460,7 +467,9 @@ export default class ImmediateRenderer {
         signature[2] = frontFace;
         signature[3] = blending && state.blendSrc;
         signature[4] = blending && state.blendDst;
-        signature[5] = useUiLayer ? 'ui' : depthCompare;
+        signature[17] = blending && state.blendSrcAlpha;
+        signature[18] = blending && state.blendDstAlpha;
+        signature[5] = useUiLayer ? 'ui' : targets.hasDepth ? depthCompare : 'color';
         signature[6] = useUiLayer ? false : depthWrite;
         signature[7] = sampleCount + (targetFormat === COLOR_FORMAT ? 0 : 8);
         signature[8] = (useUiLayer ? 8 : targets.alphaBits) * 16 + state.colorMask;
@@ -507,11 +516,12 @@ export default class ImmediateRenderer {
                               color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
                               alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
                           }
-                        : { color: colorBlend, alpha: colorBlend }
+                        : { color: colorBlend, alpha: { srcFactor: blendFactors[state.blendSrcAlpha], dstFactor: blendFactors[state.blendDstAlpha] } }
                     : undefined;
                 let textureLayout: GPUBindGroupLayout | null = null;
+                let uniformLayout: GPUBindGroupLayout | undefined;
                 let layout: GPUPipelineLayout | 'auto' = 'auto';
-                if (stageCount > 0) {
+                if (stageCount > 0 || uniforms) {
                     textureLayout = this.textureLayouts.get(layoutKey) ?? null;
                     if (textureLayout === null) {
                         const entries: GPUBindGroupLayoutEntry[] = [];
@@ -525,7 +535,12 @@ export default class ImmediateRenderer {
                         textureLayout = gpu.device.createBindGroupLayout({ label: 'gl-immediate-tex-' + layoutKey, entries });
                         this.textureLayouts.set(layoutKey, textureLayout);
                     }
-                    layout = gpu.device.createPipelineLayout({ bindGroupLayouts: [textureLayout] });
+                    if (uniforms) {
+                        uniformLayout = gpu.device.createBindGroupLayout({
+                            entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { hasDynamicOffset: true, minBindingSize: uniforms.byteLength } }]
+                        });
+                    }
+                    layout = gpu.device.createPipelineLayout({ bindGroupLayouts: uniformLayout ? [textureLayout, uniformLayout] : [textureLayout] });
                 }
                 const pipeline = gpu.device.createRenderPipeline({
                     label: useUiLayer ? 'gl-immediate-ui' : 'gl-immediate',
@@ -552,10 +567,10 @@ export default class ImmediateRenderer {
                         ]
                     },
                     primitive: { topology: triangles ? 'triangle-list' : 'line-list', frontFace: frontFace === E.GL_CCW ? 'ccw' : 'cw', cullMode },
-                    depthStencil: useUiLayer ? undefined : { format: DEPTH_FORMAT, depthCompare, depthWriteEnabled: depthWrite },
+                    depthStencil: useUiLayer || !targets.hasDepth ? undefined : { format: DEPTH_FORMAT, depthCompare, depthWriteEnabled: depthWrite },
                     multisample: { count: sampleCount }
                 });
-                cached = { pipeline, textureLayout };
+                cached = { pipeline, textureLayout, uniformLayout, uniformGroups: uniformLayout ? new WeakMap() : undefined };
                 this.pipelines.set(key, cached);
             }
             // in front of the recent ones, in the place of the least recent
@@ -600,7 +615,21 @@ export default class ImmediateRenderer {
         if (targets.passEpoch !== undefined) targets.passEpoch++;
         pass.setPipeline(cached.pipeline);
         if (group) pass.setBindGroup(0, group);
-        pass.setViewport(0, 0, useUiLayer ? lw : targets.width, useUiLayer ? lh : targets.height, 0, 1);
+        if (uniforms && cached.uniformLayout && cached.uniformGroups) {
+            // glUniform applies to subsequent draws. Snapshot the bytes before a later glUniform can change them.
+            const slot = gpu.uniform(uniforms);
+            let uniformGroup = cached.uniformGroups.get(slot.buffer);
+            if (!uniformGroup) {
+                uniformGroup = gpu.device.createBindGroup({
+                    layout: cached.uniformLayout,
+                    entries: [{ binding: 0, resource: { buffer: slot.buffer, size: uniforms.byteLength } }]
+                });
+                cached.uniformGroups.set(slot.buffer, uniformGroup);
+            }
+            pass.setBindGroup(1, uniformGroup, slot.offset);
+        }
+        if (blending) pass.setBlendConstant(state);
+        pass.setViewport(0, 0, useUiLayer ? lw : targets.width, useUiLayer ? lh : targets.height, Math.min(state.depthNear, state.depthFar), Math.max(state.depthNear, state.depthFar));
         pass.setScissorRect(clipX, clipY, clipWidth, clipHeight);
         pass.drawImmediate(buffer, offset, bytes.byteLength, count);
     }

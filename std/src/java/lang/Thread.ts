@@ -1,44 +1,7 @@
-import { ObjectOps } from '../../jvm/object';
+import { ObjectOps } from '../../jvm';
+import { resetTimeSlice, setFiberPriority, sleepInternal } from '../../jvm/thread-scheduler';
 import type { Runnable } from './Runnable';
 import { ThreadGroup } from './ThreadGroup';
-
-// Browser task/sleep scheduler using a reusable MessageChannel trampoline to avoid Chromium's 4 ms
-// nested setTimeout clamp and yield cleanly on zero-delay sleeps.
-let timerChannel: MessageChannel | undefined;
-const pendingSleeps: Array<{ delay: number; resolve: () => void }> = [];
-
-function ensureTimerChannel(): MessageChannel {
-    if (timerChannel === undefined) {
-        timerChannel = new MessageChannel();
-        timerChannel.port1.onmessage = () => {
-            const next = pendingSleeps.shift();
-            if (!next) return;
-            if (next.delay <= 0) {
-                next.resolve();
-            } else {
-                setTimeout(next.resolve, next.delay);
-            }
-        };
-    }
-    return timerChannel;
-}
-
-async function sleepInternal(milliseconds: bigint): Promise<void> {
-    while (milliseconds > 2147483647n) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 2147483647));
-        milliseconds -= 2147483647n;
-    }
-    const delay = globalThis.Number(milliseconds);
-    if (typeof MessageChannel !== 'undefined') {
-        const ch = ensureTimerChannel();
-        await new Promise<void>((resolve) => {
-            pendingSleeps.push({ delay, resolve });
-            ch.port2.postMessage(0);
-        });
-    } else {
-        await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, delay)));
-    }
-}
 
 const MAIN_THREAD_GROUP = new ThreadGroup('main', null);
 
@@ -53,6 +16,7 @@ export class Thread implements Runnable {
     private daemon = false;
     // java.lang.Thread.priority:I
     private priority = 5;
+    private fiberId = 0;
     private alive = false;
     private completion: Promise<void> | null = null;
 
@@ -93,6 +57,8 @@ export class Thread implements Runnable {
         if (this.completion !== null) return;
         this.alive = true;
         const fiberId = ObjectOps.allocFiber();
+        this.fiberId = fiberId;
+        setFiberPriority(fiberId, this.priority);
         this.completion = Promise.resolve()
             .then(() => {
                 ObjectOps.setFiber(fiberId);
@@ -103,6 +69,8 @@ export class Thread implements Runnable {
             })
             .finally(() => {
                 this.alive = false;
+                setFiberPriority(fiberId, 5);
+                this.fiberId = 0;
             });
     }
 
@@ -112,10 +80,13 @@ export class Thread implements Runnable {
     }
 
     // java.lang.Thread.join()V
-    async join(): Promise<void> {
-        if (this.completion !== null) {
-            await this.completion;
-        }
+    // java.lang.Thread.join(J)V
+    async join(timeout = 0n): Promise<void> {
+        if (timeout < 0n) throw new RangeError('Negative join timeout');
+        if (this.completion === null) return;
+        resetTimeSlice(ObjectOps.fiber());
+        if (timeout === 0n) await this.completion;
+        else await Promise.race([this.completion, sleepInternal(timeout)]);
     }
 
     // java.lang.Thread.setDaemon(Z)V
@@ -131,6 +102,7 @@ export class Thread implements Runnable {
     // java.lang.Thread.setPriority(I)V
     setPriority(priority: number): void {
         this.priority = priority | 0;
+        if (this.fiberId) setFiberPriority(this.fiberId, this.priority);
     }
 
     // java.lang.Thread.getPriority()I
@@ -140,11 +112,13 @@ export class Thread implements Runnable {
 
     // java.lang.Thread.yield()V
     static async yield(): Promise<void> {
+        resetTimeSlice(ObjectOps.fiber());
         await sleepInternal(0n);
     }
 
     // java.lang.Thread.sleep(J)V
     static async sleep(millis: bigint): Promise<void> {
+        resetTimeSlice(ObjectOps.fiber());
         if (millis <= 0n) {
             await sleepInternal(0n);
             return;

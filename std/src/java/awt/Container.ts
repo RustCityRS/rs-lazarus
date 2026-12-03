@@ -5,6 +5,8 @@ import { Insets } from './Insets';
 // java.awt.Container
 export class Container extends Component {
     private readonly children: Component[] = [];
+    // java.awt.Container.setFocusCycleRoot(Z)V
+    setFocusCycleRoot(_enabled: boolean): void {}
 
     // java.awt.Container.setLayout(Ljava/awt/LayoutManager;)V
     setLayout(_mgr: unknown): void {}

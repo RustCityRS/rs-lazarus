@@ -1,4 +1,4 @@
-import { requireNonNull } from '../jvm/arrays';
+import { requireNonNull } from '../jvm';
 import GpuDevice, { type BufferSlice, CLEAR_UNIFORM_BYTES, COLOR_FORMAT, DEPTH_FORMAT, type PassOwner } from './GpuDevice';
 import DrawPass from './DrawPass';
 
@@ -79,7 +79,7 @@ export default class SurfaceTargets implements PassOwner {
     private resolveSource: GPUTextureView | null = null;
     private resolvePasses = new WeakMap<GPUTexture, GPURenderPassDescriptor>();
     private depth: GPUTexture | null = null;
-    private views: { back: GPUTextureView; depth: GPUTextureView } | null = null;
+    private views: { back: GPUTextureView; depth: GPUTextureView | null } | null = null;
     private pass: DrawPass | null = null;
     // Logical-resolution 2D UI layer composited with sharpScale.wgsl when supersampling (scaleX/Y > 1).
     private uiTexture: GPUTexture | null = null;
@@ -106,9 +106,8 @@ export default class SurfaceTargets implements PassOwner {
     // GL row y is buffer row y (a framebuffer object's attachments, which GL samples bottom-up as textures) rather
     // than row height - 1 - y (the window). Drawing flips clip-space y and winding, and rects keep GL's rows.
     bottomUp = false;
-    // Attachments supplied by a framebuffer object: not this object's to free, except `ownedDepth`.
+    // A framebuffer object owns its attachments.
     private external = false;
-    private ownedDepth: GPUTexture | null = null;
 
     constructor(
         gpu: GpuDevice,
@@ -149,7 +148,7 @@ export default class SurfaceTargets implements PassOwner {
             format: this.format,
             viewFormats: msaa && this.format === COLOR_FORMAT ? ['rgba8unorm-srgb'] : [],
             sampleCount: this.sampleCount,
-            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | (msaa ? 0 : GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST)
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
         });
         // The GL window resolves RGB in linear light. Keep ordinary drawing and blending in the
         // window's byte format, then use sRGB views for the hardware resolve (alpha stays linear).
@@ -177,8 +176,7 @@ export default class SurfaceTargets implements PassOwner {
      * Makes this a framebuffer object's target: draws go to `colorView` (of `color`) and `depthView`, at width x
      * height, bottom-up, at this target's sample count (a multisample renderbuffer's 4, resolved only by
      * glBlitFramebufferEXT). The GL size is logicalWidth x logicalHeight: a supersampled render target (TextureObject
-     * setRenderScale) is drawn at its storage size like the window. Without a depth attachment it keeps a scratch
-     * depth buffer of its own.
+     * setRenderScale) is drawn at its storage size like the window. A color-only FBO has no depth test or storage.
      */
     adoptAttachments(
         color: GPUTexture,
@@ -191,20 +189,11 @@ export default class SurfaceTargets implements PassOwner {
         logicalHeight = height
     ): void {
         this.gpu.endPass();
-        if (this.ownedDepth !== null && (depth !== null || this.ownedDepth.width !== width || this.ownedDepth.height !== height)) {
-            this.gpu.retire(this.ownedDepth);
-            this.ownedDepth = null;
-        }
-        if (depth === null) {
-            this.ownedDepth ??= this.gpu.device.createTexture({ label: 'gl-fbo-depth', size: { width, height }, format: DEPTH_FORMAT, sampleCount: this.sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-            depth = this.ownedDepth;
-            depthView = depth.createView();
-        }
         this.external = true;
         this.bottomUp = true;
         this.back = color;
         this.depth = depth;
-        this.views = { back: colorView, depth: requireNonNull(depthView) };
+        this.views = { back: colorView, depth: depthView };
         // A multisample attachment resolves into a snapshot of this object's own for reads (glCopyPixels).
         if (this.resolveTexture !== null) this.gpu.retire(this.resolveTexture);
         this.resolveSource = this.sampleCount > 1 ? colorView : null;
@@ -219,9 +208,9 @@ export default class SurfaceTargets implements PassOwner {
         this.scaleY = height / logicalHeight;
     }
 
-    private textures(): { back: GPUTexture; depth: GPUTexture } {
-        if (this.back === null || this.depth === null) throw new Error('WebGpuGL: drawable has no buffers yet');
-        return { back: this.back, depth: this.depth };
+    /** The GL framebuffer has storage for depth testing and depth writes. */
+    get hasDepth(): boolean {
+        return this.depth !== null;
     }
 
     // Starts a render pass on the frame encoder. A null clear value loads the attachment's contents.
@@ -253,7 +242,7 @@ export default class SurfaceTargets implements PassOwner {
                     storeOp: 'store'
                 }
             ],
-            depthStencilAttachment: {
+            depthStencilAttachment: views.depth === null ? undefined : {
                 view: views.depth,
                 depthLoadOp: depth === null ? 'load' : 'clear',
                 depthClearValue: depth ?? undefined,
@@ -331,7 +320,7 @@ export default class SurfaceTargets implements PassOwner {
         if (!this.uiDirty || this.uiTexture === null || this.uiView === null) return;
         this.uiDirty = false;
         const device = this.gpu.device;
-        const pipeline = this.gpu.uiCompositePipeline(this.sampleCount, this.alphaBits, this.format);
+        const pipeline = this.gpu.uiCompositePipeline(this.sampleCount, this.alphaBits, this.format, this.hasDepth);
         if (this.uiSampler === null) {
             this.uiSampler = device.createSampler({
                 label: 'gl-ui-sampler',
@@ -405,8 +394,7 @@ export default class SurfaceTargets implements PassOwner {
         this.uiSampler = null;
         this.uiLastUniformW = this.uiLastUniformH = this.uiLastUniformLW = this.uiLastUniformLH = 0;
         if (this.external) {
-            for (const t of [this.ownedDepth, this.resolveTexture]) if (t !== null) this.gpu.retire(t);
-            this.ownedDepth = null;
+            if (this.resolveTexture) this.gpu.retire(this.resolveTexture);
         } else {
             for (const t of [this.back, this.resolveTexture, this.depth]) if (t !== null) this.gpu.retire(t);
         }
@@ -431,7 +419,7 @@ export default class SurfaceTargets implements PassOwner {
         params[4] = depth;
         const slot = this.gpu.uniform(this.clearBytes, this.clearSlot);
         this.clearSlot = slot;
-        pass.setPipeline(this.gpu.clearPipeline(this.sampleCount, colorWrite, depthWrite, this.format));
+        pass.setPipeline(this.gpu.clearPipeline(this.sampleCount, colorWrite, depthWrite, this.format, this.hasDepth));
         pass.setBindGroup(0, this.gpu.clearBindGroup(slot.buffer), slot.offset);
         pass.setViewport(0, 0, this.width, this.height, 0, 1);
         pass.setScissorRect(rect.x, rect.y, rect.width, rect.height);
@@ -439,6 +427,12 @@ export default class SurfaceTargets implements PassOwner {
         // Later draws set their own viewport and scissor; restore the full rect for anything that does not.
         pass.setScissorRect(0, 0, this.width, this.height);
         this.clearQuads++;
+    }
+
+    /** Direct3D swap-chain back buffer as a StretchRect destination, before presentation resolves it. */
+    get backTexture(): GPUTexture {
+        if (!this.back) throw new Error('WebGpuGL: drawable has no color buffer');
+        return this.back;
     }
 
     get backView(): GPUTextureView {
@@ -466,7 +460,7 @@ export default class SurfaceTargets implements PassOwner {
     // window's front buffer must keep the last swap until the next one.
     resolved(): GPUTexture {
         this.flushUi();
-        const { back } = this.textures();
+        const back = this.backTexture;
         this.gpu.endPass();
         if (!this.resolveSource) return back;
         this.resolveTexture ??= this.gpu.device.createTexture({
@@ -485,7 +479,7 @@ export default class SurfaceTargets implements PassOwner {
         this.flushUi();
         this.gpu.endPass();
         if (this.resolveSource) this.resolveInto(this.resolveSource, front);
-        else this.gpu.getEncoder().copyTextureToTexture({ texture: this.textures().back }, { texture: front }, { width: this.width, height: this.height });
+        else this.gpu.getEncoder().copyTextureToTexture({ texture: this.backTexture }, { texture: front }, { width: this.width, height: this.height });
     }
 
     // ----- diagnostics (tests): read the buffers back ------------------------------------------------------------
@@ -497,7 +491,8 @@ export default class SurfaceTargets implements PassOwner {
 
     // Depth values of the back buffer (sample 0), top row first. Submits the pending work.
     async readDepth(): Promise<Float32Array> {
-        const { depth } = this.textures();
+        const depth = this.depth;
+        if (!depth) throw new Error('WebGpuGL: framebuffer has no depth attachment');
         this.gpu.endPass();
         const device = this.gpu.device;
         const count = this.width * this.height;

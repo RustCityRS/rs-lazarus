@@ -1,5 +1,5 @@
-import { requireNonNull } from '../../jvm/arrays';
-import Buffer, { checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
+import { requireNonNull } from '../../jvm';
+import Buffer, { type BufferStorage, checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
 import BufferOverflowException from './BufferOverflowException';
 import ByteOrder from './ByteOrder';
 import ReadOnlyBufferException from './ReadOnlyBufferException';
@@ -23,18 +23,16 @@ export default class FloatBuffer extends Buffer {
     private readonly address: number;
 
     // the storage bytes and their element order
-    private readonly data: DataView;
     private readonly bigEndian: boolean;
     private readonly direct: boolean;
 
     // java.nio.HeapFloatBuffer(R).<init>([FIIIIILjava/lang/foreign/MemorySegment;)V (hb != null)
     // java.nio.ByteBufferAsFloatBuffer(R)B/L.<init>(Ljava/nio/ByteBuffer;IIIIJLjava/lang/foreign/MemorySegment;)V (hb == null)
     // Not for ported code: use allocate, wrap, asReadOnlyBuffer or ByteBuffer.asFloatBuffer.
-    constructor(mark: number, pos: number, lim: number, cap: number, hb: Float32Array | null, offset: number, data: DataView, address: number, bigEndian: boolean, direct: boolean, readOnly: boolean) {
-        super(mark, pos, lim, cap);
+    constructor(mark: number, pos: number, lim: number, cap: number, hb: Float32Array | null, offset: number, data: DataView | BufferStorage, address: number, bigEndian: boolean, direct: boolean, readOnly: boolean) {
+        super(mark, pos, lim, cap, data);
         this.hb = hb;
         this.offset = offset;
-        this.data = data;
         this.address = address;
         this.bigEndian = bigEndian;
         this.direct = direct;
@@ -67,7 +65,7 @@ export default class FloatBuffer extends Buffer {
 
     // java.nio.FloatBuffer.asReadOnlyBuffer()Ljava/nio/FloatBuffer;
     asReadOnlyBuffer(): FloatBuffer {
-        return new FloatBuffer(this.markValue(), this.position(), this.limit(), this.capacity(), this.hb, this.offset, this.data, this.address, this.bigEndian, this.direct, true);
+        return new FloatBuffer(this.markValue(), this.position(), this.limit(), this.capacity(), this.hb, this.offset, this.storage, this.address, this.bigEndian, this.direct, true);
     }
 
     // java.nio.HeapFloatBuffer.ix(I)I, ByteBufferAsFloatBufferB.byteOffset(J)J

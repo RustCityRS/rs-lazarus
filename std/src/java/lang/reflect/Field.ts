@@ -1,7 +1,16 @@
 import { Class } from '../Class';
 import { AccessibleObject } from './AccessibleObject';
+import { unboxReflectArg } from './unbox';
 
 export type FieldGetter = (target: unknown) => unknown;
+/** A decoded field's factors for reading and writing its original JVM bits through reflection. */
+export type FieldEncoding = readonly [encoder: number, decoder: number] | readonly [encoder: bigint, decoder: bigint];
+
+function scaleInteger(value: unknown, factor?: number | bigint): unknown {
+    if (typeof value === 'number' && typeof factor === 'number') return Math.imul(value, factor);
+    if (typeof value === 'bigint' && typeof factor === 'bigint') return BigInt.asIntN(64, value * factor);
+    return value;
+}
 
 const PRIMITIVE_TYPES: Record<string, string> = {
     Z: 'boolean',
@@ -25,7 +34,14 @@ export class Field extends AccessibleObject {
     private readonly prop?: string;
     private readonly descriptor?: string;
 
-    constructor(declaringClass: string, name: string, getter?: FieldGetter, prop?: string, descriptor?: string) {
+    constructor(
+        declaringClass: string,
+        name: string,
+        getter?: FieldGetter,
+        prop?: string,
+        descriptor?: string,
+        private readonly encoding?: FieldEncoding,
+    ) {
         super();
         this.declaringClass = declaringClass;
         this.name = name;
@@ -40,21 +56,35 @@ export class Field extends AccessibleObject {
             return this.getter(obj);
         }
         if (this.prop !== undefined && obj !== null && typeof obj === 'object') {
-            return (obj as Record<string, unknown>)[this.prop] ?? null;
+            return scaleInteger((obj as Record<string, unknown>)[this.prop] ?? null, this.encoding?.[0]);
         }
         return null;
     }
 
     // java.lang.reflect.Field.set(Ljava/lang/Object;Ljava/lang/Object;)V
-    set(_obj: unknown, _val: unknown): void {}
+    set(obj: unknown, val: unknown): void {
+        if (this.prop === undefined || obj === null || typeof obj !== 'object') return;
+        if (this.descriptor !== 'I' && this.descriptor !== 'J') return;
+        const raw = unboxReflectArg(val);
+        const target = obj as Record<string, unknown>;
+        if (this.descriptor === 'I' && typeof raw === 'number') {
+            target[this.prop] = scaleInteger(raw | 0, this.encoding?.[1]);
+        } else if (this.descriptor === 'J' && (typeof raw === 'bigint' || typeof raw === 'number')) {
+            const bits = typeof raw === 'bigint' ? raw : BigInt(raw | 0);
+            target[this.prop] = scaleInteger(BigInt.asIntN(64, bits), this.encoding?.[1]);
+        }
+    }
 
     // java.lang.reflect.Field.getInt(Ljava/lang/Object;)I
-    getInt(_obj: unknown): number {
-        return 0;
+    getInt(obj: unknown): number {
+        const value = this.descriptor === 'I' ? this.get(obj) : null;
+        return typeof value === 'number' ? value | 0 : 0;
     }
 
     // java.lang.reflect.Field.setInt(Ljava/lang/Object;I)V
-    setInt(_obj: unknown, _val: number): void {}
+    setInt(obj: unknown, val: number): void {
+        this.set(obj, val | 0);
+    }
 
     // java.lang.reflect.Field.getBoolean(Ljava/lang/Object;)Z
     getBoolean(_obj: unknown): boolean {
@@ -62,8 +92,15 @@ export class Field extends AccessibleObject {
     }
 
     // java.lang.reflect.Field.getLong(Ljava/lang/Object;)J
-    getLong(_obj: unknown): bigint {
-        return 0n;
+    getLong(obj: unknown): bigint {
+        if (this.descriptor === 'I') return BigInt(this.getInt(obj));
+        const value = this.descriptor === 'J' ? this.get(obj) : null;
+        return typeof value === 'bigint' ? value : 0n;
+    }
+
+    // java.lang.reflect.Field.setLong(Ljava/lang/Object;J)V
+    setLong(obj: unknown, val: bigint): void {
+        this.set(obj, val);
     }
 
     // java.lang.reflect.Field.getType()Ljava/lang/Class;

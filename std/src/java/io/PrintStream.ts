@@ -9,7 +9,8 @@ export class PrintStream extends FilterOutputStream {
     }
 
     // java.io.PrintStream.println(Ljava/lang/String;)V
-    println(message?: string | null): void {
-        console.log(message ?? '');
+    // java.io.PrintStream.println(Ljava/lang/Object;)V
+    println(message?: unknown): void {
+        console.log(message === undefined ? '' : String(message));
     }
 }

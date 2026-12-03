@@ -19,7 +19,7 @@ struct Transform {
     modelview: mat4x4f, normalMatrix: mat4x4f,
 }
 
-@group(1) @binding(1) var<uniform> t: Transform;
+@group(1) @binding(1) var<uniform> transforms: array<Transform, /* @TRANSFORM_COUNT */>;
 
 // Native vertex fetch preserves finite texture coordinates alongside a NaN component.
 fn vertexTexCoord(value: vec4f) -> vec4f {
@@ -32,14 +32,15 @@ struct Varying {
     /* @VARYINGS */
 }
 
-@vertex fn vertex(/* @VERTEX_INPUTS */) -> Varying {
+@vertex fn vertex(@builtin(instance_index) model: u32, /* @VERTEX_INPUTS */) -> Varying {
+    let t = transforms[model];
     let pos = a0;
     let eye = t.modelview * pos;
     /* @CAMERA_TRANSFORM */
     let clip = u.projection * /* @VIEW_POSITION */;
     let normal = (t.normalMatrix * vec4f(/* @NORMAL_INPUT */.xyz,0)).xyz;
     var out: Varying;
-    out.position = vec4f(clip.xy * u.viewport.xy + clip.w * u.viewport.zw, (clip.z + clip.w) * 0.5, clip.w);
+    out.position = vec4f(clip.xy * u.viewport.xy + clip.w * u.viewport.zw, (/* @DEPTH_SIGN */clip.z + clip.w) * 0.5, clip.w);
     out.eyeZ = /* @VIEW_POSITION */.z;
     let primary = /* @COLOR_INPUT */;
     out.color = primary;

@@ -11,12 +11,12 @@ export class Image {
     protected offscreenCtx: CanvasRenderingContext2D | null = null;
 
     // java.awt.Image.getWidth(Ljava/awt/image/ImageObserver;)I
-    getWidth(_observer: ImageObserver | null): number {
+    getWidth(_observer?: ImageObserver | null): number {
         return this.width | 0;
     }
 
     // java.awt.Image.getHeight(Ljava/awt/image/ImageObserver;)I
-    getHeight(_observer: ImageObserver | null): number {
+    getHeight(_observer?: ImageObserver | null): number {
         return this.height | 0;
     }
 

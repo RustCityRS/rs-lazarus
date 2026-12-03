@@ -1,7 +1,7 @@
 // sw3d: Jagex's native software toolkit (`std/csrc/sw3d`), driven through the JNI bridge.
 //
 // Its exports are named after sw3d itself (`Java_sw3d_Model_transformPieces`), and the generated
-// `$jni.ts` binds the client's natives to them from the `jni` rows of `mappings/<revision>.tsv`.
+// `$jni.ts` binds the client's natives to them from the `jni` rows of `clients/<revision>/mapping.tsv`.
 // The one thing it needs beyond JNI is a way to put a finished frame on screen: `surface_host.c`
 // calls `present` with its pixels, and they go onto the canvas the surface was made for.
 

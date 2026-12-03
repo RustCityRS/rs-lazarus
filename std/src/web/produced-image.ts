@@ -1,4 +1,4 @@
-import { requireNonNull } from '../jvm/arrays';
+import { requireNonNull } from '../jvm';
 import { Image } from '../java/awt/Image';
 import { ColorModel } from '../java/awt/image/ColorModel';
 import { DirectColorModel } from '../java/awt/image/DirectColorModel';

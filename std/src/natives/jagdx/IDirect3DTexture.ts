@@ -10,6 +10,19 @@ export function texture(self: object | null): TextureResource | null {
 
 export const IDirect3DTexture: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3DTexture copies the requested region using the caller's byte pitch.
+        // 742 jagdx.IDirect3DTexture.Upload(JIIIIIIIJ)I
+        'Upload(JIIIIIIIJ)I': (_cls, h, level, x, y, w, height, pitch, _flags, address) => {
+            const t = peers.peerObject<TextureResource>(h);
+            return t ? t.device.transferTexture(t, true, 0, level, x, y, 0, w, height, 1, pitch, address) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DTexture.Download(JIIIIIIIJ)I
+        'Download(JIIIIIIIJ)I': (_cls, h, level, x, y, w, height, pitch, _flags, address) => {
+            const t = peers.peerObject<TextureResource>(h);
+            return t ? t.device.transferTexture(t, false, 0, level, x, y, 0, w, height, 1, pitch, address) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DTexture.GetSurfaceLevel(JI)J.
+        'GetSurfaceLevel(JI)J': (_cls, h, level) => peers.peerObject<TextureResource>(h)?.device.surfaceLevel(h, level) ?? 0n,
         'LockRect(IIIIIILjagdx/PixelBuffer;)I': (self: object, level: number, x: number, y: number, width: number, height: number, flags: number, out: object | null) => {
             const t = texture(self);
             const lock = peers.nativeOf<LockBufferStruct>(out);

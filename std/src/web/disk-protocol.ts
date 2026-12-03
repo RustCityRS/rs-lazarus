@@ -29,7 +29,7 @@ export const REQUEST = 1;
 export const DONE = 2;
 
 // OP values
-/** path in data (LEN bytes) -> RESULT: file id, -1 missing, -2 held by another tab; F_SIZE: size */
+/** path in data (LEN bytes) -> RESULT: file id or -1 if missing; F_SIZE: size */
 export const OP_OPEN = 1;
 /** as OP_OPEN, creating the file (empty) when missing */
 export const OP_CREATE = 2;
@@ -54,7 +54,7 @@ export interface DiskWorkerStart {
     readonly migrateFrom: string;
 }
 
-/** The worker's answer: ready, with the files it holds (path, size, held by another tab), or failed. */
+/** The worker's answer with the paths and sizes it opened. */
 export type DiskWorkerReply =
-    | { readonly t: 'ready'; readonly files: readonly (readonly [string, number, boolean])[] }
+    | { readonly t: 'ready'; readonly files: readonly (readonly [string, number])[] }
     | { readonly t: 'failed' };

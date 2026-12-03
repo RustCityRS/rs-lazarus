@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,26 @@ pub struct LoadedArchive {
     pub built: Option<String>,
 }
 
-/// Load a `.jar`/`.zip` archive or a single `.class` file from disk.
+/// Read the non-class entries a client can open with its class loader.
+pub fn classpath_resources(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut resources = BTreeMap::new();
+    if path.extension().is_some_and(|ext| ext == "class") {
+        return Ok(resources);
+    }
+    let mut zip = ZipArchive::new(File::open(path)?)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        if !entry.is_dir() && !entry.name()?.to_ascii_lowercase().ends_with(".class") {
+            let name = entry.name()?.into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            resources.insert(name, bytes);
+        }
+    }
+    Ok(resources)
+}
+
+/// Load a JAR/ZIP archive or a single class file from disk.
 pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
     let path = path.as_ref().to_path_buf();
     if path.extension().and_then(|e| e.to_str()) == Some("class") {

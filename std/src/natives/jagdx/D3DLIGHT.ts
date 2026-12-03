@@ -12,6 +12,11 @@ function light(self: object): LightStruct {
 
 export const D3DLIGHT: ScriptClass = {
     natives: {
+        // 742 jagdx.D3DLIGHT.Create/Destroy own the D3DLIGHT9 structure directly.
+        // 742 jagdx.D3DLIGHT.Create()J
+        'Create()J': () => peers.createPeer(new LightStruct()),
+        // 742 jagdx.D3DLIGHT.Destroy(J)V
+        'Destroy(J)V': (_cls, handle) => peers.free(handle),
         'Init()V': (self: object) => {
             peers.attachPeer(self, new LightStruct());
         },

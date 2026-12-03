@@ -2,7 +2,7 @@
 // the client fills or reads (lights, lock buffers, vertex element lists).
 
 import type { Direct3DShader } from '../../gpu/Direct3DShader';
-import type { NativeObject } from '../peers';
+import { addRef, peerObject, release, type NativeObject } from '../peers';
 import * as memory from '../memory';
 import type Direct3DDevice from './Direct3DDevice';
 
@@ -31,6 +31,7 @@ const GL_BGRA = 0x80e1;
 export interface TextureFormat {
     readonly d3d: number;
     readonly bytes: number;
+    readonly type?: number;
     readonly internal: number;
     readonly format: number;
 }
@@ -39,6 +40,7 @@ export interface TextureFormat {
 const TEXTURE_FORMATS = new Map<number, TextureFormat>([
     [21, { d3d: 21, bytes: 4, internal: GL_RGBA, format: GL_BGRA }],
     [22, { d3d: 22, bytes: 4, internal: GL_RGB, format: GL_BGRA }],
+    [113, { d3d: 113, bytes: 8, internal: 0x881a, format: GL_RGBA, type: 0x140b }], // A16B16G16R16F
     [28, { d3d: 28, bytes: 1, internal: GL_ALPHA, format: GL_ALPHA }],
     [50, { d3d: 50, bytes: 1, internal: GL_LUMINANCE, format: GL_LUMINANCE }],
     [51, { d3d: 51, bytes: 2, internal: GL_LUMINANCE_ALPHA, format: GL_LUMINANCE_ALPHA }],
@@ -109,7 +111,8 @@ export class TextureResource implements NativeObject {
         readonly height: number,
         readonly depth: number,
         readonly levels: number,
-        readonly autoMipmap: boolean
+        readonly autoMipmap: boolean,
+        readonly pool: number
     ) {
         this.mipmapped = levels > 1;
     }
@@ -121,17 +124,23 @@ export class TextureResource implements NativeObject {
     }
 }
 
-export type SurfaceKind = 'window' | 'depth' | 'memory';
+export type SurfaceKind = 'window' | 'depth' | 'memory' | 'target';
 
 /** IDirect3DSurface: the back buffer, the depth buffer, or a lockable surface in native memory. */
 export class SurfaceResource implements NativeObject {
     refs?: number;
     private memoryAddress = 0n;
+    framebuffer = 0;
+    renderbuffer = 0;
 
     constructor(
         readonly kind: SurfaceKind,
         readonly width: number,
-        readonly height: number
+        readonly height: number,
+        readonly device?: Direct3DDevice,
+        readonly textureHandle = 0n,
+        readonly level = 0,
+        readonly format = 21
     ) {}
 
     /** A memory surface's pixels (B, G, R, A), allocated on first use. */
@@ -141,6 +150,7 @@ export class SurfaceResource implements NativeObject {
     }
 
     dispose(): void {
+        this.device?.deleteSurface(this);
         if (this.memoryAddress !== 0n) memory.free(this.memoryAddress);
         this.memoryAddress = 0n;
     }
@@ -174,7 +184,36 @@ export class DeclarationResource implements NativeObject {
 export class SwapChainResource implements NativeObject {
     refs?: number;
 
-    constructor(readonly device: Direct3DDevice) {}
+    /** IDirect3DDevice9::GetSwapChain uses the window, CreateAdditionalSwapChain owns a separate back buffer. */
+    constructor(readonly device: Direct3DDevice, private readonly additionalBackBuffer = 0n) {}
+
+    /** IDirect3DSwapChain9::GetBackBuffer returns a caller-owned reference to buffer zero. */
+    getBackBuffer(): bigint {
+        if (!this.additionalBackBuffer) return this.device.windowSurface(false);
+        addRef(this.additionalBackBuffer);
+        return this.additionalBackBuffer;
+    }
+
+    /** IDirect3DSwapChain9::Present displays this chain's back buffer in the drawable. */
+    present(): number {
+        if (this.additionalBackBuffer) {
+            const source = peerObject<SurfaceResource>(this.additionalBackBuffer)!;
+            const window = this.device.windowSurface(false);
+            try {
+                const dest = peerObject<SurfaceResource>(window)!;
+                const result = this.device.stretchRect(source, 0, 0, source.width, source.height, dest, 0, 0, dest.width, dest.height);
+                if (result !== D3D_OK) return result;
+            } finally {
+                release(window);
+            }
+        }
+        return this.device.present();
+    }
+
+    /** IUnknown::Release drops the chain's reference to its additional back buffer. */
+    dispose(): void {
+        if (this.additionalBackBuffer) release(this.additionalBackBuffer);
+    }
 }
 
 /** IDirect3DEventQuery: the GPU is always caught up as far as the client can tell. */

@@ -52,6 +52,8 @@ export class Component implements ImageObserver {
     protected $graphics: Graphics = new Graphics(null);
     // java.awt.Component.width:I
     protected compWidth = 0;
+    private x = 0;
+    private y = 0;
     // java.awt.Component.height:I
     protected compHeight = 0;
     // java.awt.Component.visible:Z
@@ -319,8 +321,35 @@ export class Component implements ImageObserver {
     getSize(): Dimension {
         return { width: this.compWidth, height: this.compHeight };
     }
+
     // java.awt.Component.setLocation(II)V
-    setLocation(_x: number, _y: number): void {}
+    setLocation(x: number, y: number): void {
+        this.x = x; this.y = y;
+    }
+
+    // java.awt.Component.getX()I
+    getX(): number {
+        return this.x;
+    }
+
+    // java.awt.Component.getY()I
+    getY(): number {
+        return this.y;
+    }
+
+    // java.awt.Component.getWidth()I
+    getWidth(): number {
+        return this.getSize().width;
+    }
+
+    // java.awt.Component.getHeight()I
+    getHeight(): number {
+        return this.getSize().height;
+    }
+
+    // The host routes the canvas's key events directly to its AWT listeners.
+    // java.awt.Component.setFocusTraversalKeysEnabled(Z)V
+    setFocusTraversalKeysEnabled(_enabled: boolean): void {}
     // java.awt.Component.setBounds(IIII)V
     setBounds(x: number, y: number, width: number, height: number): void {
         this.setLocation(x, y);

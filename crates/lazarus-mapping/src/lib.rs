@@ -553,6 +553,18 @@ fn is_java_object_method(name: &str, desc: &str) -> bool {
 
 fn is_known_jdk_superclass_method(sup: &str, name: &str, desc: &str) -> bool {
     match sup {
+        "javax/swing/filechooser/FileFilter" => matches!(
+            (name, desc),
+            ("accept", "(Ljava/io/File;)Z") | ("getDescription", "()Ljava/lang/String;")
+        ),
+        "java/util/AbstractQueue" => matches!(
+            (name, desc),
+            ("offer" | "contains" | "remove", "(Ljava/lang/Object;)Z")
+                | ("peek" | "poll", "()Ljava/lang/Object;")
+                | ("toArray", "()[Ljava/lang/Object;")
+                | ("iterator", "()Ljava/util/Iterator;")
+                | ("size", "()I")
+        ),
         "java/applet/Applet" => matches!(
             (name, desc),
             ("init", "()V")
@@ -606,6 +618,17 @@ fn is_known_jdk_method(anc: &str, name: &str, desc: &str) -> bool {
         return true;
     }
     match anc {
+        "java/lang/Iterable" => (name, desc) == ("iterator", "()Ljava/util/Iterator;"),
+        "java/util/Iterator" => matches!(
+            (name, desc),
+            ("hasNext", "()Z") | ("next", "()Ljava/lang/Object;") | ("remove", "()V")
+        ),
+        "java/util/Collection" => matches!(
+            (name, desc),
+            ("iterator", "()Ljava/util/Iterator;")
+                | ("toArray", "()[Ljava/lang/Object;")
+                | ("size", "()I")
+        ),
         "java/lang/Runnable" => (name, desc) == ("run", "()V"),
         "java/awt/event/KeyListener" => matches!(
             (name, desc),

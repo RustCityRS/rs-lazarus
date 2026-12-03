@@ -1,4 +1,4 @@
-import { ObjectOps } from '../jvm/object';
+import { ObjectOps } from '../jvm';
 import { Applet } from '../java/applet/Applet';
 import { Socket } from '../java/net/Socket';
 import { startDiskWorker } from './disk-link';

@@ -8,6 +8,10 @@ const FLOAT_BITS_I32 = new Int32Array(FLOAT_BITS_F32.buffer);
 export class Float extends LangNumber {
     // java.lang.Float.TYPE:Ljava/lang/Class;
     static readonly TYPE: Class = Class.forName('float');
+    // java.lang.Float.isNaN(F)Z
+    static isNaN(value: number): boolean {
+        return Number.isNaN(value);
+    }
     // java.lang.Float.value:F
     private readonly value: number;
 

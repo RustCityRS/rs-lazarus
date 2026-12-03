@@ -1358,6 +1358,7 @@ pub fn apply_static_relocations(
     async_methods: &mut BTreeSet<MethodKey>,
     monitor_methods: &mut BTreeSet<MethodKey>,
     sync_methods: &mut BTreeSet<MethodKey>,
+    conditional_statics: &mut BTreeSet<MethodKey>,
     dead_fields: &HashSet<StaticFieldKey>,
     inlined_wrappers: &HashSet<MethodKey>,
 ) -> (usize, usize, usize) {
@@ -1917,6 +1918,9 @@ pub fn apply_static_relocations(
         }
         if sync_methods.remove(&mk) {
             sync_methods.insert(new_mk.clone());
+        }
+        if conditional_statics.remove(&mk) {
+            conditional_statics.insert(new_mk.clone());
         }
 
         method_remap.insert(mk, (r.dst_owner.clone(), new_obf_name));

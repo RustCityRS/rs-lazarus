@@ -1,0 +1,20 @@
+import { StringOps, requireNonNull } from '../../jvm';
+
+// java.lang.CharSequence
+export type CharSequence = string | {
+    // java.lang.CharSequence.length()I
+    length(): number;
+    // java.lang.CharSequence.charAt(I)C
+    charAt(index: number): number;
+};
+
+export const CharSequence = {
+    // java.lang.CharSequence.length()I
+    length(value: CharSequence | null): number {
+        return typeof value === 'string' ? value.length : requireNonNull(value).length();
+    },
+    // java.lang.CharSequence.charAt(I)C
+    charAt(value: CharSequence | null, index: number): number {
+        return typeof value === 'string' ? StringOps.charAt(value, index) : requireNonNull(value).charAt(index);
+    },
+};

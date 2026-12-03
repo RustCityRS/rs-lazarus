@@ -1,5 +1,6 @@
 import { requireNonNull } from './arrays';
 import { Class } from '../java/lang/Class';
+import { backgroundCheckpoint, resetTimeSlice } from './thread-scheduler';
 
 interface MonitorLock {
     owner: number;
@@ -91,6 +92,12 @@ function defineBagAccessor(owner: object, key: string): void {
 }
 
 export const ObjectOps = {
+    // java.lang.System.identityHashCode(Ljava/lang/Object;)I
+    identityHashCode(value: unknown): number {
+        if (value == null) return 0;
+        if (typeof value === 'object' || typeof value === 'function') return identityHashCode(value);
+        return ObjectOps.hashCode(value);
+    },
     equals(a: unknown, b: unknown): boolean {
         const nonNull = requireNonNull(a);
         if (typeof nonNull === 'string') return nonNull === b;
@@ -220,6 +227,8 @@ export const ObjectOps = {
     async monitorEnter(a: unknown, fiberId?: number): Promise<void> {
         const target = requireNonNull(a);
         const f = fiberId !== undefined && fiberId !== 0 ? fiberId : ObjectOps.fiber();
+        const pause = backgroundCheckpoint(f);
+        if (pause) await pause;
         if (typeof target !== 'object' || target === null) {
             currentFiber = f;
             return;
@@ -263,6 +272,7 @@ export const ObjectOps = {
     async wait(a: unknown, timeoutMs?: bigint, fiberId?: number): Promise<void> {
         const target = requireNonNull(a);
         const f = fiberId !== undefined && fiberId !== 0 ? fiberId : ObjectOps.fiber();
+        resetTimeSlice(f);
         if (typeof target !== 'object' || target === null) {
             currentFiber = f;
             return;

@@ -1,4 +1,5 @@
 import { AccessibleObject } from './AccessibleObject';
+import { Class } from '../Class';
 import { unboxReflectArg } from './unbox';
 
 export type MethodHook = (target: unknown, args: Array<unknown> | null) => unknown;
@@ -11,11 +12,35 @@ export class Method extends AccessibleObject {
     public readonly name: string;
     private readonly impl?: MethodHook;
 
-    constructor(declaringClass: string, name: string, impl?: MethodHook) {
+    // Builds the browser reflection handle for a method supplied by java.lang.Class.
+    constructor(declaringClass: string, name: string, impl?: MethodHook, private readonly descriptor = '()V') {
         super();
         this.declaringClass = declaringClass;
         this.name = name;
         this.impl = impl;
+    }
+
+    // java.lang.reflect.Method.getName()Ljava/lang/String;
+    getName(): string {
+        return this.name;
+    }
+
+    // Resolves a JVM descriptor from this reflected method to its java.lang.Class.
+    private type(descriptor: string): Class {
+        const primitives: Record<string, string> = { V: 'void', Z: 'boolean', B: 'byte', C: 'char', S: 'short', I: 'int', J: 'long', F: 'float', D: 'double' };
+        const name = descriptor.startsWith('L') ? descriptor.slice(1, -1) : descriptor;
+        return Class.forName(primitives[name] ?? name.replaceAll('/', '.'));
+    }
+
+    // java.lang.reflect.Method.getParameterTypes()[Ljava/lang/Class;
+    getParameterTypes(): Class[] {
+        const params = this.descriptor.slice(1, this.descriptor.indexOf(')'));
+        return (params.match(/\[*(?:L[^;]+;|[ZBCSIJFD])/g) ?? []).map(type => this.type(type));
+    }
+
+    // java.lang.reflect.Method.getReturnType()Ljava/lang/Class;
+    getReturnType(): Class {
+        return this.type(this.descriptor.split(')')[1]);
     }
 
     // java.lang.reflect.Method.invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;

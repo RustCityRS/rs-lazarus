@@ -1,6 +1,6 @@
 // The client's files, kept in the Origin Private File System and read and written through
 // FileSystemSyncAccessHandles: every operation is synchronous, as Java's file I/O is, and file
-// contents stay on disk (only a file still being created is held in memory).
+// contents stay on disk. The page keeps a bounded window for consecutive reads.
 //
 // The handles live in a worker: the disk worker (`disk-worker.ts`) for a client on the page's main
 // thread, whose calls here go to it through shared memory (`useDiskWorker`, `disk-link.ts`), or the
@@ -10,7 +10,8 @@
 // Directories are not stored: like the IndexedDB store this replaces, they are the parents of
 // files plus whatever `mkdirs` made in this session. Opening a sync handle is asynchronous, so the
 // files that exist are opened at boot; one created later is kept in memory until its handle is open.
-// A file another tab has open cannot be opened here and reads as missing.
+// Concurrent clients need independent writable sector files. The first uses the original folder;
+// another leases a persistent copy, seeded from local files the first time that slot is used.
 
 import type { DiskLink } from './disk-link';
 import { fileMeta, normalizePath, recordParentDirs } from './virtual-fs';
@@ -37,25 +38,32 @@ interface Entry {
     dirty: boolean;
 }
 
-/** A file of the disk worker's, as the page sees it: the worker's id for it, and its size. */
+/** The page shares one read window across all Java handles to the same disk-worker file. */
 interface RemoteEntry {
     readonly id: number;
     size: number;
+    window: Uint8Array | null;
+    windowStart: number;
+    windowLength: number;
+    nextRead: number;
 }
+
+const READ_AHEAD_BYTES = 64 * 1024;
+const MAX_READ_AHEAD_BYTES = 256 * 1024;
 
 export type OpfsFile = Entry | RemoteEntry;
 
 const files = new Map<string, Entry>();
-/** files another tab holds open */
-const locked = new Set<string>();
 let root: FileSystemDirectoryHandle | null = null;
+/** Holds this client's OPFS directory for the lifetime of its worker. */
+let directoryLease: SyncAccessHandle | null = null;
 /** background directory operations (creating, deleting), in the order they were asked for */
 let background: Promise<void> = Promise.resolve();
-/** how many of those have not finished */
+/** Directory operations and periodic flushes that still need turns on the worker's event loop. */
 let backgroundJobs = 0;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** On the page: the disk worker, which holds the files; every operation here goes to it. */
+/** The disk worker holds the page's files and performs the underlying reads and writes. */
 let disk: DiskLink | null = null;
 /** On the page: the files opened so far through the disk worker. */
 const remoteFiles = new Map<string, RemoteEntry>();
@@ -66,32 +74,31 @@ function isRemote(e: OpfsFile): e is RemoteEntry {
 
 /**
  * Keeps the page's files through `link` from now on: the files the disk worker holds are `listing`
- * (path, size, held by another tab). They are flushed when the page is hidden or closed.
+ * (path and size). They are flushed when the page is hidden or closed.
  */
-export function useDiskWorker(link: DiskLink, listing: readonly (readonly [string, number, boolean])[]): void {
+export function useDiskWorker(link: DiskLink, listing: readonly (readonly [string, number])[]): void {
     disk = link;
-    for (const [path, size, held] of listing) {
+    for (const [path, size] of listing) {
         fileMeta.set(path, { size, paged: false, pageCount: 0 });
         recordParentDirs(path);
-        if (held) locked.add(path);
     }
     if (typeof window !== 'undefined') {
-        window.addEventListener('pagehide', () => opfsFlush());
+        window.addEventListener('pagehide', (event) => {
+            opfsFlush();
+            if (!event.persisted) link.terminate();
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) opfsFlush();
         });
     }
 }
 
-/** In the disk worker: the files it holds, for the page (path, size, held by another tab). */
-export function opfsListing(): [string, number, boolean][] {
-    const out: [string, number, boolean][] = [];
-    for (const [path, e] of files) out.push([path, e.size, false]);
-    for (const path of locked) out.push([path, 0, true]);
-    return out;
+/** OPFS paths and sizes sent by the disk worker when it is ready. */
+export function opfsListing(): [string, number][] {
+    return Array.from(files, ([path, entry]) => [path, entry.size]);
 }
 
-/** In the disk worker: whether a file is still being created or deleted in the background. */
+/** Whether the disk worker needs to service background file operations between page requests. */
 export function opfsBusy(): boolean {
     return backgroundJobs > 0;
 }
@@ -123,42 +130,138 @@ export function opfsActive(): boolean {
     return root !== null || disk !== null;
 }
 
+/** Java paths are the encoded filenames in an OPFS directory (disk-worker OP_OPEN). */
+async function listFiles(dir: FileSystemDirectoryHandle): Promise<[string, SyncFileHandle][]> {
+    const out: [string, SyncFileHandle][] = [];
+    for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+        if (handle.kind === 'file') out.push([name, handle as SyncFileHandle]);
+    }
+    return out;
+}
+
+/** An OPFS exclusive sync handle is released by the browser when its worker goes away. */
+function heldByAnotherWorker(error: unknown): boolean {
+    return error instanceof DOMException && error.name === 'NoModificationAllowedError';
+}
+
 /**
- * Opens the client's OPFS folder and every file in it. With `migrateFrom`, a folder that is still
- * empty first gets the files of the IndexedDB store of that name (the main-thread file store).
+ * Seed a leased directory from the Java files already on disk. JS5 sector files can be hundreds
+ * of MiB, so copy directly in the worker. A concurrent write can invalidate a File snapshot.
+ * Reopen it at the same offset and reduce the chunk size while the source is changing.
+ */
+async function seedDirectory(source: FileSystemDirectoryHandle, dest: FileSystemDirectoryHandle): Promise<void> {
+    const entries = await listFiles(source);
+    const { FileReaderSync } = globalThis as { FileReaderSync?: new () => { readAsArrayBuffer(blob: Blob): ArrayBuffer } };
+    const reader = FileReaderSync && new FileReaderSync();
+    // Capture the indexes before the data they refer to (the client's JS5 sector files grow by appending).
+    entries.sort(([a], [b]) => Number(/\.dat2?$/.test(a)) - Number(/\.dat2?$/.test(b)));
+    for (const [name, handle] of entries) {
+        let input: File;
+        try {
+            input = await handle.getFile();
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'NotFoundError') continue;
+            throw error;
+        }
+        const limit = input.size;
+        const target = await dest.getFileHandle(name, { create: true }) as SyncFileHandle;
+        const writer = await target.createSyncAccessHandle();
+        try {
+            let at = 0;
+            let retries = 0;
+            while (at < Math.min(input.size, limit)) {
+                const chunkSize = (4 * 1024 * 1024) >> Math.min(retries, 8);
+                const chunk = input.slice(at, Math.min(at + chunkSize, limit));
+                let bytes: ArrayBuffer;
+                try {
+                    bytes = reader ? reader.readAsArrayBuffer(chunk) : await chunk.arrayBuffer();
+                } catch (error) {
+                    if (!(error instanceof DOMException) || error.name !== 'NotReadableError' || ++retries > 12) throw error;
+                    input = await handle.getFile();
+                    continue;
+                }
+                if (bytes.byteLength !== chunk.size) throw new Error(`Short OPFS read copying ${name}`);
+                const view = new Uint8Array(bytes);
+                for (let offset = 0; offset < view.length;) {
+                    const n = checkedWrite(writer, view.subarray(offset), at + offset, name);
+                    if (n <= 0) throw new Error(`Short OPFS write copying ${name}`);
+                    offset += n;
+                }
+                at += view.length;
+                retries = 0;
+            }
+            checkedTruncate(writer, at, name);
+            writer.flush();
+        } finally {
+            writer.close();
+        }
+    }
+}
+
+/** Open a complete Java filesystem together. An older client can still hold its OPFS files
+ * without a directory lease. In that case release the partial set and use another slot. */
+async function openDirectory(dir: FileSystemDirectoryHandle): Promise<Map<string, Entry> | null> {
+    const opened = new Map<string, Entry>();
+    try {
+        for (const [name, file] of await listFiles(dir)) {
+            const path = decodeURIComponent(name);
+            const handle = await file.createSyncAccessHandle();
+            const entry = { handle, pending: null, size: 0, dirty: false };
+            opened.set(path, entry);
+            entry.size = handle.getSize();
+        }
+        return opened;
+    } catch (error) {
+        for (const entry of opened.values()) entry.handle!.close();
+        if (heldByAnotherWorker(error)) return null;
+        throw error;
+    }
+}
+
+/**
+ * Opens the client's OPFS folder, migrating its IndexedDB store on first use. Concurrent clients
+ * lease separate folders so their Java sector allocators cannot overwrite each other's data.
  */
 export async function initOpfs(namespace: string, migrateFrom?: string): Promise<boolean> {
     if (!opfsSupported()) return false;
     try {
         const top = await navigator.storage.getDirectory();
-        const dir = await top.getDirectoryHandle(`lazarus-${namespace}`, { create: true });
-        let empty = true;
-        for await (const _ of (dir as unknown as AsyncIterable<unknown>)) {
-            empty = false;
-            break;
-        }
-        if (empty && migrateFrom !== undefined) {
-            await migrateFromIndexedDb(dir, migrateFrom);
-        }
-        for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-            if (handle.kind !== 'file') continue;
-            const path = decodeURIComponent(name);
+        const primary = await top.getDirectoryHandle(`lazarus-${namespace}`, { create: true });
+        const instances = await top.getDirectoryHandle('.lazarus-instances', { create: true });
+        const slots = await instances.getDirectoryHandle(primary.name, { create: true });
+        for (let slot = 0; ; slot++) {
+            const marker = await slots.getFileHandle(`${slot}.lock`, { create: true }) as SyncFileHandle;
             try {
-                const h = await (handle as SyncFileHandle).createSyncAccessHandle();
-                const size = h.getSize();
-                files.set(path, { handle: h, pending: null, size, dirty: false });
-                fileMeta.set(path, { size, paged: false, pageCount: 0 });
-                recordParentDirs(path);
-            } catch {
-                // another tab of the client has it open
-                locked.add(path);
-                fileMeta.set(path, { size: 0, paged: false, pageCount: 0 });
-                recordParentDirs(path);
+                directoryLease = await marker.createSyncAccessHandle();
+            } catch (error) {
+                if (heldByAnotherWorker(error)) continue;
+                throw error;
             }
+            const dir = slot === 0 ? primary : await slots.getDirectoryHandle(String(slot), { create: true });
+            if (slot === 0 && migrateFrom !== undefined && (await listFiles(primary)).length === 0) {
+                await migrateFromIndexedDb(primary, migrateFrom);
+            } else if (slot !== 0 && directoryLease.getSize() === 0) {
+                // Mark the copy ready only after every file is closed. An interrupted first copy is retried.
+                await seedDirectory(primary, dir);
+                checkedWrite(directoryLease, Uint8Array.of(1), 0, marker.name);
+                directoryLease.flush();
+            }
+            const opened = await openDirectory(dir);
+            if (opened !== null) {
+                for (const [path, entry] of opened) {
+                    files.set(path, entry);
+                    fileMeta.set(path, { size: entry.size, paged: false, pageCount: 0 });
+                    recordParentDirs(path);
+                }
+                root = dir;
+                return true;
+            }
+            directoryLease.close();
+            directoryLease = null;
         }
-        root = dir;
-        return true;
     } catch (e) {
+        directoryLease?.close();
+        directoryLease = null;
         console.warn('[opfs] not available:', e);
         return false;
     }
@@ -168,17 +271,13 @@ export function opfsHas(path: string): boolean {
     return files.has(path);
 }
 
-export function opfsIsLocked(path: string): boolean {
-    return locked.has(path);
-}
-
-/** The open file at `path`, created (empty) when `create` and missing. Null if missing or locked. */
+/** The open file at `path`, created empty if requested. */
 export function opfsOpen(path: string, create: boolean): OpfsFile | null {
     const norm = normalizePath(path);
     if (disk !== null) return openRemote(disk, norm, create);
     const existing = files.get(norm);
     if (existing !== undefined) return existing;
-    if (locked.has(norm) || !create || root === null) return null;
+    if (!create || root === null) return null;
     const entry: Entry = { handle: null, pending: new Uint8Array(0), size: 0, dirty: false };
     files.set(norm, entry);
     fileMeta.set(norm, { size: 0, paged: false, pageCount: 0 });
@@ -210,11 +309,9 @@ export function opfsOpen(path: string, create: boolean): OpfsFile | null {
 function openRemote(link: DiskLink, norm: string, create: boolean): RemoteEntry | null {
     const known = remoteFiles.get(norm);
     if (known !== undefined) return known;
-    if (locked.has(norm)) return null;
     const { id, size } = link.open(norm, create);
-    if (id === -2) locked.add(norm);
     if (id < 0) return null;
-    const entry: RemoteEntry = { id, size };
+    const entry: RemoteEntry = { id, size, window: null, windowStart: 0, windowLength: 0, nextRead: -1 };
     remoteFiles.set(norm, entry);
     if (!fileMeta.has(norm)) {
         fileMeta.set(norm, { size, paged: false, pageCount: 0 });
@@ -223,22 +320,47 @@ function openRemote(link: DiskLink, norm: string, create: boolean): RemoteEntry 
     return entry;
 }
 
+/** RandomAccessFile.read on the page. Consecutive small reads share a disk-worker round trip. */
+function readRemote(link: DiskLink, file: RemoteEntry, pos: number, out: Uint8Array): number {
+    let done = 0;
+    while (done < out.length) {
+        const at = pos + done;
+        const offset = at - file.windowStart;
+        const left = out.length - done;
+        if (offset >= 0 && offset < file.windowLength) {
+            const n = Math.min(left, file.windowLength - offset);
+            out.set(file.window!.subarray(offset, offset + n), done);
+            done += n;
+        } else if (at === file.nextRead && left < READ_AHEAD_BYTES && left < file.size - at) {
+            // JS5 verifies long runs of adjacent sectors. Grow the window while the reader
+            // consumes it end to end, and start small again after a seek.
+            const sequential = file.windowLength > 0 && offset === file.windowLength;
+            const ahead = sequential ? Math.min(file.windowLength * 2, MAX_READ_AHEAD_BYTES) : READ_AHEAD_BYTES;
+            const capacity = Math.min(ahead, link.chunk, file.size - at);
+            if (!file.window || file.window.length < capacity) file.window = new Uint8Array(capacity);
+            file.windowLength = 0;
+            const n = link.read(file.id, at, file.window, capacity);
+            if (n <= 0) break;
+            file.windowStart = at;
+            file.windowLength = n;
+            continue;
+        } else {
+            const n = link.read(file.id, at, out.subarray(done), Math.min(left, link.chunk));
+            if (n <= 0) break;
+            done += n;
+        }
+        file.nextRead = pos + done;
+    }
+    return done;
+}
+
 /** Reads up to `len` bytes at `pos` into `out[off..]`: the count, or -1 at the end of the file. */
 export function opfsRead(e: OpfsFile, pos: number, out: Int8Array, off: number, len: number): number {
     if (pos >= e.size) return -1;
     const count = Math.min(len, e.size - pos);
     if (count <= 0) return 0;
     const view = new Uint8Array(out.buffer, out.byteOffset + off, count);
-    if (isRemote(e)) {
-        const link = disk!;
-        let done = 0;
-        while (done < count) {
-            const n = link.read(e.id, pos + done, view.subarray(done), Math.min(count - done, link.chunk));
-            if (n <= 0) break;
-            done += n;
-        }
-        return done;
-    }
+    if (isRemote(e)) return readRemote(disk!, e, pos, view);
     if (e.handle !== null) {
         let done = 0;
         while (done < count) {
@@ -287,6 +409,7 @@ export function opfsWrite(path: string, e: OpfsFile, pos: number, data: Int8Arra
     if (len <= 0) return;
     const bytes = new Uint8Array(data.buffer, data.byteOffset + off, len);
     if (isRemote(e)) {
+        if (pos < e.windowStart + e.windowLength && pos + len > e.windowStart) e.windowLength = 0;
         const link = disk!;
         for (let done = 0; done < len; ) {
             const n = Math.min(len - done, link.chunk);
@@ -316,6 +439,7 @@ export function opfsWrite(path: string, e: OpfsFile, pos: number, data: Int8Arra
 
 export function opfsSetLength(path: string, e: OpfsFile, size: number): void {
     if (isRemote(e)) {
+        e.windowLength = 0;
         disk!.setLength(e.id, size);
     } else if (e.handle !== null) {
         checkedTruncate(e.handle, size, path);
@@ -361,6 +485,8 @@ export function opfsDelete(path: string): boolean {
     const norm = normalizePath(path);
     if (disk !== null) {
         const deleted = disk.delete(norm);
+        const entry = remoteFiles.get(norm);
+        if (entry) entry.windowLength = 0;
         remoteFiles.delete(norm);
         if (deleted) fileMeta.delete(norm);
         return deleted;
@@ -383,10 +509,39 @@ export function opfsDelete(path: string): boolean {
 
 function scheduleFlush(): void {
     if (flushTimer !== null) return;
-    flushTimer = setTimeout(() => {
+    flushTimer = setTimeout(flushInBackground, FLUSH_DELAY_MS);
+}
+
+/** Give pending Java reads and writes a turn between periodic OPFS file flushes. */
+async function flushInBackground(): Promise<void> {
+    backgroundJobs++;
+    try {
+        for (const e of files.values()) {
+            if (flushEntry(e)) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+    } finally {
+        backgroundJobs--;
         flushTimer = null;
-        opfsFlush();
-    }, FLUSH_DELAY_MS);
+        // A file already visited by this pass may have been written again while it yielded.
+        for (const e of files.values()) {
+            if (e.dirty) {
+                scheduleFlush();
+                break;
+            }
+        }
+    }
+}
+
+/** FileSystemSyncAccessHandle.flush for one dirty Java file. */
+function flushEntry(e: Entry): boolean {
+    if (!e.dirty || e.handle === null) return false;
+    try {
+        e.handle.flush();
+    } catch {
+        // closed meanwhile
+    }
+    e.dirty = false;
+    return true;
 }
 
 /** Makes every write so far durable (also called when the page is hidden or closed). */
@@ -399,16 +554,7 @@ export function opfsFlush(): void {
         }
         return;
     }
-    for (const e of files.values()) {
-        if (e.dirty && e.handle !== null) {
-            try {
-                e.handle.flush();
-            } catch {
-                // closed meanwhile
-            }
-            e.dirty = false;
-        }
-    }
+    for (const e of files.values()) flushEntry(e);
 }
 
 /**

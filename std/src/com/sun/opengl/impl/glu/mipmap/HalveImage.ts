@@ -2,9 +2,19 @@ import type ByteBuffer from '../../../../../../java/nio/ByteBuffer';
 import type FloatBuffer from '../../../../../../java/nio/FloatBuffer';
 import type IntBuffer from '../../../../../../java/nio/IntBuffer';
 import type ShortBuffer from '../../../../../../java/nio/ShortBuffer';
-import { JavaError } from '../../../../../../jvm/exceptions';
-import { doubleToInt } from '../../../../../../jvm/math';
-import { arrayAtB64, arrayAtF32, arrayAtI16, arrayAtI32, arrayAtObj, arrayPutB64, arrayPutF32, arrayPutI16, arrayPutI32 } from '../../../../../../jvm/arrays';
+import {
+    JavaError,
+    arrayAtB64,
+    arrayAtF32,
+    arrayAtI16,
+    arrayAtI32,
+    arrayAtObj,
+    arrayPutB64,
+    arrayPutF32,
+    arrayPutI16,
+    arrayPutI32,
+    doubleToInt,
+} from '../../../../../../jvm';
 import type Extract from './Extract';
 import Mipmap from './Mipmap';
 

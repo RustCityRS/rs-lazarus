@@ -80,6 +80,7 @@ struct Env<'a> {
     this_class: &'a str,
     /// classes whose static initializer runs on first use
     lazy: &'a BTreeSet<String>,
+    keep_loop_fields: &'a dyn Fn(&StructuredStmt) -> bool,
 }
 
 #[derive(Default)]
@@ -99,8 +100,13 @@ pub fn hoist_loop_invariant_fields(
     this_class: &str,
     lazy: &BTreeSet<String>,
     is_constructor: bool,
+    keep_loop_fields: &dyn Fn(&StructuredStmt) -> bool,
 ) -> usize {
-    let env = Env { this_class, lazy };
+    let env = Env {
+        this_class,
+        lazy,
+        keep_loop_fields,
+    };
     // A state-machine fallback has its own blocks, which `max_temp` does not look into.
     let mut whole = Scan::default();
     env.scan_stmts(body, &mut whole);
@@ -125,7 +131,11 @@ pub fn hoist_loop_invariant_fields(
 /// Whether nothing in this statement can run other code: no call (but a pure JDK function), no
 /// monitor, no access to a class initialized on first use (see the module comment).
 pub(crate) fn is_quiet(s: &StructuredStmt, this_class: &str, lazy: &BTreeSet<String>) -> bool {
-    let env = Env { this_class, lazy };
+    let env = Env {
+        this_class,
+        lazy,
+        keep_loop_fields: &|_| false,
+    };
     let mut scan = Scan::default();
     env.scan_stmts(std::slice::from_ref(s), &mut scan);
     !scan.barrier
@@ -319,6 +329,11 @@ impl Env<'_> {
 
     fn scan_stmts(&self, stmts: &[StructuredStmt], s: &mut Scan) {
         for st in stmts {
+            // A bulk fill will read its fields just once; keep their original expressions.
+            if (self.keep_loop_fields)(st) {
+                s.barrier = true;
+                continue;
+            }
             match st {
                 StructuredStmt::Ir(i) => self.scan_ir(i, s),
                 StructuredStmt::If {
@@ -655,7 +670,7 @@ mod tests {
     }
     fn hoist(body: &mut Vec<StructuredStmt>, lazy: &[&str]) -> usize {
         let lazy: BTreeSet<String> = lazy.iter().map(|s| s.to_string()).collect();
-        hoist_loop_invariant_fields(body, "M", &lazy, false)
+        hoist_loop_invariant_fields(body, "M", &lazy, false, &|_| false)
     }
 
     #[test]

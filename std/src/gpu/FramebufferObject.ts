@@ -62,7 +62,7 @@ export class RenderbufferObject {
                       size: { width: storageWidth, height: storageHeight },
                       format,
                       sampleCount: this.samples,
-                      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | (this.samples > 1 ? 0 : GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST)
+                      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
                   })
                 : null;
     }
@@ -75,6 +75,14 @@ export class RenderbufferObject {
 
 export type Attachment = { readonly texture: TextureObject; readonly face: number; readonly level: number } | { readonly renderbuffer: RenderbufferObject };
 
+/** GL_EXT_framebuffer_object attachments follow storage redefinitions, including those made through another FBO. */
+function sameStorage(attachment: Attachment | null, storage: GPUTexture | null): boolean {
+    if (attachment === null) return true;
+    if ('renderbuffer' in attachment) return attachment.renderbuffer.gpu === storage;
+    const texture = attachment.texture;
+    return storage !== null && texture.gpu === storage && texture.gpuVersion === texture.version;
+}
+
 /** An attachment's GPU texture, a single-level view of it, its GL size and its storage size (larger when supersampled). */
 interface Resolved {
     readonly texture: GPUTexture;
@@ -86,6 +94,8 @@ interface Resolved {
 }
 
 export class FramebufferObject {
+    /** GL texture row zero is the bottom edge. D3D render targets store row zero at the top. */
+    bottomUp = true;
     readonly name: number;
     readonly color: (Attachment | null)[] = new Array<Attachment | null>(16).fill(null);
     depth: Attachment | null = null;
@@ -94,6 +104,11 @@ export class FramebufferObject {
     private targets: SurfaceTargets | null = null;
     private targetColor: GPUTextureView | null = null;
     private targetDepth: GPUTextureView | null = null;
+    private drawEpoch = -1;
+    private lastColor: Attachment | null = null;
+    private lastDepth: Attachment | null = null;
+    private colorStorage: GPUTexture | null = null;
+    private depthStorage: GPUTexture | null = null;
     private scratchColor: GPUTexture | null = null;
     private readonly views = new WeakMap<GPUTexture, Map<string, GPUTextureView>>();
 
@@ -183,6 +198,9 @@ export class FramebufferObject {
     /** The targets drawing goes to: the draw buffer's attachment and the depth attachment. */
     drawTargets(gpu: GpuDevice): SurfaceTargets {
         const colorAttachment = this.colorAttachment(this.drawBuffer);
+        // The first draw of each submission still calls TextureObject.realize to record use of its storage.
+        if (this.targets?.gpu === gpu && this.drawEpoch === gpu.epoch && colorAttachment === this.lastColor && this.depth === this.lastDepth
+            && sameStorage(colorAttachment, this.colorStorage) && sameStorage(this.depth, this.depthStorage)) return this.targets;
         let color = colorAttachment === null ? null : this.resolve(gpu, colorAttachment);
         // A depth renderbuffer is stored at the colour buffer's (supersampled) size.
         if (color !== null && this.depth !== null && 'renderbuffer' in this.depth) this.depth.renderbuffer.matchStorage(gpu, color.storageWidth, color.storageHeight);
@@ -200,7 +218,7 @@ export class FramebufferObject {
         }
         const format = color.texture.format;
         const sampleCount = color.texture.sampleCount;
-        if (this.targets === null || this.targets.format !== format || this.targets.sampleCount !== sampleCount) {
+        if (this.targets === null || this.targets.gpu !== gpu || this.targets.format !== format || this.targets.sampleCount !== sampleCount) {
             this.targets?.dispose();
             this.targets = new SurfaceTargets(gpu, sampleCount, 8, format);
             this.targetColor = this.targetDepth = null;
@@ -216,9 +234,15 @@ export class FramebufferObject {
             // Composite 2D drawn for the attachments being replaced into them first.
             this.targets.flushUi();
             this.targets.adoptAttachments(color.texture, color.view, depth?.texture ?? null, depth?.view ?? null, color.storageWidth, color.storageHeight, color.width, color.height);
+            this.targets.bottomUp = this.bottomUp;
             this.targetColor = color.view;
             this.targetDepth = depth?.view ?? null;
         }
+        this.lastColor = colorAttachment;
+        this.lastDepth = this.depth;
+        this.colorStorage = color.texture;
+        this.depthStorage = depth?.texture ?? null;
+        this.drawEpoch = gpu.epoch;
         return this.targets;
     }
 
@@ -258,6 +282,8 @@ export class FramebufferObject {
     destroy(gpu: GpuDevice | null): void {
         this.targets?.dispose();
         this.targets = null;
+        this.lastColor = this.lastDepth = null;
+        this.colorStorage = this.depthStorage = null;
         if (this.scratchColor !== null) gpu?.retire(this.scratchColor);
         this.scratchColor = null;
     }

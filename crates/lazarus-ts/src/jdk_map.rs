@@ -98,6 +98,8 @@ pub fn is_jdk_interface(internal_name: &str) -> bool {
     matches!(
         internal_name,
         "java/lang/Runnable"
+            | "java/lang/management/GarbageCollectorMXBean"
+            | "java/lang/annotation/Annotation"
             | "java/lang/Comparable"
             | "java/lang/CharSequence"
             | "java/lang/Iterable"

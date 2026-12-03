@@ -1,7 +1,7 @@
 // java.util.Enumeration
-export interface Enumeration {
+export interface Enumeration<T = unknown> {
     // java.util.Enumeration.hasMoreElements()Z
     hasMoreElements(): boolean;
     // java.util.Enumeration.nextElement()Ljava/lang/Object;
-    nextElement(): unknown;
+    nextElement(): T | null;
 }

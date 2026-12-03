@@ -1,5 +1,4 @@
-import { JavaError } from '../jvm/exceptions';
-import { requireNonNull } from '../jvm/arrays';
+import { JavaError, requireNonNull } from '../jvm';
 import { type GL, GLCapabilities, type GLCapabilitiesChooser, GLContext, type GLDrawable, GLDrawableFactory, GLException, registerGLDrawableFactory } from './GlTypes';
 import { CAPS_PROFILE_FORMAT, type CapsProfile, validateCapsProfile } from './CapsProfile';
 import { GLX } from './GlEnums';
@@ -130,12 +129,13 @@ export class WebGpuDrawable implements GLDrawable {
             this.surfaceTargets = t;
             this.presenter = presenterFor(gpu, this.target, this.surface);
         }
-        const width = this.surface.width();
-        const height = this.surface.height();
-        // A supersampled surface (rs-lazarus) is larger than the GL window it backs.
-        const logicalWidth = this.surface.logicalWidth ? this.surface.logicalWidth() : width;
-        const logicalHeight = this.surface.logicalHeight ? this.surface.logicalHeight() : height;
-        t.ensureSize(width, height, logicalWidth, logicalHeight);
+        if (this.surface.sizeTargets) {
+            this.surface.sizeTargets(t);
+        } else {
+            const width = this.surface.width();
+            const height = this.surface.height();
+            t.ensureSize(width, height, this.surface.logicalWidth?.() ?? width, this.surface.logicalHeight?.() ?? height);
+        }
         if (this.worldDrawDepth !== 0) this.sceneTargets = t;
         return t;
     }

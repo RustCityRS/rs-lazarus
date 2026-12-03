@@ -7,6 +7,17 @@ import { D3D_OK, D3DERR_INVALIDCALL, type LockBufferStruct, type SurfaceResource
 
 export const IDirect3DSurface: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3DSurface.Upload/Download(JIIIIIIJ)I use native byte pitches.
+        // 742 jagdx.IDirect3DSurface.Upload(JIIIIIIJ)I
+        'Upload(JIIIIIIJ)I': (_cls, handle, x, y, w, h, pitch, _flags, address) => {
+            const surface = peers.peerObject<SurfaceResource>(handle);
+            return surface?.device?.transferSurface(surface, true, x, y, w, h, pitch, address) ?? D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DSurface.Download(JIIIIIIJ)I
+        'Download(JIIIIIIJ)I': (_cls, handle, x, y, w, h, pitch, _flags, address) => {
+            const surface = peers.peerObject<SurfaceResource>(handle);
+            return surface?.device?.transferSurface(surface, false, x, y, w, h, pitch, address) ?? D3DERR_INVALIDCALL;
+        },
         'LockRect(IIIIILjagdx/PixelBuffer;)I': (self: object, x: number, y: number, width: number, height: number, _flags: number, out: object | null) => {
             const surface = peers.nativeOf<SurfaceResource>(self);
             const lock = peers.nativeOf<LockBufferStruct>(out);

@@ -7,9 +7,12 @@
 // 27 bytes of bytecode). Reading or writing through a null array throws a TypeError, which callers
 // already treat as a NullPointerException. Indices are Java ints.
 
+import { NullPointerException } from '../java/lang/NullPointerException';
+
+// java.util.Objects.requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;
 export function requireNonNull<T>(value: T | null | undefined): T {
     if (value === null || value === undefined) {
-        throw new TypeError('NullPointerException');
+        throw new NullPointerException();
     }
     return value;
 }

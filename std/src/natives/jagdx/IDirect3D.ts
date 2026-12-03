@@ -26,8 +26,66 @@ function supported(ok: boolean): number {
     return ok ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
+/** IDirect3D9::GetDeviceCaps fields read by both jagdx ABIs. */
+function deviceCaps(caps: object): void {
+    const set = (field: string, value: number) => jniSetField(caps, field + ':I', value | 0);
+    set('DevCaps', 0x100000); // HWTRANSFORMANDLIGHT
+    // PERSPECTIVE, ALPHA, PROJECTED, CUBEMAP, VOLUMEMAP, MIPMAP, MIPVOLUMEMAP, MIPCUBEMAP; not POW2.
+    set('TextureCaps', 0x1 | 0x4 | 0x400 | 0x800 | 0x2000 | 0x4000 | 0x8000 | 0x10000);
+    // DISABLE, SELECTARG1/2, MODULATE(2X/4X), ADD, ADDSIGNED(2X), SUBTRACT, BLEND*ALPHA, LERP.
+    set('TextureOpCaps', 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200 | 0x800 | 0x1000 | 0x2000 | 0x8000 | 0x2000000);
+    set('SrcBlendCaps', 0x7ff);
+    set('DestBlendCaps', 0x3ff);
+    set('MaxSimultaneousTextures', textureUnits());
+    set('MaxActiveLights', 8);
+    set('MaxStreams', 16);
+    set('VertexShaderVersion', 0xfffe0200); // vs_2_0: shaders run translated (gpu/Direct3DShader.ts)
+}
+
+/** IDirect3D9::CreateDevice on the Java component's WebGPU drawable. */
+function createDevice(canvas: object | null, params: object | null): Direct3DDevice | null {
+    if (canvas === null) return null;
+    const samples = params === null ? 0 : jniGetField<number>(params, 'MultiSampleType:I');
+    const created = createCanvasGlContext(canvas, { samples, supersample: true });
+    if (created === null) return null;
+    let current: number;
+    try {
+        current = created.context.makeCurrent();
+    } catch {
+        current = GLContext.CONTEXT_NOT_CURRENT;
+    }
+    if (current === GLContext.CONTEXT_NOT_CURRENT) {
+        created.context.destroy();
+        created.drawable.setRealized(false);
+        return null;
+    }
+    const device = new Direct3DDevice(created.drawable, created.context, created.gl);
+    if (params !== null) fillBackBufferSize(device, params);
+    return device;
+}
+
 export const IDirect3D: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3D uses explicit IDirect3D9 and IDirect3DDevice9 handles.
+        // 742 jagdx.IDirect3D.Direct3DCreate()J
+        'Direct3DCreate()J': () => {
+            const gpu = GpuDevice.current();
+            return gpu && !gpu.lost ? peers.createPeer(new Direct3DResource()) : 0n;
+        },
+        // 742 jagdx.IDirect3D.GetAdapterCount(J)I
+        'GetAdapterCount(J)I': (_cls, handle: bigint) => peers.peerObject(handle) ? 1 : 0,
+        // 742 jagdx.IDirect3D.GetDeviceCaps(JIILjagdx/D3DCAPS;)I
+        'GetDeviceCaps(JIILjagdx/D3DCAPS;)I': (_cls, _handle, _adapter, _type, caps: object) => {
+            deviceCaps(caps);
+            jniSetField(caps, 'PixelShaderVersion:I', 0xffff0200 | 0);
+            jniSetField(caps, 'NumSimultaneousRTs:I', 1);
+            return D3D_OK;
+        },
+        // 742 jagdx.IDirect3D.CreateDeviceContext(JIILjava/awt/Component;ILjagdx/D3DPRESENT_PARAMETERS;)J
+        'CreateDeviceContext(JIILjava/awt/Component;ILjagdx/D3DPRESENT_PARAMETERS;)J': (_cls, _handle, _adapter, _type, canvas, _flags, params) => {
+            const device = createDevice(canvas, params);
+            return device ? peers.createPeer(device) : 0n;
+        },
         '_Direct3DCreate(ILjagdx/IDirect3D;)I': (_cls: unknown, _sdkVersion: number, out: object) => {
             const gpu = GpuDevice.current();
             if (gpu === null || gpu.lost) return E_FAIL;
@@ -35,19 +93,8 @@ export const IDirect3D: ScriptClass = {
             return D3D_OK;
         },
         '_GetDeviceCaps(IILjagdx/D3DCAPS;)I': (_self: object, _adapter: number, _deviceType: number, caps: object) => {
-            const set = (field: string, value: number) => jniSetField(caps, field + ':I', value | 0);
-            set('DevCaps', 0x100000); // HWTRANSFORMANDLIGHT
-            set('RasterCaps', 0x1000000); // SCISSORTEST
-            // PERSPECTIVE, ALPHA, PROJECTED, CUBEMAP, VOLUMEMAP, MIPMAP, MIPVOLUMEMAP, MIPCUBEMAP; not POW2.
-            set('TextureCaps', 0x1 | 0x4 | 0x400 | 0x800 | 0x2000 | 0x4000 | 0x8000 | 0x10000);
-            // DISABLE, SELECTARG1/2, MODULATE(2X/4X), ADD, ADDSIGNED(2X), SUBTRACT, BLEND*ALPHA, LERP.
-            set('TextureOpCaps', 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100 | 0x200 | 0x800 | 0x1000 | 0x2000 | 0x8000 | 0x2000000);
-            set('SrcBlendCaps', 0x7ff);
-            set('DestBlendCaps', 0x3ff);
-            set('MaxSimultaneousTextures', textureUnits());
-            set('MaxActiveLights', 8);
-            set('MaxStreams', 16);
-            set('VertexShaderVersion', 0xfffe0200); // vs_2_0: shaders run translated (gpu/Direct3DShader.ts)
+            deviceCaps(caps);
+            jniSetField(caps, 'RasterCaps:I', 0x1000000); // SCISSORTEST (read by the peer ABI).
             return D3D_OK;
         },
         '_GetAdapterIdentifier(IILjagdx/D3DADAPTER_IDENTIFIER;)I': (_self: object, _adapter: number, _flags: number, id: object) => {
@@ -64,7 +111,7 @@ export const IDirect3D: ScriptClass = {
             supported(backBufferFormat === D3DFMT_X8R8G8B8 || backBufferFormat === D3DFMT_A8R8G8B8),
         'CheckDeviceFormat(IIIIII)I': (_self: object, _adapter: number, _deviceType: number, _displayFormat: number, usage: number, _resourceType: number, format: number) => {
             if (usage & D3DUSAGE_DEPTHSTENCIL) return supported(DEPTH_FORMATS.has(format));
-            if (usage & D3DUSAGE_RENDERTARGET) return supported(format === D3DFMT_X8R8G8B8 || format === D3DFMT_A8R8G8B8);
+            if (usage & D3DUSAGE_RENDERTARGET) return supported(format === D3DFMT_X8R8G8B8 || format === D3DFMT_A8R8G8B8 || format === 113);
             return supported(textureFormat(format) !== null);
         },
         // WebGPU multisamples four times, which serves every level the client asks for.
@@ -79,23 +126,8 @@ export const IDirect3D: ScriptClass = {
             params: object | null,
             out: object
         ) => {
-            if (canvas === null) return D3DERR_NOTAVAILABLE;
-            const samples = params === null ? 0 : jniGetField<number>(params, 'MultiSampleType:I');
-            const created = createCanvasGlContext(canvas, { samples, supersample: true });
-            if (created === null) return D3DERR_NOTAVAILABLE;
-            let current: number;
-            try {
-                current = created.context.makeCurrent();
-            } catch {
-                current = GLContext.CONTEXT_NOT_CURRENT;
-            }
-            if (current === GLContext.CONTEXT_NOT_CURRENT) {
-                created.context.destroy();
-                created.drawable.setRealized(false);
-                return D3DERR_NOTAVAILABLE;
-            }
-            const device = new Direct3DDevice(created.drawable, created.context, created.gl);
-            if (params !== null) fillBackBufferSize(device, params);
+            const device = createDevice(canvas, params);
+            if (!device) return D3DERR_NOTAVAILABLE;
             peers.attachPeer(out, device);
             return D3D_OK;
         },

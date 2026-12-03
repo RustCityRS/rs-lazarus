@@ -21,6 +21,14 @@ use crate::types::{
     IrTerminator, IrType, LocalVar, StackReg,
 };
 
+mod dead_stores;
+mod discarded_reads;
+mod field_multipliers;
+
+pub use field_multipliers::{
+    FieldEncoding, decode_field_multipliers, decode_field_multipliers_with_encodings,
+};
+
 pub type StaticFieldKey = (String, String, String);
 pub type MethodKey = (String, String, String);
 /// Integer abstract domain tracking either an exact finite set of possible `i32` values
@@ -558,7 +566,7 @@ pub fn deobfuscate_method(
     // 8. Final CFG-level short-circuit `&&` / `||` folding, CFG cleanup + prune unused locals
     fold_short_circuit_branches(method);
     simplify_cfg(method);
-    prune_unused_declarations(method);
+    prune_unused_assignments(method, hierarchy);
 }
 
 /// Folds single-predecessor empty short-circuit conditional blocks (`if (a) goto T else goto B;
@@ -3271,14 +3279,16 @@ fn eval_range_int(
     match e {
         IrExpr::IntConst(v) => Some(IntDomain::singleton(*v)),
         IrExpr::Local(lv, _) => ranges.get(lv).cloned(),
-        IrExpr::GetStatic { field, .. } => lookup_const_int_field(
-            &field.owner,
-            &field.name,
-            &field.descriptor,
-            const_fields,
-            hierarchy,
-        )
-        .map(IntDomain::singleton),
+        // getstatic was resolved during lifting. A superclass can declare a different constant
+        // with this same name and descriptor.
+        IrExpr::GetStatic { field, .. } => const_fields
+            .get(&(
+                field.owner.clone(),
+                field.name.clone(),
+                field.descriptor.clone(),
+            ))
+            .copied()
+            .map(IntDomain::singleton),
         IrExpr::GetField {
             receiver, field, ..
         } if matches!(receiver.as_ref(), IrExpr::This(_)) => lookup_const_int_field(
@@ -3606,7 +3616,7 @@ pub fn fold_post_deobf_opaque_predicates(
                     simplify_int_obfuscations(m);
                     fold_short_circuit_branches(m);
                     simplify_cfg(m);
-                    prune_unused_declarations(m);
+                    prune_unused_assignments(m, hierarchy);
                 }
             }
         }
@@ -3629,6 +3639,7 @@ pub fn strip_dead_write_only_fields(
     hierarchy: &ClassHierarchy,
 ) -> HashSet<StaticFieldKey> {
     let mut declared_fields: HashSet<StaticFieldKey> = HashSet::new();
+    let mut volatile_fields = HashSet::new();
     for cf in classes {
         // Native code reads the fields of the classes that declare natives (e.g. `nativeid`)
         // without any bytecode doing so.
@@ -3637,13 +3648,20 @@ pub fn strip_dead_write_only_fields(
             continue;
         }
         for f in &cf.fields {
-            declared_fields.insert((cf.this_class.clone(), f.name.clone(), f.descriptor.clone()));
+            let key = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+            if f.access_flags
+                .has(lazarus_classfile::AccessFlags::VOLATILE_OR_BRIDGE)
+            {
+                volatile_fields.insert(key.clone());
+            }
+            declared_fields.insert(key);
         }
     }
 
     let mut pure_factories_and_ctors: Option<HashSet<MethodKey>> = None;
+    let mut discarded_reads = None;
 
-    for _ in 0..4 {
+    loop {
         let mut read_fields: HashSet<StaticFieldKey> = HashSet::new();
         for class_irs in lifted_by_class.iter() {
             for m in class_irs {
@@ -3676,7 +3694,7 @@ pub fn strip_dead_write_only_fields(
 
         let unread: HashSet<StaticFieldKey> = declared_fields
             .iter()
-            .filter(|k| !read_fields.contains(*k))
+            .filter(|k| !read_fields.contains(*k) && !volatile_fields.contains(*k))
             .cloned()
             .collect();
         if unread.is_empty() {
@@ -3685,12 +3703,19 @@ pub fn strip_dead_write_only_fields(
         let pure_string_factories = pure_factories_and_ctors.get_or_insert_with(|| {
             find_pure_string_factories(classes, lifted_by_class, hierarchy, &unread)
         });
+        let reads = discarded_reads.get_or_insert_with(|| {
+            discarded_reads::DiscardedReads::analyze(classes, lifted_by_class, hierarchy)
+        });
+        let is_unread = |field: &lazarus_classfile::MemberRef| {
+            unread.contains(&discarded_reads::field_key(hierarchy, field))
+        };
 
         let mut any_changed = false;
         for class_irs in lifted_by_class.iter_mut() {
             for m in class_irs.iter_mut() {
                 let mut method_changed = false;
                 let owner_cls = m.class_name.clone();
+                let non_null_params = reads.non_null_params(m);
                 for b in &mut m.blocks {
                     let mut new_stmts = Vec::with_capacity(b.stmts.len());
                     for s in b.stmts.drain(..) {
@@ -3701,31 +3726,14 @@ pub fn strip_dead_write_only_fields(
                             method_changed = true;
                             continue;
                         }
-                        match &s {
+                        let value = match &s {
                             IrStmt::PutField {
-                                receiver,
+                                receiver: IrExpr::This(_),
                                 field,
                                 value,
-                            } if matches!(receiver, IrExpr::This(_)) => {
-                                if let Some(k) = resolve_field_key(
-                                    &field.owner,
-                                    &field.name,
-                                    &field.descriptor,
-                                    &declared_fields,
-                                    hierarchy,
-                                ) && unread.contains(&k)
-                                {
-                                    method_changed = true;
-                                    if dead_field_rhs_has_side_effect(value, &pure_string_factories)
-                                    {
-                                        new_stmts.push(IrStmt::Expr(value.clone()));
-                                    }
-                                    continue;
-                                }
-                                new_stmts.push(s);
-                            }
+                            } if is_unread(field) => value,
                             IrStmt::PutStatic { field, value }
-                                if field.owner == owner_cls
+                                if (field.owner == owner_cls
                                     || matches!(
                                         value,
                                         IrExpr::IntConst(_)
@@ -3734,37 +3742,41 @@ pub fn strip_dead_write_only_fields(
                                             | IrExpr::DoubleConst(_)
                                             | IrExpr::Null
                                             | IrExpr::StringConst(_)
-                                    ) =>
+                                    ))
+                                    && is_unread(field) =>
                             {
-                                if let Some(k) = resolve_field_key(
-                                    &field.owner,
-                                    &field.name,
-                                    &field.descriptor,
-                                    &declared_fields,
-                                    hierarchy,
-                                ) && unread.contains(&k)
-                                {
-                                    method_changed = true;
-                                    if dead_field_rhs_has_side_effect(value, &pure_string_factories)
-                                    {
-                                        new_stmts.push(IrStmt::Expr(value.clone()));
-                                    }
-                                    continue;
-                                }
-                                new_stmts.push(s);
+                                value
+                            }
+                            IrStmt::Expr(value @ IrExpr::GetField { field, .. })
+                                if reads.is_plain(field) =>
+                            {
+                                value
                             }
                             IrStmt::Expr(value)
                                 if m.method_name == "<clinit>"
+                                    && !matches!(value, IrExpr::GetField { .. })
                                     && !dead_field_rhs_has_side_effect(
                                         value,
-                                        &pure_string_factories,
+                                        pure_string_factories,
                                     ) =>
                             {
                                 method_changed = true;
                                 continue;
                             }
-                            _ => new_stmts.push(s),
-                        }
+                            _ => {
+                                new_stmts.push(s);
+                                continue;
+                            }
+                        };
+                        method_changed = true;
+                        let effect = reads.discard(
+                            value,
+                            &owner_cls,
+                            &non_null_params,
+                            &new_stmts,
+                            pure_string_factories,
+                        );
+                        new_stmts.extend(effect);
                     }
                     b.stmts = new_stmts;
                 }
@@ -3774,7 +3786,7 @@ pub fn strip_dead_write_only_fields(
                     inline_single_use_locals_and_stacks(m);
                     fold_short_circuit_branches(m);
                     simplify_cfg(m);
-                    prune_unused_declarations(m);
+                    prune_unused_assignments(m, hierarchy);
                 }
             }
         }
@@ -3822,7 +3834,7 @@ pub fn strip_dead_write_only_fields(
 
     declared_fields
         .into_iter()
-        .filter(|k| !touched_fields.contains(k))
+        .filter(|k| !touched_fields.contains(k) && !volatile_fields.contains(k))
         .collect()
 }
 
@@ -3877,6 +3889,16 @@ fn dead_field_rhs_has_side_effect(
             args,
             ..
         } => {
+            // `java.lang.Math` computes a number from its arguments (only `random` has state)
+            if matches!(
+                method.owner.as_str(),
+                "java/lang/Math" | "java/lang/StrictMath"
+            ) && method.name != "random"
+            {
+                return args
+                    .iter()
+                    .any(|a| dead_field_rhs_has_side_effect(a, pure_string_factories));
+            }
             let key = (
                 method.owner.clone(),
                 method.name.clone(),
@@ -4689,25 +4711,40 @@ pub fn find_unused_dummy_params(
     let mut family_arg_impure: Vec<HashSet<usize>> =
         vec![HashSet::new(); families.family_members.len()];
     for m in &all_methods {
+        let mut visit = |expr: &IrExpr| {
+            let (owner, name, desc, args) = match expr {
+                IrExpr::Invoke { method, args, .. } => (
+                    &method.owner,
+                    method.name.as_str(),
+                    &method.descriptor,
+                    args,
+                ),
+                IrExpr::NewObject {
+                    class,
+                    ctor_desc,
+                    args,
+                } => (class, "<init>", ctor_desc, args),
+                _ => return,
+            };
+            let key = (owner.clone(), name.to_owned(), desc.clone());
+            if let Some(&fid) = families.target_to_family.get(&key) {
+                family_call_count[fid] += 1;
+                for (i, arg) in args.iter().enumerate() {
+                    if !crate::temps::can_discard(arg, hierarchy, |owner| {
+                        owner != m.class_name && classes_with_clinit.contains(owner)
+                    }) {
+                        family_arg_impure[fid].insert(i);
+                    }
+                }
+            }
+        };
         for b in &m.blocks {
             for s in &b.stmts {
-                collect_call_arg_purity_stmt(
-                    s,
-                    &m.class_name,
-                    &classes_with_clinit,
-                    &families.target_to_family,
-                    &mut family_call_count,
-                    &mut family_arg_impure,
-                );
+                for e in crate::temps::stmt_exprs(s) {
+                    crate::temps::visit_exprs_pub(e, &mut visit);
+                }
             }
-            collect_call_arg_purity_term(
-                &b.terminator,
-                &m.class_name,
-                &classes_with_clinit,
-                &families.target_to_family,
-                &mut family_call_count,
-                &mut family_arg_impure,
-            );
+            crate::temps::term_visit(&b.terminator, &mut visit);
         }
     }
 
@@ -4890,378 +4927,6 @@ fn ctors_remain_disambiguable(
         }
     }
     true
-}
-
-fn arg_has_side_effect_for_drop(
-    e: &IrExpr,
-    caller_class: &str,
-    classes_with_clinit: &HashSet<&str>,
-) -> bool {
-    match e {
-        IrExpr::GetStatic { field, .. } => {
-            field.owner != caller_class && classes_with_clinit.contains(field.owner.as_str())
-        }
-        IrExpr::BinOp { op, lhs, rhs, .. } => {
-            matches!(
-                op,
-                crate::types::BinOp::IDiv
-                    | crate::types::BinOp::IRem
-                    | crate::types::BinOp::LDiv
-                    | crate::types::BinOp::LRem
-            ) || arg_has_side_effect_for_drop(lhs, caller_class, classes_with_clinit)
-                || arg_has_side_effect_for_drop(rhs, caller_class, classes_with_clinit)
-        }
-        IrExpr::UnOp { operand, .. } => {
-            arg_has_side_effect_for_drop(operand, caller_class, classes_with_clinit)
-        }
-        _ => expr_has_side_effect(e),
-    }
-}
-
-fn collect_call_arg_purity_expr(
-    e: &IrExpr,
-    caller_class: &str,
-    classes_with_clinit: &HashSet<&str>,
-    target_to_family: &HashMap<MethodKey, usize>,
-    call_count: &mut [usize],
-    arg_impure: &mut [HashSet<usize>],
-) {
-    match e {
-        IrExpr::Invoke {
-            method,
-            receiver,
-            args,
-            ..
-        } => {
-            if let Some(r) = receiver {
-                collect_call_arg_purity_expr(
-                    r,
-                    caller_class,
-                    classes_with_clinit,
-                    target_to_family,
-                    call_count,
-                    arg_impure,
-                );
-            }
-            for a in args {
-                collect_call_arg_purity_expr(
-                    a,
-                    caller_class,
-                    classes_with_clinit,
-                    target_to_family,
-                    call_count,
-                    arg_impure,
-                );
-            }
-            let key = (
-                method.owner.clone(),
-                method.name.clone(),
-                method.descriptor.clone(),
-            );
-            if let Some(&fid) = target_to_family.get(&key) {
-                call_count[fid] += 1;
-                for (idx, a) in args.iter().enumerate() {
-                    if arg_has_side_effect_for_drop(a, caller_class, classes_with_clinit) {
-                        arg_impure[fid].insert(idx);
-                    }
-                }
-            }
-        }
-        IrExpr::NewObject {
-            class,
-            ctor_desc,
-            args,
-        } => {
-            for a in args {
-                collect_call_arg_purity_expr(
-                    a,
-                    caller_class,
-                    classes_with_clinit,
-                    target_to_family,
-                    call_count,
-                    arg_impure,
-                );
-            }
-            let key = (class.clone(), "<init>".to_string(), ctor_desc.clone());
-            if let Some(&fid) = target_to_family.get(&key) {
-                call_count[fid] += 1;
-                for (idx, a) in args.iter().enumerate() {
-                    if arg_has_side_effect_for_drop(a, caller_class, classes_with_clinit) {
-                        arg_impure[fid].insert(idx);
-                    }
-                }
-            }
-        }
-        IrExpr::BinOp { lhs, rhs, .. } => {
-            collect_call_arg_purity_expr(
-                lhs,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                rhs,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        IrExpr::UnOp { operand, .. }
-        | IrExpr::ArrayLength(operand)
-        | IrExpr::GetField {
-            receiver: operand, ..
-        }
-        | IrExpr::PostIncField {
-            receiver: operand, ..
-        }
-        | IrExpr::NewArray {
-            length: operand, ..
-        }
-        | IrExpr::CheckCast { expr: operand, .. }
-        | IrExpr::InstanceOf { expr: operand, .. } => {
-            collect_call_arg_purity_expr(
-                operand,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        IrExpr::ArrayLoad { array, index, .. } => {
-            collect_call_arg_purity_expr(
-                array,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                index,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        IrExpr::NewExternal { args, .. }
-        | IrExpr::MultiANewArray { dims: args, .. }
-        | IrExpr::ArrayInit { elements: args, .. }
-        | IrExpr::StringConcat(args) => {
-            for a in args {
-                collect_call_arg_purity_expr(
-                    a,
-                    caller_class,
-                    classes_with_clinit,
-                    target_to_family,
-                    call_count,
-                    arg_impure,
-                );
-            }
-        }
-        IrExpr::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            collect_call_arg_purity_cond(
-                cond,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                then_expr,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                else_expr,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        _ => {}
-    }
-}
-
-fn collect_call_arg_purity_stmt(
-    s: &IrStmt,
-    caller_class: &str,
-    classes_with_clinit: &HashSet<&str>,
-    target_to_family: &HashMap<MethodKey, usize>,
-    call_count: &mut [usize],
-    arg_impure: &mut [HashSet<usize>],
-) {
-    match s {
-        IrStmt::AssignLocal { value, .. }
-        | IrStmt::AssignTemp { value, .. }
-        | IrStmt::AssignStackReg { value, .. }
-        | IrStmt::PutStatic { value, .. }
-        | IrStmt::Expr(value)
-        | IrStmt::MonitorEnter(value)
-        | IrStmt::MonitorExit(value) => collect_call_arg_purity_expr(
-            value,
-            caller_class,
-            classes_with_clinit,
-            target_to_family,
-            call_count,
-            arg_impure,
-        ),
-        IrStmt::ArrayStore {
-            array,
-            index,
-            value,
-            ..
-        } => {
-            collect_call_arg_purity_expr(
-                array,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                index,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                value,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        IrStmt::PutField {
-            receiver, value, ..
-        } => {
-            collect_call_arg_purity_expr(
-                receiver,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                value,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-    }
-}
-
-fn collect_call_arg_purity_cond(
-    c: &IrCondition,
-    caller_class: &str,
-    classes_with_clinit: &HashSet<&str>,
-    target_to_family: &HashMap<MethodKey, usize>,
-    call_count: &mut [usize],
-    arg_impure: &mut [HashSet<usize>],
-) {
-    match c {
-        IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
-            collect_call_arg_purity_expr(
-                lhs,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_expr(
-                rhs,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-        IrCondition::IsNull { expr, .. } => collect_call_arg_purity_expr(
-            expr,
-            caller_class,
-            classes_with_clinit,
-            target_to_family,
-            call_count,
-            arg_impure,
-        ),
-        IrCondition::And(a, b) | IrCondition::Or(a, b) => {
-            collect_call_arg_purity_cond(
-                a,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-            collect_call_arg_purity_cond(
-                b,
-                caller_class,
-                classes_with_clinit,
-                target_to_family,
-                call_count,
-                arg_impure,
-            );
-        }
-    }
-}
-
-fn collect_call_arg_purity_term(
-    t: &IrTerminator,
-    caller_class: &str,
-    classes_with_clinit: &HashSet<&str>,
-    target_to_family: &HashMap<MethodKey, usize>,
-    call_count: &mut [usize],
-    arg_impure: &mut [HashSet<usize>],
-) {
-    match t {
-        IrTerminator::CondBranch { cond, .. } => collect_call_arg_purity_cond(
-            cond,
-            caller_class,
-            classes_with_clinit,
-            target_to_family,
-            call_count,
-            arg_impure,
-        ),
-        IrTerminator::Switch { expr, .. }
-        | IrTerminator::Return(Some(expr))
-        | IrTerminator::Throw(expr) => collect_call_arg_purity_expr(
-            expr,
-            caller_class,
-            classes_with_clinit,
-            target_to_family,
-            call_count,
-            arg_impure,
-        ),
-        _ => {}
-    }
 }
 
 fn collect_used_locals_skip_dropped_expr(
@@ -6266,7 +5931,7 @@ pub fn strip_monitors(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
             }
             simplify_cfg(method);
         }
-        prune_unused_declarations(method);
+        prune_unused_assignments(method, hierarchy);
     }
 }
 
@@ -8116,6 +7781,12 @@ fn rewrite_term_exprs(t: &mut IrTerminator, f: &mut impl FnMut(&mut IrExpr)) {
     }
 }
 
+/// Remove stores whose values cannot reach a read, preserving observable right-hand sides.
+pub fn prune_unused_assignments(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
+    dead_stores::prune(&mut method.blocks, &method.class_name, hierarchy);
+    prune_unused_declarations(method);
+}
+
 /// Removes locals and stack registers that are no longer referenced anywhere in the method
 /// (e.g. exception variables from stripped `RuntimeException` handlers or eliminated ZKM flow flags).
 fn prune_unused_declarations(method: &mut IrMethod) {
@@ -9312,98 +8983,96 @@ fn count_stack_reads_term(t: &IrTerminator, counts: &mut HashMap<StackReg, usize
 /// into a single `IrExpr::ArrayInit { elem, elements }` literal (e.g. `new Int32Array([-1, -1, ...])`).
 fn fold_array_initializers(method: &mut IrMethod) -> bool {
     let mut changed = false;
-
     for b in &mut method.blocks {
-        let mut i = 0;
-        while i < b.stmts.len() {
-            let candidate = match &b.stmts[i] {
-                IrStmt::AssignTemp {
-                    id,
-                    value:
-                        IrExpr::NewArray {
-                            elem,
-                            length: len_expr,
-                        },
-                    ..
-                } => {
-                    if let IrExpr::IntConst(n) = len_expr.as_ref()
-                        && *n >= 1
-                        && *n <= 512
-                    {
-                        Some((*id, elem.clone(), *n as usize))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            };
-
-            let Some((tid, elem, len)) = candidate else {
-                i += 1;
-                continue;
-            };
-
-            // Scan consecutive `ArrayStore { array: Temp(tid), index: IntConst(idx), value }`
-            let mut j = i + 1;
-            let mut filled = 0usize;
-            let default_elem = match &elem {
-                crate::types::ArrayElemType::Long => IrExpr::LongConst(0),
-                crate::types::ArrayElemType::Float => IrExpr::FloatConst(0.0),
-                crate::types::ArrayElemType::Double => IrExpr::DoubleConst(0.0),
-                crate::types::ArrayElemType::Ref(_) | crate::types::ArrayElemType::Array(_) => {
-                    IrExpr::Null
-                }
-                _ => IrExpr::IntConst(0),
-            };
-            let mut elements = vec![default_elem; len];
-            let mut seen_indices: HashSet<usize> = HashSet::new();
-
-            while j < b.stmts.len() {
-                if let IrStmt::ArrayStore {
-                    array: IrExpr::Temp(arr_id, _),
-                    index: IrExpr::IntConst(idx),
-                    value,
-                    ..
-                } = &b.stmts[j]
-                    && *arr_id == tid
-                    && *idx >= 0
-                    && (*idx as usize) < len
-                    // Element values are evaluated in index order in the literal, so ones with
-                    // effects may only fold while the stores come in increasing index order.
-                    && (!expr_has_side_effect(value)
-                        || matches!(value, IrExpr::GetStatic { .. })
-                        || seen_indices.iter().all(|&s| s < *idx as usize))
-                {
-                    let mut c = HashMap::new();
-                    count_temp_uses_expr(value, &mut c);
-                    if c.contains_key(&tid) {
-                        break;
-                    }
-                    let u = *idx as usize;
-                    if seen_indices.insert(u) {
-                        filled += 1;
-                    }
-                    elements[u] = value.clone();
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-
-            // Fold if all elements (or nearly all, or >= 2 elements in a small <= 32 array)
-            // were explicitly filled; unwritten slots retain their exact JVM zero/null default.
-            if filled >= 1 && (filled == len || filled + 2 >= len || len <= 32) {
-                if let IrStmt::AssignTemp { value, .. } = &mut b.stmts[i] {
-                    *value = IrExpr::ArrayInit { elem, elements };
-                }
-                b.stmts.drain((i + 1)..j);
+        for i in (0..b.stmts.len()).rev() {
+            let (defs, following) = b.stmts.split_at_mut(i + 1);
+            let folded = fold_array_stores(&mut defs[i], following);
+            if folded > 0 {
+                b.stmts.drain(i + 1..i + 1 + folded);
                 changed = true;
             }
-            i += 1;
         }
     }
-
     changed
+}
+
+/// Later passes inline completed rows, exposing more consecutive stores into the parent literal.
+fn fold_array_stores(def: &mut IrStmt, following: &[IrStmt]) -> usize {
+    use crate::types::ArrayElemType;
+
+    let IrStmt::AssignTemp {
+        id, value: init, ..
+    } = def
+    else {
+        return 0;
+    };
+    if !matches!(following.first(), Some(IrStmt::ArrayStore { array: IrExpr::Temp(dst, _), .. }) if dst == id)
+    {
+        return 0;
+    }
+    let (elem, mut elements) = match init {
+        IrExpr::NewArray { elem, length } => {
+            let IrExpr::IntConst(len @ 1..=512) = **length else {
+                return 0;
+            };
+            let default = match elem {
+                ArrayElemType::Long => IrExpr::LongConst(0),
+                ArrayElemType::Float => IrExpr::FloatConst(0.0),
+                ArrayElemType::Double => IrExpr::DoubleConst(0.0),
+                ArrayElemType::Ref(_) | ArrayElemType::Array(_) => IrExpr::Null,
+                _ => IrExpr::IntConst(0),
+            };
+            (elem.clone(), vec![default; len as usize])
+        }
+        IrExpr::ArrayInit { elem, elements } => (elem.clone(), elements.clone()),
+        _ => return 0,
+    };
+
+    // The literal evaluates in index order. Keep every non-atom (including reads of mutable
+    // state) in its original order and never discard its evaluation on a repeated store.
+    let mut last_ordered = elements.iter().rposition(|el| !el.is_pure_atom());
+    let mut written = HashSet::new();
+    let mut folded = 0;
+    for stmt in following {
+        let IrStmt::ArrayStore {
+            array: IrExpr::Temp(dst, _),
+            index: IrExpr::IntConst(index),
+            value,
+            ..
+        } = stmt
+        else {
+            break;
+        };
+        let index = *index as usize;
+        if dst != id || index >= elements.len() || !elements[index].is_pure_atom() {
+            break;
+        }
+        let mut uses = HashMap::new();
+        count_temp_uses_expr(value, &mut uses);
+        if uses.contains_key(id) {
+            break;
+        }
+        if !value.is_pure_atom() {
+            if last_ordered.is_some_and(|last| index <= last) {
+                break;
+            }
+            last_ordered = Some(index);
+        }
+        elements[index] = value.clone();
+        written.insert(index);
+        folded += 1;
+    }
+
+    // Avoid expanding a large, sparse allocation just to print its default values.
+    if folded == 0
+        || (matches!(init, IrExpr::NewArray { .. })
+            && elements.len() > 32
+            && written.len() + 2 < elements.len())
+    {
+        return 0;
+    }
+    *init = IrExpr::ArrayInit { elem, elements };
+    folded
 }
 
 /// Hoists pure, side-effect-free field initializers from `<init>` (when identical across all
@@ -9695,6 +9364,7 @@ fn hoist_unobserved_static_inits(
     }
 
     let mut taken: Vec<(usize, usize)> = Vec::new();
+    let mut constructs_owner = false;
     // fields given their value at the declaration by this pass
     let mut taken_fields: HashSet<(String, String)> = HashSet::new();
     for b in 0..n {
@@ -9791,6 +9461,8 @@ fn hoist_unobserved_static_inits(
                     }
                 };
                 if ok {
+                    constructs_owner |=
+                        matches!(value, IrExpr::NewObject { class, .. } if class == owner);
                     let key = (
                         field.owner.clone(),
                         field.name.clone(),
@@ -9804,6 +9476,19 @@ fn hoist_unobserved_static_inits(
             }
             seen.stmt(s);
         }
+    }
+    // A generated constructor runs its class initializer on first use. If part of that initializer
+    // stays lazy, constructing the class at module load would re-enter it before its fields exist.
+    // Keep the dependent field reads with their original assignments in that case.
+    if constructs_owner
+        && !(n == 1
+            && taken.len() == blocks[0].stmts.len()
+            && matches!(blocks[0].terminator, IrTerminator::Return(None)))
+    {
+        for (name, desc) in taken_fields {
+            hoisted.remove(&(owner.to_owned(), name, desc));
+        }
+        return;
     }
     taken.sort_unstable();
     for &(b, si) in taken.iter().rev() {
@@ -10342,7 +10027,9 @@ pub fn find_non_null_signatures(
 
         let mut seen_this_call = false;
         let mut assigned_here: HashMap<StaticFieldKey, IrExpr> = HashMap::new();
+        let mut read_before_write = HashSet::new();
         for s in &entry.stmts {
+            collect_all_field_reads_stmt(s, class_fields, hierarchy, &mut read_before_write);
             if let IrStmt::PutField {
                 receiver: IrExpr::This(_),
                 field,
@@ -10356,7 +10043,7 @@ pub fn find_non_null_signatures(
                     field.name.clone(),
                     field.descriptor.clone(),
                 );
-                if class_fields.contains(&fkey) {
+                if class_fields.contains(&fkey) && !read_before_write.contains(&fkey) {
                     assigned_here.entry(fkey).or_insert_with(|| value.clone());
                 }
             }
@@ -13624,6 +13311,336 @@ mod static_init_tests {
         }
     }
 
+    #[test]
+    fn pruning_unread_bindings_keeps_effects_and_reads_in_other_blocks() {
+        use crate::types::{BinOp, TypeBucket};
+        use lazarus_classfile::{BaseType, FieldType};
+
+        let mut cf = class(&["x", "stamp"]);
+        for f in &mut cf.fields {
+            f.descriptor = "I".into();
+            f.access_flags = AccessFlags::default();
+        }
+        cf.fields[1].access_flags = AccessFlags(AccessFlags::VOLATILE_OR_BRIDGE);
+        let hierarchy = ClassHierarchy::from_classes(&[cf]);
+        let read = |name| IrExpr::GetField {
+            receiver: Box::new(IrExpr::This("A".into())),
+            field: MemberRef {
+                descriptor: "I".into(),
+                ..field("A", name)
+            },
+            ty: IrType::Int,
+        };
+        let dead = LocalVar {
+            slot: 1,
+            bucket: TypeBucket::Int,
+        };
+        let live = LocalVar { slot: 2, ..dead };
+        let reg = StackReg {
+            slot: 0,
+            bucket: TypeBucket::Int,
+        };
+        let shift = IrExpr::BinOp {
+            op: BinOp::IShr,
+            ty: IrType::Int,
+            lhs: Box::new(read("x")),
+            rhs: Box::new(IrExpr::IntConst(9)),
+        };
+        let divide = IrExpr::BinOp {
+            op: BinOp::IDiv,
+            ty: IrType::Int,
+            lhs: Box::new(IrExpr::IntConst(1)),
+            rhs: Box::new(IrExpr::Local(live, IrType::Int)),
+        };
+        let live_store = IrStmt::AssignLocal {
+            dst: live,
+            value: IrExpr::IntConst(0),
+        };
+        let mut method = clinit(vec![], vec![], vec![]);
+        method.is_static = false;
+        method.method_name = "render".into();
+        method.descriptor = "()I".into();
+        method.return_type = ReturnType::Type(FieldType::Base(BaseType::Int));
+        method.blocks = vec![
+            block(
+                0,
+                vec![
+                    IrStmt::AssignLocal {
+                        dst: dead,
+                        value: shift,
+                    },
+                    IrStmt::AssignTemp {
+                        id: 1,
+                        ty: IrType::Int,
+                        value: IrExpr::Local(dead, IrType::Int),
+                    },
+                    IrStmt::AssignStackReg {
+                        reg,
+                        ty: IrType::Int,
+                        value: IrExpr::Temp(1, IrType::Int),
+                    },
+                    IrStmt::AssignTemp {
+                        id: 2,
+                        ty: IrType::Int,
+                        value: read("stamp"),
+                    },
+                    live_store.clone(),
+                ],
+                IrTerminator::Goto(1),
+            ),
+            block(
+                1,
+                vec![IrStmt::AssignLocal {
+                    dst: dead,
+                    value: divide.clone(),
+                }],
+                IrTerminator::Return(Some(IrExpr::Local(live, IrType::Int))),
+            ),
+        ];
+        method.locals = BTreeMap::from([(dead, IrType::Int), (live, IrType::Int)]);
+        method.stack_regs.insert(reg, IrType::Int);
+        prune_unused_assignments(&mut method, &hierarchy);
+        assert_eq!(
+            method.blocks[0].stmts,
+            [IrStmt::Expr(read("stamp")), live_store]
+        );
+        assert_eq!(method.blocks[1].stmts, [IrStmt::Expr(divide)]);
+        assert_eq!(method.locals, BTreeMap::from([(live, IrType::Int)]));
+        assert!(method.stack_regs.is_empty());
+    }
+
+    #[test]
+    fn removing_a_store_discards_the_field_value_but_preserves_receiver_effects() {
+        let mut cf = class(&["source", "dead", "observed"]);
+        for f in &mut cf.fields {
+            f.access_flags = AccessFlags::default();
+        }
+        cf.fields[2].access_flags = AccessFlags(AccessFlags::VOLATILE_OR_BRIDGE);
+        let classes = [cf];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let this = IrExpr::This("A".into());
+        let next = IrExpr::Invoke {
+            kind: InvokeKind::Static,
+            method: MemberRef {
+                descriptor: "()LA;".into(),
+                ..field("Factory", "next")
+            },
+            receiver: None,
+            args: vec![],
+            ret_ty: IrType::Ref("A".into()),
+        };
+        let read = |name, receiver| IrExpr::GetField {
+            field: field("A", name),
+            receiver: Box::new(receiver),
+            ty: IrType::Array(Box::new(ArrayElemType::Int)),
+        };
+        let write = |name, value| IrStmt::PutField {
+            field: field("A", name),
+            receiver: this.clone(),
+            value,
+        };
+        let volatile_read = read("observed", this.clone());
+        let volatile_write = write("observed", IrExpr::Null);
+        let body = vec![
+            write("source", IrExpr::Null),
+            write("dead", read("source", this.clone())),
+            write("dead", read("source", next.clone())),
+            write("dead", volatile_read.clone()),
+            volatile_write.clone(),
+        ];
+        let mut method = clinit(vec![], vec![], vec![]);
+        method.is_static = false;
+        method.method_name = "work".into();
+        method.blocks = vec![block(0, body, IrTerminator::Return(None))];
+        let mut methods = [vec![method]];
+        let dead = strip_dead_write_only_fields(&classes, &mut methods, &hierarchy);
+        assert_eq!(
+            dead,
+            HashSet::from([
+                ("A".into(), "source".into(), "[I".into()),
+                ("A".into(), "dead".into(), "[I".into())
+            ])
+        );
+        let stmts = &methods[0][0].blocks[0].stmts;
+        assert!(
+            matches!(&stmts[0], IrStmt::Expr(IrExpr::Invoke { method, args, .. })
+            if method.owner == "java/util/Objects" && method.name == "requireNonNull" && args == &[next])
+        );
+        assert_eq!(&stmts[1..], [IrStmt::Expr(volatile_read), volatile_write]);
+    }
+
+    #[test]
+    fn a_discarded_chain_needs_a_check_if_the_constructor_can_leak_a_null_field() {
+        let mut holder = class(&["link"]);
+        holder.this_class = "Holder".into();
+        holder.fields[0].descriptor = "LA;".into();
+        holder.fields[0].access_flags = AccessFlags::default();
+        let mut reader = class(&["holder", "payload"]);
+        reader.fields[0].descriptor = "LHolder;".into();
+        for f in &mut reader.fields {
+            f.access_flags = AccessFlags::default();
+        }
+        let classes = [holder, reader];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let link = MemberRef {
+            descriptor: "LA;".into(),
+            ..field("Holder", "link")
+        };
+        let outer = MemberRef {
+            descriptor: "LHolder;".into(),
+            ..field("A", "holder")
+        };
+        let get = |receiver, field: &MemberRef, ty| IrExpr::GetField {
+            field: field.clone(),
+            receiver: Box::new(receiver),
+            ty,
+        };
+        let holder_this = IrExpr::This("Holder".into());
+        let value = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: crate::types::TypeBucket::Ref,
+            },
+            IrType::Ref("A".into()),
+        );
+        let assign = IrStmt::PutField {
+            field: link.clone(),
+            receiver: holder_this.clone(),
+            value,
+        };
+        let check = IrStmt::Expr(IrExpr::Invoke {
+            kind: InvokeKind::Virtual,
+            method: MemberRef {
+                descriptor: "()V".into(),
+                ..field("A", "touch")
+            },
+            receiver: Some(Box::new(get(
+                holder_this.clone(),
+                &link,
+                IrType::Ref("A".into()),
+            ))),
+            args: vec![],
+            ret_ty: IrType::Void,
+        });
+        let publish = IrStmt::PutStatic {
+            field: MemberRef {
+                descriptor: "LHolder;".into(),
+                ..field("Registry", "saved")
+            },
+            value: holder_this,
+        };
+        let before = [IrStmt::PutField {
+            field: outer.clone(),
+            receiver: IrExpr::This("A".into()),
+            value: IrExpr::NewObject {
+                class: "Holder".into(),
+                ctor_desc: "(LA;)V".into(),
+                args: vec![IrExpr::This("A".into())],
+            },
+        }];
+        let load_holder = get(
+            IrExpr::This("A".into()),
+            &outer,
+            IrType::Ref("Holder".into()),
+        );
+        let read = get(load_holder.clone(), &link, IrType::Ref("A".into()));
+        let read = get(
+            read,
+            &field("A", "payload"),
+            IrType::Array(Box::new(ArrayElemType::Int)),
+        );
+        for (body, needs_check) in [
+            (vec![assign.clone(), check.clone()], false),
+            (vec![assign.clone(), publish, check.clone()], true),
+            (vec![assign.clone(), check.clone(), assign.clone()], true),
+            (vec![assign], true),
+        ] {
+            let mut ctor = clinit(vec![], vec![], vec![]);
+            ctor.class_name = "Holder".into();
+            ctor.method_name = "<init>".into();
+            ctor.descriptor = "(LA;)V".into();
+            ctor.is_static = false;
+            ctor.blocks = vec![block(0, body, IrTerminator::Return(None))];
+            let reads = discarded_reads::DiscardedReads::analyze(
+                &classes,
+                &[vec![ctor], vec![]],
+                &hierarchy,
+            );
+            assert_eq!(
+                reads
+                    .discard(&read, "A", &HashSet::new(), &before, &HashSet::new())
+                    .is_some(),
+                needs_check
+            );
+            // Without the local assignment the outer receiver is also nullable.
+            let effect = reads.discard(&read, "A", &HashSet::new(), &[], &HashSet::new());
+            let Some(IrStmt::Expr(IrExpr::Invoke { args, .. })) = effect else {
+                panic!("expected a receiver null check");
+            };
+            if needs_check {
+                assert!(
+                    matches!(&args[..], [IrExpr::GetField { receiver, field, .. }]
+                    if field == &link && matches!(receiver.as_ref(), IrExpr::Invoke { method, args, .. }
+                        if method.name == "requireNonNull" && args == std::slice::from_ref(&load_holder)))
+                );
+            } else {
+                assert_eq!(args, std::slice::from_ref(&load_holder));
+            }
+        }
+    }
+
+    /// JVMS §5.4.3.2. The 742 resize path writes the shell's width through the client subclass.
+    #[test]
+    fn inherited_static_fields_keep_their_declaring_owner() {
+        let base = class(&["width", "mode", "flags"]);
+        let mut interface = class(&["flags"]);
+        interface.this_class = "Config".into();
+        interface.access_flags = AccessFlags(AccessFlags::INTERFACE | AccessFlags::ABSTRACT);
+        let mut child = class(&["mode"]);
+        child.this_class = "B".into();
+        child.super_class = Some("A".into());
+        child.interfaces.push("Config".into());
+        child.fields[0].descriptor = "I".into();
+        let hierarchy = ClassHierarchy::from_classes(&[base, interface, child]);
+
+        for (name, owner) in [("width", "A"), ("mode", "A"), ("flags", "Config")] {
+            assert_eq!(
+                hierarchy.resolve_static_field(field("B", name)),
+                field(owner, name)
+            );
+        }
+        let child_mode = MemberRef {
+            descriptor: "I".into(),
+            ..field("B", "mode")
+        };
+        assert_eq!(
+            hierarchy.resolve_static_field(child_mode.clone()),
+            child_mode
+        );
+        let unknown = field("external/C", "width");
+        assert_eq!(hierarchy.resolve_static_field(unknown.clone()), unknown);
+    }
+
+    /// JVMS §6.5 getstatic reads the resolved field even if an ancestor has a constant of the same name.
+    #[test]
+    fn a_subclass_field_does_not_fold_to_a_hidden_superclass_constant() {
+        let mut base = class(&["width"]);
+        base.fields[0].descriptor = "I".into();
+        let mut child = base.clone();
+        child.this_class = "B".into();
+        child.super_class = Some("A".into());
+        let hierarchy = ClassHierarchy::from_classes(&[base, child]);
+        let constants = HashMap::from([(("A".into(), "width".into(), "I".into()), 765)]);
+        let read = IrExpr::GetStatic {
+            field: MemberRef {
+                descriptor: "I".into(),
+                ..field("B", "width")
+            },
+            ty: IrType::Int,
+        };
+        assert!(eval_range_int(&read, &HashMap::new(), &constants, &hierarchy).is_none());
+    }
+
     fn put(name: &str, value: IrExpr) -> IrStmt {
         IrStmt::PutStatic {
             field: field("A", name),
@@ -13642,6 +13659,109 @@ mod static_init_tests {
         IrExpr::NewArray {
             elem: ArrayElemType::Int,
             length: Box::new(n),
+        }
+    }
+
+    fn array_temp(id: u32, init: IrExpr) -> (IrStmt, IrExpr) {
+        let ty = init.ty();
+        (
+            IrStmt::AssignTemp {
+                id,
+                ty: ty.clone(),
+                value: init,
+            },
+            IrExpr::Temp(id, ty),
+        )
+    }
+
+    fn store(array: &IrExpr, index: i32, value: IrExpr) -> IrStmt {
+        let IrType::Array(elem) = array.ty() else {
+            unreachable!()
+        };
+        IrStmt::ArrayStore {
+            elem: *elem,
+            array: array.clone(),
+            index: IrExpr::IntConst(index),
+            value,
+        }
+    }
+
+    #[test]
+    fn nested_rows_fold_into_the_static_field_with_their_default_slots() {
+        let elem = ArrayElemType::Array(Box::new(ArrayElemType::Int));
+        let (alloc_rows, rows) = array_temp(
+            0,
+            IrExpr::NewArray {
+                elem: elem.clone(),
+                length: Box::new(IrExpr::IntConst(3)),
+            },
+        );
+        let empty_row = new_ints(IrExpr::IntConst(2));
+        let (alloc_row, row) = array_temp(1, empty_row.clone());
+        let field = MemberRef {
+            descriptor: "[[I".into(),
+            ..field("A", "rows")
+        };
+        let stmts = vec![
+            alloc_rows,
+            store(&rows, 0, empty_row.clone()),
+            alloc_row,
+            store(&row, 1, IrExpr::IntConst(7)),
+            store(&rows, 2, row),
+            IrStmt::PutStatic {
+                field: field.clone(),
+                value: rows,
+            },
+        ];
+        let mut m = clinit(stmts, vec![], vec![]);
+        deobfuscate_method(
+            &mut m,
+            &BTreeSet::new(),
+            &ParamRangeMap::new(),
+            &HashMap::new(),
+            &ClassHierarchy::from_classes(&[]),
+        );
+
+        let filled_row = IrExpr::ArrayInit {
+            elem: ArrayElemType::Int,
+            elements: vec![IrExpr::IntConst(0), IrExpr::IntConst(7)],
+        };
+        assert_eq!(
+            m.blocks[0].stmts,
+            [IrStmt::PutStatic {
+                field,
+                value: IrExpr::ArrayInit {
+                    elem,
+                    elements: vec![empty_row, IrExpr::Null, filled_row]
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn extending_a_literal_preserves_reads_and_bounds_checks() {
+        let elem = ArrayElemType::Array(Box::new(ArrayElemType::Int));
+        let (init, rows) = array_temp(
+            0,
+            IrExpr::ArrayInit {
+                elem: elem.clone(),
+                elements: vec![IrExpr::Null, get("B", "row"), IrExpr::Null],
+            },
+        );
+        let read_row = IrExpr::ArrayLoad {
+            elem,
+            array: Box::new(rows.clone()),
+            index: Box::new(IrExpr::IntConst(1)),
+        };
+        for write in [
+            store(&rows, 1, IrExpr::Null),    // would drop a static read
+            store(&rows, 0, get("C", "row")), // would reorder static reads
+            store(&rows, 2, read_row),        // needs the partially initialized array
+            store(&rows, 3, IrExpr::Null),    // would throw
+        ] {
+            let mut def = init.clone();
+            assert_eq!(fold_array_stores(&mut def, &[write]), 0);
+            assert_eq!(def, init);
         }
     }
 

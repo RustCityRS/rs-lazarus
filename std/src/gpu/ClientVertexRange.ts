@@ -1,6 +1,5 @@
 import type Buffer from '../java/nio/Buffer';
 import { bufferElementSize } from '../java/nio/BufferBytes';
-import { GLX as E } from './GlEnums';
 import type { ArrayPointer } from './GlState';
 
 // OpenGL captures a client pointer's byte address when the pointer is specified. DrawElements may
@@ -54,13 +53,13 @@ export class ClientVertexRanges {
 export function includeClientPointer(ranges: Map<Buffer, ClientVertexRange> | ClientVertexRanges, buffer: Buffer, pointer: ArrayPointer, highest: number): void {
     const elementBytes = bufferElementSize(buffer);
     const start = pointer.offset + pointer.clientPosition * elementBytes;
-    const componentBytes = pointer.type === E.GL_FLOAT ? 4 : 1;
+    const componentBytes = pointer.componentBytes;
     const width = pointer.size * componentBytes;
     const stride = pointer.stride || width;
     const end = start + highest * stride + width;
     if (start < 0 || end > buffer.capacity() * elementBytes) throw new RangeError('indexed draw exceeds client vertex store');
     // These attributes are repacked individually into aligned float4 values. They consume no shared GPU slice.
-    if (start & 3 || stride & 3 || (componentBytes === 1 && pointer.size !== 4)) return;
+    if (start & 3 || stride & 3 || pointer.directFormat === undefined) return;
     const range = ranges.get(buffer);
     if (range === undefined) {
         if (ranges instanceof ClientVertexRanges) ranges.add(buffer, start, end);

@@ -31,3 +31,9 @@ fn fs() -> ClearOut {
     out.depth = params.depth;
     return out;
 }
+
+// glClear on a framebuffer with only a color attachment.
+@fragment
+fn fsColor() -> @location(0) vec4f {
+    return params.color;
+}

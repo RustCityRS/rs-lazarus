@@ -1,6 +1,0 @@
-[
-    { "name": "225", "client": 31592, "mapping": "mappings/225.tsv", "soundfont": "std/csrc/tinymidipcm/SCC1_Florestan.sf2" },
-    { "name": "289", "client": 32947, "mapping": "mappings/289.tsv", "soundfont": "std/csrc/tinymidipcm/SCC1_Florestan.sf2" },
-    { "name": "530", "client": 31311, "overlay": 31269, "mapping": "mappings/530.tsv" },
-    { "name": "647", "client": 31063, "mapping": "mappings/647.tsv" }
-]

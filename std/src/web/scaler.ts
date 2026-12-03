@@ -317,6 +317,86 @@ export class SharpUpscaler {
     }
 }
 
+/** Presents an AWT canvas directly at native device-pixel size and uses the Sharp overlay at other sizes. */
+export class ScaledCanvasPresenter {
+    private readonly upscaler: SharpUpscaler;
+    private started = false;
+    private scheduled = false;
+    private visible = false;
+    private destroyed = false;
+    private dstW = 0;
+    private dstH = 0;
+
+    constructor(
+        private readonly source: HTMLCanvasElement | OffscreenCanvas,
+        private readonly target: HTMLCanvasElement | OffscreenCanvas,
+        private readonly onMode: (visible: boolean) => void,
+    ) {
+        this.upscaler = new SharpUpscaler(target, (ready) => {
+            if (ready) this.requestFrame();
+            else this.show(false);
+        });
+    }
+
+    /** The page layout supplies the displayed size in device pixels for either canvas host. */
+    resize(width: number, height: number): void {
+        this.dstW = width;
+        this.dstH = height;
+        this.requestFrame();
+    }
+
+    /** An AWT paint or resize presents the most recent source image on the next display frame. */
+    requestFrame(): void {
+        if (this.destroyed) return;
+        if (!this.needsScaling()) {
+            this.show(false);
+            return;
+        }
+        if (!this.started) {
+            this.started = true;
+            void this.upscaler.init();
+            return;
+        }
+        if (!this.upscaler.ready || this.scheduled) return;
+        this.scheduled = true;
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(this.render);
+        else setTimeout(this.render, 16);
+    }
+
+    /** The software canvas already supplies every display pixel at its native backing size. */
+    private needsScaling(): boolean {
+        const { width, height } = this.source;
+        return width > 0 && height > 0 && this.dstW > 0 && this.dstH > 0 && (width !== this.dstW || height !== this.dstH);
+    }
+
+    /** The host shows the Sharp overlay only while it contains the displayed image. */
+    private show(visible: boolean): void {
+        if (this.visible === visible) return;
+        this.visible = visible;
+        this.onMode(visible);
+    }
+
+    /** A display frame uses the most recent size, including resizes since the paint was queued. */
+    private readonly render = (): void => {
+        this.scheduled = false;
+        if (!this.upscaler.ready) return;
+        if (!this.needsScaling()) {
+            this.show(false);
+            return;
+        }
+        if (this.target.width !== this.dstW) this.target.width = this.dstW;
+        if (this.target.height !== this.dstH) this.target.height = this.dstH;
+        this.upscaler.render(this.source);
+        this.show(this.upscaler.ready);
+    };
+
+    /** Releases the software canvas's optional Sharp overlay when the host closes. */
+    destroy(): void {
+        this.destroyed = true;
+        this.upscaler.destroy();
+    }
+}
+
 /**
  * Baked-in revision-agnostic viewport auto-sizer + WebGPU Sharp upscaler with automatic
  * CPU Smooth (`image-rendering: auto`) fallback when WebGPU is unavailable or lost.
@@ -327,11 +407,10 @@ export class CanvasScaler {
     private readonly wrap: HTMLDivElement;
     private readonly gpuCanvas: HTMLCanvasElement;
     private readonly abort = new AbortController();
-    private readonly upscaler: SharpUpscaler;
+    private readonly upscaler: ScaledCanvasPresenter;
 
-    private dirty = false;
-    private rafId: number | null = null;
     private resizeObserver: ResizeObserver | null = null;
+    private devicePixelRatio = 1;
 
     constructor(sourceCanvas: HTMLCanvasElement) {
         this.sourceCanvas = sourceCanvas;
@@ -354,35 +433,19 @@ export class CanvasScaler {
         // copyExternalImageToTexture runs; Chrome rejects contextless canvases with OperationError.
         this.sourceCanvas.getContext('2d');
 
-        this.upscaler = new SharpUpscaler(this.gpuCanvas, () => {
-            this.applyMode();
-            this.markDirty();
+        this.upscaler = new ScaledCanvasPresenter(sourceCanvas, this.gpuCanvas, (visible) => {
+            this.gpuCanvas.style.display = visible ? 'block' : 'none';
         });
 
-        // Start in CPU Smooth immediately while WebGPU initializes asynchronously
-        this.applyMode();
+        this.sourceCanvas.style.imageRendering = 'auto';
         this.applyAutoSize();
 
         registerCanvasPresenter(this.sourceCanvas, (resized) => {
-            if (resized) {
-                this.applyAutoSize();
-            }
-            this.markDirty();
+            if (resized || this.devicePixelRatio !== (window.devicePixelRatio || 1)) this.applyAutoSize();
+            else this.upscaler.requestFrame();
         });
 
         this.bindEvents();
-        void this.upscaler.init();
-    }
-
-    private applyMode(): void {
-        if (this.upscaler.ready) {
-            this.gpuCanvas.style.display = 'block';
-            this.sourceCanvas.style.imageRendering = 'auto';
-            this.syncGpuBackingSize();
-        } else {
-            this.gpuCanvas.style.display = 'none';
-            this.sourceCanvas.style.imageRendering = 'auto';
-        }
     }
 
     private bindEvents(): void {
@@ -391,15 +454,13 @@ export class CanvasScaler {
         document.addEventListener('fullscreenchange', () => this.applyAutoSize(), { signal });
 
         if (typeof ResizeObserver !== 'undefined') {
-            this.resizeObserver = new ResizeObserver(() => {
-                this.syncGpuBackingSize();
-                this.markDirty();
-            });
+            this.resizeObserver = new ResizeObserver(() => this.syncGpuBackingSize());
             this.resizeObserver.observe(this.sourceCanvas);
         }
     }
 
     private applyAutoSize(): void {
+        this.devicePixelRatio = window.devicePixelRatio || 1;
         const srcW = Math.max(1, this.sourceCanvas.width | 0);
         const srcH = Math.max(1, this.sourceCanvas.height | 0);
         const { width: cssW, height: cssH } = fitCanvasCss(srcW, srcH);
@@ -412,27 +473,8 @@ export class CanvasScaler {
     }
 
     private syncGpuBackingSize(): void {
-        if (!this.upscaler.ready) return;
-        const { width: targetW, height: targetH } = deviceBackingSize(this.sourceCanvas);
-        if (this.gpuCanvas.width !== targetW || this.gpuCanvas.height !== targetH) {
-            this.gpuCanvas.width = targetW;
-            this.gpuCanvas.height = targetH;
-        }
-    }
-
-    private markDirty(): void {
-        if (!this.upscaler.ready) return;
-        this.dirty = true;
-        if (this.rafId === null && typeof requestAnimationFrame !== 'undefined') {
-            this.rafId = requestAnimationFrame(() => {
-                this.rafId = null;
-                if (this.dirty) {
-                    this.dirty = false;
-                    this.syncGpuBackingSize();
-                    this.upscaler.render(this.sourceCanvas);
-                }
-            });
-        }
+        const { width, height } = deviceBackingSize(this.sourceCanvas);
+        this.upscaler.resize(width, height);
     }
 
     destroy(): void {
@@ -440,10 +482,6 @@ export class CanvasScaler {
         this.abort.abort();
         this.resizeObserver?.disconnect();
         this.resizeObserver = null;
-        if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-            cancelAnimationFrame(this.rafId);
-            this.rafId = null;
-        }
         this.upscaler.destroy();
     }
 }

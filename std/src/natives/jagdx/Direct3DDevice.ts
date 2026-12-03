@@ -16,7 +16,7 @@ import { GLX as E } from '../../gpu/GlEnums';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import GLContext from '../../javax/media/opengl/GLContext';
 import * as memory from '../memory';
-import type { NativeObject } from '../peers';
+import { addRef, createPeer, peerObject, release, type NativeObject } from '../peers';
 import {
     D3D_OK,
     D3DERR_INVALIDCALL,
@@ -29,7 +29,7 @@ import {
     LightStruct,
     type LockBufferStruct,
     type ShaderResource,
-    type SurfaceResource,
+    SurfaceResource,
     TextureResource,
     type TextureFormat,
     type TextureKind,
@@ -273,6 +273,10 @@ export default class Direct3DDevice implements NativeObject {
     /** Texture stages the driver's indexed draws read. */
     readonly units: number;
     private disposed = false;
+    private backBuffer = 0n;
+    private windowDepth = 0n;
+    private colorTarget = 0n;
+    private depthTarget = 0n;
 
     private readonly renderStates = new Int32Array(256);
     private readonly renderFloats = new Float32Array(this.renderStates.buffer);
@@ -355,6 +359,7 @@ export default class Direct3DDevice implements NativeObject {
 
     dispose(): void {
         if (this.disposed) return;
+        this.releaseTargets();
         this.disposed = true;
         if (GLContext.getCurrent() === this.context) this.context.release();
         this.context.destroy();
@@ -381,6 +386,7 @@ export default class Direct3DDevice implements NativeObject {
     /** Direct3D's default state, as after CreateDevice or Reset. */
     reset(): void {
         const gl = this.gl;
+        this.releaseTargets();
         this.renderStateApplied.fill(0);
         gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -421,6 +427,8 @@ export default class Direct3DDevice implements NativeObject {
         this.viewportDirty = this.projectionDirty = this.modelviewDirty = this.lightsDirty = true;
         this.fogDirty = this.lightingDirty = this.arraysDirty = this.stagesDirty = true;
         this.factorDirty = this.solidViewProjectionDirty = true;
+        this.colorTarget = this.windowSurface(false);
+        this.depthTarget = this.windowSurface(true);
     }
 
     // ---- render, stage and sampler states -------------------------------------------------------
@@ -713,7 +721,7 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     private applyViewport(): void {
-        const [, height] = this.windowSize();
+        const height = peerObject<SurfaceResource>(this.colorTarget)?.height ?? this.windowSize()[1];
         if (!this.viewportDirty && height === this.appliedHeight) return;
         const gl = this.gl;
         const v = this.viewport;
@@ -1237,8 +1245,8 @@ export default class Direct3DDevice implements NativeObject {
         return this.draw('DrawPrimitive', () => this.gl.glDrawArrays(mode, first, count));
     }
 
-    drawIndexedPrimitive(type: number, baseVertex: number, firstIndex: number, primitives: number): number {
-        const indices = this.indices;
+    /** IDirect3DDevice9::DrawIndexedPrimitive and 742 jagdx.IDirect3DDevice.DrawIndexedPrimitiveIB. */
+    drawIndexedPrimitive(type: number, baseVertex: number, firstIndex: number, primitives: number, indices = this.indices): number {
         if (type < 1 || type > 6 || firstIndex < 0 || primitives < 0 || indices === null) return D3DERR_INVALIDCALL;
         return this.draw('DrawIndexedPrimitive', () => {
             this.gl.glBindBufferARB(E.GL_ELEMENT_ARRAY_BUFFER, indices.name);
@@ -1251,7 +1259,7 @@ export default class Direct3DDevice implements NativeObject {
         if (!this.ensureCurrent()) return D3D_OK;
         this.applyViewport();
         const gl = this.gl;
-        const [, height] = this.windowSize();
+        const height = peerObject<SurfaceResource>(this.colorTarget)?.height ?? this.windowSize()[1];
         const v = this.viewport;
         let left = v.x;
         let top = v.y;
@@ -1292,7 +1300,8 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     present(): number {
-        if (this.ensureCurrent()) this.drawable.swapBuffers();
+        if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
+        this.drawable.swapBuffers();
         return D3D_OK;
     }
 
@@ -1359,7 +1368,8 @@ export default class Direct3DDevice implements NativeObject {
         return true;
     }
 
-    createTexture(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number): TextureResource | null {
+    /** IDirect3DDevice9::CreateTexture, CreateCubeTexture and CreateVolumeTexture. */
+    createTexture(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number, pool = 0): TextureResource | null {
         const format: TextureFormat | null = textureFormat(d3dFormat);
         if (format === null || width <= 0 || height <= 0 || depth <= 0 || (kind === 'cube' && width !== height)) return null;
         const gl = this.gl;
@@ -1368,7 +1378,7 @@ export default class Direct3DDevice implements NativeObject {
         const autoMipmap = (usage & D3DUSAGE_AUTOGENMIPMAP) !== 0;
         const chain = 1 + Math.floor(Math.log2(Math.max(width, height, depth)));
         const count = autoMipmap ? 1 : levels === 0 ? chain : Math.min(levels, chain);
-        const texture = new TextureResource(this, ids[0], kind, format, width, height, depth, count, autoMipmap);
+        const texture = new TextureResource(this, ids[0], kind, format, width, height, depth, count, autoMipmap, pool);
         this.bindForUpdate(texture);
         for (let level = 0; level < count; level++) {
             const w = Math.max(1, width >> level);
@@ -1387,6 +1397,172 @@ export default class Direct3DDevice implements NativeObject {
         this.gl.glDeleteTextures(1, new Int32Array([texture.name]), 0);
         for (let u = 0; u < this.unitTexture.length; u++) if (this.unitTexture[u] === texture.name) this.unitTexture[u] = -1;
         this.stagesDirty = true;
+    }
+
+    /** 742 jagdx Upload/Download copies rows between a D3DLOCKED_RECT or D3DLOCKED_BOX and a direct buffer. */
+    transferTexture(texture: TextureResource, upload: boolean, face: number, level: number, x: number, y: number, z: number,
+        width: number, height: number, depth: number, pitch: number, address: bigint): number {
+        if (level < 0 || level >= texture.levels || face < 0 || face >= (texture.kind === 'cube' ? 6 : 1)) return D3DERR_INVALIDCALL;
+        const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
+        const bpp = texture.format.bytes, row = width * bpp;
+        if (!pitch) pitch = row;
+        if (x < 0 || y < 0 || z < 0 || width <= 0 || height <= 0 || depth <= 0 || x + width > w || y + height > h || z + depth > d || pitch < row) return D3DERR_INVALIDCALL;
+        const size = (depth * height - 1) * pitch + row;
+        if (!memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
+        const bytes = memory.view(address, size);
+        this.bindForUpdate(texture);
+        const target = texture.kind === 'cube' ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : glTarget(texture.kind);
+        const format = texture.format.format;
+        const type = texture.format.type ?? E.GL_UNSIGNED_BYTE;
+        if (upload) {
+            let packed = bytes;
+            if (pitch !== row) {
+                packed = new Uint8Array(row * height * depth);
+                for (let i = 0; i < height * depth; i++) packed.set(bytes.subarray(i * pitch, i * pitch + row), i * row);
+            }
+            const pixels = ByteBuffer.wrap(packed);
+            if (texture.kind === '3d') this.gl.glTexSubImage3D(target, level, x, y, z, width, height, depth, format, type, pixels);
+            else this.gl.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+            if (texture.autoMipmap && level === 0) {
+                this.gl.glGenerateMipmapEXT(glTarget(texture.kind));
+                texture.mipmapped = true;
+                texture.minFilter = -1;
+            }
+        } else if (x === 0 && y === 0 && z === 0 && width === w && height === h && depth === d && pitch === row) {
+            this.gl.glGetTexImage(target, level, format, type, bytes);
+        } else {
+            const full = new Uint8Array(w * h * d * bpp);
+            this.gl.glGetTexImage(target, level, format, type, full);
+            for (let slice = 0; slice < depth; slice++) {
+                for (let line = 0; line < height; line++) {
+                    const start = (((z + slice) * h + y + line) * w + x) * bpp;
+                    bytes.set(full.subarray(start, start + row), (slice * height + line) * pitch);
+                }
+            }
+        }
+        return D3D_OK;
+    }
+
+    /** IDirect3DDevice9::UpdateTexture copies matching mip levels from D3DPOOL_SYSTEMMEM to D3DPOOL_DEFAULT. */
+    updateTexture(source: TextureResource, dest: TextureResource): number {
+        if (source.device !== this || dest.device !== this || source.pool !== 2 || dest.pool !== 0 ||
+            source.kind !== dest.kind || source.format !== dest.format || source.autoMipmap && !dest.autoMipmap) return D3DERR_INVALIDCALL;
+        let first = 0;
+        while (first < source.levels && (Math.max(1, source.width >> first) !== dest.width ||
+            Math.max(1, source.height >> first) !== dest.height || Math.max(1, source.depth >> first) !== dest.depth)) first++;
+        if (first + dest.levels > source.levels || (!dest.autoMipmap && first + dest.levels !== source.levels)) return D3DERR_INVALIDCALL;
+        const scratch = memory.allocate(dest.width * dest.height * dest.depth * dest.format.bytes);
+        try {
+            for (let face = 0; face < (dest.kind === 'cube' ? 6 : 1); face++) {
+                for (let level = 0; level < dest.levels; level++) {
+                    const w = Math.max(1, dest.width >> level), h = Math.max(1, dest.height >> level), d = Math.max(1, dest.depth >> level);
+                    const read = this.transferTexture(source, false, face, first + level, 0, 0, 0, w, h, d, 0, scratch);
+                    if (read !== D3D_OK) return read;
+                    const write = this.transferTexture(dest, true, face, level, 0, 0, 0, w, h, d, 0, scratch);
+                    if (write !== D3D_OK) return write;
+                }
+            }
+            return D3D_OK;
+        } finally {
+            memory.free(scratch);
+        }
+    }
+
+    /** IDirect3DDevice9::GetBackBuffer and GetDepthStencilSurface return referenced swap-chain surfaces. */
+    windowSurface(depth: boolean): bigint {
+        let h = depth ? this.windowDepth : this.backBuffer;
+        if (!h) {
+            const [w, height] = this.windowSize();
+            h = createPeer(new SurfaceResource(depth ? 'depth' : 'window', w, height, this));
+            if (depth) this.windowDepth = h;
+            else this.backBuffer = h;
+        }
+        addRef(h);
+        return h;
+    }
+
+    /** IDirect3DDevice9::GetRenderTarget/GetDepthStencilSurface return the surface currently bound. */
+    getSurface(depth: boolean): bigint {
+        const h = depth ? this.depthTarget : this.colorTarget;
+        if (h) addRef(h);
+        return h;
+    }
+
+    /** IDirect3DDevice9::Reset and Destroy drop device-owned references to the old swap chain and targets. */
+    private releaseTargets(): void {
+        for (const h of [this.colorTarget, this.depthTarget, this.backBuffer, this.windowDepth]) if (h) release(h);
+        this.colorTarget = this.depthTarget = this.backBuffer = this.windowDepth = 0n;
+        this.gl.glBindFramebufferEXT(E.GL_FRAMEBUFFER_EXT, 0);
+    }
+
+    /** IDirect3DDevice9::CreateRenderTarget/CreateDepthStencilSurface allocate a color or depth renderbuffer. */
+    createSurface(depth: boolean, w: number, h: number, format: number, samples: number): bigint {
+        if (w <= 0 || h <= 0) return 0n;
+        const internal = depth ? (format === 80 ? E.GL_DEPTH_COMPONENT16 : E.GL_DEPTH_COMPONENT24) : textureFormat(format)?.internal;
+        if (!internal) return 0n;
+        const ids = new Int32Array(1);
+        this.gl.glGenRenderbuffersEXT(1, ids, 0);
+        this.gl.glBindRenderbufferEXT(E.GL_RENDERBUFFER_EXT, ids[0]);
+        this.gl.glRenderbufferStorageMultisampleEXT(E.GL_RENDERBUFFER_EXT, samples, internal, w, h);
+        const surface = new SurfaceResource(depth ? 'depth' : 'target', w, h, this, 0n, 0, format);
+        surface.renderbuffer = ids[0];
+        return createPeer(surface);
+    }
+
+    /** IDirect3DTexture9::GetSurfaceLevel keeps the parent texture alive until the surface is released. */
+    surfaceLevel(textureHandle: bigint, level: number): bigint {
+        const tex = peerObject<TextureResource>(textureHandle);
+        if (!tex || level < 0 || level >= tex.levels) return 0n;
+        addRef(textureHandle);
+        return createPeer(new SurfaceResource('target', Math.max(1, tex.width >> level), Math.max(1, tex.height >> level), this, textureHandle, level, tex.format.d3d));
+    }
+
+    /** IDirect3DSurface9::Release tears down the backing framebuffer, renderbuffer and parent reference. */
+    deleteSurface(surface: SurfaceResource): void {
+        if (!this.disposed) {
+            if (surface.framebuffer) this.gl.glDeleteFramebuffersEXT(1, Int32Array.of(surface.framebuffer), 0);
+            if (surface.renderbuffer) this.gl.glDeleteRenderbuffersEXT(1, Int32Array.of(surface.renderbuffer), 0);
+        }
+        if (surface.textureHandle) release(surface.textureHandle);
+    }
+
+    /** Direct3D color targets are top-down, both in the swap chain and in renderable texture levels. */
+    private bindSurface(target: number, surface: SurfaceResource | null): void {
+        const gl = this.gl;
+        if (!surface || surface.kind === 'window') {
+            gl.glBindFramebufferEXT(target, 0);
+            return;
+        }
+        if (!surface.framebuffer) {
+            surface.framebuffer = gl.createDirect3DFramebuffer();
+            gl.glBindFramebufferEXT(target, surface.framebuffer);
+            const texture = peerObject<TextureResource>(surface.textureHandle);
+            if (texture) gl.glFramebufferTexture2DEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_TEXTURE_2D, texture.name, surface.level);
+            else gl.glFramebufferRenderbufferEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_RENDERBUFFER_EXT, surface.renderbuffer);
+        } else gl.glBindFramebufferEXT(target, surface.framebuffer);
+    }
+
+    /** IDirect3DDevice9::SetRenderTarget/SetDepthStencilSurface take a reference while the target is bound. */
+    setSurface(depth: boolean, handle: bigint): number {
+        const surface = peerObject<SurfaceResource>(handle);
+        if (surface?.device && surface.device !== this) return D3DERR_INVALIDCALL;
+        if (depth ? handle !== 0n && surface?.kind !== 'depth' : surface?.kind !== 'target' && surface?.kind !== 'window') return D3DERR_INVALIDCALL;
+        const previous = depth ? this.depthTarget : this.colorTarget;
+        if (handle !== previous) {
+            if (handle) addRef(handle);
+            if (depth) this.depthTarget = handle;
+            else this.colorTarget = handle;
+            if (previous) release(previous);
+        }
+        const color = peerObject<SurfaceResource>(this.colorTarget);
+        this.bindSurface(E.GL_FRAMEBUFFER_EXT, color);
+        if (color?.kind === 'target') {
+            const z = peerObject<SurfaceResource>(this.depthTarget);
+            this.gl.glFramebufferRenderbufferEXT(E.GL_FRAMEBUFFER_EXT, E.GL_DEPTH_ATTACHMENT_EXT, E.GL_RENDERBUFFER_EXT, z?.renderbuffer ?? 0);
+        }
+        if (!depth && surface) this.setViewport(0, 0, surface.width, surface.height);
+        this.viewportDirty = true;
+        return D3D_OK;
     }
 
     /** Lock{Rect,Box}: tightly packed native memory for the region, uploaded by unlockTexture. */
@@ -1416,40 +1592,74 @@ export default class Direct3DDevice implements NativeObject {
         if (lock === undefined) return false;
         texture.locks.delete(key);
         try {
-            if (!lock.readOnly) {
-                const gl = this.gl;
-                const bytes = memory.view(lock.address, lock.length);
-                const pixels = ByteBuffer.wrap(new Int8Array(bytes.buffer, bytes.byteOffset, bytes.length));
-                const format = texture.format.format;
-                this.bindForUpdate(texture);
-                if (texture.kind === '3d') gl.glTexSubImage3D(GL_TEXTURE_3D, level, lock.x, lock.y, lock.z, lock.width, lock.height, lock.depth, format, E.GL_UNSIGNED_BYTE, pixels);
-                else gl.glTexSubImage2D(texture.kind === 'cube' ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : E.GL_TEXTURE_2D, level, lock.x, lock.y, lock.width, lock.height, format, E.GL_UNSIGNED_BYTE, pixels);
-                if (texture.autoMipmap && level === 0) {
-                    gl.glGenerateMipmapEXT(glTarget(texture.kind));
-                    texture.mipmapped = true;
-                    texture.minFilter = -1;
-                }
-            }
+            return lock.readOnly || this.transferTexture(texture, true, face, level, lock.x, lock.y, lock.z, lock.width, lock.height, lock.depth, 0, lock.address) === D3D_OK;
         } finally {
             memory.free(lock.address);
         }
-        return true;
     }
 
-    /** StretchRect from the back buffer into a memory surface (the client's screen reads). */
-    stretchRect(src: SurfaceResource, sx: number, sy: number, sw: number, sh: number, dst: SurfaceResource, dx: number, dy: number, dw: number, dh: number): number {
-        if (src.kind !== 'window' || dst.kind !== 'memory' || sw !== dw || sh !== dh || sw <= 0 || sh <= 0) return D3DERR_INVALIDCALL;
-        if (dx < 0 || dy < 0 || dx + dw > dst.width || dy + dh > dst.height) return D3DERR_INVALIDCALL;
-        if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
-        const [, height] = this.windowSize();
-        const pixels = new Int8Array(sw * sh * 4);
-        this.gl.glReadPixels(sx, height - sy - sh, sw, sh, GL_BGRA, E.GL_UNSIGNED_BYTE, ByteBuffer.wrap(pixels));
-        const pitch = dst.width * 4;
-        const base = dst.address();
-        // GL rows run bottom-up, Direct3D's top-down.
-        for (let row = 0; row < sh; row++) memory.write(base, (dy + row) * pitch + dx * 4, pixels, (sh - 1 - row) * sw * 4, sw * 4);
+    /** 742 IDirect3DSurface.Upload/Download on a lockable render target or D3DPOOL_SYSTEMMEM surface. */
+    transferSurface(surface: SurfaceResource, upload: boolean, x: number, y: number, w: number, h: number, pitch: number, address: bigint): number {
+        if (surface.kind === 'depth' || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > surface.width || y + h > surface.height) return D3DERR_INVALIDCALL;
+        const tex = peerObject<TextureResource>(surface.textureHandle);
+        if (tex) return this.transferTexture(tex, upload, 0, surface.level, x, y, 0, w, h, 1, pitch, address);
+        if (surface.format !== 21 && surface.format !== 22) return D3DERR_INVALIDCALL;
+        const row = w * 4;
+        if (!pitch) pitch = row;
+        const size = (h - 1) * pitch + row;
+        if (pitch < row || !memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
+        if (surface.kind === 'memory') {
+            const base = surface.address();
+            const external = memory.view(address, size);
+            for (let line = 0; line < h; line++) {
+                const pixels = memory.view(base + BigInt(((y + line) * surface.width + x) * 4), row);
+                if (upload) pixels.set(external.subarray(line * pitch, line * pitch + row));
+                else external.set(pixels, line * pitch);
+            }
+            return D3D_OK;
+        }
+        if (upload) {
+            const staging = this.createTexture('2d', w, h, 1, 1, 0, surface.format);
+            if (!staging) return D3DERR_INVALIDCALL;
+            const handle = createPeer(staging), level = this.surfaceLevel(handle, 0);
+            try {
+                const result = this.transferTexture(staging, true, 0, 0, 0, 0, 0, w, h, 1, pitch, address);
+                return result !== D3D_OK ? result : this.stretchRect(peerObject<SurfaceResource>(level)!, 0, 0, w, h, surface, x, y, w, h);
+            } finally {
+                release(level);
+                release(handle);
+            }
+        }
+        const pixels = new Uint8Array(row * h);
+        this.bindSurface(E.GL_READ_FRAMEBUFFER_EXT, surface);
+        try {
+            this.gl.glReadPixels(x, surface.height - y - h, w, h, GL_BGRA, E.GL_UNSIGNED_BYTE, ByteBuffer.wrap(pixels));
+        } finally {
+            this.bindSurface(E.GL_READ_FRAMEBUFFER_EXT, peerObject<SurfaceResource>(this.colorTarget));
+        }
+        for (let line = 0; line < h; line++) memory.write(address, line * pitch, pixels, (h - line - 1) * row, row);
         return D3D_OK;
     }
+
+    /** IDirect3DDevice9::StretchRect and GetRenderTargetData, including MSAA resolves and texture-level destinations. */
+    stretchRect(src: SurfaceResource, sx: number, sy: number, sw: number, sh: number, dst: SurfaceResource, dx: number, dy: number, dw: number, dh: number, filter = 1): number {
+        if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 ||
+            sx + sw > src.width || sy + sh > src.height || dx + dw > dst.width || dy + dh > dst.height || src.kind === 'depth' || dst.kind === 'depth') return D3DERR_INVALIDCALL;
+        if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
+        if (dst.kind === 'memory' || src.kind === 'memory') {
+            if (sw !== dw || sh !== dh) return D3DERR_INVALIDCALL;
+            if (dst.kind === 'memory') return this.transferSurface(src, false, sx, sy, sw, sh, dst.width * 4, dst.address() + BigInt((dy * dst.width + dx) * 4));
+            return this.transferSurface(dst, true, dx, dy, dw, dh, src.width * 4, src.address() + BigInt((sy * src.width + sx) * 4));
+        }
+        this.bindSurface(E.GL_READ_FRAMEBUFFER_EXT, src);
+        this.bindSurface(E.GL_DRAW_FRAMEBUFFER_EXT, dst);
+        try {
+            return this.gl.stretchDirect3DSurfaces(sx, sy, sw, sh, dx, dy, dw, dh, filter === 2) ? D3D_OK : D3DERR_INVALIDCALL;
+        } finally {
+            this.bindSurface(E.GL_FRAMEBUFFER_EXT, peerObject<SurfaceResource>(this.colorTarget));
+        }
+    }
+
 }
 
 /** A D3DCOLOR as GL's RGBA floats. */

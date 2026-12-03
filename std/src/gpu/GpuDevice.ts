@@ -525,8 +525,8 @@ export default class GpuDevice {
     }
 
     // The clear-quad pipeline for (sample count, colour write, depth write). See shaders/clear.wgsl.
-    clearPipeline(sampleCount: number, colorWrite: number, depthWrite: boolean, format: GPUTextureFormat = COLOR_FORMAT): GPURenderPipeline {
-        const key = 'clear:' + format + ':' + sampleCount + ':' + colorWrite + ':' + depthWrite;
+    clearPipeline(sampleCount: number, colorWrite: number, depthWrite: boolean, format: GPUTextureFormat = COLOR_FORMAT, hasDepth = true): GPURenderPipeline {
+        const key = 'clear:' + format + ':' + sampleCount + ':' + colorWrite + ':' + (hasDepth ? depthWrite : 'color');
         let p = this.pipelines.get(key);
         if (p === undefined) {
             const module = this.device.createShaderModule({ label: 'gl-clear', code: clearWgsl });
@@ -534,9 +534,9 @@ export default class GpuDevice {
                 label: key,
                 layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.clearBindGroupLayout()] }),
                 vertex: { module, entryPoint: 'vs' },
-                fragment: { module, entryPoint: 'fs', targets: [{ format, writeMask: colorWrite }] },
+                fragment: { module, entryPoint: hasDepth ? 'fs' : 'fsColor', targets: [{ format, writeMask: colorWrite }] },
                 primitive: { topology: 'triangle-list', cullMode: 'none' },
-                depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: depthWrite, depthCompare: 'always' },
+                depthStencil: hasDepth ? { format: DEPTH_FORMAT, depthWriteEnabled: depthWrite, depthCompare: 'always' } : undefined,
                 multisample: { count: sampleCount }
             });
             this.pipelines.set(key, p);
@@ -563,8 +563,8 @@ export default class GpuDevice {
 
     // Sharp-bilinear premultiplied-over compositor for the logical-resolution 2D UI layer onto the
     // supersampled 3D back buffer (rs-lazarus). Reuses the same sharpScale.wgsl shader as SD mode.
-    uiCompositePipeline(sampleCount: number, alphaBits: number, format: GPUTextureFormat = COLOR_FORMAT): GPURenderPipeline {
-        const key = 'ui-composite:' + sampleCount + ':' + alphaBits + ':' + format;
+    uiCompositePipeline(sampleCount: number, alphaBits: number, format: GPUTextureFormat = COLOR_FORMAT, hasDepth = true): GPURenderPipeline {
+        const key = 'ui-composite:' + sampleCount + ':' + alphaBits + ':' + format + ':' + hasDepth;
         let p = this.pipelines.get(key);
         if (p === undefined) {
             const module = this.device.createShaderModule({ label: 'gl-ui-composite', code: sharpScaleWgsl });
@@ -582,7 +582,7 @@ export default class GpuDevice {
                     targets: [{ format, blend }]
                 },
                 primitive: { topology: 'triangle-list' },
-                depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' },
+                depthStencil: hasDepth ? { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' } : undefined,
                 multisample: { count: sampleCount }
             });
             this.pipelines.set(key, p);

@@ -2,7 +2,7 @@
 // src/jaggl/OpenGL.ts. `OpenGL.ts` owns the surfaces and contexts, and extends this with the calls
 // that take native addresses.
 
-import { arrayPutI32, requireNonNull } from '../../jvm/arrays';
+import { arrayPutI32, requireNonNull } from '../../jvm';
 import type GraphicsDriver from '../../gpu/GraphicsDriver';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import FloatBuffer from '../../java/nio/FloatBuffer';

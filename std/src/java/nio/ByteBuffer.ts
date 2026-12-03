@@ -1,5 +1,5 @@
-import { requireNonNull } from '../../jvm/arrays';
-import Buffer, { checkFromIndexSize, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
+import { requireNonNull } from '../../jvm';
+import Buffer, { type BufferStorage, checkFromIndexSize, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
 import BufferOverflowException from './BufferOverflowException';
 import BufferUnderflowException from './BufferUnderflowException';
 import ByteOrder from './ByteOrder';
@@ -30,25 +30,31 @@ export default class ByteBuffer extends Buffer {
     private readonly address: number;
 
     // the storage: the whole heap array, or the zeroed direct allocation
-    private readonly bytes: Uint8Array;
-    private readonly data: DataView;
+    private get bytes(): Uint8Array {
+        return this.storage.bytes;
+    }
     private readonly direct: boolean;
 
     // java.nio.HeapByteBuffer.<init>([BIIIIILjava/lang/foreign/MemorySegment;)V (hb != null)
     // java.nio.DirectByteBuffer.<init>(I)V (hb == null: the memory is reserved after Buffer's capacity check)
-    private constructor(mark: number, pos: number, lim: number, cap: number, hb: ByteArray | null, offset: number) {
-        super(mark, pos, lim, cap);
+    private constructor(mark: number, pos: number, lim: number, cap: number, hb: ByteArray | null, offset: number, storage?: BufferStorage) {
+        if (cap < 0) throw createCapacityException(cap);
+        super(mark, pos, lim, cap, storage ?? (hb === null ? new DataView(new ArrayBuffer(cap)) : new DataView(hb.buffer, hb.byteOffset, hb.byteLength)));
         this.hb = hb;
         this.offset = offset;
         this.direct = hb === null;
-        this.bytes = hb === null ? new Uint8Array(cap) : new Uint8Array(hb.buffer, hb.byteOffset, hb.length);
-        this.data = new DataView(this.bytes.buffer, this.bytes.byteOffset, this.bytes.byteLength);
         this.address = offset;
     }
 
     // java.nio.ByteBuffer.allocateDirect(I)Ljava/nio/ByteBuffer;
     static allocateDirect(capacity: number): ByteBuffer {
         return new ByteBuffer(-1, 0, capacity, capacity, null, 0);
+    }
+
+    // java.nio.ByteBuffer.slice()Ljava/nio/ByteBuffer;
+    slice(): ByteBuffer {
+        const size = this.remaining();
+        return new ByteBuffer(-1, 0, size, size, this.hb, this.address + this.position(), this.storage);
     }
 
     // java.nio.ByteBuffer.allocate(I)Ljava/nio/ByteBuffer;
@@ -231,21 +237,21 @@ export default class ByteBuffer extends Buffer {
     asShortBuffer(): ShortBuffer {
         const pos = this.position();
         const size = (this.limit() - pos) >> 1;
-        return new ShortBuffer(-1, 0, size, size, null, 0, this.data, this.address + pos, this.bigEndian, this.direct);
+        return new ShortBuffer(-1, 0, size, size, null, 0, this.storage, this.address + pos, this.bigEndian, this.direct);
     }
 
     // java.nio.ByteBuffer.asIntBuffer()Ljava/nio/IntBuffer;
     asIntBuffer(): IntBuffer {
         const pos = this.position();
         const size = (this.limit() - pos) >> 2;
-        return new IntBuffer(-1, 0, size, size, null, 0, this.data, this.address + pos, this.bigEndian, this.direct);
+        return new IntBuffer(-1, 0, size, size, null, 0, this.storage, this.address + pos, this.bigEndian, this.direct);
     }
 
     // java.nio.ByteBuffer.asFloatBuffer()Ljava/nio/FloatBuffer;
     asFloatBuffer(): FloatBuffer {
         const pos = this.position();
         const size = (this.limit() - pos) >> 2;
-        return new FloatBuffer(-1, 0, size, size, null, 0, this.data, this.address + pos, this.bigEndian, this.direct, false);
+        return new FloatBuffer(-1, 0, size, size, null, 0, this.storage, this.address + pos, this.bigEndian, this.direct, false);
     }
 
     // java.nio.ByteBuffer.order()Ljava/nio/ByteOrder;

@@ -4,8 +4,10 @@ export class Throwable extends globalThis.Error {
     private jCause: Throwable | null = null;
 
     // java.lang.Throwable.<init>(Ljava/lang/String;)V
-    constructor(message?: string | null) {
-        super(message ?? undefined);
+    // java.lang.Throwable.<init>(Ljava/lang/Throwable;)V
+    constructor(message?: string | Throwable | null) {
+        super(message?.toString());
+        if (message instanceof Throwable) this.jCause = message;
         this.name = new.target.name;
     }
 

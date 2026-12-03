@@ -1,0 +1,25 @@
+import type { Collection } from './Collection';
+import type { Map_Entry } from './Map_Entry';
+import type { Set } from './Set';
+
+// java.util.Map
+// Java declares the lookup keys of get, containsKey and remove as Object.
+export interface Map<K = unknown, V = unknown> {
+    // java.util.Map.clear()V
+    clear(): void;
+    // java.util.Map.containsKey(Ljava/lang/Object;)Z
+    containsKey(key: unknown): boolean;
+    // java.util.Map.entrySet()Ljava/util/Set;
+    entrySet(): Set<Map_Entry<K, V>>;
+    keySet(): Set<K>;
+    values(): Collection<V>;
+    // java.util.Map.get(Ljava/lang/Object;)Ljava/lang/Object;
+    get(key: unknown): V | null;
+    // java.util.Map.put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+    put(key: K | null, value: V | null): V | null;
+    putAll(source: Map<K, V> | null): void;
+    // java.util.Map.remove(Ljava/lang/Object;)Ljava/lang/Object;
+    remove(key: unknown): V | null;
+    // java.util.Map.size()I
+    size(): number;
+}

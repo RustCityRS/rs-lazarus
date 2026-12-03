@@ -1,4 +1,5 @@
 import GpuDevice, { COLOR_FORMAT } from './GpuDevice';
+import type SurfaceTargets from './SurfaceTargets';
 
 // Presenter: the window side of a GL drawable. Host code, not a Java port.
 //
@@ -21,6 +22,8 @@ export interface WebGpuSurface {
     // Optional logical GL window dimensions when supersampling onto a higher-resolution backing surface.
     logicalWidth?(): number;
     logicalHeight?(): number;
+    /** A host that can read all four drawable dimensions together. */
+    sizeTargets?(targets: SurfaceTargets): void;
     // The canvas context to present into, or null for a headless surface (tests, offscreen oracles).
     canvasContext(): CanvasContextLike | null;
     // Optional lifecycle hook notified when a GLDrawable realizes or unrealizes on this surface.

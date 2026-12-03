@@ -1626,13 +1626,13 @@ fn lift_instruction(
         }
 
         Instruction::GetStatic(idx) => {
-            let field = cf.constant_pool.field_ref(*idx)?;
+            let field = hierarchy.resolve_static_field(cf.constant_pool.field_ref(*idx)?);
             let ft = parse_field_descriptor(&field.descriptor)?;
             let ty = IrType::from_field_type(&ft);
             stack.push(IrExpr::GetStatic { field, ty });
         }
         Instruction::PutStatic(idx) => {
-            let field = cf.constant_pool.field_ref(*idx)?;
+            let field = hierarchy.resolve_static_field(cf.constant_pool.field_ref(*idx)?);
             let value = pop_expr(stack);
             flush_non_atoms(stack, next_temp_id, stmts);
             stmts.push(IrStmt::PutStatic { field, value });

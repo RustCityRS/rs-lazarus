@@ -1,0 +1,36 @@
+import { ObjectOps } from './object';
+
+/** A JVM call in a maybe_async method, including native bindings that may finish immediately. */
+export function* suspendOn<T>(value: T | Promise<T>): Generator<Promise<unknown>, T, unknown> {
+    if (value instanceof Promise) return (yield value) as T;
+    return value;
+}
+
+/** Execute a mapped JVM method on its caller's fiber until it returns or reaches a blocking call. */
+export function runWithSuspension<T>(body: Generator<Promise<unknown>, T, unknown>): T | Promise<T> {
+    const fiber = ObjectOps.fiber();
+    try {
+        const first = body.next();
+        return first.done ? first.value : resume(body, first.value, fiber);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+}
+
+/** Resume a suspended JVM frame on its original fiber, including its exception and finally handlers. */
+async function resume<T>(body: Generator<Promise<unknown>, T, unknown>, pending: Promise<unknown>, fiber: number): Promise<T> {
+    for (;;) {
+        let input: unknown;
+        let action: 'next' | 'throw' = 'next';
+        try {
+            input = await pending;
+        } catch (error) {
+            input = error;
+            action = 'throw';
+        }
+        ObjectOps.setFiber(fiber);
+        const step = body[action](input);
+        if (step.done) return step.value;
+        pending = step.value;
+    }
+}

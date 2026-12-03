@@ -2,6 +2,8 @@
 export class Color {
     // java.awt.Color.black:Ljava/awt/Color;
     static readonly black = new Color(0, 0, 0);
+    // java.awt.Color.BLACK:Ljava/awt/Color;
+    static readonly BLACK = Color.black;
     // java.awt.Color.white:Ljava/awt/Color;
     static readonly white = new Color(255, 255, 255);
     // java.awt.Color.yellow:Ljava/awt/Color;

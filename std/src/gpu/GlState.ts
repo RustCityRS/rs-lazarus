@@ -401,11 +401,14 @@ export class MaterialState {
     shininess = 0;
 }
 
+const FLOAT_FORMATS: readonly GPUVertexFormat[] = ['float32', 'float32', 'float32x2', 'float32x3', 'float32x4'];
+
 // A client array pointer. GL captures the ARRAY_BUFFER binding when the pointer is specified: with a buffer bound, the
 // pointer is a byte offset into it; otherwise it addresses client memory (a TS NIO Buffer, read from its position).
 export class ArrayPointer {
     enabled = false;
     bgra = false;
+    normalized = true;
     size = 4;
     type: number = E.GL_FLOAT;
     stride = 0;
@@ -413,6 +416,32 @@ export class ArrayPointer {
     offset = 0;
     client: Buffer | null = null;
     clientPosition = 0;
+
+    // OpenGL 2.1 ?2.8, byte size of one component of a vertex attribute.
+    get componentBytes(): number {
+        if (this.type === E.GL_FLOAT || this.type === E.GL_INT || this.type === E.GL_UNSIGNED_INT) return 4;
+        if (this.type === E.GL_SHORT || this.type === E.GL_UNSIGNED_SHORT) return 2;
+        return this.type === E.GL_DOUBLE ? 8 : 1;
+    }
+
+    // OpenGL 2.1 ?2.8, formats WebGPU can consume directly as floating-point attributes.
+    get directFormat(): GPUVertexFormat | undefined {
+        if (this.type === E.GL_FLOAT) return FLOAT_FORMATS[this.size];
+        if (this.type === E.GL_UNSIGNED_BYTE && this.normalized && this.size === 4) return this.bgra ? 'unorm8x4-bgra' : 'unorm8x4';
+        return undefined;
+    }
+
+    // OpenGL 2.1 table 2.9, conversion for attributes requiring a packed float stream.
+    component(view: DataView, at: number): number {
+        if (this.type === E.GL_FLOAT) return view.getFloat32(at, true);
+        if (this.type === E.GL_DOUBLE) return view.getFloat64(at, true);
+        const signed = this.type === E.GL_BYTE || this.type === E.GL_SHORT || this.type === E.GL_INT;
+        const bytes = this.componentBytes;
+        const value = bytes === 1 ? (signed ? view.getInt8(at) : view.getUint8(at))
+            : bytes === 2 ? (signed ? view.getInt16(at, true) : view.getUint16(at, true))
+            : signed ? view.getInt32(at, true) : view.getUint32(at, true);
+        return this.normalized ? Math.max(-1, value / (2 ** (bytes * 8 - Number(signed)) - 1)) : value;
+    }
 
     set(size: number, type: number, stride: number, buffer: number, offset: number, client: Buffer | null): void {
         this.bgra = false;
@@ -460,6 +489,7 @@ serverFlags.set(E.GL_VERTEX_PROGRAM_ARB, ServerFlag.VertexProgram);
 serverFlags.set(E.GL_FRAGMENT_PROGRAM_ARB, ServerFlag.FragmentProgram);
 // GL_MULTISAMPLE has no shader-state bit: the immediate renderer reads it (ImmediateRenderer.end).
 serverFlags.set(E.GL_MULTISAMPLE, 0);
+serverFlags.set(E.GL_STENCIL_TEST, 0);
 export const SERVER_CAPS: readonly number[] = [...serverFlags.keys()];
 
 class ServerEnables extends Map<number, boolean> {
@@ -499,6 +529,8 @@ interface AttribEntry {
     readonly fogEnabled: boolean | null;
     readonly fog: FogState | null;
     readonly viewport: Int32Array | null;
+    readonly depthNear: number;
+    readonly depthFar: number;
 }
 
 export const MODELVIEW_STACK_DEPTH = 32;
@@ -549,12 +581,22 @@ export default class GlState {
     readonly scissor = Int32Array.of(0, 0, 0, 0);
     readonly clearColor = vec4(0, 0, 0, 0);
     clearDepth = 1;
+    depthNear = 0;
+    depthFar = 1;
 
     depthFunc: number = E.GL_LESS;
     colorMask = 15;
     depthMask = true;
     blendSrc: number = E.GL_ONE;
     blendDst: number = E.GL_ZERO;
+    blendSrcAlpha: number = E.GL_ONE;
+    blendDstAlpha: number = E.GL_ZERO;
+    readonly blendColor = vec4(0, 0, 0, 0);
+    stencilFunc: number = E.GL_ALWAYS;
+    stencilMask = -1;
+    stencilFail: number = E.GL_KEEP;
+    stencilDepthFail: number = E.GL_KEEP;
+    stencilDepthPass: number = E.GL_KEEP;
     alphaFunc: number = E.GL_ALWAYS;
     alphaRef = 0;
     cullFaceMode: number = E.GL_BACK;
@@ -583,6 +625,8 @@ export default class GlState {
     readonly pixelScale = vec4(1, 1, 1, 1);
     readonly pixelBias = vec4(0, 0, 0, 0);
 
+    readonly genericArrays = Array.from({ length: 16 }, () => new ArrayPointer());
+    genericArrayMask = 0;
     readonly vertexArray = new ArrayPointer();
     readonly normalArray = new ArrayPointer();
     readonly colorArray = new ArrayPointer();
@@ -602,6 +646,8 @@ export default class GlState {
         [E.GL_UNPACK_SKIP_ROWS, 0],
         [E.GL_UNPACK_SKIP_PIXELS, 0],
         [E.GL_UNPACK_ALIGNMENT, 4],
+        [E.GL_PACK_IMAGE_HEIGHT, 0],
+        [E.GL_PACK_SKIP_IMAGES, 0],
         [E.GL_PACK_SWAP_BYTES, 0],
         [E.GL_PACK_LSB_FIRST, 0],
         [E.GL_PACK_ROW_LENGTH, 0],
@@ -642,6 +688,11 @@ export default class GlState {
         this.uniformRevision++;
         this.viewport.set([0, 0, width, height]);
         this.scissor.set([0, 0, width, height]);
+    }
+
+    // OpenGL 1.4 glBlendFuncSeparate, used to key WebGPU pipelines only for distinct alpha factors.
+    get separateAlpha(): boolean {
+        return this.blendSrcAlpha !== this.blendSrc || this.blendDstAlpha !== this.blendDst;
     }
 
     get unit(): TextureUnitState {
@@ -1330,7 +1381,7 @@ export default class GlState {
         const vp = this.viewport;
         this.rasterPos[0] = vp[0] + ((clip[0] / cw + 1) * vp[2]) / 2;
         this.rasterPos[1] = vp[1] + ((clip[1] / cw + 1) * vp[3]) / 2;
-        this.rasterPos[2] = (clip[2] / cw + 1) / 2;
+        this.rasterPos[2] = this.depthNear + (this.depthFar - this.depthNear) * (clip[2] / cw + 1) / 2;
         this.rasterPos[3] = cw;
         this.rasterPosValid = true;
     }
@@ -1358,7 +1409,7 @@ export default class GlState {
             fogEnabled = this.enabled.get(E.GL_FOG) === true;
         }
         const viewport = (mask & E.GL_VIEWPORT_BIT) !== 0 ? this.viewport.slice() : null;
-        this.attribStack.push({ mask, enables, fogEnabled, fog, viewport });
+        this.attribStack.push({ mask, enables, fogEnabled, fog, viewport, depthNear: this.depthNear, depthFar: this.depthFar });
     }
 
     // Restores the groups the matching push saved. ENABLE_BIT before FOG_BIT, so a FOG_BIT push nested in the same
@@ -1382,6 +1433,10 @@ export default class GlState {
             this.fog.copyFrom(entry.fog);
             this.enabled.set(E.GL_FOG, entry.fogEnabled);
         }
-        if (entry.viewport !== null) this.viewport.set(entry.viewport);
+        if (entry.viewport !== null) {
+            this.viewport.set(entry.viewport);
+            this.depthNear = entry.depthNear;
+            this.depthFar = entry.depthFar;
+        }
     }
 }

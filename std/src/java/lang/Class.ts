@@ -1,10 +1,9 @@
-import { requireNonNull } from '../../jvm/arrays';
-import { prototypeImplements } from '../../jvm/interfaces';
+import { prototypeImplements, requireNonNull } from '../../jvm';
 import { ClassLoader, registerClassLookup } from './ClassLoader';
 import { ClassNotFoundException } from './ClassNotFoundException';
 import { NoSuchMethodException } from './NoSuchMethodException';
 import { Constructor, type ConstructorFactory } from './reflect/Constructor';
-import { Field, type FieldGetter } from './reflect/Field';
+import { Field, type FieldEncoding, type FieldGetter } from './reflect/Field';
 import { Method, type MethodHook } from './reflect/Method';
 import { unboxReflectArg } from './reflect/unbox';
 
@@ -19,13 +18,26 @@ const DEFAULT_CLASS_LOADER = new ClassLoader();
 export interface ClassInfo {
     readonly superName?: string | null;
     readonly interfaces?: readonly string[];
-    readonly fields?: readonly (readonly [name: string, prop: string, descriptor: string])[];
+    readonly fields?: readonly (readonly [name: string, prop: string, descriptor: string, encoding?: FieldEncoding])[];
     readonly constructors?: readonly (readonly [descriptor: string, make: ConstructorFactory])[];
     /**
      * Methods the client looks up by name (Class.getDeclaredMethod / getMethod with a constant name):
      * JVM name, descriptor, and a call of the decompiled method (the target is null for a static).
      */
     readonly methods?: readonly (readonly [name: string, descriptor: string, call: (target: unknown, args: unknown[]) => unknown])[];
+}
+
+function reflectedField(owner: string, [name, prop, descriptor, encoding]: NonNullable<ClassInfo['fields']>[number]): Field {
+    return new Field(owner, name, undefined, prop, descriptor, encoding);
+}
+
+/** Creates a java.lang.reflect.Method from the generated JVM method table. */
+function reflectedMethod(owner: string, [name, descriptor, call]: NonNullable<ClassInfo['methods']>[number]): Method {
+    const primitives = primitiveParameters(descriptor);
+    return new Method(owner, name, (target, args) => {
+        const values = (args ?? []).map((arg, i) => primitives[i] ? unboxReflectArg(arg) : arg);
+        return call(target, values);
+    }, descriptor);
 }
 
 /** Which parameters of a method descriptor are primitives (reflection passes those boxed). */
@@ -153,8 +165,25 @@ export class Class {
         return this.name;
     }
 
+    // java.lang.Class.desiredAssertionStatus()Z
+    desiredAssertionStatus(): boolean {
+        return false;
+    }
+
+    // java.lang.Class.getDeclaredMethods()[Ljava/lang/reflect/Method;
+    getDeclaredMethods(): Method[] {
+        const methods = Class.described.get(this.name)?.methods ?? [];
+        return methods.map(method => reflectedMethod(this.name, method));
+    }
+
     // java.lang.Class.getClassLoader()Ljava/lang/ClassLoader;
-    getClassLoader(): ClassLoader {
+    getClassLoader(): ClassLoader | null {
+        // An array has its component's defining loader. Bootstrap classes and primitives
+        // have a null loader, which the client's reflection checks use to identify them.
+        const component = this.name.replace(/^\[+/, '');
+        const name = component.startsWith('L') && component.endsWith(';') ? component.slice(1, -1) : component;
+        if (PRIMITIVE_NAMES.has(name) || (this.name.startsWith('[') && name.length === 1)
+            || /^(java|javax|sun)\./.test(name)) return null;
         return DEFAULT_CLASS_LOADER;
     }
 
@@ -175,9 +204,7 @@ export class Class {
             const params = parameterTypes === undefined ? null : constructorDescriptor(parameterTypes).slice(0, -1);
             const described = Class.described.get(this.name)?.methods?.find(([n, d]) => n === m && (params === null || d.startsWith(params)));
             if (described !== undefined) {
-                const [, descriptor, call] = described;
-                const primitive = primitiveParameters(descriptor);
-                return new Method(this.name, m, (target, args) => call(target, (args ?? []).map((a, i) => (primitive[i] ? unboxReflectArg(a) : a))));
+                return reflectedMethod(this.name, described);
             }
         }
         return new Method(this.name, m, hook);
@@ -194,7 +221,7 @@ export class Class {
         const hook = Class.fieldHooks.get(`${this.name}#${f}`);
         if (hook === undefined) {
             const field = Class.described.get(this.name)?.fields?.find(([n]) => n === f);
-            if (field !== undefined) return new Field(this.name, f, undefined, field[1], field[2]);
+            if (field !== undefined) return reflectedField(this.name, field);
         }
         return new Field(this.name, f, hook);
     }
@@ -203,7 +230,7 @@ export class Class {
     getDeclaredFields(): Array<Field | null> {
         // Only the client's described classes have field lists (see Class.describe).
         const fields = Class.described.get(this.name)?.fields ?? [];
-        return fields.map(([name, prop, descriptor]) => new Field(this.name, name, undefined, prop, descriptor));
+        return fields.map((field) => reflectedField(this.name, field));
     }
 
     // java.lang.Class.getDeclaredConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;

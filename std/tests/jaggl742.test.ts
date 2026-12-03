@@ -1,0 +1,207 @@
+import { expect, mock, test } from 'bun:test';
+import { GLX as GL } from '../src/gpu/GlEnums';
+import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
+import { unpackImage } from '../src/gpu/TextureObject';
+import WebGpuGL from '../src/gpu/WebGpuGL';
+import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
+import { decodeS3tc } from '../src/gpu/S3tc';
+import { packTextureImage } from '../src/gpu/TextureReadback';
+import { OpenGL } from '../src/natives/jaggl/OpenGL';
+import * as memory from '../src/natives/memory';
+import { System } from '../src/java/lang/System';
+import { ByteArrayInputStream } from '../src/java/io/ByteArrayInputStream';
+import { ImageIO } from '../src/javax/imageio/ImageIO';
+import ByteBuffer from '../src/java/nio/ByteBuffer';
+import type GpuDevice from '../src/gpu/GpuDevice';
+import SurfaceTargets from '../src/gpu/SurfaceTargets';
+import DrawPass from '../src/gpu/DrawPass';
+
+test('GL draws forward the model matrix index independently of their vertex and index offsets', () => {
+    const draw = mock(() => {});
+    const drawIndexed = mock(() => {});
+    const pass = new DrawPass({ draw, drawIndexed } as unknown as GPURenderPassEncoder);
+
+    pass.draw(6, 12, 37);
+    pass.drawIndexed(9, 18, -3, 81);
+    expect(draw).toHaveBeenCalledWith(6, 1, 12, 37);
+    expect(drawIndexed).toHaveBeenCalledWith(9, 1, 18, -3, 81);
+
+    pass.draw(3);
+    pass.drawIndexed(3, 0);
+    expect(draw).toHaveBeenLastCalledWith(3, 1, 0, 0);
+    expect(drawIndexed).toHaveBeenLastCalledWith(3, 1, 0, 0, 0);
+});
+
+test('GL bloom can exchange color-only and depth-attached FBOs without allocating scratch textures', () => {
+    const passes: GPURenderPassDescriptor[] = [];
+    const gpu = {
+        endPass() {},
+        releasePass() {},
+        claimPass() {
+            return { beginRenderPass(desc: GPURenderPassDescriptor) { passes.push(desc); return { end() {} }; } };
+        },
+    } as unknown as GpuDevice;
+    const targets = new SurfaceTargets(gpu, 1, 8);
+    const color = {} as GPUTexture;
+    const depth = {} as GPUTexture;
+    const colorView = {} as GPUTextureView;
+    const depthView = {} as GPUTextureView;
+    for (const size of [256, 128, 256]) {
+        const attachDepth = size === 128;
+        targets.adoptAttachments(color, colorView, attachDepth ? depth : null, attachDepth ? depthView : null, size, size);
+        targets.beginPass(null, 0.5);
+        expect(targets.hasDepth).toBe(attachDepth);
+        expect(passes.at(-1)!.depthStencilAttachment?.view).toBe(attachDepth ? depthView : undefined);
+        targets.endPass();
+    }
+});
+
+test('GL unpack can borrow contiguous shadow pixels and still honors offsets, row padding, and bounds', () => {
+    const pixels = Uint8Array.from({ length: 12 }, (_, i) => i);
+    const unpack = { alignment: 1, rowLength: 0, skipRows: 1, skipPixels: 0 };
+    const rows = unpackImage(pixels.subarray(1), 2, 2, 1, 1, unpack, true);
+    expect(rows.buffer).toBe(pixels.buffer);
+    expect(Array.from(rows)).toEqual([3, 4, 5, 6]);
+    const padded = { ...unpack, alignment: 4, skipPixels: 1 };
+    expect(Array.from(unpackImage(pixels, 2, 2, 1, 1, padded, true))).toEqual([5, 6, 9, 10]);
+    expect(() => unpackImage(pixels.subarray(0, 10), 2, 2, 1, 1, padded, true)).toThrow(RangeError);
+});
+
+test('GL subimage display lists keep their source pixels across caller edits and repeated BGRA conversion', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE);
+    const target = GL.GL_TEXTURE_2D;
+    const pixels = Uint8Array.of(10, 20, 30, 40);
+    const list = gl.glGenLists(1);
+    gl.glNewList(list, GL.GL_COMPILE);
+    gl.glTexSubImage2D(target, 0, 1, 0, 1, 1, GL.GL_BGRA, GL.GL_UNSIGNED_BYTE, ByteBuffer.wrap(pixels));
+    gl.glEndList();
+    pixels.fill(99);
+    for (let replay = 0; replay < 2; replay++) {
+        gl.glTexImage2D(target, 0, GL.GL_RGBA, 2, 1, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, null);
+        gl.glCallList(list);
+        expect(Array.from(gl.boundTexture(target).baseImage()!.data!)).toEqual([0, 0, 0, 0, 30, 20, 10, 40]);
+    }
+});
+
+test('742 reads PNG material colors independently of alpha through ImageIO', () => {
+    const rgba = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAABElEQVR4nGP8SnqoswAAAA1JREFUsTGKQSh0JSMAEV8DFg76RT4AAAAASUVORK5CYII=';
+    const indexed = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABAQMAAADO7O3JAAAABlBMVEUlNVmpvs+K9mBsAAAAAnRSTlMAA++anIIAAAAESURBVHicY3CudGe4AAAABklEQVQAAABCAEFCMzFoAAAAAElFTkSuQmCC';
+    const grayAlpha = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAQAAABeK7cBAAAABElEQVR4nGM41nOuGgAAAAlJREFUyZDMDgAD9gE0MDBBRgAAAABJRU5ErkJggg==';
+    const read = (png: string) => ImageIO.read(new ByteArrayInputStream(Int8Array.from(atob(png), c => c.charCodeAt(0))));
+    expect(Array.from(read(rgba)!.getRGB(0, 0, 2, 1, null, 0, 2))).toEqual([0x00f8b15a, 0x010a0603]);
+    expect(Array.from(read(indexed)!.getRGB(0, 0, 2, 1, null, 0, 2))).toEqual([0x00253559, 0x03a9becf]);
+    expect(Array.from(read(grayAlpha)!.getRaster().getPixels(0, 0, 2, 1, null))).toEqual([201, 0, 99, 7]);
+});
+
+test('742 decodes JPEG through ImageIO without waiting, matching libjpeg', () => {
+    // Pillow 12 (libjpeg-turbo, JDCT_ISLOW, fancy upsampling) encoded these 5x2 images and decoded the expected pixels.
+    const bytes = (b64: string) => new ByteArrayInputStream(Int8Array.from(atob(b64), c => c.charCodeAt(0)));
+    const baseline422 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAUDASEAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDZuLGz1TRdLn1C1gu5vLP7y4jEjfdU9Tk9SaK6sr97CQb1/wCHPg85xeIp4+rCE2knok2lsf/Z';
+    const progressive420 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wgARCAACAAUDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAVAQEBAAAAAAAAAAAAAAAAAAADBf/aAAwDAQACEAMQAAABoh4//8QAFhABAQEAAAAAAAAAAAAAAAAAAgME/9oACAEBAAEFAnMWz//EABcRAAMBAAAAAAAAAAAAAAAAAAABBDP/2gAIAQMBAT8Bp1Z//8QAFxEAAwEAAAAAAAAAAAAAAAAAAAIEM//aAAgBAgEBPwGbJT//xAAZEAEAAgMAAAAAAAAAAAAAAAACAxEAATH/2gAIAQEABj8ChUoLVdWrz//EABgQAAIDAAAAAAAAAAAAAAAAAAABMUFR/9oACAEBAAE/IaBSBoWn/9oADAMBAAIAAwAAABAH/8QAFhEBAQEAAAAAAAAAAAAAAAAAsQAB/9oACAEDAQE/EAmX/8QAFhEAAwAAAAAAAAAAAAAAAAAAAAGh/9oACAECAQE/EJkf/8QAGRABAAIDAAAAAAAAAAAAAAAAAQAxEUGB/9oACAEBAAE/EMtSTfTYW1ez/9k=';
+    const progressiveGray = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/wgALCAACAAUBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABf/aAAgBAQAAAAFr/8QAFhABAQEAAAAAAAAAAAAAAAAAAwEC/9oACAEBAAEFAhI7n//EABoQAAAHAAAAAAAAAAAAAAAAAAABAgMRMVH/2gAIAQEABj8Ck203g//EABYQAQEBAAAAAAAAAAAAAAAAAAEAQf/aAAgBAQABPyFai6Tf/9oACAEBAAAAEH//xAAXEAEBAQEAAAAAAAAAAAAAAAABEQAh/9oACAEBAAE/EF4tCgoBOzf/2Q==';
+
+    const colour = ImageIO.read(bytes(baseline422));
+    expect(colour).not.toBeInstanceOf(Promise);
+    expect(Array.from(colour!.getRGB(0, 0, 5, 2, null, 0, 5), v => v >>> 0)).toEqual([
+        0xffc3e59b, 0xffbfdf9e, 0xffb6d4a2, 0xff587966, 0xff00293f, 0xff745e12, 0xff9f9b51, 0xffbad794, 0xff9ae7b3, 0xff47ccb7,
+    ]);
+    expect(Array.from(ImageIO.read(bytes(progressive420))!.getRGB(0, 0, 5, 2, null, 0, 5), v => v >>> 0)).toEqual([
+        0xffcbe278, 0xffc5d686, 0xffcad0b6, 0xff537173, 0xff00373b, 0xff5f760c, 0xff9eaf5f, 0xffc5cbb1, 0xffb8d6d8, 0xff61b9bd,
+    ]);
+    const gray = ImageIO.read(bytes(progressiveGray))!;
+    expect(gray.getType()).toBe(10);
+    expect(Array.from(gray.getRaster().getPixels(0, 0, 5, 2, null))).toEqual([110, 117, 60, 69, 91, 163, 185, 174, 217, 233]);
+});
+
+test('742 can read the major and update fields from the runtime Java version', () => {
+    const version = System.getProperty('java.version')!;
+    expect(version.startsWith('1.')).toBe(true);
+    expect(Number.parseInt(version.slice(2), 10)).toBe(8);
+    expect(Number.parseInt(version.split('_')[1], 10)).toBeGreaterThan(0);
+});
+
+test('647 and 742 retain their distinct swapBuffers JNI descriptors', () => {
+    expect(typeof OpenGL.natives['swapBuffers()V']).toBe('function');
+    expect(typeof OpenGL.natives['swapBuffers(J)V']).toBe('function');
+});
+
+test('interleaved jaggl pointers share only the live native allocation', () => {
+    const address = memory.allocate(32);
+    const block = memory.blockContaining(address);
+    expect(memory.blockContaining(address + 12n)).toBe(block);
+    expect(block.byteLength).toBe(32);
+    memory.free(address);
+    expect(() => memory.blockContaining(address)).toThrow(RangeError);
+    const reused = memory.allocate(16);
+    try {
+        expect(reused).toBe(address);
+        expect(memory.blockContaining(reused)).not.toBe(block);
+        expect(memory.blockContaining(reused).byteLength).toBe(16);
+    } finally {
+        memory.free(reused);
+    }
+});
+
+test('a fragment program reuses its shader when glUniform changes draw values', () => {
+    const shader = new GlslShader(1n, GL.GL_FRAGMENT_SHADER_ARB);
+    shader.source = 'uniform sampler2D tex; uniform vec4 tint; void main(){gl_FragColor=tint*texture2D(tex,gl_TexCoord[0].xy);}';
+    shader.compile();
+    const program = new GlslProgram(2n);
+    program.shaders.add(shader);
+    program.link();
+    expect(program.linked).toBe(true);
+    const originalKey = program.key();
+    const originalShader = program.fragmentShader('');
+    const tint = program.uniformLocation('tint');
+    program.setUniform(tint, 1, 0.25, 0.5, 1);
+    expect(program.key()).toBe(originalKey);
+    expect(program.fragmentShader('')).toEqual(originalShader);
+    expect(Array.from(new Float32Array(program.fragmentUniforms!.buffer, tint * 16, 4))).toEqual([1, 0.25, 0.5, 1]);
+    program.setUniform(tint, 0);
+    program.setUniform(tint, -0);
+    expect(new Float32Array(program.fragmentUniforms!.buffer)[tint * 4]).toBe(-0);
+    const tex = program.uniformLocation('tex');
+    program.setUniform(tex, 1);
+    expect(program.key()).not.toBe(originalKey);
+    program.setUniform(tex, 0);
+    expect(program.key()).toBe(originalKey);
+    program.link();
+    expect(program.key()).not.toBe(originalKey);
+});
+
+test('a linked matrix attribute reserves consecutive indices and a uniform array owns consecutive registers', () => {
+    const vertex = new GlslShader(1n, GL.GL_VERTEX_SHADER_ARB);
+    vertex.source = 'attribute mat2 basis; attribute vec2 position; uniform vec4 colors[2]; uniform float scale;' +
+        'void main(){gl_Position=vec4(basis*position,0.0,scale); gl_FrontColor=colors[1];}';
+    vertex.compile();
+    const program = new GlslProgram(2n);
+    program.shaders.add(vertex);
+    program.attributeBindings.set('basis', 0);
+    program.link();
+    expect(program.log).toBe('');
+    expect(program.attributeLocation('basis')).toBe(0);
+    expect(program.attributeLocation('position')).toBe(2);
+    program.attributeBindings.set('basis', 5);
+    expect(program.attributeLocation('basis')).toBe(0);
+    const first = program.uniformLocation('colors');
+    expect(program.uniformLocation('colors[1]')).toBe(first + 1);
+    expect(program.uniformLocation('colors[2]')).toBe(-1);
+    const scale = program.uniformLocation('scale');
+    program.setUniform(scale, 9);
+    expect(program.setUniformVectors(first, 4, 2, Float32Array.of(-1, 1, 2, 3, 4, 5, 6, 7, 8), 1)).toBe(true);
+    expect(Array.from(program.indexedProgram()!.registers.slice(0, 9))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(program.setUniformVectors(first + 1, 4, 2, Float32Array.of(4, 3, 2, 1, 0, 0, 0, 0), 0)).toBe(true);
+    expect(program.indexedProgram()!.registers[8]).toBe(9);
+});
+
+test('DXT1 preserves transparent texels and GL packs partial rows at the requested offset', () => {
+    const format = GL.GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+    const data = decodeS3tc(format, 3, 2, Uint8Array.of(0, 0, 255, 255, 0b00111001, 0, 0, 0));
+    const image = { width: 3, height: 2, depth: 1, border: 0, internalFormat: format, base: GL.GL_RGBA };
+    const pack = new Map<number, number>([[GL.GL_PACK_ALIGNMENT, 8], [GL.GL_PACK_SKIP_PIXELS, 1]]);
+    const out = new Uint8Array(34).fill(17);
+    expect(packTextureImage(image, data, GL.GL_BGRA, GL.GL_UNSIGNED_BYTE, pack, out.subarray(1), false)).toBe(0);
+    expect(Array.from(out.slice(4, 17))).toEqual([17, 255, 255, 255, 255, 127, 127, 127, 255, 0, 0, 0, 0]);
+    expect(Array.from(out.slice(17, 21))).toEqual([17, 17, 17, 17]);
+    expect(out[33]).toBe(17);
+});

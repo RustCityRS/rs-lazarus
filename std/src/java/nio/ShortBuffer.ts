@@ -1,5 +1,5 @@
-import { requireNonNull } from '../../jvm/arrays';
-import Buffer, { checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
+import { requireNonNull } from '../../jvm';
+import Buffer, { type BufferStorage, checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
 import BufferOverflowException from './BufferOverflowException';
 import ByteOrder from './ByteOrder';
 
@@ -17,18 +17,16 @@ export default class ShortBuffer extends Buffer {
     private readonly address: number;
 
     // the storage bytes and their element order
-    private readonly data: DataView;
     private readonly bigEndian: boolean;
     private readonly direct: boolean;
 
     // java.nio.HeapShortBuffer.<init>([SIIIIILjava/lang/foreign/MemorySegment;)V (hb != null)
     // java.nio.ByteBufferAsShortBufferB/L.<init>(Ljava/nio/ByteBuffer;IIIIJLjava/lang/foreign/MemorySegment;)V (hb == null)
     // Not for ported code: use allocate, wrap or ByteBuffer.asShortBuffer.
-    constructor(mark: number, pos: number, lim: number, cap: number, hb: Int16Array | null, offset: number, data: DataView, address: number, bigEndian: boolean, direct: boolean) {
-        super(mark, pos, lim, cap);
+    constructor(mark: number, pos: number, lim: number, cap: number, hb: Int16Array | null, offset: number, data: DataView | BufferStorage, address: number, bigEndian: boolean, direct: boolean) {
+        super(mark, pos, lim, cap, data);
         this.hb = hb;
         this.offset = offset;
-        this.data = data;
         this.address = address;
         this.bigEndian = bigEndian;
         this.direct = direct;

@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../jvm/arrays';
+import { requireNonNull } from '../../jvm';
 import { Class } from './Class';
 import { Number as LangNumber } from './Number';
 import { NumberFormatException } from './NumberFormatException';
@@ -7,6 +7,27 @@ import { NumberFormatException } from './NumberFormatException';
 export class Long extends LangNumber {
     // java.lang.Long.TYPE:Ljava/lang/Class;
     static readonly TYPE: Class = Class.forName('long');
+    private static readonly cache = Array.from({ length: 256 }, (_, i) => new Long(BigInt(i - 128)));
+
+    // java.lang.Long.valueOf(J)Ljava/lang/Long;
+    static override valueOf(value: bigint): Long {
+        return value >= -128n && value <= 127n ? Long.cache[Number(value) + 128] : new Long(value);
+    }
+
+    // java.lang.Long.equals(Ljava/lang/Object;)Z
+    equals(other: unknown): boolean {
+        return other instanceof Long && this.value === other.value;
+    }
+
+    // java.lang.Long.hashCode()I
+    hashCode(): number {
+        return Number(BigInt.asIntN(32, this.value ^ (this.value >> 32n)));
+    }
+
+    // java.lang.Long.toString()Ljava/lang/String;
+    override toString(): string {
+        return String(this.value);
+    }
     // java.lang.Long.value:J
     private readonly value: bigint;
 

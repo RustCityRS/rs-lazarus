@@ -152,6 +152,7 @@ export class GlslShader {
 
 export class GlslProgram {
     readonly shaders = new Set<GlslShader>();
+    readonly attributeBindings = new Map<string, number>();
     linked = false;
     log = '';
     deleted = false;
@@ -159,11 +160,14 @@ export class GlslProgram {
     // Per uniform location: four floats (vectors) or a texture unit (samplers).
     private values = new Float32Array(0);
     private revision = 0;
+    private fragmentKey?: string;
+    /** glUniform values for an immediate-mode fragment draw, one vec4 per uniform location. */
+    fragmentUniforms: Uint8Array<ArrayBuffer> | null = null;
     // A program with a vertex shader: linked whole, user uniforms in `registers`, samplers' units apart.
     private whole: GlslLinked | null = null;
     private readonly registers = new Float32Array(PROGRAM_REGISTER_FLOATS);
     private readonly samplerUnits = new Map<string, number>();
-    private indexed: TranslatedProgram | null = null;
+    private indexed: TranslatedProgram | null | undefined;
 
     constructor(readonly handle: bigint) {}
 
@@ -173,17 +177,19 @@ export class GlslProgram {
     }
 
     /** The program for indexed draws, for the sampler units its uniforms hold now. */
-    indexedProgram(): TranslatedProgram {
+    indexedProgram(): TranslatedProgram | null {
         if (this.whole === null) throw new Error('WebGpuGL: indexed draw with a fragment-only GLSL program');
-        this.indexed ??= this.whole.program(this.samplerUnits, this.registers);
+        if (this.indexed === undefined) this.indexed = this.whole.program(this.samplerUnits, this.registers);
         return this.indexed;
     }
 
     link(): void {
         this.linked = false;
         this.fragment = null;
+        this.fragmentKey = undefined;
+        this.fragmentUniforms = null;
         this.whole = null;
-        this.indexed = null;
+        this.indexed = undefined;
         this.samplerUnits.clear();
         this.registers.fill(0);
         const shaders = [...this.shaders];
@@ -194,7 +200,7 @@ export class GlslProgram {
             else if (shaders.some(s => s.parsed === null)) this.log = 'WebGpuGL: a shader did not compile';
             else {
                 try {
-                    this.whole = new GlslLinked(vertices[0].parsed!, fragments.length === 0 ? null : fragments[0].parsed);
+                    this.whole = new GlslLinked(vertices[0].parsed!, fragments.length === 0 ? null : fragments[0].parsed, this.attributeBindings);
                     this.linked = true;
                     this.log = '';
                     this.revision++;
@@ -211,14 +217,34 @@ export class GlslProgram {
         else {
             this.fragment = fragments[0].translation;
             this.values = new Float32Array(4 * (this.fragment?.uniforms.length ?? 0));
+            if (this.fragment?.uniforms.some(u => !isSampler(u.type))) this.fragmentUniforms = new Uint8Array(this.values.buffer);
             this.linked = this.fragment !== null;
             this.log = '';
             this.revision++;
         }
     }
 
+    // OpenGL 2.0 glGetProgramiv active attribute/uniform counts and maximum name lengths.
+    activeParameter(pname: number): number {
+        if (pname === E.GL_ACTIVE_ATTRIBUTES || pname === E.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH) {
+            const names = this.whole?.attributeLocations;
+            if (pname === E.GL_ACTIVE_ATTRIBUTES) return names?.size ?? 0;
+            let max = 0;
+            for (const name of names?.keys() ?? []) max = Math.max(max, name.length + 1);
+            return max;
+        }
+        const uniforms = this.whole?.uniforms ?? this.fragment?.uniforms ?? [];
+        if (pname === E.GL_ACTIVE_UNIFORMS) return uniforms.length;
+        return uniforms.reduce((max, u) => Math.max(max, u.name.length + 1 + ('array' in u && u.array ? 3 : 0)), 0);
+    }
+
+    // OpenGL 2.0 glGetAttribLocation returns locations from the last successful link.
+    attributeLocation(name: string): number {
+        return this.whole?.attributeLocations.get(name) ?? -1;
+    }
+
     uniformLocation(name: string): number {
-        if (this.whole !== null) return this.whole.uniforms.findIndex(u => u.name === name || u.name + '[0]' === name);
+        if (this.whole !== null) return this.whole.uniformLocation(name);
         return this.fragment === null ? -1 : this.fragment.uniforms.findIndex(u => u.name === name);
     }
 
@@ -229,7 +255,7 @@ export class GlslProgram {
             if (uniform.type.startsWith('sampler')) {
                 if (this.samplerUnits.get(uniform.name) !== (x | 0)) {
                     this.samplerUnits.set(uniform.name, x | 0);
-                    this.indexed = null;
+                    this.indexed = undefined;
                 }
                 return;
             }
@@ -239,12 +265,27 @@ export class GlslProgram {
         if (this.fragment === null || location < 0 || location >= this.fragment.uniforms.length) return;
         const v = this.values,
             at = location * 4;
-        if (v[at] === x && v[at + 1] === y && v[at + 2] === z && v[at + 3] === w) return;
+        if (isSampler(this.fragment.uniforms[location].type) && v[at] !== x) this.fragmentKey = undefined;
         v[at] = x;
         v[at + 1] = y;
         v[at + 2] = z;
         v[at + 3] = w;
-        this.revision++;
+    }
+
+    // OpenGL 2.0 glUniform{1,2,3,4}fv ignores elements beyond the end of an array. The 742 lighting
+    // shaders supply four vec4s even when the native call requests eight or more.
+    setUniformVectors(location: number, width: number, count: number, values: Float32Array, offset: number): boolean {
+        if (count < 0 || offset < 0) return false;
+        const uniform = this.whole?.uniform(location) ?? this.fragment?.uniforms[location];
+        if (!uniform || uniform.type !== (width === 1 ? 'float' : 'vec' + width)) return false;
+        if (count > 1 && !('array' in uniform && uniform.array)) return false;
+        const elements = Math.min(count, 'size' in uniform ? uniform.size : 1);
+        if (elements * width > values.length - offset) return false;
+        for (let i = 0; i < elements; i++, offset += width) {
+            this.setUniform(location + i, values[offset], width > 1 ? values[offset + 1] : 0,
+                width > 2 ? values[offset + 2] : 0, width > 3 ? values[offset + 3] : 0);
+        }
+        return true;
     }
 
     /**
@@ -274,19 +315,20 @@ export class GlslProgram {
         return samplers;
     }
 
-    /** Identifies the WGSL `fragmentShader` produces: the program and its uniform values. */
+    /** GL_ARB_shader_objects links the fragment code once. Its sampler units select the WGSL texture bindings. */
     key(): string {
-        return this.handle + ':' + this.revision;
+        return this.fragmentKey ??= [this.handle, this.revision, ...this.samplers().map(s => s.unit)].join(':');
     }
 
     /**
      * The WGSL bindings and fragment body for the immediate renderer's template (which declares `v`, the varyings,
-     * and `outColor`): texture{unit}/sampler{unit} at bindings 2*unit and 2*unit+1, uniforms baked in as values.
+     * and `outColor`). Group 0 holds texture/sampler pairs and group 1 holds the draw's numeric uniforms.
      */
     fragmentShader(alphaTest: string): { bindings: string; body: string } {
         const fragment = this.fragment;
         if (fragment === null) throw new Error('WebGpuGL: draw with an unlinked GLSL program');
         let bindings = fragment.globals;
+        if (this.fragmentUniforms !== null) bindings += '@group(1) @binding(0) var<uniform> glUniforms: array<vec4f, ' + fragment.uniforms.length + '>;\n';
         let prelude = 'let tc0 = vec4f(v.uv0, v.uvR.x, 1.0);\nlet tc1 = vec4f(v.uv1, v.uvR.y, 1.0);\n';
         const bound = new Set<number>();
         fragment.uniforms.forEach((u, i) => {
@@ -301,8 +343,7 @@ export class GlslProgram {
                 return;
             }
             const n = u.type === 'float' ? 1 : Number(u.type[3]);
-            const parts = Array.from(this.values.subarray(at, at + n), x => (Number.isFinite(x) ? x : 0).toPrecision(9));
-            prelude += 'let u_' + u.name + ' = ' + (n === 1 ? 'f32(' : 'vec' + n + 'f(') + parts.join(', ') + ');\n';
+            prelude += 'let u_' + u.name + ' = glUniforms[' + i + '].' + 'xyzw'.slice(0, n) + ';\n';
         });
         // Sampler names resolve to their unit's texture and sampler.
         let body = fragment.body;

@@ -114,7 +114,8 @@ pub fn is_blocking_jdk_call(owner: &str, name: &str, _desc: &str) -> bool {
             | ("java/net/Socket", "<init>")
             | ("java/net/URL", "openStream" | "openConnection")
             | ("java/net/URLConnection", "getInputStream" | "connect")
-            | ("java/awt/MediaTracker", "waitForAll" | "waitForID")
+            | ("java/awt/MediaTracker", "waitForAll" | "waitForID") // Not `javax/imageio/ImageIO.read`: std decodes PNG and JPEG synchronously. Awaiting it made
+                                                                    // every 742 texture, sprite, font and model draw async.
     )
 }
 

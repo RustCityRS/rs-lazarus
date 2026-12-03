@@ -3,6 +3,7 @@
 //! every construction assigns it before anything could read it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 use lazarus_cfg::{StructuredStmt, structure_method};
 use lazarus_classfile::ClassFile;
@@ -19,6 +20,35 @@ pub struct FieldFacts {
     /// Instance fields the constructor assigns before anything could read them, so their
     /// default value is never seen.
     pub ctor_assigned: HashSet<FieldKey>,
+    /// Length shared by every non-null array ever assigned to the field.
+    pub array_lengths: HashMap<FieldKey, i32>,
+    /// Arrays allocated at declaration whose only null writes occur during terminal teardown.
+    pub non_null_until_shutdown: HashSet<FieldKey>,
+}
+
+pub(crate) fn allocation_length(value: &IrExpr) -> Option<i32> {
+    let size = match value {
+        IrExpr::NewArray { length, .. } => length.as_ref(),
+        IrExpr::MultiANewArray { dims, .. } => dims.first()?,
+        IrExpr::ArrayInit { elements, .. } => return i32::try_from(elements.len()).ok(),
+        _ => return None,
+    };
+    match size {
+        IrExpr::IntConst(n) if *n >= 0 => Some(*n),
+        _ => None,
+    }
+}
+
+/// Keep a length only when every non-null definition agrees, including definitions of unknown size.
+pub(super) fn record_array_length<K: Eq + Hash>(
+    lengths: &mut HashMap<K, Option<i32>>,
+    key: K,
+    size: Option<i32>,
+) {
+    let known = lengths.entry(key).or_insert(size);
+    if *known != size {
+        *known = None;
+    }
 }
 
 struct Declared {
@@ -53,6 +83,7 @@ pub fn find_field_facts(
     optional_ctor: &HashSet<String>,
     jni: &BTreeSet<String>,
     reflected: &BTreeSet<String>,
+    initializers: &HashMap<FieldKey, IrExpr>,
 ) -> FieldFacts {
     let declared = Declared {
         fields: classes
@@ -71,6 +102,15 @@ pub fn find_field_facts(
 
     // Every write but a constructor's own `this.f = v` for a field of its class.
     let mut written: HashSet<FieldKey> = HashSet::new();
+    let mut lengths = HashMap::<FieldKey, Option<i32>>::new();
+    let mut record_array = |key: &FieldKey, value: &IrExpr| {
+        if key.2.starts_with('[') && !crate::shutdown::is_null(value) {
+            record_array_length(&mut lengths, key.clone(), allocation_length(value));
+        }
+    };
+    for (key, value) in initializers {
+        record_array(key, value);
+    }
     for m in lifted_by_class.iter().flatten() {
         let in_ctor = m.method_name == "<init>"
             && native_ctor
@@ -80,21 +120,27 @@ pub fn find_field_facts(
             for s in &b.stmts {
                 match s {
                     IrStmt::PutField {
-                        receiver, field, ..
+                        receiver,
+                        field,
+                        value,
                     } => {
                         if let Some(k) =
                             declared.resolve(&field.owner, &field.name, &field.descriptor)
-                            && !(in_ctor
+                        {
+                            record_array(&k, value);
+                            if !(in_ctor
                                 && k.0 == m.class_name
                                 && matches!(receiver, IrExpr::This(_)))
-                        {
-                            written.insert(k);
+                            {
+                                written.insert(k);
+                            }
                         }
                     }
-                    IrStmt::PutStatic { field, .. } => {
+                    IrStmt::PutStatic { field, value } => {
                         if let Some(k) =
                             declared.resolve(&field.owner, &field.name, &field.descriptor)
                         {
+                            record_array(&k, value);
                             written.insert(k);
                         }
                     }
@@ -121,6 +167,9 @@ pub fn find_field_facts(
                 continue;
             }
             let k = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+            if let Some(Some(length)) = lengths.get(&k) {
+                facts.array_lengths.insert(k.clone(), *length);
+            }
             if !written.contains(&k) {
                 facts.readonly.insert(k);
             }

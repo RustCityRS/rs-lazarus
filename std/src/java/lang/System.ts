@@ -1,10 +1,49 @@
 import { pageLink } from '../../web/page-link';
+import { ObjectOps, requireNonNull } from '../../jvm';
+import { ArrayIndexOutOfBoundsException } from './ArrayIndexOutOfBoundsException';
+import { ArrayStoreException } from './ArrayStoreException';
 import { PrintStream } from '../io/PrintStream';
 import { Runtime } from './Runtime';
 import type { SecurityManager } from './SecurityManager';
 
 // java.lang.System
 export class System {
+    // java.lang.System.getenv(Ljava/lang/String;)Ljava/lang/String;
+    static getenv(_name: string | null): string | null {
+        requireNonNull(_name);
+        return null; // A page has no process environment.
+    }
+
+    // java.lang.System.identityHashCode(Ljava/lang/Object;)I
+    static identityHashCode(value: unknown): number {
+        return ObjectOps.identityHashCode(value);
+    }
+
+    // java.lang.System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V
+    static arraycopy(src: unknown, from: number, dst: unknown, to: number, length: number): void {
+        requireNonNull(src);
+        requireNonNull(dst);
+        const refs = Array.isArray(src) && Array.isArray(dst);
+        const bytes = ArrayBuffer.isView(src) && ArrayBuffer.isView(dst)
+            && !(src instanceof DataView) && src.constructor === dst.constructor;
+        if (!refs && !bytes) throw new ArrayStoreException();
+        const a = src as ArrayLike<unknown>;
+        const b = dst as ArrayLike<unknown>;
+        if (from < 0 || to < 0 || length < 0 || from > a.length - length || to > b.length - length) {
+            throw new ArrayIndexOutOfBoundsException();
+        }
+        if (refs) {
+            if (src === dst) dst.copyWithin(to, from, from + length);
+            else for (let i = 0; i < length; i++) dst[to + i] = src[from + i];
+        } else {
+            const source = src as Int8Array;
+            const dest = dst as Int8Array;
+            const size = source.BYTES_PER_ELEMENT;
+            new Uint8Array(dest.buffer, dest.byteOffset + to * size, length * size)
+                .set(new Uint8Array(source.buffer, source.byteOffset + from * size, length * size));
+        }
+    }
+
     // java.lang.System.out:Ljava/io/PrintStream;
     static readonly out: PrintStream = new PrintStream();
 
@@ -43,7 +82,8 @@ export class System {
                 // a worker's navigator has no vendor; the page reports its own
                 return nav?.vendor || pageLink()?.state.vendor || 'Sun Microsystems Inc.';
             case 'java.version':
-                return '1.6.0';
+                // GameShell and the hardware-info block read the legacy 1.<major>.<minor>_<update> form.
+                return '1.8.0_202';
             case 'os.name': {
                 const raw = (nav?.platform || 'Windows').toLowerCase();
                 if (raw.startsWith('mac')) return 'Mac OS X';

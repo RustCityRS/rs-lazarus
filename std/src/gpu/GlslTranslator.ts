@@ -12,7 +12,7 @@
 // while and do loops; the GLSL 1.10 built-in functions; uniform floats, vectors, ints, bools, matrices and
 // arrays of them; sampler2D/3D/Cube/2DRect uniforms; varyings of float and vector types; structs and global
 // variables (what HLSL-to-GLSL compilers emit). Not supported (a compile error the client falls back from):
-// user functions, function-like macros, attribute declarations, texture lookups under fragment control flow
+// user functions, function-like macros, texture lookups under fragment control flow
 // that depends on more than uniforms, gl_FragCoord and gl_FrontFacing.
 
 import type GlState from './GlState';
@@ -174,6 +174,33 @@ interface Declarator {
     readonly init?: Expr;
 }
 
+/** GLSL 1.20 constant conditions. Samplers in discarded shader variants do not become active uniforms. */
+function constantCondition(expr: Expr): boolean | undefined {
+    if (expr.kind === 'bool') return expr.value;
+    if (expr.kind === 'unary' && expr.op === '!') {
+        const value = constantCondition(expr.operand);
+        return value === undefined ? undefined : !value;
+    }
+    if (expr.kind !== 'binary') return undefined;
+    if (expr.op === '&&' || expr.op === '||') {
+        const left = constantCondition(expr.left);
+        if (left === undefined) return undefined;
+        return expr.op === '&&' ? left && constantCondition(expr.right) : left || constantCondition(expr.right);
+    }
+    if (expr.left.kind !== 'num' || expr.right.kind !== 'num') return undefined;
+    const a = expr.left.float ? Math.fround(Number(expr.left.text)) : Number(expr.left.text);
+    const b = expr.right.float ? Math.fround(Number(expr.right.text)) : Number(expr.right.text);
+    switch (expr.op) {
+        case '==': return a === b;
+        case '!=': return a !== b;
+        case '<': return a < b;
+        case '<=': return a <= b;
+        case '>': return a > b;
+        case '>=': return a >= b;
+        default: return undefined;
+    }
+}
+
 type Stmt =
     | { kind: 'decl'; type: string; constant: boolean; names: Declarator[] }
     | { kind: 'expr'; expr: Expr }
@@ -301,7 +328,7 @@ class Parser {
                 continue;
             }
             if (qualifier === null) qualifier = 'global';
-            if (qualifier === 'attribute') throw new GlslError('attribute ' + name + ': only built-in attributes are supported');
+            if (qualifier === 'attribute' && (stage !== 'vertex' || !/^(float|vec[234]|mat[234])$/.test(type))) throw new GlslError('invalid attribute ' + name);
             let current = name;
             for (;;) {
                 let size: number | undefined;
@@ -313,6 +340,7 @@ class Parser {
                 }
                 const init = this.accept('=') ? this.assignment() : undefined;
                 if (qualifier === 'global' && (size !== undefined || init !== undefined)) throw new GlslError('global ' + current + ': only plain globals are supported');
+                if (qualifier === 'attribute' && (size !== undefined || init !== undefined)) throw new GlslError('invalid attribute ' + current);
                 globals.push({ qualifier, type, name: current, size, init });
                 if (!this.accept(',')) break;
                 current = this.identifier();
@@ -592,6 +620,7 @@ export interface GlslUniform {
     readonly name: string;
     readonly type: string;
     readonly size: number;
+    readonly array: boolean;
     /** First register (non-samplers). */
     readonly register: number;
 }
@@ -614,6 +643,7 @@ class Generator {
 
     constructor(
         private readonly uniforms: ReadonlyMap<string, GlslUniform>,
+        private readonly attributeTypes: ReadonlyMap<string, string>,
         private readonly varyings: ReadonlyMap<string, string>,
         private readonly constants: ReadonlyMap<string, string>,
         firstRegister: number,
@@ -697,6 +727,11 @@ class Generator {
                 return '{\n' + body + '}\n';
             }
             case 'if': {
+                const value = constantCondition(s.cond);
+                if (value !== undefined) {
+                    const branch = value ? s.then : s.otherwise;
+                    return branch ? this.scoped(branch) + '\n' : '';
+                }
                 const cond = this.convert(this.expr(s.cond), 'bool').code;
                 const varying = this.uniform(s.cond) ? 0 : 1;
                 this.controlDepth += varying;
@@ -822,8 +857,17 @@ class Generator {
         if (constant !== undefined) return { code: 'g_' + name, type: constant };
         const uniform = this.uniforms.get(name);
         if (uniform !== undefined) {
-            if (uniform.size > 1) return { code: '\u0001' + name, type: uniform.type + '[]' };
+            if (uniform.array) return { code: '\u0001' + name, type: uniform.type + '[]' };
             return this.uniformValue(uniform, uniform.register + '');
+        }
+        const attribute = this.stage === 'vertex' ? this.attributeTypes.get(name) : undefined;
+        if (attribute !== undefined) {
+            const width = attribute === 'float' ? 1 : Number(attribute.at(-1));
+            const columns = isMatrix(attribute) ? width : 1;
+            const components = ['','x','xy','xyz','xyzw'][width];
+            const inputs = Array.from({ length: columns }, (_, i) =>
+                this.input('attr_' + name + '_' + i, -2, 'vec4f(0.0,0.0,0.0,1.0)') + '.' + components);
+            return { code: columns > 1 ? wgslType(attribute) + '(' + inputs.join(', ') + ')' : inputs[0], type: attribute };
         }
         return this.builtin(name);
     }
@@ -1056,8 +1100,15 @@ class Generator {
             if (field !== undefined) return { code: 'u.regs[' + (r + field[0]) + ']' + field[1], type: LIGHT_TYPES[name] ?? 'vec4' };
         }
         if (type === 'gl_DepthRangeParameters') {
-            if (name === 'near') return { code: '0.0', type: 'float' };
-            if (name === 'far' || name === 'diff') return { code: '1.0', type: 'float' };
+            const component = { near: 'x', far: 'y', diff: 'z' }[name];
+            if (component) {
+                const reg = this.stateRegister('depthRange', 1, (s, out, at) => {
+                    out[at] = s.depthNear;
+                    out[at + 1] = s.depthFar;
+                    out[at + 2] = s.depthFar - s.depthNear;
+                });
+                return { code: 'u.regs[' + reg + '].' + component, type: 'float' };
+            }
         }
         throw new GlslError('unsupported member .' + name + ' of ' + type);
     }
@@ -1263,7 +1314,7 @@ class Generator {
         else if (this.stage === 'vertex') call = 'textureSampleLevel(' + texture + ', ' + samplerName + ', ' + coord + ', 0.0)';
         else if (args.length > 2) call = 'textureSampleBias(' + texture + ', ' + samplerName + ', ' + coord + ', ' + this.convert(args[2], 'float').code + ')';
         else call = 'textureSample(' + texture + ', ' + samplerName + ', ' + coord + ')';
-        return { code: call, type: 'vec4' };
+        return { code: '\u000eC' + sampler + '\u000f(' + call + ')', type: 'vec4' };
     }
 }
 
@@ -1276,6 +1327,8 @@ function literal(x: number): string {
 /** A vertex and fragment shader linked: its uniforms, and its WGSL for any assignment of sampler units. */
 export class GlslLinked {
     readonly uniforms: GlslUniform[] = [];
+    private readonly locations: GlslUniform[] = [];
+    private readonly activeSamplers: Set<string>;
     private readonly vertexBody: string;
     private readonly fragmentBody: string | null;
     private readonly globalsCode: string;
@@ -1285,7 +1338,12 @@ export class GlslLinked {
     private readonly packState: ((s: GlState, out: Float32Array) => void) | undefined;
     private readonly id = nextId++;
 
-    constructor(vertex: GlslShader, fragment: GlslShader | null) {
+    readonly attributeLocations = new Map<string, number>();
+    private readonly attributeSlots = new Map<number, number>();
+
+    // OpenGL 2.1 LinkProgram assigns consecutive generic indices to each active matrix attribute.
+    constructor(vertex: GlslShader, fragment: GlslShader | null, bindings: ReadonlyMap<string, number> = new Map()) {
+        const attributeTypes = new Map(vertex.globals.filter(g => g.qualifier === 'attribute').map(g => [g.name, g.type]));
         const uniformMap = new Map<string, GlslUniform>();
         const varyings = new Map<string, string>();
         const constants = new Map<string, string>();
@@ -1315,10 +1373,14 @@ export class GlslLinked {
                     }
                     const count = SAMPLER_DIMENSION[g.type] !== undefined ? 0 : (isMatrix(g.type) ? Number(g.type[3]) : 1) * (g.size ?? 1);
                     if (g.type === 'sampler1D') throw new GlslError('sampler1D is not supported');
-                    const uniform = { name: g.name, type: g.type, size: g.size ?? 1, register };
+                    const uniform = { name: g.name, type: g.type, size: g.size ?? 1, array: g.size !== undefined, register };
                     register += count;
                     uniformMap.set(g.name, uniform);
                     this.uniforms.push(uniform);
+                    const stride = count / uniform.size;
+                    for (let i = 0; i < uniform.size; i++) {
+                        this.locations.push({ ...uniform, register: uniform.register + i * stride, size: uniform.size - i });
+                    }
                 } else if (g.qualifier === 'varying') {
                     if (size(g.type) === 0 || scalar(g.type) !== 'float' || g.size !== undefined) throw new GlslError('varying ' + g.name + ' of type ' + g.type);
                     const existing = varyings.get(g.name);
@@ -1334,7 +1396,7 @@ export class GlslLinked {
         }
         if (register > PROGRAM_REGISTERS) throw new GlslError('too many uniforms');
         if (varyings.size > 5) throw new GlslError('more than 5 varyings');
-        const generator = new Generator(uniformMap, varyings, constants, register, privates, structs);
+        const generator = new Generator(uniformMap, attributeTypes, varyings, constants, register, privates, structs);
         let globals = moduleScope;
         for (const c of constantDecls) {
             if (c.init === undefined || c.size !== undefined) throw new GlslError('const ' + c.name);
@@ -1343,43 +1405,80 @@ export class GlslLinked {
         this.vertexBody = generator.generate(vertex);
         this.fragmentBody = fragment === null ? null : generator.generate(fragment);
         this.globalsCode = globals + generator.helperCode();
+        // OpenGL 2.1 active uniforms: only samplers referenced by the linked code occupy texture units.
+        const linkedCode = this.vertexBody + (this.fragmentBody ?? '') + this.globalsCode;
+        this.activeSamplers = new Set(Array.from(linkedCode.matchAll(/\u000eT(\w+)\u000f/g), match => match[1]));
         this.varyingList = [...varyings].map(([name, type]) => ({ name, type: wgslType(type) }));
-        this.inputList = [...generator.inputs.values()];
+        const inputs = generator.inputs;
+        const active = [...attributeTypes].filter(([name]) => inputs.has('attr_' + name + '_0'));
+        const occupied = new Set<number>();
+        const physical = new Set([...inputs.values()].map(input => input.slot));
+        // Reserve explicit bindings first, then find a free run for each unbound attribute.
+        for (const [name, type] of active.sort(([a], [b]) => Number(bindings.has(b)) - Number(bindings.has(a)))) {
+            const width = isMatrix(type) ? Number(type[3]) : 1;
+            let location = bindings.get(name) ?? 0;
+            if (!bindings.has(name)) {
+                while (Array.from({ length: width }, (_, i) => occupied.has(location + i)).some(Boolean)) location++;
+            }
+            if (location + width > 16) throw new GlslError('too many vertex attributes');
+            this.attributeLocations.set(name, location);
+            for (let i = 0; i < width; i++) {
+                occupied.add(location + i);
+                let slot = 0;
+                while (physical.has(slot)) slot++;
+                if (slot >= 16) throw new GlslError('too many vertex inputs');
+                physical.add(slot);
+                this.attributeSlots.set(slot, location + i);
+                const key = 'attr_' + name + '_' + i;
+                inputs.set(key, { ...inputs.get(key)!, slot });
+            }
+        }
+        this.inputList = [...inputs.values()];
         this.normalMatrix = generator.normalMatrix;
         this.packState = generator.packFunction();
     }
 
+    // OpenGL 2.1 glGetUniformLocation, including a named array element.
+    uniformLocation(name: string): number {
+        const match = /^(\w+)(?:\[(\d+)\])?$/.exec(name);
+        if (!match) return -1;
+        const first = this.locations.findIndex(u => u.name === match[1] && (SAMPLER_DIMENSION[u.type] === undefined || this.activeSamplers.has(u.name)));
+        const index = Number(match[2] ?? 0);
+        return first >= 0 && (!match[2] || this.locations[first].array) && index < this.locations[first].size ? first + index : -1;
+    }
+
     /** The uniform at a location, or undefined. */
     uniform(location: number): GlslUniform | undefined {
-        return this.uniforms[location];
+        return this.locations[location];
     }
 
     /**
      * The program for the sampler units the program's sampler uniforms hold, over `registers`
      * (user uniforms first, then GL state from where `pack` writes it).
      */
-    program(units: ReadonlyMap<string, number>, registers: Float32Array): TranslatedProgram {
+    program(units: ReadonlyMap<string, number>, registers: Float32Array): TranslatedProgram | null {
         const samplers = new Map<number, SamplerDimension>();
         let key = 'glsl' + this.id;
         const resolve = (code: string) =>
-            code.replace(/\u000e([TS])(\w+)\u000f/g, (_all, kind: string, name: string) => {
+            code.replace(/\u000e([TSC])(\w+)\u000f/g, (_all, kind: string, name: string) => {
                 const unit = units.get(name) ?? 0;
-                return (kind === 'T' ? 'texture' : 'sampler') + unit;
+                return (kind === 'T' ? 'texture' : kind === 'S' ? 'sampler' : 'sampleColor') + unit;
             });
         for (const u of this.uniforms) {
             const dimension = SAMPLER_DIMENSION[u.type];
-            if (dimension === undefined) continue;
+            if (dimension === undefined || !this.activeSamplers.has(u.name)) continue;
             const unit = units.get(u.name) ?? 0;
             const existing = samplers.get(unit);
-            if (existing !== undefined && existing !== dimension) throw new GlslError('texture unit ' + unit + ' sampled as ' + existing + ' and ' + dimension);
+            // OpenGL 2.1 DrawArrays/DrawElements: active samplers of different types on one unit invalidate the draw.
+            if (existing !== undefined && existing !== dimension) return null;
             samplers.set(unit, dimension);
             key += ',' + u.name + '=' + unit;
         }
         const pack = this.packState;
         return {
             key,
-            globals: this.globalsCode,
-            vertex: { inputs: this.inputList, body: resolve(this.vertexBody), direct3D: false },
+            globals: resolve(this.globalsCode),
+            vertex: { inputs: this.inputList, attributes: this.attributeSlots, body: resolve(this.vertexBody), direct3D: false },
             fragment: this.fragmentBody === null ? null : { body: resolve(this.fragmentBody), samplers, fixedFog: false },
             varyings: this.varyingList,
             registers,

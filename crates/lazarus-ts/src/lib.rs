@@ -1,14 +1,23 @@
+mod address_locals;
 mod applet;
+mod array_fill;
+mod array_reads;
 mod assign;
 mod bounds;
 mod cleanup;
+mod deadcode;
 mod fields;
 mod generics;
 mod hoist;
+mod int_sum;
 pub mod jdk_map;
+mod js5_index_store;
 mod loopopt;
 mod notice;
 mod null_args;
+mod shader_742;
+mod shutdown;
+mod unsafe_copy;
 pub mod unscatter;
 pub mod vendor;
 
@@ -24,6 +33,7 @@ use lazarus_classfile::{
     FieldType, MemberRef, MethodInfo, ReturnType, parse_field_descriptor, parse_method_descriptor,
 };
 use lazarus_hierarchy::{is_blocking_jdk_call, is_fire_and_forget_method};
+use lazarus_ir::deobf::{FieldEncoding, decode_field_multipliers_with_encodings};
 use lazarus_ir::{
     ArrayElemType, BinOp, ClassHierarchy, CmpOp, DroppedParamsMap, InvokeKind, IrBlock,
     IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalNames, LocalVar, MethodKey,
@@ -55,10 +65,17 @@ pub enum EmitError {
 
 pub type Result<T> = std::result::Result<T, EmitError>;
 
+const CLIENT_PACKAGE_IMPORT: &str = "#client";
+
 #[derive(Debug, Clone)]
 pub struct EmitOptions {
+    /// Non-class entries on the resource classpath, if the client opens resources.
+    pub resources: BTreeMap<String, Vec<u8>>,
     /// Label printed in provenance comments (e.g. `225`, `647`).
     pub revision_label: Option<String>,
+    /// Where the mapping lives in the rs-lazarus repository (e.g. `clients/rs2/742/mapping.tsv`),
+    /// as the generated files' notice names it. Without it the notice assumes `clients/<rev>/`.
+    pub mapping_path: Option<String>,
     /// Path or package specifier for `@lazarus/rt` (default: `@lazarus/rt`).
     pub runtime_package: String,
     /// Relative path from output project to `std/` for `package.json` dependency.
@@ -83,6 +100,8 @@ impl Default for EmitOptions {
     fn default() -> Self {
         Self {
             revision_label: None,
+            mapping_path: None,
+            resources: BTreeMap::new(),
             runtime_package: "@lazarus/rt".to_string(),
             runtime_local_path: None,
             unscatter_statics: None,
@@ -105,6 +124,18 @@ pub struct EmitSummary {
     pub statics_methods_relocated: usize,
     pub statics_fields_relocated: usize,
     pub static_groups_created: usize,
+}
+
+fn recover_integer_fields(
+    classes: &[ClassFile],
+    methods: &mut [Vec<IrMethod>],
+    resolver: &NameResolver,
+    hierarchy: &ClassHierarchy,
+) -> HashMap<fields::FieldKey, FieldEncoding> {
+    let native = collect_jni_classes(classes, resolver);
+    decode_field_multipliers_with_encodings(classes, methods, hierarchy, |owner, _| {
+        native.contains(owner)
+    })
 }
 
 /// Decompile an entire set of JVM classes into a strict TypeScript project directory.
@@ -152,6 +183,8 @@ pub fn analyze_project_statics(
         }
     }
     fold_post_deobf_opaque_predicates(classes, &mut lifted_by_class, &hierarchy);
+    recover_integer_fields(classes, &mut lifted_by_class, &resolver, &hierarchy);
+    js5_index_store::connect(&mut lifted_by_class);
     let _dead_fields = strip_dead_write_only_fields(classes, &mut lifted_by_class, &hierarchy);
     decode_jagstring_literals(classes, &mut lifted_by_class);
 
@@ -172,7 +205,19 @@ pub fn emit_project(
     options: &EmitOptions,
 ) -> Result<EmitSummary> {
     let mut classes_owned: Vec<ClassFile> = classes.to_vec();
+    let dead_methods = deadcode::drop_uncalled_methods(&mut classes_owned, mappings);
+    if dead_methods > 0 {
+        eprintln!("dead code: left out {dead_methods} obfuscated methods nothing calls");
+    }
+    let inherited_declarations = declare_inherited_abstract_methods(&mut classes_owned);
+    let classes = classes_owned.as_slice();
+    let runtime_interfaces = collect_runtime_interfaces(classes);
     let mut resolver = NameResolver::build(&classes_owned, mappings);
+    for (key, interface) in inherited_declarations {
+        if let Some(method) = resolver.methods.get_mut(&key) {
+            method.provenance = format!("inherited: {interface}.{}{}", key.1, key.2);
+        }
+    }
     let mut hierarchy = ClassHierarchy::from_classes(&classes_owned);
     let mut internal_classes: BTreeSet<String> =
         classes_owned.iter().map(|c| c.this_class.clone()).collect();
@@ -238,6 +283,17 @@ pub fn emit_project(
         }
     }
     fold_post_deobf_opaque_predicates(classes, &mut lifted_by_class, &hierarchy);
+    let field_encodings =
+        recover_integer_fields(classes, &mut lifted_by_class, &resolver, &hierarchy);
+    if !field_encodings.is_empty() {
+        eprintln!(
+            "integer fields: recovered {} encoder/decoder pairs",
+            field_encodings.len()
+        );
+    }
+    if js5_index_store::connect(&mut lifted_by_class) {
+        eprintln!("JS5: connected the unused main_file_cache.idx255 to the archive providers");
+    }
     let mut dead_fields = strip_dead_write_only_fields(classes, &mut lifted_by_class, &hierarchy);
     for _ in 0..3 {
         let extra_wrappers = inline_bitwise_op_wrappers(classes, &mut lifted_by_class);
@@ -281,7 +337,12 @@ pub fn emit_project(
         find_unused_dummy_params(classes, &lifted_by_class, &hierarchy, &keep_all_params);
     // What a dropped parameter's argument reads (an obfuscator's dummy constant field, say) is
     // read by nothing that is emitted.
-    if blank_dropped_args(&mut lifted_by_class, &dropped_params, &internal_classes) {
+    if blank_dropped_args(
+        &mut lifted_by_class,
+        &dropped_params,
+        &internal_classes,
+        &hierarchy,
+    ) {
         dead_fields.extend(strip_dead_write_only_fields(
             classes,
             &mut lifted_by_class,
@@ -290,6 +351,7 @@ pub fn emit_project(
     }
     let (mut async_methods, mut monitor_methods, mut maybe_async, _forced_sync) =
         compute_async_methods_from_ir(classes, &lifted_by_class, &sync_methods(mappings));
+    maybe_async.mark_conditional_statics(mappings, &resolver, &async_methods);
 
     // Strip monitors from synchronous methods (JS single-threaded execution already guarantees
     // atomicity without `await`), while keeping `MonitorEnter`/`MonitorExit` on async methods so
@@ -332,6 +394,12 @@ pub fn emit_project(
         })
         .collect();
     let val_import_graph = build_value_import_graph(classes, &lifted_by_class, &internal_classes);
+    let shutdown_exposed = shutdown::exposed_origins(
+        classes,
+        &resolver,
+        mappings,
+        &collect_reflect_described(classes, &lifted_by_class, &internal_classes),
+    );
 
     let mut hoisted_field_inits = hoist_field_initializers(
         classes,
@@ -361,6 +429,7 @@ pub fn emit_project(
             &mut async_methods,
             &mut monitor_methods,
             &mut maybe_async.sync,
+            &mut maybe_async.conditional_statics,
             &dead_fields,
             &inlined_wrappers,
         );
@@ -401,6 +470,7 @@ pub fn emit_project(
                 &mut async_methods,
                 &mut monitor_methods,
                 &mut maybe_async.sync,
+                &mut maybe_async.conditional_statics,
                 &dead_fields,
                 &inlined_wrappers,
             );
@@ -523,6 +593,37 @@ pub fn emit_project(
         &mut hoisted_field_inits,
     );
 
+    let entry_applet = find_entry_applet(&classes_owned, &resolver);
+    let jni_classes = collect_jni_classes(&classes_owned, &resolver);
+    let reflect_described =
+        collect_reflect_described(&classes_owned, &lifted_by_class, &internal_classes);
+    let reflect_method_names = collect_reflect_method_names(&classes_owned);
+    let shutdown_arrays = if let Some((applet, _)) = &entry_applet {
+        let inlined = shutdown::inline(
+            &mut classes_owned,
+            &mut lifted_by_class,
+            &mut resolver,
+            applet,
+            shutdown::Constraints {
+                lazy_init: &classes_with_clinit,
+                async_methods: &async_methods,
+                exposed_origins: &shutdown_exposed,
+                registry: shutdown::Registrations {
+                    jni_classes: &jni_classes,
+                    reflection_classes: &reflect_described,
+                    reflection_methods: &reflect_method_names,
+                },
+            },
+        );
+        eprintln!(
+            "shutdown: {} static cleanup helpers inlined, {} field clears, {} helper declarations removed",
+            inlined.helpers, inlined.writes, inlined.removed
+        );
+        inlined.shutdown_only_arrays
+    } else {
+        HashSet::new()
+    };
+
     let single_native_ctors: HashSet<String> = ctor_plans
         .iter()
         .filter_map(|(cls, plan)| match plan {
@@ -586,15 +687,16 @@ pub fn emit_project(
         static_groups_created,
     };
 
-    let runtime_interfaces = collect_runtime_interfaces(&classes_owned);
-    let jni_classes = collect_jni_classes(&classes_owned, &resolver);
-    let reflect_described =
-        collect_reflect_described(&classes_owned, &lifted_by_class, &internal_classes);
-    let reflect_method_names = collect_reflect_method_names(&classes_owned);
     let finalizer_stand_ins =
         collect_finalizer_stand_ins(&classes_owned, &lifted_by_class, &async_methods);
 
-    let generics = generics::find_generics(&classes_owned, &lifted_by_class, &internal_classes);
+    let generics = generics::find_generics(
+        &classes_owned,
+        &lifted_by_class,
+        &internal_classes,
+        &(&jni_classes | &reflect_described),
+        &non_null_sigs.hoisted_field_inits,
+    );
     if std::env::var("LAZARUS_DEBUG_GENERICS").is_ok() {
         eprint!("{}", generics.describe());
     }
@@ -611,20 +713,33 @@ pub fn emit_project(
         .filter(|(_, plan)| matches!(plan, ClassCtorPlan::SingleNative { optional: true, .. }))
         .map(|(cls, _)| cls.clone())
         .collect();
-    let field_facts = fields::find_field_facts(
+    let mut field_facts = fields::find_field_facts(
         &classes_owned,
         &lifted_by_class,
         &native_ctor,
         &optional_ctor,
         &jni_classes,
         &reflect_described,
+        &non_null_sigs.hoisted_field_inits,
     );
+    field_facts.non_null_until_shutdown = shutdown_arrays
+        .into_iter()
+        .filter(|key| {
+            field_facts.array_lengths.contains_key(key)
+                && non_null_sigs
+                    .hoisted_field_inits
+                    .get(key)
+                    .and_then(fields::allocation_length)
+                    .is_some()
+        })
+        .collect();
 
     let mut uses_jogl = false;
     let mut described: Vec<ClassDescription> = Vec::new();
     let mut jni_registered: Vec<ClassDescription> = Vec::new();
     let mut emitted_classes: Vec<(&str, &ResolvedClass, ImportCollector, String)> =
         Vec::with_capacity(classes_owned.len());
+    let mut method_counts = Vec::with_capacity(classes_owned.len());
     for (cf, class_irs) in classes_owned.iter().zip(lifted_by_class.iter()) {
         let rc = &resolver.classes[&cf.this_class];
         let (imports, body, m_total, m_struct, m_disp) = emit_class(
@@ -648,6 +763,7 @@ pub fn emit_project(
             &runtime_interfaces,
             &jni_classes,
             &reflect_described,
+            &field_encodings,
             &reflect_method_names,
             &finalizer_stand_ins,
             &mut described,
@@ -665,16 +781,11 @@ pub fn emit_project(
             uses_jogl = true;
         }
         emitted_classes.push((&cf.this_class, rc, imports, body));
-
-        summary.classes_emitted += 1;
-        summary.methods_emitted += m_total;
-        summary.structured_methods += m_struct;
-        summary.dispatch_methods += m_disp;
+        method_counts.push((&cf.this_class, m_total, m_struct, m_disp));
     }
 
     // Compute boot-entry and reflective roots before dead-class cleanup so we never drop any
     // class that `boot.ts` or `Class.forName(...)` instantiates by name.
-    let entry_applet = find_entry_applet(&classes_owned, &resolver);
     let mut boot_roots: BTreeSet<String> = BTreeSet::new();
     let boot_plan = if let Some((applet_obf, init_method_name)) = entry_applet {
         let signlink_audio = detect_signlink_audio(&classes_owned, &resolver);
@@ -728,14 +839,25 @@ pub fn emit_project(
         None
     };
 
-    // Reflection and native code can name a described or registered class at run time.
-    boot_roots.extend(described.iter().map(|d| d.class.clone()));
+    // Native code can name a registered class at run time.
     boot_roots.extend(jni_registered.iter().map(|d| d.class.clone()));
-    // Leave out classes that hold nothing (or only a trivial no-op constructor) and that nothing
-    // refers to (typically holders whose statics have all moved away).
-    let dead_classes = cleanup::dead_classes(&emitted_classes, &boot_roots);
+    // Statics may have all moved away, leaving an unreferenced holder. A class literal can
+    // still use its bare reflection description. A callable throwing constructor needs its class.
+    let dead_classes = cleanup::dead_classes(&emitted_classes, &boot_roots, &reflect_described);
     emitted_classes.retain(|(obf, ..)| !dead_classes.contains(*obf));
-    summary.classes_emitted -= dead_classes.len();
+    for d in &mut described {
+        if !dead_classes.contains(&d.class) {
+            d.bare_args = None;
+        }
+    }
+    summary.classes_emitted = emitted_classes.len();
+    for (class, total, structured, dispatch) in method_counts {
+        if !dead_classes.contains(class) {
+            summary.methods_emitted += total;
+            summary.structured_methods += structured;
+            summary.dispatch_methods += dispatch;
+        }
+    }
 
     // Compute Tarjan SCCs on the internal value-import graph: classes in an SCC of size 1
     // participate in no circular import cycle and can be imported directly by relative path
@@ -805,6 +927,22 @@ pub fn emit_project(
         None => &[],
     };
     let mut tables: Vec<&str> = Vec::new();
+    let resources_file = src_dir.join("$resources.ts");
+    if options.resources.is_empty() {
+        let _ = std::fs::remove_file(resources_file);
+    } else {
+        let mut source =
+            String::from("import { ClassLoader } from './std/java/lang/ClassLoader';\n");
+        for (name, bytes) in &options.resources {
+            let _ = writeln!(
+                source,
+                "ClassLoader.registerResource({}, new Int8Array({bytes:?}));",
+                quote_ts_string(name)
+            );
+        }
+        std::fs::write(resources_file, source)?;
+        tables.push("$resources");
+    }
     if write_reflection_table(&src_dir, &described, factories)? {
         tables.push("$reflection");
     }
@@ -834,10 +972,21 @@ pub fn emit_project(
         .iter()
         .any(|imp| imp.wasm_values.contains("WhirlpoolWasm"));
     let uses_inflate_wasm = all_import_refs.iter().any(|imp| {
+        imp.ext_values.iter().chain(imp.ext_types.iter()).any(|c| {
+            matches!(
+                c.as_str(),
+                "java/util/zip/Inflater"
+                    | "java/util/zip/GZIPInputStream"
+                    | "javax/imageio/ImageIO"
+            )
+        })
+    });
+    // ImageIO.read and Toolkit.createImage decode PNG and JPEG with image-decode.wasm once loaded.
+    let uses_image_wasm = all_import_refs.iter().any(|imp| {
         imp.ext_values
             .iter()
             .chain(imp.ext_types.iter())
-            .any(|c| c == "java/util/zip/Inflater" || c == "java/util/zip/GZIPInputStream")
+            .any(|c| matches!(c.as_str(), "javax/imageio/ImageIO" | "java/awt/Toolkit"))
     });
     let mut jni_libraries: Vec<&vendor::JniLibrary> =
         jni_bindings.iter().map(|b| b.library).collect();
@@ -867,7 +1016,7 @@ pub fn emit_project(
             out_dir,
             &src_dir,
             &rc.ts_name,
-            &rc.mapped_path,
+            delegated_applet(&classes_owned, &resolver, &applet_obf),
             &init_method_name,
             init_is_native,
             options.revision_label.as_deref(),
@@ -878,6 +1027,7 @@ pub fn emit_project(
             uses_bzip2_wasm,
             uses_inflate_wasm,
             uses_whirlpool_wasm,
+            uses_image_wasm,
             &jni_libraries,
             &script_libraries,
             loader_applet_provider
@@ -906,6 +1056,7 @@ pub fn emit_project(
     }
     let about = notice::About::new(
         options.revision_label.as_deref(),
+        options.mapping_path.as_deref(),
         options.client_built.as_deref(),
         applet_params,
     );
@@ -1241,6 +1392,41 @@ fn detect_signlink_audio(
     })
 }
 
+/// A loader can supply its own Applet to a separate game instance (the GameStub interface).
+fn delegated_applet(
+    classes: &[ClassFile],
+    resolver: &NameResolver,
+    owner: &str,
+) -> Option<[String; 5]> {
+    if resolver
+        .superclass_chain(owner)
+        .iter()
+        .any(|s| s == "java/applet/Applet")
+    {
+        return None;
+    }
+    let method = |name: &str, desc: &str| {
+        let resolved = resolver.resolve_method(owner, name, desc)?;
+        let cf = classes
+            .iter()
+            .find(|cf| cf.this_class == resolved.obf_owner)?;
+        cf.methods.iter().find(|m| {
+            m.name == name
+                && m.descriptor == desc
+                && m.access_flags.is_public()
+                && !m.access_flags.is_static()
+        })?;
+        Some(resolved.ts_name.clone())
+    };
+    Some([
+        method("supplyApplet", "(Ljava/applet/Applet;)V")?,
+        method("init", "()V")?,
+        method("start", "()V")?,
+        method("stop", "()V")?,
+        method("destroy", "()V")?,
+    ])
+}
+
 fn find_entry_applet(classes: &[ClassFile], resolver: &NameResolver) -> Option<(String, String)> {
     // Collect all concrete classes that transitively extend `java/applet/Applet`
     let mut candidates: Vec<&ClassFile> = classes
@@ -1256,7 +1442,15 @@ fn find_entry_applet(classes: &[ClassFile], resolver: &NameResolver) -> Option<(
         .collect();
 
     if candidates.is_empty() {
-        return None;
+        candidates.extend(classes.iter().filter(|cf| {
+            !cf.access_flags.is_interface()
+                && !cf.access_flags.is_abstract()
+                && cf
+                    .methods
+                    .iter()
+                    .any(|m| m.name == "<init>" && m.descriptor == "()V")
+                && delegated_applet(classes, resolver, &cf.this_class).is_some()
+        }));
     }
 
     // Prefer class named `client` (standard RS2 entry), otherwise deepest subclass in chain
@@ -1274,7 +1468,7 @@ fn find_entry_applet(classes: &[ClassFile], resolver: &NameResolver) -> Option<(
             .then_with(|| a.this_class.cmp(&b.this_class))
     });
 
-    let chosen = candidates[0];
+    let chosen = candidates.first()?;
     let init_name = resolver
         .resolve_method(&chosen.this_class, "<init>", "()V")
         .map(|rm| rm.ts_name.clone())
@@ -1354,6 +1548,10 @@ struct ClassDescription {
     ts_name: String,
     /// The arguments after the class: its JVM name and members.
     args: String,
+    /// The JVM name and supertypes alone, for a reflection-described class that is left out because
+    /// it holds nothing (typically a holder whose statics all moved away, still named by a class
+    /// literal): reflection can find it by name without a generated class behind it.
+    bare_args: Option<String>,
 }
 
 /// Writes `src/$reflection.ts`: everything reflection can ask about the client's classes in one
@@ -1370,20 +1568,34 @@ fn write_reflection_table(
         let _ = std::fs::remove_file(&path);
         return Ok(false);
     }
-    let mut symbols: BTreeSet<&str> = described.iter().map(|d| d.ts_name.as_str()).collect();
+    // a class left out as empty (`bare_args`) is described without a constructor to import
+    let mut symbols: BTreeSet<&str> = described
+        .iter()
+        .filter(|d| d.bare_args.is_none())
+        .map(|d| d.ts_name.as_str())
+        .collect();
     symbols.extend(factories.iter().map(|f| f.ts_name.as_str()));
     let mut out = String::new();
     out.push_str("// What reflection can ask about the client's classes, by JVM name: supertypes, fields and\n");
     out.push_str("// constructors (Class.describe), and what Class.forName(name).newInstance() builds (Class.register).\n");
     out.push_str("import { Class } from './std/java/lang/Class';\n");
-    let _ = writeln!(
-        out,
-        "import {{ {} }} from './$internal';",
-        symbols.into_iter().collect::<Vec<_>>().join(", ")
-    );
+    if !symbols.is_empty() {
+        let _ = writeln!(
+            out,
+            "import {{ {} }} from '.';",
+            symbols.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
     out.push('\n');
     for d in described {
-        let _ = writeln!(out, "Class.describe({}, {});", d.ts_name, d.args);
+        match &d.bare_args {
+            Some(bare) => {
+                let _ = writeln!(out, "Class.describe(null, {bare});");
+            }
+            None => {
+                let _ = writeln!(out, "Class.describe({}, {});", d.ts_name, d.args);
+            }
+        }
     }
     if !factories.is_empty() {
         out.push('\n');
@@ -1434,7 +1646,7 @@ fn write_jni_table(
         let symbols: BTreeSet<&str> = registered.iter().map(|d| d.ts_name.as_str()).collect();
         let _ = writeln!(
             out,
-            "import {{ {} }} from './$internal';",
+            "import {{ {} }} from '.';",
             symbols.into_iter().collect::<Vec<_>>().join(", ")
         );
         out.push('\n');
@@ -1483,6 +1695,9 @@ struct ReflectiveClassRef {
 
 fn collect_for_name_literals_expr(e: &IrExpr, out: &mut BTreeSet<String>) {
     match e {
+        IrExpr::ClassConst(class) => {
+            out.insert(format!("{CLASS_LITERAL_TAG}{}", class.replace('/', ".")));
+        }
         IrExpr::Invoke {
             method,
             receiver,
@@ -2247,7 +2462,10 @@ fn unscatter_cyclic_clinit_statics(
 
     let cyclic_list: Vec<String> = classes_with_clinit.iter().cloned().collect();
     for cls in &cyclic_list {
-        if cls == "sign/signlink" {
+        // The ordinary relocation pass also pins packaged classes. Their class initializers
+        // can bind native libraries on first use. Moving one into the shared Statics class
+        // would defer unrelated Java fields until the first JNI call.
+        if cls.contains('/') {
             continue;
         }
         let Some(&ci) = class_idx.get(cls) else {
@@ -2385,7 +2603,7 @@ fn unscatter_cyclic_clinit_statics(
             if !has_expr_only && g_users.len() == 1 {
                 let sole = g_users.iter().next().unwrap();
                 if sole != cls
-                    && sole != "sign/signlink"
+                    && !sole.contains('/')
                     && !classes_with_clinit.contains(sole)
                     && !g_val_deps.contains(sole)
                     && let Some(&ui) = class_idx.get(sole)
@@ -3635,7 +3853,7 @@ fn write_boot_files(
     out_dir: &Path,
     src_dir: &Path,
     applet_ts_name: &str,
-    _applet_mapped_path: &str,
+    delegate: Option<[String; 5]>,
     init_method_name: &str,
     init_is_native: bool,
     rev_label: Option<&str>,
@@ -3646,6 +3864,7 @@ fn write_boot_files(
     uses_bzip2_wasm: bool,
     uses_inflate_wasm: bool,
     uses_whirlpool_wasm: bool,
+    uses_image_wasm: bool,
     jni_libraries: &[&vendor::JniLibrary],
     script_libraries: &[&vendor::ScriptLibrary],
     loader_applet_provider: Option<(&str, &str)>,
@@ -3677,6 +3896,13 @@ fn write_boot_files(
             "import {{ WhirlpoolWasm }} from './std/natives/whirlpool';"
         );
         preloads.push("WhirlpoolWasm.load('/wasm/js5-whirlpool.wasm')".to_string());
+    }
+    if uses_image_wasm {
+        let _ = writeln!(
+            extra_imports,
+            "import {{ ImageWasm }} from './std/natives/image';"
+        );
+        preloads.push("ImageWasm.load('/wasm/image-decode.wasm')".to_string());
     }
     // Native libraries are instantiated before boot so the client's synchronous System.load
     // can link them.
@@ -3805,16 +4031,45 @@ fn write_boot_files(
         .collect();
 
     let internal_import_list: Vec<&str> = internal_imports.iter().map(String::as_str).collect();
-    let init_cb = if init_is_native {
-        "() => {}".to_string()
+    let (instance, init_cb) = if let Some([supply, init, start, stop, destroy]) = delegate {
+        extra_imports.push_str("import { Applet } from './std/java/applet/Applet';\n");
+        let instance = format!(
+            r#"const game = new {applet_ts_name}();
+const applet = new class extends Applet {{
+    // java.applet.Applet.init()V
+    override init() {{ return game.{init}(); }}
+
+    // java.applet.Applet.start()V
+    override start() {{ return game.{start}(); }}
+
+    // java.applet.Applet.stop()V
+    override stop() {{ return game.{stop}(); }}
+
+    // java.applet.Applet.destroy()V
+    override destroy() {{ return game.{destroy}(); }}
+}}();"#
+        );
+        let cb = if init_is_native {
+            format!("(app) => game.{supply}(app)")
+        } else {
+            format!(
+                "async (app) => {{ await game.{init_method_name}(); await game.{supply}(app); }}"
+            )
+        };
+        (instance, cb)
     } else {
-        format!("(app) => app.{init_method_name}()")
+        let cb = if init_is_native {
+            "() => {}".to_string()
+        } else {
+            format!("(app) => app.{init_method_name}()")
+        };
+        (format!("const applet = new {applet_ts_name}();"), cb)
     };
     let boot_ts = format!(
         r#"import {{ bootApplet }} from './std/web/host';
-{extra_imports}import {{ {internal_syms} }} from './$internal';
+{extra_imports}import {{ {internal_syms} }} from '.';
 {reflection_import}
-const applet = new {applet_ts_name}();
+{instance}
 void bootApplet(applet, {init_cb}, {{
     storageNamespace: '{storage_ns}'{extra_cfg},
 }}).catch((err) => {{
@@ -3884,7 +4139,7 @@ void bootApplet(applet, {init_cb}, {{
 }
 
 /// Writes the client's `package.json` and `tsconfig.json`. Its dev dependencies are `std`'s
-/// (`dev_deps`, from `std/package.json`): what type-checking it and building its `dist/` take,
+/// (`dev_deps`, from `std/package.json`): what formatting, type-checking and bundling it take,
 /// leaving out `@webgpu/types` for a client without the GPU driver.
 fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)]) -> Result<()> {
     let gpu = out_dir.join("src").join("std").join("gpu").is_dir();
@@ -3904,6 +4159,7 @@ fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)]) -> Resul
   "name": "lazarus-decompiled-client",
   "private": true,
   "type": "module",
+  "imports": {{ "{CLIENT_PACKAGE_IMPORT}": "./src/index.ts" }},
   "scripts": {{
     "typecheck": "tsc --noEmit",
     "build": "bun tools/bundle.ts ."
@@ -4330,14 +4586,15 @@ pub(crate) enum CallAwait {
     IfPromise,
 }
 
-/// Maybe-async calling convention for virtual methods whose implementations differ: how each
-/// virtual call awaits, and which synchronous methods are declared `T | Promise<T>` because an
-/// override below them is async.
+/// Calling conventions for virtual families with mixed implementations and mapped static methods
+/// whose bytecode can complete before reaching a blocking call.
 pub(crate) struct MaybeAsync {
     pub(crate) calls: BTreeMap<(String, String, String), CallAwait>,
     pub(crate) returns: BTreeSet<(String, String, String)>,
     /// Methods kept synchronous by `sync` rows: inside them nothing is awaited.
     pub(crate) sync: BTreeSet<(String, String, String)>,
+    /// Static methods that can finish synchronously or suspend partway through their body.
+    conditional_statics: BTreeSet<MethodKey>,
 }
 
 impl MaybeAsync {
@@ -4370,6 +4627,28 @@ impl MaybeAsync {
             calls,
             returns,
             sync: BTreeSet::new(),
+            conditional_statics: BTreeSet::new(),
+        }
+    }
+
+    /// A `maybe_async` mapping changes the calling convention of a blocking static method.
+    fn mark_conditional_statics(
+        &mut self,
+        mappings: &MappingSet,
+        resolver: &NameResolver,
+        blocking: &BTreeSet<MethodKey>,
+    ) {
+        for (owner, class) in &mappings.classes {
+            for (name, desc) in class.maybe_async.keys() {
+                let key = (owner.clone(), name.clone(), desc.clone());
+                if !resolver.methods.get(&key).is_some_and(|m| m.is_static) || name == "<clinit>" {
+                    eprintln!(
+                        "warning: maybe_async row {owner}.{name}{desc}: expected a static method"
+                    );
+                } else if blocking.contains(&key) {
+                    self.conditional_statics.insert(key);
+                }
+            }
         }
     }
 }
@@ -6152,12 +6431,12 @@ fn collect_method_value_deps(
 }
 
 /// Replaces each argument passed to a dropped parameter (which the emitter leaves out) with a
-/// constant of its type, so passes that count reads no longer see what it read. Returns whether
-/// anything changed.
+/// constant of its type, then removes assignments whose last use was in those arguments.
 fn blank_dropped_args(
     lifted_by_class: &mut [Vec<IrMethod>],
     dropped_params: &DroppedParamsMap,
     internal_classes: &BTreeSet<String>,
+    hierarchy: &ClassHierarchy,
 ) -> bool {
     fn blank(ft: &FieldType) -> IrExpr {
         match ft {
@@ -6187,53 +6466,39 @@ fn blank_dropped_args(
         }
         changed
     }
-    fn cond_exprs(c: &mut IrCondition, f: &mut dyn FnMut(&mut IrExpr)) {
-        match c {
-            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
-                lazarus_ir::temps::visit_exprs_mut(lhs, f);
-                lazarus_ir::temps::visit_exprs_mut(rhs, f);
-            }
-            IrCondition::IsNull { expr, .. } => lazarus_ir::temps::visit_exprs_mut(expr, f),
-            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
-                cond_exprs(a, f);
-                cond_exprs(b, f);
-            }
-        }
-    }
     let mut changed = false;
-    let mut visit = |e: &mut IrExpr| match e {
-        IrExpr::Invoke { method, args, .. } if internal_classes.contains(&method.owner) => {
-            let key = (
-                method.owner.clone(),
-                method.name.clone(),
-                method.descriptor.clone(),
-            );
-            changed |= blank_args(args, key, dropped_params);
-        }
-        IrExpr::NewObject {
-            class,
-            ctor_desc,
-            args,
-        } if internal_classes.contains(class) => {
-            let key = (class.clone(), "<init>".to_string(), ctor_desc.clone());
-            changed |= blank_args(args, key, dropped_params);
-        }
-        _ => {}
-    };
     for m in lifted_by_class.iter_mut().flatten() {
+        let mut method_changed = false;
+        let mut visit = |e: &mut IrExpr| match e {
+            IrExpr::Invoke { method, args, .. } if internal_classes.contains(&method.owner) => {
+                let key = (
+                    method.owner.clone(),
+                    method.name.clone(),
+                    method.descriptor.clone(),
+                );
+                method_changed |= blank_args(args, key, dropped_params);
+            }
+            IrExpr::NewObject {
+                class,
+                ctor_desc,
+                args,
+            } if internal_classes.contains(class) => {
+                let key = (class.clone(), "<init>".to_string(), ctor_desc.clone());
+                method_changed |= blank_args(args, key, dropped_params);
+            }
+            _ => {}
+        };
         for b in &mut m.blocks {
             for s in &mut b.stmts {
                 for e in lazarus_ir::temps::stmt_exprs_mut(s) {
                     lazarus_ir::temps::visit_exprs_mut(e, &mut visit);
                 }
             }
-            match &mut b.terminator {
-                IrTerminator::CondBranch { cond, .. } => cond_exprs(cond, &mut visit),
-                IrTerminator::Switch { expr, .. }
-                | IrTerminator::Return(Some(expr))
-                | IrTerminator::Throw(expr) => lazarus_ir::temps::visit_exprs_mut(expr, &mut visit),
-                _ => {}
-            }
+            lazarus_ir::temps::term_visit_mut(&mut b.terminator, &mut visit);
+        }
+        if method_changed {
+            lazarus_ir::deobf::prune_unused_assignments(m, hierarchy);
+            changed = true;
         }
     }
     changed
@@ -6468,6 +6733,78 @@ fn collect_runtime_interfaces(classes: &[ClassFile]) -> BTreeSet<String> {
     out
 }
 
+/// Java lets an abstract class leave interface methods implicit. Declare them before name
+/// resolution so TypeScript and every overriding subclass share the same signature.
+fn declare_inherited_abstract_methods(classes: &mut [ClassFile]) -> BTreeMap<MethodKey, String> {
+    let mut origins = BTreeMap::new();
+    let by_name: HashMap<_, _> = classes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.this_class.clone(), i))
+        .collect();
+    let parents = |c: &ClassFile| c.super_class.as_ref().and_then(|p| by_name.get(p)).copied();
+    let mut order: Vec<_> = (0..classes.len())
+        .filter(|&i| {
+            classes[i].access_flags.is_abstract()
+                && !classes[i].access_flags.is_interface()
+                && !classes[i].interfaces.is_empty()
+        })
+        .collect();
+    order.sort_by_key(|&i| std::iter::successors(Some(i), |&j| parents(&classes[j])).count());
+    for i in order {
+        let mut defined: HashSet<_> = std::iter::successors(Some(i), |&j| parents(&classes[j]))
+            .flat_map(|j| {
+                classes[j]
+                    .methods
+                    .iter()
+                    .filter(|m| !m.access_flags.is_static() && !m.access_flags.is_private())
+                    .map(|m| (m.name.clone(), m.descriptor.clone()))
+            })
+            .collect();
+        let mut todo = classes[i].interfaces.clone();
+        let mut seen = HashSet::new();
+        while let Some(iface) = todo.pop() {
+            if !seen.insert(iface.clone()) {
+                continue;
+            }
+            let signatures = if let Some(&it) = by_name.get(&iface) {
+                todo.extend_from_slice(&classes[it].interfaces);
+                classes[it]
+                    .methods
+                    .iter()
+                    .filter(|m| m.access_flags.is_abstract())
+                    .map(|m| (m.name.clone(), m.descriptor.clone()))
+                    .collect::<Vec<_>>()
+            } else if iface == "java/lang/Runnable" {
+                vec![("run".into(), "()V".into())]
+            } else {
+                continue;
+            };
+            for (name, descriptor) in signatures {
+                if defined.insert((name.clone(), descriptor.clone())) {
+                    origins.insert(
+                        (
+                            classes[i].this_class.clone(),
+                            name.clone(),
+                            descriptor.clone(),
+                        ),
+                        iface.clone(),
+                    );
+                    classes[i].methods.push(MethodInfo {
+                        name,
+                        descriptor,
+                        access_flags: AccessFlags(AccessFlags::PUBLIC | AccessFlags::ABSTRACT),
+                        code: None,
+                        exceptions: vec![],
+                        signature: None,
+                    });
+                }
+            }
+        }
+    }
+    origins
+}
+
 /// Classes whose members native code may look up through JNI: those declaring native methods,
 /// their superclasses, and the classes their natives take or return.
 fn collect_jni_classes(classes: &[ClassFile], resolver: &NameResolver) -> BTreeSet<String> {
@@ -6591,6 +6928,7 @@ fn jni_class_table(
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Section {
     StaticField,
+    EarlyField,
     StaticInit,
     StaticMethod,
     Field,
@@ -6715,7 +7053,10 @@ fn lay_out_members(members: Vec<Member>, out: &mut String) {
             continue;
         }
         // the readonly fields sit together, as do the mutable ones; everything else is set apart
-        let is_field = matches!(section, Section::StaticField | Section::Field);
+        let is_field = matches!(
+            section,
+            Section::StaticField | Section::EarlyField | Section::Field
+        );
         if prev.is_some_and(|p| !(is_field && p.0 == section && p.1.0 == rank.0)) {
             out.push('\n');
         }
@@ -6747,6 +7088,7 @@ fn emit_class(
     runtime_interfaces: &BTreeSet<String>,
     jni_classes: &BTreeSet<String>,
     reflect_described: &BTreeSet<String>,
+    field_encodings: &HashMap<fields::FieldKey, FieldEncoding>,
     reflect_method_names: &BTreeSet<String>,
     finalizer_stand_ins: &BTreeSet<String>,
     described_out: &mut Vec<ClassDescription>,
@@ -6788,7 +7130,9 @@ fn emit_class(
     let mut header = format!("export {abs}{kw} {}", rc.ts_name);
     // a container: `LinkList<T extends Linkable = Linkable>`
     // (or of anything: `LRUHashCache<T = unknown>`)
-    if let Some(b) = generics.bound.get(&cf.this_class) {
+    if generics.pairs.contains_key(&cf.this_class) {
+        header.push_str("<First = unknown, Second = unknown>");
+    } else if let Some(b) = generics.bound.get(&cf.this_class) {
         if b == generics::OBJECT {
             let _ = write!(header, "<T = unknown>");
         } else {
@@ -6820,7 +7164,14 @@ fn emit_class(
                     iface_names.push(resolver.classes[iface].ts_name.clone());
                 } else if has_any_ctor || cf.access_flags.is_abstract() {
                     imports.use_jdk_type(iface);
-                    iface_names.push(imports.jdk_symbol(iface));
+                    let name = imports.jdk_symbol(iface);
+                    iface_names.push(
+                        if generics.typed_iterator_interface(&cf.this_class, iface) {
+                            format!("{name}<T>")
+                        } else {
+                            name
+                        },
+                    );
                 }
             }
             if !iface_names.is_empty() {
@@ -6887,13 +7238,14 @@ fn emit_class(
                 ))
             })
             .filter_map(|f| {
-                let rf = resolver.fields.get(&(
-                    cf.this_class.clone(),
-                    f.name.clone(),
-                    f.descriptor.clone(),
-                ))?;
+                let key = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+                let rf = resolver.fields.get(&key)?;
+                let encoding = field_encodings.get(&key).map_or_else(String::new, |c| {
+                    let suffix = if f.descriptor == "J" { "n" } else { "" };
+                    format!(", [{}{suffix}, {}{suffix}]", c.encoder, c.decoder)
+                });
                 Some(format!(
-                    "[{}, {}, {}]",
+                    "[{}, {}, {}{encoding}]",
                     quote_ts_string(&f.name),
                     quote_ts_string(&rf.ts_name),
                     quote_ts_string(&f.descriptor)
@@ -7005,6 +7357,11 @@ fn emit_class(
                 fields.join(", "),
                 constructors.join(", ")
             ),
+            bare_args: Some(format!(
+                "{}, {{ superName: {super_name}, interfaces: [{}] }}",
+                binary(&cf.this_class),
+                interfaces.join(", ")
+            )),
         });
     }
 
@@ -7016,6 +7373,7 @@ fn emit_class(
             class: cf.this_class.clone(),
             ts_name: rc.ts_name.clone(),
             args: format!("{}, {table}", quote_ts_string(&cf.this_class)),
+            bare_args: None,
         });
     }
 
@@ -7043,6 +7401,19 @@ fn emit_class(
     let mut fin_type_entries: Vec<String> = Vec::new();
     let mut fin_init_entries: Vec<String> = Vec::new();
     let mut fin_accessors: Vec<String> = Vec::new();
+    // TypeScript checks textual initialization order even for a fully constructed instance
+    // read from a static block. Declare these instance fields before that block.
+    let static_reads_instance = cf
+        .methods
+        .iter()
+        .find(|m| m.name == "<clinit>")
+        .and_then(|m| m.code.as_ref())
+        .is_some_and(|code| {
+            code.instructions.iter().any(|insn| {
+                matches!(insn.op, lazarus_classfile::Instruction::GetField(idx)
+            if cf.constant_pool.field_ref(idx).is_ok_and(|f| f.owner == cf.this_class))
+            })
+        });
     for f in &cf.fields {
         let fkey = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
         if dead_fields.contains(&fkey) {
@@ -7089,7 +7460,14 @@ fn emit_class(
             let (section, is_static) = if f.access_flags.is_static() {
                 (Section::StaticField, true)
             } else {
-                (Section::Field, false)
+                (
+                    if static_reads_instance {
+                        Section::EarlyField
+                    } else {
+                        Section::Field
+                    },
+                    false,
+                )
             };
             let mutable = !field_facts.readonly.contains(&fkey);
             let init = non_null_sigs.hoisted_field_inits.get(&fkey);
@@ -7163,6 +7541,11 @@ fn emit_class(
             ClassCtorPlan::DefaultEmpty | ClassCtorPlan::FactoryOnly => {
                 if !super_allows_implicit_ctor {
                     let _ = writeln!(ctor_text);
+                    let _ = writeln!(
+                        ctor_text,
+                        "    // Allocates the instance for {}.<init>.",
+                        cf.this_class
+                    );
                     let _ = writeln!(ctor_text, "    constructor() {{");
                     let _ = writeln!(ctor_text, "        super();");
                     let _ = writeln!(ctor_text, "    }}");
@@ -7177,6 +7560,11 @@ fn emit_class(
             } => {
                 let _ = writeln!(ctor_text);
                 if *allow_zero_arg {
+                    let _ = writeln!(
+                        ctor_text,
+                        "    // Allocates the instance before {}.<init> runs.",
+                        cf.this_class
+                    );
                     let _ = writeln!(ctor_text, "    constructor();");
                 }
                 for entry in native_ctors {
@@ -7188,7 +7576,8 @@ fn emit_class(
                     let nn_set = non_null_sigs.non_null_params.get(&mkey);
                     let mut pdecls = Vec::with_capacity(entry.params.len());
                     for (kept_pos, (orig_idx, ft)) in entry.params.iter().enumerate() {
-                        let ty = if nn_set.is_some_and(|s| s.contains(orig_idx)) {
+                        let non_null = nn_set.is_some_and(|s| s.contains(orig_idx));
+                        let ty = if non_null {
                             non_null_field_type_to_ts(ft, resolver, internal_classes, &mut imports)
                         } else {
                             field_type_to_ts(ft, resolver, internal_classes, &mut imports)
@@ -7197,16 +7586,28 @@ fn emit_class(
                             ty,
                             &mkey,
                             *orig_idx,
+                            non_null,
                             ft,
                             lifted_methods,
                             generics,
                             resolver,
+                            internal_classes,
                             &mut imports,
                         );
                         pdecls.push(format!("arg{kept_pos}: {ty}"));
                     }
+                    let _ = writeln!(
+                        ctor_text,
+                        "    // {prov_prefix}{}",
+                        resolver.methods[&mkey].provenance
+                    );
                     let _ = writeln!(ctor_text, "    constructor({});", pdecls.join(", "));
                 }
+                let _ = writeln!(
+                    ctor_text,
+                    "    // Dispatches to the {}.<init> overloads above.",
+                    cf.this_class
+                );
                 let _ = writeln!(ctor_text, "    constructor(...$args: unknown[]) {{");
                 if has_ts_super {
                     let _ = writeln!(ctor_text, "        super();");
@@ -7245,7 +7646,8 @@ fn emit_class(
                     let nn_set = non_null_sigs.non_null_params.get(&mkey);
                     let mut call_args = Vec::with_capacity(arity);
                     for (pi, (orig_idx, ft)) in entry.params.iter().enumerate() {
-                        let ty = if nn_set.is_some_and(|s| s.contains(orig_idx)) {
+                        let non_null = nn_set.is_some_and(|s| s.contains(orig_idx));
+                        let ty = if non_null {
                             non_null_field_type_to_ts(ft, resolver, internal_classes, &mut imports)
                         } else {
                             field_type_to_ts(ft, resolver, internal_classes, &mut imports)
@@ -7254,10 +7656,12 @@ fn emit_class(
                             ty,
                             &mkey,
                             *orig_idx,
+                            non_null,
                             ft,
                             lifted_methods,
                             generics,
                             resolver,
+                            internal_classes,
                             &mut imports,
                         );
                         call_args.push(format!("$args[{pi}] as {ty}"));
@@ -7301,7 +7705,10 @@ fn emit_class(
         _ => &[],
     };
     // what the constructor folded into an optional one does: the part both run
-    let optional_shared: Vec<StructuredStmt> = match ctor_plans.get(&cf.this_class) {
+    let prune_unread = |body: &mut Vec<StructuredStmt>| {
+        assign::prune_unread(body, hierarchy, &cf.this_class, classes_with_clinit);
+    };
+    let mut optional_shared: Vec<StructuredStmt> = match ctor_plans.get(&cf.this_class) {
         Some(ClassCtorPlan::SingleNative {
             optional: true,
             folded,
@@ -7313,7 +7720,11 @@ fn emit_class(
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    let null_prefixes = null_args::find_null_prefixes(cf, lifted_methods, async_methods);
+    prune_unread(&mut optional_shared);
+    let mut null_prefixes = null_args::find_null_prefixes(cf, lifted_methods, async_methods);
+    for prefix in null_prefixes.values_mut() {
+        prune_unread(&mut prefix.body);
+    }
     for (m, ir) in cf.methods.iter().zip(lifted_methods.iter()) {
         if m.name == "<clinit>" && !has_clinit && !has_native_static {
             continue;
@@ -7344,6 +7755,13 @@ fn emit_class(
                 m.descriptor.clone(),
             ));
         let mut force_wide_null: HashSet<LocalVar> = HashSet::new();
+        let array_fills = array_fill::ArrayFills::new(
+            ir,
+            field_facts,
+            non_null_sigs,
+            hierarchy,
+            classes_with_clinit,
+        );
         let safe_accesses = if is_disp {
             bounds::SafeAccesses::default()
         } else {
@@ -7352,12 +7770,20 @@ fn emit_class(
                 &cf.this_class,
                 classes_with_clinit,
                 m.name == "<init>",
+                &|s| array_fills.recognize(s).is_some(),
             );
             loopopt::optimize_array_loops(
                 &mut structured,
                 &cf.this_class,
                 classes_with_clinit,
                 m.name == "<init>",
+            );
+            prune_unread(&mut structured);
+            array_reads::share_array_reads(
+                &mut structured,
+                &cf.this_class,
+                classes_with_clinit,
+                hierarchy,
             );
             bounds::find_safe_accesses(&structured, &cf.this_class, classes_with_clinit)
         };
@@ -7376,6 +7802,7 @@ fn emit_class(
                 internal_classes,
                 classes_with_clinit,
                 safe_accesses: &safe_accesses,
+                array_fills: &array_fills,
                 null_prefixes: &null_prefixes,
                 async_methods,
                 maybe_async,
@@ -7387,6 +7814,7 @@ fn emit_class(
                 has_native_static,
                 deferred_native_owners: deferred_native_owners.clone(),
                 tracks_fiber,
+                conditional_body: maybe_async.conditional_statics.contains(&key),
                 imports: &mut imports,
                 prov_prefix: &prov_prefix,
                 has_clinit,
@@ -7404,6 +7832,7 @@ fn emit_class(
                 stack_reg_alias: HashMap::new(),
                 ex_reg_read_outside_catches: false,
                 native_bool_locals: HashSet::new(),
+                address_locals: HashSet::new(),
                 runtime_interfaces,
                 force_wide_null: force_wide_null.clone(),
                 wide_null_needed: HashSet::new(),
@@ -7412,7 +7841,9 @@ fn emit_class(
                 optional_shared: &optional_shared,
             };
             let mut method_out = String::new();
-            ctx.emit_method(body, specialized, &mut method_out)?;
+            let shader_patch =
+                shader_742::decoder_epilogue(options.revision_label.as_deref(), cf, m, resolver);
+            ctx.emit_method(body, specialized, shader_patch.as_deref(), &mut method_out)?;
             let newly: Vec<LocalVar> = ctx
                 .wide_null_needed
                 .iter()
@@ -7863,7 +8294,18 @@ fn prepare_field_parts(
             None => default_value_for_field_type(&ft).to_string(),
         }
     };
-    let (ts_ty, init) = field_generic_parts(cf, f, &ft, ts_ty, init, generics, resolver, imports);
+    let (ts_ty, init) = field_generic_parts(
+        cf,
+        f,
+        &ft,
+        ts_ty,
+        init,
+        is_nn_field,
+        generics,
+        resolver,
+        internal_classes,
+        imports,
+    );
     Ok((rf.ts_name.clone(), ts_ty, init, rf.provenance.clone()))
 }
 
@@ -7925,7 +8367,18 @@ fn emit_field(
             None => default_value_for_field_type(&ft).to_string(),
         }
     };
-    let (ts_ty, init) = field_generic_parts(cf, f, &ft, ts_ty, init, generics, resolver, imports);
+    let (ts_ty, init) = field_generic_parts(
+        cf,
+        f,
+        &ft,
+        ts_ty,
+        init,
+        is_nn_field,
+        generics,
+        resolver,
+        internal_classes,
+        imports,
+    );
 
     let readonly_kw = if field_facts.readonly.contains(&fkey) {
         "readonly "
@@ -7955,12 +8408,17 @@ fn ctor_param_generic_ts(
     ts: String,
     ctor: &MethodKey,
     idx: usize,
+    non_null: bool,
     ft: &FieldType,
     lifted_methods: &[IrMethod],
     generics: &generics::Generics,
     resolver: &NameResolver,
+    internal_classes: &BTreeSet<String>,
     imports: &mut ImportCollector,
 ) -> String {
+    if generics.pairs.contains_key(&ctor.0) {
+        return generics::pair_param_ts(idx, non_null);
+    }
     let Some(p) = lifted_methods
         .iter()
         .find(|m| m.method_name == ctor.1 && m.descriptor == ctor.2)
@@ -7979,6 +8437,7 @@ fn ctor_param_generic_ts(
         arg,
         generics,
         resolver,
+        internal_classes,
         imports,
     )
 }
@@ -7991,14 +8450,35 @@ fn field_generic_parts(
     ft: &FieldType,
     ts_ty: String,
     init: String,
+    non_null: bool,
     generics: &generics::Generics,
     resolver: &NameResolver,
+    internal_classes: &BTreeSet<String>,
     imports: &mut ImportCollector,
 ) -> (String, String) {
+    if let Some(slot) = generics.pair_component(&cf.this_class, &f.name, &f.descriptor) {
+        return (generics::pair_param_ts(slot, non_null), init);
+    }
     let ty = IrType::from_field_type(ft);
     let arg = generics.field_arg(&cf.this_class, &f.name, &f.descriptor);
-    let ts_ty = generic_ts(ts_ty, &ty, arg, generics, resolver, imports);
-    let init = generic_ts(init, &ty, arg, generics, resolver, imports);
+    let ts_ty = generic_ts(
+        ts_ty,
+        &ty,
+        arg,
+        generics,
+        resolver,
+        internal_classes,
+        imports,
+    );
+    let init = generic_ts(
+        init,
+        &ty,
+        arg,
+        generics,
+        resolver,
+        internal_classes,
+        imports,
+    );
     (ts_ty, init)
 }
 
@@ -8010,20 +8490,63 @@ fn generic_ts(
     arg: Option<&generics::Arg>,
     generics: &generics::Generics,
     resolver: &NameResolver,
+    internal_classes: &BTreeSet<String>,
     imports: &mut ImportCollector,
 ) -> String {
     let (Some(arg), Some(c)) = (arg, generics.container_of(ty)) else {
         return ts;
     };
-    let class_ts = &resolver.classes[c].ts_name;
+    let class_ts = if generics::jdk_collection(c).is_some() {
+        imports.jdk_symbol(c)
+    } else {
+        resolver.classes[c].ts_name.clone()
+    };
+    let mut leaf_ts = |arg: &generics::Arg| {
+        let ty = arg.ir_type().expect("concrete collection element");
+        let ts = ir_type_to_ts(&ty, resolver, internal_classes, imports);
+        ts.strip_suffix(" | null").unwrap_or(&ts).to_string()
+    };
     let arg_ts = match arg {
-        generics::Arg::Class(x) => {
-            imports.use_internal_type(x);
-            resolver.classes[x].ts_name.clone()
+        generics::Arg::Class(_) | generics::Arg::Array(_) => leaf_ts(arg),
+        generics::Arg::Map { key, value } => {
+            let mut part = |arg: &Option<Box<generics::Arg>>| {
+                arg.as_deref()
+                    .map(&mut leaf_ts)
+                    .unwrap_or_else(|| "unknown".into())
+            };
+            let known = key.is_some() || value.is_some();
+            let parts = known.then(|| format!("{}, {}", part(key), part(value)));
+            if generics::map_or_entry(c) {
+                let Some(parts) = parts else { return ts };
+                parts
+            } else {
+                imports.use_jdk_type(generics::ENTRY);
+                let entry = imports.jdk_symbol(generics::ENTRY);
+                match parts {
+                    Some(parts) => format!("{entry}<{parts}>"),
+                    None => entry,
+                }
+            }
+        }
+        generics::Arg::Pair { class, parts } => {
+            if c != class {
+                return ts;
+            }
+            parts
+                .each_ref()
+                .map(|part| match part.as_deref() {
+                    None => "unknown".to_string(),
+                    Some("java/lang/String") => "string".to_string(),
+                    Some(x) => {
+                        imports.use_internal_type(x);
+                        resolver.classes[x].ts_name.clone()
+                    }
+                })
+                .join(", ")
         }
         generics::Arg::Var => "T".to_string(),
     };
-    generics::apply_arg(&ts, class_ts, &arg_ts)
+    generics::apply_arg(&ts, &class_ts, &arg_ts)
 }
 
 fn emit_hoisted_field_init(
@@ -8086,7 +8609,7 @@ fn emit_hoisted_field_init(
                     )
                 })
                 .collect();
-            emit_array_init_literal(elem, &rendered, resolver, internal_classes, imports)
+            emit_array_init_literal(elem, &rendered)
         }
         IrExpr::MultiANewArray { elem, dims } => {
             let int = FieldType::Base(BaseType::Int);
@@ -8325,13 +8848,7 @@ fn emit_new_array_static(
     }
 }
 
-fn emit_array_init_literal(
-    elem: &ArrayElemType,
-    rendered: &[String],
-    resolver: &NameResolver,
-    internal_classes: &BTreeSet<String>,
-    imports: &mut ImportCollector,
-) -> String {
+fn emit_array_init_literal(elem: &ArrayElemType, rendered: &[String]) -> String {
     let joined = rendered.join(", ");
     match elem {
         ArrayElemType::Boolean => format!("new Uint8Array([{joined}])"),
@@ -8342,16 +8859,7 @@ fn emit_array_init_literal(
         ArrayElemType::Long => format!("new BigInt64Array([{joined}])"),
         ArrayElemType::Float => format!("new Float32Array([{joined}])"),
         ArrayElemType::Double => format!("new Float64Array([{joined}])"),
-        ArrayElemType::Ref(_) | ArrayElemType::Array(_) => {
-            let elem_ts = ir_type_to_ts(&elem.to_ir_type(), resolver, internal_classes, imports);
-            let all_non_null_str = matches!(elem, ArrayElemType::Ref(c) if c == "java/lang/String")
-                && rendered.iter().all(|s| s.starts_with('\''));
-            if all_non_null_str {
-                format!("[{joined}]")
-            } else {
-                format!("([{joined}] as Array<{elem_ts}>)")
-            }
-        }
+        ArrayElemType::Ref(_) | ArrayElemType::Array(_) => format!("[{joined}]"),
     }
 }
 
@@ -8364,9 +8872,8 @@ struct NonNullState {
     /// 2-level narrowed field paths on `this`: `(outer_field_name, inner_field_name)` for `this.a.b !== null`.
     this_nested_fields: HashSet<(String, String)>,
     static_fields: HashSet<(String, String)>,
-    /// Fields currently literal-narrowed to an exact integer constant by an enclosing `=== K` check
-    /// or literal assignment in TypeScript CFA.
-    narrowed_int_fields: HashMap<(String, String), i32>,
+    /// Integer literals TypeScript's control-flow analysis currently allows for a field.
+    narrowed_int_fields: HashMap<(String, String), BTreeSet<i32>>,
     /// Locals currently literal-narrowed to an exact integer constant by an enclosing `=== K` check
     /// or literal assignment in TypeScript CFA.
     narrowed_int_locals: HashMap<LocalVar, i32>,
@@ -8410,8 +8917,9 @@ impl NonNullState {
             narrowed_int_fields: a
                 .narrowed_int_fields
                 .iter()
-                .filter_map(|(k, &v)| {
-                    (b.narrowed_int_fields.get(k) == Some(&v)).then(|| (k.clone(), v))
+                .filter_map(|(k, v)| {
+                    let other = b.narrowed_int_fields.get(k)?;
+                    Some((k.clone(), v.union(other).copied().collect()))
                 })
                 .collect(),
             narrowed_int_locals: a
@@ -8441,17 +8949,18 @@ impl NonNullState {
     }
 
     fn apply_cond_facts(&mut self, cond: &IrCondition, holds: bool) {
+        let mut literals = BTreeSet::new();
+        if let Some(field) = compared_int_field(cond, holds, &mut literals) {
+            self.narrowed_int_fields
+                .entry((field.owner.clone(), field.name.clone()))
+                .and_modify(|known| known.retain(|v| literals.contains(v)))
+                .or_insert(literals);
+        }
         match cond {
             IrCondition::IntCmp { op, lhs, rhs } => {
                 let is_eq = (*op == CmpOp::Eq && holds) || (*op == CmpOp::Ne && !holds);
                 if is_eq {
                     match (lhs, rhs) {
-                        (IrExpr::GetField { field, .. }, IrExpr::IntConst(v))
-                        | (IrExpr::IntConst(v), IrExpr::GetField { field, .. }) => {
-                            self.narrowed_int_fields
-                                .entry((field.owner.clone(), field.name.clone()))
-                                .or_insert(*v);
-                        }
                         (IrExpr::Local(lv, _), IrExpr::IntConst(v))
                         | (IrExpr::IntConst(v), IrExpr::Local(lv, _)) => {
                             self.narrowed_int_locals.entry(*lv).or_insert(*v);
@@ -8512,6 +9021,69 @@ impl NonNullState {
             _ => {}
         }
     }
+
+    fn assigned_int_field(&mut self, field: &MemberRef, value: &IrExpr) {
+        let key = (field.owner.clone(), field.name.clone());
+        if let IrExpr::IntConst(v) = value {
+            self.narrowed_int_fields.insert(key, BTreeSet::from([*v]));
+        } else {
+            self.narrowed_int_fields.remove(&key);
+        }
+    }
+
+    fn field_excludes_literal(&self, expr: &IrExpr, constant: &IrExpr) -> bool {
+        field_and_literal(expr, constant).is_some_and(|(field, value)| {
+            self.narrowed_int_fields
+                .get(&(field.owner.clone(), field.name.clone()))
+                .is_some_and(|known| !known.contains(&value))
+        })
+    }
+}
+
+fn field_and_literal<'a>(field: &'a IrExpr, literal: &IrExpr) -> Option<(&'a MemberRef, i32)> {
+    match (field, literal) {
+        (IrExpr::GetField { field, .. } | IrExpr::GetStatic { field, .. }, IrExpr::IntConst(v)) => {
+            Some((field, *v))
+        }
+        _ => None,
+    }
+}
+
+/// A disjunction of equalities (or a failed conjunction of inequalities) narrows a field
+/// to the union of its literals. TypeScript carries that narrowing across calls and awaits.
+fn compared_int_field<'a>(
+    cond: &'a IrCondition,
+    holds: bool,
+    values: &mut BTreeSet<i32>,
+) -> Option<&'a MemberRef> {
+    match (holds, cond) {
+        (true, IrCondition::Or(a, b)) | (false, IrCondition::And(a, b)) => {
+            let field = compared_int_field(a, holds, values)?;
+            (compared_int_field(b, holds, values)? == field).then_some(field)
+        }
+        (
+            true,
+            IrCondition::IntCmp {
+                op: CmpOp::Eq,
+                lhs,
+                rhs,
+            },
+        )
+        | (
+            false,
+            IrCondition::IntCmp {
+                op: CmpOp::Ne,
+                lhs,
+                rhs,
+            },
+        ) => {
+            let (field, value) =
+                field_and_literal(lhs, rhs).or_else(|| field_and_literal(rhs, lhs))?;
+            values.insert(value);
+            Some(field)
+        }
+        _ => None,
+    }
 }
 
 struct MethodEmitCtx<'a> {
@@ -8524,6 +9096,7 @@ struct MethodEmitCtx<'a> {
     classes_with_clinit: &'a BTreeSet<String>,
     /// Array accesses that cannot be out of bounds: emitted as plain `a[i]`.
     safe_accesses: &'a bounds::SafeAccesses,
+    array_fills: &'a array_fill::ArrayFills<'a>,
     null_prefixes: &'a BTreeMap<MethodKey, null_args::NullPrefix>,
     async_methods: &'a BTreeSet<(String, String, String)>,
     /// How calls into virtual methods with both async and synchronous implementations await.
@@ -8538,6 +9111,8 @@ struct MethodEmitCtx<'a> {
     /// emitted as `static { deferNativeInit([...], () => { ... }) }` (see `defer_native_clinits`).
     deferred_native_owners: Option<Vec<String>>,
     tracks_fiber: bool,
+    /// Emit the original JVM frame as a generator driven by the first blocking operation.
+    conditional_body: bool,
     imports: &'a mut ImportCollector,
     prov_prefix: &'a str,
     has_clinit: bool,
@@ -8565,6 +9140,8 @@ struct MethodEmitCtx<'a> {
     ex_reg_read_outside_catches: bool,
     /// Parameters/locals stored natively as TypeScript `boolean` instead of `0 | 1` `number`.
     native_bool_locals: HashSet<LocalVar>,
+    /// `long` locals holding only `sun.misc.Unsafe` addresses, stored as `number` (address_locals.rs).
+    address_locals: HashSet<LocalVar>,
     /// Internal interfaces with a runtime token (see `collect_runtime_interfaces`).
     runtime_interfaces: &'a BTreeSet<String>,
     /// Reference locals whose `null` writes are emitted as `null as T` (see `wide_null_needed`).
@@ -8613,6 +9190,7 @@ impl<'a> MethodEmitCtx<'a> {
             arg.as_ref(),
             self.generics,
             self.resolver,
+            self.internal_classes,
             self.imports,
         )
     }
@@ -8640,6 +9218,7 @@ impl<'a> MethodEmitCtx<'a> {
         if !matches!(
             value,
             IrExpr::NewObject { .. }
+                | IrExpr::NewExternal { .. }
                 | IrExpr::NewArray { .. }
                 | IrExpr::MultiANewArray { .. }
                 | IrExpr::ArrayInit { .. }
@@ -8652,6 +9231,7 @@ impl<'a> MethodEmitCtx<'a> {
             arg,
             self.generics,
             self.resolver,
+            self.internal_classes,
             self.imports,
         )
     }
@@ -8698,6 +9278,7 @@ impl<'a> MethodEmitCtx<'a> {
         &mut self,
         structured: &[StructuredStmt],
         null_prefix: bool,
+        epilogue: Option<&str>,
         out: &mut String,
     ) -> Result<()> {
         let rm = &self.resolver.methods[&(
@@ -8837,11 +9418,19 @@ impl<'a> MethodEmitCtx<'a> {
             if is_abstract && !self.cf.access_flags.is_interface() {
                 mods.push_str("abstract ");
             }
-            if rm.is_override {
+            if rm.is_override
+                || (rm.ts_name == "toString"
+                    && !self.cf.access_flags.is_interface()
+                    && self
+                        .cf
+                        .super_class
+                        .as_deref()
+                        .is_some_and(|s| s != "java/lang/Object"))
+            {
                 mods.push_str("override ");
             }
         }
-        if is_async {
+        if is_async && !self.conditional_body {
             mods.push_str("async ");
         }
 
@@ -8886,7 +9475,9 @@ impl<'a> MethodEmitCtx<'a> {
                 slot: p.slot,
                 bucket: p.ir_type.bucket(),
             };
-            let ts_ty = if self.generics.is_elem_param(&mkey, idx) {
+            let ts_ty = if is_init && self.generics.pairs.contains_key(&self.cf.this_class) {
+                generics::pair_param_ts(idx, is_nn)
+            } else if self.generics.is_elem_param(&mkey, idx) {
                 self.type_param_ts(ts_ty)
             } else {
                 self.place_ts(generics::Loc::Local(mkey.clone(), lv), &p.ir_type, ts_ty)
@@ -8938,7 +9529,7 @@ impl<'a> MethodEmitCtx<'a> {
             )
         };
         let base_ret_ts = if self.generics.is_elem_return(&mkey) {
-            self.type_param_ts(base_ret_ts)
+            if ret_is_non_null { "T" } else { "T | null" }.to_string()
         } else if let ReturnType::Type(ft) = &self.ir.return_type {
             self.place_ts(
                 generics::Loc::Return(mkey.clone()),
@@ -8949,7 +9540,9 @@ impl<'a> MethodEmitCtx<'a> {
             base_ret_ts
         };
         let value_ret_ts = base_ret_ts.clone();
-        let ret_ts = if is_async_sig {
+        let ret_ts = if self.conditional_body {
+            format!("{base_ret_ts} | Promise<{base_ret_ts}>")
+        } else if is_async_sig {
             format!("Promise<{base_ret_ts}>")
         } else if self.maybe_async.returns.contains(&mkey) {
             // Synchronous, but an override below it is async (maybe-async family).
@@ -9055,7 +9648,28 @@ impl<'a> MethodEmitCtx<'a> {
             return Ok(());
         }
 
+        let self_ts = &self.resolver.classes[&self.cf.this_class].ts_name;
         let _ = writeln!(out, "{sig} {{");
+        if self.conditional_body {
+            self.imports.use_jvm_val("runWithSuspension");
+            let steps = format!("#{}$steps", rm.ts_name);
+            let _ = writeln!(
+                out,
+                "        return runWithSuspension({self_ts}.{steps}({}));",
+                kept_param_arg_names.join(", ")
+            );
+            let _ = writeln!(out, "    }}\n");
+            let _ = writeln!(
+                out,
+                "    // {}{} (resumable body)",
+                self.prov_prefix, rm.provenance
+            );
+            let _ = writeln!(
+                out,
+                "    static *{steps}({}): Generator<Promise<unknown>, {value_ret_ts}, unknown> {{",
+                param_decls.join(", ")
+            );
+        }
         let deferred_body_at =
             if is_native_static_block && let Some(owners) = self.deferred_native_owners.clone() {
                 self.imports.use_jni_val("deferNativeInit");
@@ -9070,7 +9684,6 @@ impl<'a> MethodEmitCtx<'a> {
                 None
             };
 
-        let self_ts = &self.resolver.classes[&self.cf.this_class].ts_name;
         if is_clinit && !is_native_static_block {
             let _ = writeln!(out, "        if ($clinitDone) return;");
             let _ = writeln!(out, "        $clinitDone = true;");
@@ -9191,8 +9804,14 @@ impl<'a> MethodEmitCtx<'a> {
         }
         let mut firsts: Vec<(String, IrExpr)> = Vec::new();
         collect_first_assignments(structured, &mut firsts);
+        let mut seen = HashSet::new();
+        let reassigned: HashSet<_> = firsts
+            .iter()
+            .filter_map(|(name, _)| (!seen.insert(name)).then_some(name))
+            .collect();
         for (tok, value) in &firsts {
             if let Some(id) = tok.strip_prefix("$t").and_then(|n| n.parse::<u32>().ok())
+                && !reassigned.contains(tok)
                 && self
                     .generics
                     .arg(&generics::Loc::Temp(mkey.clone(), id))
@@ -9293,6 +9912,16 @@ impl<'a> MethodEmitCtx<'a> {
         // Compute block-scoped `for (let x = ...)` locals, inline-declared locals (`const`/`let`),
         // and inline-declared single-def temps (`const $tN = ...;`) when not using `Dispatch`.
         let param_set: HashSet<LocalVar> = self.param_var_names.keys().copied().collect();
+        let params: HashSet<LocalVar> = self
+            .ir
+            .params
+            .iter()
+            .map(|p| LocalVar {
+                slot: p.slot,
+                bucket: p.ir_type.bucket(),
+            })
+            .collect();
+        self.address_locals = address_locals::find(structured, &params);
         if !is_dispatch {
             let (for_locals, inline_locals, inline_temps) =
                 analyze_inline_declarations(structured, &self.ir.locals, &param_set);
@@ -9327,7 +9956,7 @@ impl<'a> MethodEmitCtx<'a> {
         let early: Option<HashSet<assign::Var>> =
             (!is_dispatch).then(|| assign::read_unassigned(structured));
         for (lv, ty) in &self.ir.locals {
-            if null_prefix && !used_local_refs.contains_key(lv) {
+            if !is_dispatch && !used_local_refs.contains_key(lv) {
                 continue;
             }
             // a slot split off by an IR pass still holds its origin's variable
@@ -9379,13 +10008,19 @@ impl<'a> MethodEmitCtx<'a> {
                 ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports)
             };
             let ts_ty = self.place_ts(generics::Loc::Local(mkey.clone(), *lv), ty, ts_ty);
+            let address = self.address_locals.contains(lv);
+            let ts_ty = if address { "number".to_string() } else { ts_ty };
             if early
                 .as_ref()
                 .is_some_and(|e| !e.contains(&assign::Var::Local(*lv)))
             {
                 let _ = writeln!(out, "        let {vname}: {ts_ty};");
             } else {
-                let def = default_value_for_ir_type(ty);
+                let def = if address {
+                    "0"
+                } else {
+                    default_value_for_ir_type(ty)
+                };
                 let _ = writeln!(out, "        let {vname}: {ts_ty} = {def};");
             }
         }
@@ -9433,7 +10068,7 @@ impl<'a> MethodEmitCtx<'a> {
         }
         self.temp_types = all_temps;
 
-        if self.tracks_fiber {
+        if self.tracks_fiber && !self.conditional_body {
             self.imports.use_jvm_val("ObjectOps");
             let _ = writeln!(out, "        const $fiber = ObjectOps.fiber();");
         }
@@ -9454,6 +10089,9 @@ impl<'a> MethodEmitCtx<'a> {
             }
             self.emit_structured_stmt(st, 2, out)?;
         }
+        if let Some(code) = epilogue {
+            out.push_str(code);
+        }
 
         // Guard TS CFA for non-void methods where structured control flow ends in a loop/branch
         if self.ir.return_type != ReturnType::Void && !definitely_terminates(structured) {
@@ -9461,6 +10099,18 @@ impl<'a> MethodEmitCtx<'a> {
         }
         if out[maybe_await_decl_at..].contains("($mp = ") {
             out.insert_str(maybe_await_decl_at, "        let $mp: unknown;\n");
+        }
+        // The suspension runner restores the fiber. Only an explicit monitor or exception handler
+        // inside the generated method needs another reference to its owner.
+        if self.conditional_body
+            && self.tracks_fiber
+            && out[maybe_await_decl_at..].contains("$fiber")
+        {
+            self.imports.use_jvm_val("ObjectOps");
+            out.insert_str(
+                maybe_await_decl_at,
+                "        const $fiber = ObjectOps.fiber();\n",
+            );
         }
         drop_unused_stack_decls(out, stack_decls_at);
         self.name_synthetic_variables(structured, out);
@@ -9520,6 +10170,10 @@ impl<'a> MethodEmitCtx<'a> {
                         format!("{self_ts}<T>"),
                     )
                 }
+                None if self.generics.pairs.contains_key(&self.cf.this_class) => (
+                    "<First = unknown, Second = unknown>".to_string(),
+                    format!("{self_ts}<First, Second>"),
+                ),
                 None => (String::new(), self_ts.clone()),
             };
             let factory_ret = if is_async {
@@ -9528,6 +10182,7 @@ impl<'a> MethodEmitCtx<'a> {
                 self_ty.clone()
             };
             let _ = writeln!(out);
+            let _ = writeln!(out, "    // {}{}", self.prov_prefix, rm.provenance);
             let _ = writeln!(
                 out,
                 "    static {async_kw}{factory_name}{type_params}({}): {factory_ret} {{",
@@ -9678,6 +10333,24 @@ impl<'a> MethodEmitCtx<'a> {
                 step,
                 body,
             } => {
+                if let Some(fill) = self.array_fills.recognize(st)
+                    && self.for_scoped_locals.contains(&fill.index)
+                {
+                    return self.emit_array_fill(fill, indent, out);
+                }
+                if let Some(copy) = unsafe_copy::float_copy(st)
+                    && self.for_scoped_locals.contains(&copy.index)
+                {
+                    let src = self.emit_expr(copy.source)?;
+                    let recv = self.emit_receiver(copy.receiver, "sun/misc/Unsafe")?;
+                    let base = self.emit_expr(copy.address)?;
+                    // The JVM evaluates the array length before touching the receiver or its native address.
+                    let _ = writeln!(
+                        out,
+                        "{pad}if ({src}!.length !== 0) {recv}.putFloatArray({base}, {src}!);"
+                    );
+                    return Ok(());
+                }
                 // a variable living past the loop, declared by its first assignment here
                 let declares = init.as_deref().is_some_and(|st| {
                     matches!(st, IrStmt::AssignLocal { dst, .. }
@@ -10066,6 +10739,19 @@ impl<'a> MethodEmitCtx<'a> {
             IrExpr::NewArray { .. } | IrExpr::ArrayInit { .. } | IrExpr::MultiANewArray { .. } => {
                 "array".to_string()
             }
+            IrExpr::ArrayLoad {
+                elem: ArrayElemType::Array(inner),
+                ..
+            } => match inner.as_ref() {
+                ArrayElemType::Array(component)
+                    if matches!(component.as_ref(), ArrayElemType::Array(_)) =>
+                {
+                    "slice"
+                }
+                ArrayElemType::Array(_) => "plane",
+                _ => "row",
+            }
+            .to_string(),
             IrExpr::ArrayLoad { .. } => "element".to_string(),
             IrExpr::ArrayLength(_) => "length".to_string(),
             IrExpr::CheckCast { expr, .. } => return self.suggest_variable_name(expr),
@@ -10183,6 +10869,9 @@ impl<'a> MethodEmitCtx<'a> {
         let ex_reg_name = stack_reg_name(ex_reg);
 
         let before_catches = self.non_null.clone();
+        // A different catch reading its own exception does not make this one live on exit.
+        let shared_exception =
+            self.ex_reg_read_outside_catches && self.used_stack_regs.contains(&ex_reg);
 
         // Clean single catch-all block (`catch ($ex)` or `catch {}` if empty)
         if catches.len() == 1
@@ -10192,7 +10881,7 @@ impl<'a> MethodEmitCtx<'a> {
             )
         {
             let body = strip_discarded_ex_stmt(&catches[0].body, ex_reg);
-            let ex_live_after = self.used_stack_regs.contains(&ex_reg) && !stmts_always_exit(body);
+            let ex_live_after = shared_exception && !stmts_always_exit(body);
             if body.is_empty() && !ex_live_after {
                 if self.tracks_fiber {
                     self.imports.use_jvm_val("ObjectOps");
@@ -10219,7 +10908,7 @@ impl<'a> MethodEmitCtx<'a> {
                 invalidate_non_null_in_stmts(body, &mut self.non_null);
                 return Ok(());
             }
-            let needs_ex = uses_stack_reg_in_stmts(body, ex_reg) || ex_live_after;
+            let needs_ex = stack_reg_read_outside_catches(body, ex_reg) || ex_live_after;
             let outer_alias = self.enter_catch(ex_reg);
             if needs_ex {
                 let _ = writeln!(out, "{pad}}} catch ($ex: unknown) {{");
@@ -10259,7 +10948,7 @@ impl<'a> MethodEmitCtx<'a> {
             let _ = writeln!(out, "{pad}    ObjectOps.setFiber($fiber);");
         }
         // Typed catches that all do nothing: rethrow what none of them takes.
-        if !self.used_stack_regs.contains(&ex_reg)
+        if !shared_exception
             && catches
                 .iter()
                 .all(|c| strip_discarded_ex_stmt(&c.body, ex_reg).is_empty())
@@ -10294,7 +10983,7 @@ impl<'a> MethodEmitCtx<'a> {
                 let _ = writeln!(out, "{pad}    }} else if ({cond}) {{");
             }
             let body = strip_discarded_ex_stmt(&c.body, ex_reg);
-            let ex_live_after = self.used_stack_regs.contains(&ex_reg) && !stmts_always_exit(body);
+            let ex_live_after = shared_exception && !stmts_always_exit(body);
             if !ex_live_after && let Some((dst, rest)) = extract_direct_catch_local(body, ex_reg) {
                 self.emit_direct_catch_binding(dst, indent + 2, out);
                 for s in rest {
@@ -10302,7 +10991,7 @@ impl<'a> MethodEmitCtx<'a> {
                 }
             } else {
                 let outer_alias = self.enter_catch(ex_reg);
-                if (uses_stack_reg_in_stmts(body, ex_reg) || ex_live_after)
+                if (stack_reg_read_outside_catches(body, ex_reg) || ex_live_after)
                     && let Some(ty) = &s0_ty
                 {
                     // A typed catch knows the exception's class; a catch-all only the register's.
@@ -10592,6 +11281,31 @@ impl<'a> MethodEmitCtx<'a> {
     fn emit_ir_stmt(&mut self, st: &IrStmt, indent: usize, out: &mut String) -> Result<()> {
         let pad = "    ".repeat(indent);
         match st {
+            IrStmt::AssignLocal { dst, value } if self.address_locals.contains(dst) => {
+                let name = self.local_name(*dst);
+                let line = if let Some((subtract, offset)) = address_locals::step(*dst, value) {
+                    let k = self.emit_address_number(offset)?;
+                    format!(
+                        "{name} {} {}",
+                        if subtract { "-=" } else { "+=" },
+                        strip_outer_parens_safe(&k)
+                    )
+                } else {
+                    let v = self.emit_address_number(value)?;
+                    let v = strip_outer_parens_safe(&v);
+                    if let Some(&is_const) = self.inline_decl_locals.get(dst)
+                        && self.declared_inline_locals.insert(*dst)
+                    {
+                        format!(
+                            "{} {name}: number = {v}",
+                            if is_const { "const" } else { "let" }
+                        )
+                    } else {
+                        format!("{name} = {v}")
+                    }
+                };
+                let _ = writeln!(out, "{pad}{line};");
+            }
             IrStmt::AssignLocal { dst, value } => {
                 let name = self.local_name(*dst);
                 let target_ty = self.local_type(*dst);
@@ -10643,6 +11357,16 @@ impl<'a> MethodEmitCtx<'a> {
                     && self.declared_inline_locals.insert(*dst)
                 {
                     let place = generics::Loc::Local(self.method_key(), *dst);
+                    // A `const` from `c ? 1 : 0` would get the literal type `0 | 1`, which a later
+                    // redundant test narrows to `never`-overlapping literals (TS2367).
+                    let needs_annot = !is_const
+                        || matches!(value, IrExpr::Null | IrExpr::NewArray { .. })
+                        || (target_ty == IrType::Int && matches!(value, IrExpr::Ternary { .. }))
+                        || (matches!(value, IrExpr::Local(_, _) | IrExpr::GetField { .. })
+                            && matches!(target_ty, IrType::Array(_) | IrType::Ref(_)))
+                        || matches!(target_ty, IrType::Ref(ref c) if c == "java/lang/Object")
+                        || (matches!(target_ty, IrType::Array(_))
+                            && self.safe_accesses.indexes_local(*dst));
                     let v = if null_only {
                         let ts_ty = ir_type_to_ts(
                             &target_ty,
@@ -10653,21 +11377,15 @@ impl<'a> MethodEmitCtx<'a> {
                         let ts_ty = self.place_ts(place.clone(), &target_ty, ts_ty);
                         format!("(null as {ts_ty})")
                     } else {
-                        let v = self.emit_expr_as_ir_type(value, &target_ty)?;
+                        let v = if needs_annot {
+                            self.emit_contextual_expr(value, &target_ty)?
+                        } else {
+                            self.emit_expr_as_ir_type(value, &target_ty)?
+                        };
                         self.place_value(&place, value, v)
                     };
                     let v_clean = strip_outer_parens_safe(&v);
                     let kw = if is_const { "const" } else { "let" };
-                    // A `const` from `c ? 1 : 0` would get the literal type `0 | 1`, which a later
-                    // redundant test narrows to `never`-overlapping literals (TS2367).
-                    let needs_annot = !is_const
-                        || matches!(value, IrExpr::Null | IrExpr::NewArray { .. })
-                        || (target_ty == IrType::Int && matches!(value, IrExpr::Ternary { .. }))
-                        || (matches!(value, IrExpr::Local(_, _))
-                            && matches!(target_ty, IrType::Array(_) | IrType::Ref(_)))
-                        || matches!(target_ty, IrType::Ref(ref c) if c == "java/lang/Object")
-                        || (matches!(target_ty, IrType::Array(_))
-                            && self.safe_accesses.indexes_local(*dst));
                     if needs_annot {
                         let ts_ty = ir_type_to_ts(
                             &target_ty,
@@ -10735,7 +11453,7 @@ impl<'a> MethodEmitCtx<'a> {
                     let ts_ty = self.place_ts(place, &target_ty, ts_ty);
                     format!("(null as {ts_ty})")
                 } else {
-                    let v = self.emit_expr_as_ir_type(value, &target_ty)?;
+                    let v = self.emit_contextual_expr(value, &target_ty)?;
                     self.place_value(&place, value, v)
                 };
                 let v_clean = strip_outer_parens_safe(&v);
@@ -10757,14 +11475,20 @@ impl<'a> MethodEmitCtx<'a> {
             IrStmt::AssignTemp { id, ty, value } => {
                 let val_nn = self.expr_is_ts_non_null(value);
                 let place = generics::Loc::Temp(self.method_key(), *id);
-                let v = self.emit_expr_as_ir_type(value, ty)?;
+                let declare =
+                    self.inline_decl_temps.contains(id) && self.declared_inline_temps.insert(*id);
+                let needs_annot = matches!(value, IrExpr::Null)
+                    || matches!(ty, IrType::Ref(c) if c == "java/lang/Object")
+                    || (matches!(ty, IrType::Array(_)) && self.safe_accesses.indexes_temp(*id));
+                let v = if declare && !needs_annot {
+                    self.emit_expr_as_ir_type(value, ty)?
+                } else {
+                    self.emit_contextual_expr(value, ty)?
+                };
                 let v = self.place_value(&place, value, v);
                 let v_clean = strip_outer_parens_safe(&v);
-                if self.inline_decl_temps.contains(id) && self.declared_inline_temps.insert(*id) {
-                    if matches!(value, IrExpr::Null)
-                        || matches!(ty, IrType::Ref(c) if c == "java/lang/Object")
-                        || (matches!(ty, IrType::Array(_)) && self.safe_accesses.indexes_temp(*id))
-                    {
+                if declare {
+                    if needs_annot {
                         let ts_ty =
                             ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports);
                         let ts_ty = self.place_ts(place, ty, ts_ty);
@@ -10789,7 +11513,7 @@ impl<'a> MethodEmitCtx<'a> {
                     .cloned()
                     .unwrap_or_else(|| ty.clone());
                 let val_nn = self.expr_is_ts_non_null(value);
-                let v = self.emit_expr_as_ir_type(value, &target_ty)?;
+                let v = self.emit_contextual_expr(value, &target_ty)?;
                 let v = self.place_value(&generics::Loc::Stack(self.method_key(), *reg), value, v);
                 let v_clean = strip_outer_parens_safe(&v);
                 let rname = stack_reg_name(*reg);
@@ -10811,7 +11535,7 @@ impl<'a> MethodEmitCtx<'a> {
                 if self.safe_accesses.store(st) && raw_array_store(elem) {
                     let a = self.emit_raw_array(array, &arr_ty)?;
                     let idx = self.emit_expr(index)?;
-                    let val = self.emit_expr_as_ir_type(value, &elem.to_ir_type())?;
+                    let val = self.emit_contextual_expr(value, &elem.to_ir_type())?;
                     let val = self.alloc_with_arg(elem_arg.as_ref(), value, val);
                     let _ = writeln!(
                         out,
@@ -10853,6 +11577,7 @@ impl<'a> MethodEmitCtx<'a> {
                 {
                     let r = self.emit_operand_of(*op, rhs)?;
                     let _ = writeln!(out, "{pad}{target} {cop} {};", strip_outer_parens_safe(&r));
+                    self.non_null.assigned_int_field(field, value);
                     return Ok(());
                 }
                 let v = self.emit_expr_as_field_type(value, &ft)?;
@@ -10882,6 +11607,7 @@ impl<'a> MethodEmitCtx<'a> {
                         .static_fields
                         .remove(&(field.owner.clone(), field.name.clone()));
                 }
+                self.non_null.assigned_int_field(field, value);
             }
             IrStmt::PutField {
                 field,
@@ -10942,29 +11668,21 @@ impl<'a> MethodEmitCtx<'a> {
                         .this_nested_fields
                         .retain(|(_, f2)| f2 != &field.name);
                 }
-                if let IrExpr::IntConst(cv) = value {
-                    self.non_null
-                        .narrowed_int_fields
-                        .insert((field.owner.clone(), field.name.clone()), *cv);
-                } else {
-                    self.non_null
-                        .narrowed_int_fields
-                        .remove(&(field.owner.clone(), field.name.clone()));
-                }
+                self.non_null.assigned_int_field(field, value);
             }
             IrStmt::Expr(expr) => {
                 // Omit no-op `super.<init>(java/lang/Object)` and bare discarded stack-reg pops
                 if matches!(expr, IrExpr::StackReg(_, _)) {
                     return Ok(());
                 }
-                // a value read for nothing (the lock of a stripped `synchronized` block): reading a
-                // variable or a static does nothing, unless it first initializes another class
+                // A discarded static read can still initialize its class or read a volatile field.
                 let initializes = |owner: &str| {
                     self.classes_with_clinit.contains(owner) && owner != self.cf.this_class
                 };
                 if expr.is_pure_atom()
                     || matches!(expr, IrExpr::Local(_, _))
-                    || matches!(expr, IrExpr::GetStatic { field, .. } if !initializes(&field.owner))
+                    || matches!(expr, IrExpr::GetStatic { field, .. }
+                        if !initializes(&field.owner) && self.hierarchy.is_nonvolatile_field(field))
                 {
                     return Ok(());
                 }
@@ -11001,14 +11719,13 @@ impl<'a> MethodEmitCtx<'a> {
             IrStmt::MonitorEnter(obj) => {
                 let e = self.emit_expr(obj)?;
                 self.imports.use_jvm_val("ObjectOps");
-                if self.tracks_fiber {
-                    let _ = writeln!(
-                        out,
-                        "{pad}ObjectOps.useFiber($fiber, await ObjectOps.monitorEnter({e}, $fiber));"
-                    );
+                let call = if self.tracks_fiber {
+                    format!("ObjectOps.monitorEnter({e}, $fiber)")
                 } else {
-                    let _ = writeln!(out, "{pad}await ObjectOps.monitorEnter({e});");
-                }
+                    format!("ObjectOps.monitorEnter({e})")
+                };
+                let acquire = self.wrap_await(call);
+                let _ = writeln!(out, "{pad}{};", strip_outer_parens(&acquire));
             }
             IrStmt::MonitorExit(obj) => {
                 let e = self.emit_expr(obj)?;
@@ -11069,8 +11786,7 @@ impl<'a> MethodEmitCtx<'a> {
                     IrExpr::IntConst(0),
                 ) = (lhs, rhs)
                 {
-                    let l = self.emit_expr(la)?;
-                    let r = self.emit_expr(lb)?;
+                    let (l, r) = self.emit_long_compare(la, lb)?;
                     let sym = match op {
                         CmpOp::Eq => "===",
                         CmpOp::Ne => "!==",
@@ -11091,8 +11807,7 @@ impl<'a> MethodEmitCtx<'a> {
                     },
                 ) = (lhs, rhs)
                 {
-                    let l = self.emit_expr(la)?;
-                    let r = self.emit_expr(lb)?;
+                    let (l, r) = self.emit_long_compare(la, lb)?;
                     let sym = match op {
                         CmpOp::Eq => "===",
                         CmpOp::Ne => "!==",
@@ -11237,22 +11952,9 @@ impl<'a> MethodEmitCtx<'a> {
                     l = format_int_mask(*cv);
                 }
                 if matches!(op, CmpOp::Eq | CmpOp::Ne) {
-                    if let (IrExpr::GetField { field, .. }, IrExpr::IntConst(cv)) = (lhs, rhs)
-                        && self
-                            .non_null
-                            .narrowed_int_fields
-                            .get(&(field.owner.clone(), field.name.clone()))
-                            .is_some_and(|&nv| nv != *cv)
-                    {
+                    if self.non_null.field_excludes_literal(lhs, rhs) {
                         l = format!("({l} as number)");
-                    } else if let (IrExpr::IntConst(cv), IrExpr::GetField { field, .. }) =
-                        (lhs, rhs)
-                        && self
-                            .non_null
-                            .narrowed_int_fields
-                            .get(&(field.owner.clone(), field.name.clone()))
-                            .is_some_and(|&nv| nv != *cv)
-                    {
+                    } else if self.non_null.field_excludes_literal(rhs, lhs) {
                         r = format!("({r} as number)");
                     } else if let (IrExpr::Local(lv, _), IrExpr::IntConst(cv)) = (lhs, rhs)
                         && !self.native_bool_locals.contains(lv)
@@ -11351,13 +12053,12 @@ impl<'a> MethodEmitCtx<'a> {
             IrExpr::DoubleConst(v) => Ok(format_f64(*v)),
             IrExpr::StringConst(s) => Ok(quote_ts_string(s)),
             IrExpr::ClassConst(cls) => {
-                if self.internal_classes.contains(cls) {
-                    self.imports.use_internal_val(cls);
-                    Ok(self.resolver.classes[cls].ts_name.clone())
-                } else {
-                    self.imports.use_jdk_val(cls);
-                    Ok(self.imports.jdk_value_symbol(cls))
-                }
+                self.imports.use_jdk_val("java/lang/Class");
+                Ok(format!(
+                    "{}.forName({})",
+                    self.imports.jdk_value_symbol("java/lang/Class"),
+                    quote_ts_string(&cls.replace('/', "."))
+                ))
             }
             IrExpr::This(_) => Ok("this".to_string()),
             IrExpr::Local(lv, _) => {
@@ -11375,6 +12076,10 @@ impl<'a> MethodEmitCtx<'a> {
                 .cloned()
                 .unwrap_or_else(|| stack_reg_name(*reg))),
 
+            IrExpr::BinOp {
+                op: BinOp::IAdd | BinOp::ISub,
+                ..
+            } => int_sum::emit(expr, true, |term| self.emit_expr(term)),
             IrExpr::BinOp { op, lhs, rhs, .. } => {
                 // `x ^ -1` is `~x`.
                 if matches!(op, BinOp::IXor | BinOp::LXor) {
@@ -11503,19 +12208,22 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(self.emit_new_array(elem, strip_outer_parens_safe(&len)))
             }
             IrExpr::ArrayInit { elem, elements } => {
-                let elem_ir_ty = elem.to_ir_type();
-                let mut rendered = Vec::with_capacity(elements.len());
-                for el in elements {
-                    let s = self.emit_expr_as_ir_type(el, &elem_ir_ty)?;
-                    rendered.push(strip_outer_parens_safe(&s).to_string());
+                let literal = self.emit_array_init(elem, elements)?;
+                let strings = matches!(elem, ArrayElemType::Ref(c) if c == "java/lang/String")
+                    && elements
+                        .iter()
+                        .all(|el| matches!(el, IrExpr::StringConst(_)));
+                if matches!(elem, ArrayElemType::Ref(_) | ArrayElemType::Array(_)) && !strings {
+                    let ty = ir_type_to_ts(
+                        &elem.to_ir_type(),
+                        self.resolver,
+                        self.internal_classes,
+                        self.imports,
+                    );
+                    Ok(format!("({literal} as Array<{ty}>)"))
+                } else {
+                    Ok(literal)
                 }
-                Ok(emit_array_init_literal(
-                    elem,
-                    &rendered,
-                    self.resolver,
-                    self.internal_classes,
-                    self.imports,
-                ))
             }
             IrExpr::MultiANewArray { elem, dims } => {
                 if dims.len() == 1 {
@@ -11587,7 +12295,13 @@ impl<'a> MethodEmitCtx<'a> {
                             self.imports.use_jdk_val(cls);
                             self.imports.jdk_symbol(cls)
                         };
-                        Ok(format!("checkCast({e}, {ctor})"))
+                        // On an erased pair, inferring checkCast's result from the generic
+                        // constructor alone can give its writable components type never.
+                        if self.generics.pairs.contains_key(cls) {
+                            Ok(format!("checkCast<{ctor}>({e}, {ctor})"))
+                        } else {
+                            Ok(format!("checkCast({e}, {ctor})"))
+                        }
                     }
                     _ => Ok(self.ts_cast(&e, &src, target, &ts_ty)),
                 }
@@ -11876,7 +12590,12 @@ impl<'a> MethodEmitCtx<'a> {
         self.maybe_async.sync.contains(&key) && !self.async_methods.contains(&key)
     }
 
+    /// Emit a JVM blocking point using the calling convention of the enclosing method.
     fn wrap_await(&mut self, expr: String) -> String {
+        if self.conditional_body {
+            self.imports.use_jvm_val("suspendOn");
+            return format!("(yield* suspendOn({expr}))");
+        }
         // A `sync` method does not wait: the call (only ever a statement there) runs on its own.
         if self.forced_sync() {
             self.imports.use_jvm_val("ObjectOps");
@@ -11933,6 +12652,61 @@ impl<'a> MethodEmitCtx<'a> {
         Ok(format!("new {sym}({})", arg_strs.join(", ")))
     }
 
+    /// A native address or address offset (`long`) as a JS number, for `sun.misc.Unsafe`:
+    /// sums of address locals, constants and widened ints stay numbers (see address_locals.rs).
+    fn emit_address_number(&mut self, e: &IrExpr) -> Result<String> {
+        let operand = |s: String| -> String {
+            let s = strip_outer_parens_safe(&s).to_string();
+            if is_primary_ts(&s) {
+                s
+            } else {
+                format!("({s})")
+            }
+        };
+        match e {
+            IrExpr::LongConst(v) if v.unsigned_abs() <= 1 << 53 => Ok(v.to_string()),
+            IrExpr::UnOp {
+                op: UnOp::I2L,
+                operand: x,
+                ..
+            } => Ok(operand(self.emit_expr(x)?)),
+            IrExpr::Local(lv, _) if self.address_locals.contains(lv) => Ok(self.local_name(*lv)),
+            IrExpr::BinOp {
+                op: op @ (BinOp::LAdd | BinOp::LSub),
+                lhs,
+                rhs,
+                ..
+            } => {
+                let l = operand(self.emit_address_number(lhs)?);
+                let r = operand(self.emit_address_number(rhs)?);
+                let sign = if *op == BinOp::LAdd { "+" } else { "-" };
+                // Left-associative: a sum on the left needs no parentheses of its own.
+                let l = match lhs.as_ref() {
+                    IrExpr::BinOp {
+                        op: BinOp::LAdd | BinOp::LSub,
+                        ..
+                    } => strip_outer_parens_safe(&l).to_string(),
+                    _ => l,
+                };
+                Ok(format!("({l} {sign} {r})"))
+            }
+            _ => {
+                let v = self.emit_expr(e)?;
+                Ok(format!("Number({})", strip_outer_parens_safe(&v)))
+            }
+        }
+    }
+
+    /// The operands of a `long` comparison. An address local compares as a number.
+    fn emit_long_compare(&mut self, a: &IrExpr, b: &IrExpr) -> Result<(String, String)> {
+        let address =
+            |e: &IrExpr| matches!(e, IrExpr::Local(lv, _) if self.address_locals.contains(lv));
+        if address(a) || address(b) {
+            return Ok((self.emit_address_number(a)?, self.emit_address_number(b)?));
+        }
+        Ok((self.emit_expr(a)?, self.emit_expr(b)?))
+    }
+
     fn emit_invoke(
         &mut self,
         kind: InvokeKind,
@@ -11957,11 +12731,27 @@ impl<'a> MethodEmitCtx<'a> {
             None
         };
         let mut arg_strs = Vec::with_capacity(args.len());
+        let address_call =
+            address_locals::is_address_call(&mref.owner, &mref.name, &mref.descriptor);
         for (idx, (a, ft)) in args.iter().zip(md.params.iter()).enumerate() {
             if callee_dropped.is_some_and(|s| s.contains(&idx)) {
                 continue;
             }
-            let raw = self.emit_expr_as_field_type(a, ft)?;
+            // An Unsafe address computed as a number: no BigInt per access (address_locals.rs).
+            let address_arg = address_call
+                && idx == 0
+                && (matches!(
+                    a,
+                    IrExpr::BinOp {
+                        op: BinOp::LAdd | BinOp::LSub,
+                        ..
+                    }
+                ) || matches!(a, IrExpr::Local(lv, _) if self.address_locals.contains(lv)));
+            let raw = if address_arg {
+                self.emit_address_number(a)?
+            } else {
+                self.emit_expr_as_field_type(a, ft)?
+            };
             let raw = if matches!(receiver, Some(IrExpr::This(_)))
                 && mref.owner == self.cf.this_class
                 && self.generics.is_elem_param(&callee_key, idx)
@@ -11987,14 +12777,57 @@ impl<'a> MethodEmitCtx<'a> {
             }
         };
 
+        if kind == InvokeKind::Static
+            && mref.owner == "java/util/Objects"
+            && mref.name == "requireNonNull"
+            && mref.descriptor == "(Ljava/lang/Object;)Ljava/lang/Object;"
+        {
+            self.imports.use_jvm_val("requireNonNull");
+            return Ok(format!("requireNonNull({args_joined})"));
+        }
+
+        if mref.owner.starts_with('[')
+            && mref.name == "clone"
+            && let Some(recv) = receiver
+        {
+            self.imports.use_jvm_val("ObjectOps");
+            return Ok(format!("ObjectOps.clone({})", self.emit_expr(recv)?));
+        }
+        if mref.owner == "java/lang/CharSequence"
+            && let Some(recv) = receiver
+        {
+            self.imports.use_jdk_val("java/lang/CharSequence");
+            let args = if args_joined.is_empty() {
+                String::new()
+            } else {
+                format!(", {args_joined}")
+            };
+            return Ok(format!(
+                "{}.{}({}{args})",
+                self.imports.jdk_value_symbol("java/lang/CharSequence"),
+                mref.name,
+                self.emit_expr(recv)?
+            ));
+        }
         // Internal class method or constructor
         if self.internal_classes.contains(&mref.owner) {
             let rm = self
                 .resolver
                 .resolve_method(&mref.owner, &mref.name, &mref.descriptor);
-            let ts_mname = rm
-                .map(|r| r.ts_name.clone())
-                .unwrap_or_else(|| sanitize_member_ident(&mref.name));
+            let ts_mname = rm.map(|r| r.ts_name.clone()).unwrap_or_else(|| {
+                if mref.name == "remove"
+                    && mref.descriptor == "()Ljava/lang/Object;"
+                    && self
+                        .resolver
+                        .superclass_chain(&mref.owner)
+                        .iter()
+                        .any(|s| s == "java/util/AbstractQueue")
+                {
+                    "removeHead".into()
+                } else {
+                    sanitize_member_ident(&mref.name)
+                }
+            });
             let resolved_owner = rm
                 .map(|r| r.obf_owner.as_str())
                 .unwrap_or(mref.owner.as_str());
@@ -12003,22 +12836,24 @@ impl<'a> MethodEmitCtx<'a> {
                 mref.name.clone(),
                 mref.descriptor.clone(),
             );
-            // Virtual calls await according to what they can reach; others by the target alone.
-            let call_await = self
-                .maybe_async
-                .calls
-                .get(&resolved_key)
-                .or_else(|| self.maybe_async.calls.get(&callee_key))
-                .copied();
-            let virtual_call = self.maybe_async.calls.contains_key(&resolved_key)
-                || self.maybe_async.calls.contains_key(&callee_key);
+            // A mapped static can suspend on a branch. A virtual call can also reach mixed targets.
+            let call_await = if kind == InvokeKind::Static
+                && self.maybe_async.conditional_statics.contains(&resolved_key)
+            {
+                Some(CallAwait::IfPromise)
+            } else {
+                self.maybe_async
+                    .calls
+                    .get(&resolved_key)
+                    .or_else(|| self.maybe_async.calls.get(&callee_key))
+                    .copied()
+            };
             let target_is_async = match call_await {
                 Some(CallAwait::Always) => true,
                 Some(CallAwait::IfPromise) => false,
                 None => {
-                    !virtual_call
-                        && (self.async_methods.contains(&resolved_key)
-                            || self.async_methods.contains(&callee_key))
+                    self.async_methods.contains(&resolved_key)
+                        || self.async_methods.contains(&callee_key)
                 }
             };
             let await_if_promise = call_await == Some(CallAwait::IfPromise);
@@ -12201,10 +13036,18 @@ impl<'a> MethodEmitCtx<'a> {
             } else {
                 let recv = self.emit_receiver(recv_expr, &mref.owner)?;
                 // Special-case `StringBuffer.append(C)` because JVM passes char as `int` (`number`)
-                let method_ts = if mref.owner == "java/lang/StringBuffer" && mref.name == "append" {
+                let method_ts = if matches!(
+                    mref.owner.as_str(),
+                    "java/lang/StringBuffer" | "java/lang/StringBuilder"
+                ) && mref.name == "append"
+                {
                     match mref.descriptor.as_str() {
-                        "(C)Ljava/lang/StringBuffer;" => "appendChar",
-                        "([C)Ljava/lang/StringBuffer;" => "appendChars",
+                        "(C)Ljava/lang/StringBuffer;" | "(C)Ljava/lang/StringBuilder;" => {
+                            "appendChar"
+                        }
+                        "([C)Ljava/lang/StringBuffer;" | "([C)Ljava/lang/StringBuilder;" => {
+                            "appendChars"
+                        }
                         _ => "append",
                     }
                 } else {
@@ -12344,7 +13187,7 @@ impl<'a> MethodEmitCtx<'a> {
     }
 
     fn is_subclass_of(&self, sub: &str, sup: &str) -> bool {
-        if sub == sup || sup == "java/lang/Object" {
+        if sub == sup || sup == "java/lang/Object" || generics::jdk_collection_subtype(sub, sup) {
             return true;
         }
         if self.hierarchy.is_subclass(sub, sup) {
@@ -12389,13 +13232,16 @@ impl<'a> MethodEmitCtx<'a> {
                 return Ok(bool_expr);
             }
             let e = self.emit_expr(expr)?;
+            if matches!(expr, IrExpr::Local(_, _)) {
+                return Ok(format!("!!{e}"));
+            }
             if !e.contains(' ') {
                 return Ok(format!("({e} !== 0)"));
             }
             return Ok(format!("(({e}) !== 0)"));
         }
         let target_ir = IrType::from_field_type(ft);
-        self.emit_expr_as_ir_type(expr, &target_ir)
+        self.emit_contextual_expr(expr, &target_ir)
     }
 
     fn is_ir_assignable(&self, src: &IrType, target: &IrType) -> bool {
@@ -12474,6 +13320,26 @@ impl<'a> MethodEmitCtx<'a> {
         } else {
             format!("{a}!")
         })
+    }
+
+    fn emit_array_init(&mut self, elem: &ArrayElemType, elements: &[IrExpr]) -> Result<String> {
+        let elem_ty = elem.to_ir_type();
+        let mut rendered = Vec::with_capacity(elements.len());
+        for el in elements {
+            let value = self.emit_contextual_expr(el, &elem_ty)?;
+            rendered.push(strip_outer_parens_safe(&value).to_string());
+        }
+        Ok(emit_array_init_literal(elem, &rendered))
+    }
+
+    /// A declared destination, parameter or return type supplies the literal's element type.
+    fn emit_contextual_expr(&mut self, expr: &IrExpr, target: &IrType) -> Result<String> {
+        if let (IrExpr::ArrayInit { elem, elements }, IrType::Array(expected)) = (expr, target)
+            && self.is_array_elem_assignable(elem, expected)
+        {
+            return self.emit_array_init(elem, elements);
+        }
+        self.emit_expr_as_ir_type(expr, target)
     }
 
     fn emit_expr_as_ir_type(&mut self, expr: &IrExpr, target: &IrType) -> Result<String> {
@@ -12559,9 +13425,18 @@ impl<'a> MethodEmitCtx<'a> {
     /// they are (`0xff00`, `~0x7f`). Under an operator that truncates its operands to 32 bits
     /// anyway, an unsigned shift, add or subtract drops its own `| 0`.
     fn emit_operand_of(&mut self, op: BinOp, e: &IrExpr) -> Result<String> {
+        // Math.imul, intDivide and intRemainder also coerce both arguments before computing.
         let truncates = matches!(
             op,
-            BinOp::IAnd | BinOp::IOr | BinOp::IXor | BinOp::IShl | BinOp::IShr | BinOp::IUShr
+            BinOp::IAnd
+                | BinOp::IOr
+                | BinOp::IXor
+                | BinOp::IShl
+                | BinOp::IShr
+                | BinOp::IUShr
+                | BinOp::IMul
+                | BinOp::IDiv
+                | BinOp::IRem
         );
         match e {
             IrExpr::IntConst(v) if matches!(op, BinOp::IAnd | BinOp::IOr | BinOp::IXor) => {
@@ -12571,19 +13446,18 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(format_long_mask(*v))
             }
             IrExpr::BinOp {
-                op: inner @ (BinOp::IUShr | BinOp::IAdd | BinOp::ISub),
+                op: BinOp::IAdd | BinOp::ISub,
+                ..
+            } if truncates => int_sum::emit(e, false, |term| self.emit_expr(term)),
+            IrExpr::BinOp {
+                op: BinOp::IUShr,
                 lhs,
                 rhs,
                 ..
             } if truncates => {
-                let l = self.emit_operand_of(*inner, lhs)?;
-                let r = self.emit_operand_of(*inner, rhs)?;
-                let sym = match inner {
-                    BinOp::IUShr => ">>>",
-                    BinOp::IAdd => "+",
-                    _ => "-",
-                };
-                Ok(format!("({} {sym} {})", wrap_operand(&l), wrap_operand(&r)))
+                let l = self.emit_operand_of(BinOp::IUShr, lhs)?;
+                let r = self.emit_operand_of(BinOp::IUShr, rhs)?;
+                Ok(format!("({} >>> {})", wrap_operand(&l), wrap_operand(&r)))
             }
             _ => self.emit_expr(e),
         }
@@ -12985,6 +13859,37 @@ fn default_value_for_field_type(ft: &FieldType) -> &'static str {
     }
 }
 
+/// An identifier, member chain, call or parenthesized group: an operand of `+` or `-` as it is.
+fn is_primary_ts(s: &str) -> bool {
+    let start = s.find('(').unwrap_or(s.len());
+    if !s[..start]
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.' | '!'))
+        || s.is_empty()
+        || s.starts_with('-')
+    {
+        return false;
+    }
+    if start == s.len() {
+        return true;
+    }
+    // the group opened at `start` must close at the end
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices().skip(start) {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i == s.len() - 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn default_value_for_ir_type(ty: &IrType) -> &'static str {
     match ty {
         IrType::Int | IrType::Float | IrType::Double => "0",
@@ -13192,8 +14097,18 @@ fn format_imports(
         }
         cyclic_syms.sort_unstable();
         if !cyclic_syms.is_empty() {
-            let rel = relative_import_path(self_mapped_path, "$internal");
-            let _ = writeln!(out, "import {{ {} }} from '{rel}';", cyclic_syms.join(", "));
+            // Both spellings resolve to the same ordered index, including across cycles.
+            let directory = relative_import_path(self_mapped_path, "");
+            let path = if directory.len() > CLIENT_PACKAGE_IMPORT.len() {
+                CLIENT_PACKAGE_IMPORT
+            } else {
+                &directory
+            };
+            let _ = writeln!(
+                out,
+                "import {{ {} }} from '{path}';",
+                cyclic_syms.join(", ")
+            );
         }
     }
     for obf in &imports.internal_types {
@@ -13209,6 +14124,7 @@ fn format_imports(
     out
 }
 
+/// Paths are relative to `src/`. An empty target imports its directory index.
 fn relative_import_path(from_path: &str, to_path: &str) -> String {
     let from_parts: Vec<&str> = from_path.split('/').collect();
     let to_parts: Vec<&str> = to_path.split('/').collect();
@@ -13231,8 +14147,49 @@ fn relative_import_path(from_path: &str, to_path: &str) -> String {
     for &p in &to_dir[common..] {
         segs.push(p);
     }
-    segs.push(to_file);
+    if !to_file.is_empty() {
+        segs.push(to_file);
+    }
     segs.join("/")
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn cyclic_imports_use_the_shorter_path_to_the_ordered_index() {
+        let mut resolver = NameResolver::default();
+        resolver.classes.insert(
+            "c".into(),
+            ResolvedClass {
+                obf_name: "c".into(),
+                mapped_path: "game/Client".into(),
+                ts_name: "Client".into(),
+                provenance: "obf: c".into(),
+            },
+        );
+        let imports = ImportCollector {
+            internal_values: BTreeSet::from(["c".into()]),
+            ..Default::default()
+        };
+        let cyclic = HashSet::from(["c".into()]);
+        for (module, directory) in [
+            ("Boot", "."),
+            ("game/Map", ".."),
+            ("game/scene/Entity", "../.."),
+            ("game/scene/actors/Player", "#client"),
+        ] {
+            assert_eq!(
+                format_imports(&imports, &resolver, module, &cyclic),
+                format!("import {{ Client }} from '{directory}';\n")
+            );
+        }
+        assert_eq!(
+            format_imports(&imports, &resolver, "game/Map", &HashSet::new()),
+            "import { Client } from './Client';\n"
+        );
+    }
 }
 
 fn collect_temps_in_stmts(stmts: &[StructuredStmt], out: &mut BTreeMap<u32, IrType>) {
@@ -14272,7 +15229,8 @@ fn count_refs_expr(
     match e {
         IrExpr::Local(lv, _) => *l_refs.entry(*lv).or_default() += 1,
         IrExpr::PostIncLocal { var, .. } => {
-            *l_refs.entry(*var).or_default() += 1;
+            // The previous value is both read and overwritten.
+            *l_refs.entry(*var).or_default() += 2;
             *l_writes.entry(*var).or_default() += 1;
         }
         IrExpr::Temp(id, _) => *t_refs.entry(*id).or_default() += 1,
@@ -14706,6 +15664,19 @@ fn stack_reg_read_outside_catches(stmts: &[StructuredStmt], target: StackReg) ->
             collect_sr_cond(cond, &mut set);
             set.contains(&target) || stack_reg_read_outside_catches(body, target)
         }
+        StructuredStmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => {
+            let mut set = BTreeSet::new();
+            collect_sr_cond(cond, &mut set);
+            for s in init.iter().chain(step) {
+                collect_sr_ir_stmt(s, &mut set);
+            }
+            set.contains(&target) || stack_reg_read_outside_catches(body, target)
+        }
         StructuredStmt::Loop { body } => stack_reg_read_outside_catches(body, target),
         StructuredStmt::Labeled { body, .. } => {
             stack_reg_read_outside_catches(std::slice::from_ref(body.as_ref()), target)
@@ -14813,7 +15784,7 @@ fn rename_synthetic_tokens(text: &str, names: &HashMap<String, String>) -> Strin
     out
 }
 
-/// The first value assigned to each temp (`$tN`) and stack register (`$sN_x`), in order.
+/// Values assigned to temps (`$tN`) and stack registers (`$sN_x`), in traversal order.
 fn collect_first_assignments(stmts: &[StructuredStmt], out: &mut Vec<(String, IrExpr)>) {
     fn ir(s: &IrStmt, out: &mut Vec<(String, IrExpr)>) {
         match s {

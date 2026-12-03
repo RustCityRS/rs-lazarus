@@ -1,7 +1,5 @@
 import type ByteBuffer from '../../../../../../java/nio/ByteBuffer';
-import { JavaError } from '../../../../../../jvm/exceptions';
-import { doubleToInt } from '../../../../../../jvm/math';
-import { arrayAtF32, arrayPutF32, requireNonNull } from '../../../../../../jvm/arrays';
+import { JavaError, arrayAtF32, arrayPutF32, doubleToInt, requireNonNull } from '../../../../../../jvm';
 import type Extract from './Extract';
 import Mipmap from './Mipmap';
 

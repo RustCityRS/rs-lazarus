@@ -1,31 +1,66 @@
 import { Class } from '../lang/Class';
+import { ObjectOps } from '../../jvm';
+import { AbstractList } from './AbstractList';
+import type { Enumeration } from './Enumeration';
+import { NoSuchElementException } from './NoSuchElementException';
 
 // java.util.Vector
-export class Vector {
-    // java.util.Vector.elementData:[Ljava/lang/Object;
-    private readonly items: unknown[] = [];
+export class Vector<T = unknown> extends AbstractList<T> {
+    // java.util.Vector.isEmpty()Z
+    override isEmpty(): boolean {
+        return this.items.length === 0;
+    }
+
+    // java.util.Vector.insertElementAt(Ljava/lang/Object;I)V
+    insertElementAt(value: T | null, index: number): void {
+        if (index < 0 || index > this.items.length) throw new RangeError('ArrayIndexOutOfBoundsException');
+        this.items.splice(index, 0, value);
+        this.version++;
+    }
+
+    // java.util.Vector.removeElement(Ljava/lang/Object;)Z
+    removeElement(value: unknown): boolean {
+        const i = this.items.findIndex(e => e === value || (value != null && ObjectOps.equals(value, e)));
+        if (i < 0) return false;
+        this.items.splice(i, 1);
+        this.version++;
+        return true;
+    }
 
     // java.util.Vector.<init>()V
     // java.util.Vector.<init>(I)V
-    constructor(_initialCapacity?: number) {}
+    constructor(_initialCapacity?: number) {
+        super();
+    }
 
     // java.util.Vector.size()I
-    size(): number {
+    override size(): number {
         return this.items.length | 0;
     }
 
     // java.util.Vector.elementAt(I)Ljava/lang/Object;
-    elementAt(index: number): unknown {
+    elementAt(index: number): T | null {
         return this.items[index | 0] ?? null;
     }
 
     // java.util.Vector.addElement(Ljava/lang/Object;)V
-    addElement(obj: unknown): void {
-        this.items.push(obj);
+    addElement(obj: T | null): void {
+        this.add(obj);
     }
 
     // java.util.Vector.get(I)Ljava/lang/Object;
-    get(index: number): unknown {
+    elements(): Enumeration<T> {
+        let i = 0;
+        return {
+            hasMoreElements: () => i < this.items.length,
+            nextElement: () => {
+                if (i >= this.items.length) throw new NoSuchElementException();
+                return this.items[i++];
+            },
+        };
+    }
+
+    override get(index: number): T | null {
         return this.items[index | 0] ?? null;
     }
 }

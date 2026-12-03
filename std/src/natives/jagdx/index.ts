@@ -3,7 +3,8 @@
 // run translated to WGSL (gpu/Direct3DShader.ts).
 
 import { ensureWebGpuDevice } from '../../gpu';
-import { registerScriptLibrary } from '../../jvm/jni';
+import { registerScriptLibrary, type ScriptClass } from '../../jvm/jni';
+import * as peers from '../peers';
 import { D3DLIGHT } from './D3DLIGHT';
 import { GeometryBuffer } from './GeometryBuffer';
 import { IDirect3D } from './IDirect3D';
@@ -19,6 +20,20 @@ import { IDirect3DVolumeTexture } from './IDirect3DVolumeTexture';
 import { PixelBuffer } from './PixelBuffer';
 import { VertexElementCollection } from './VertexElementCollection';
 
+/** 742 moved the native receiver to an explicit first long. Earlier clients pass a jaclib peer. */
+function handleReceiver(binding: ScriptClass): ScriptClass {
+    return {
+        natives: binding.natives,
+        // Maps a 742 static jagdx JNI descriptor to its peer-based native implementation.
+        resolve(name, descriptor) {
+            if (!descriptor.startsWith('(J')) return null;
+            const instance = '(' + descriptor.slice(2);
+            const native = binding.natives[name + instance] ?? binding.natives['_' + name + instance];
+            return native ? (_cls, handle, ...args) => native(handle, ...args) : null;
+        },
+    };
+}
+
 export const JagdxLibrary = {
     /**
      * Makes `jagdx.dll` loadable, acquiring the page's WebGPU device first. Without one the library still
@@ -27,15 +42,22 @@ export const JagdxLibrary = {
     async load(): Promise<boolean> {
         await ensureWebGpuDevice();
         registerScriptLibrary('jagdx', {
-            'jagdx/D3DLIGHT': D3DLIGHT,
+            // 742 jagdx.IUnknown.AddRef/Release return the remaining ULONG reference count.
+            'jagdx/IUnknown': { natives: {
+                // 742 jagdx.IUnknown.AddRef(J)I
+                'AddRef(J)I': (_cls, handle) => Number(peers.addRef(handle)),
+                // 742 jagdx.IUnknown.Release(J)I
+                'Release(J)I': (_cls, handle) => Number(peers.release(handle)),
+            } },
+            'jagdx/D3DLIGHT': handleReceiver(D3DLIGHT),
             'jagdx/GeometryBuffer': GeometryBuffer,
-            'jagdx/IDirect3D': IDirect3D,
+            'jagdx/IDirect3D': handleReceiver(IDirect3D),
             'jagdx/IDirect3DCubeTexture': IDirect3DCubeTexture,
-            'jagdx/IDirect3DDevice': IDirect3DDevice,
-            'jagdx/IDirect3DEventQuery': IDirect3DEventQuery,
+            'jagdx/IDirect3DDevice': handleReceiver(IDirect3DDevice),
+            'jagdx/IDirect3DEventQuery': handleReceiver(IDirect3DEventQuery),
             'jagdx/IDirect3DIndexBuffer': IDirect3DIndexBuffer,
             'jagdx/IDirect3DSurface': IDirect3DSurface,
-            'jagdx/IDirect3DSwapChain': IDirect3DSwapChain,
+            'jagdx/IDirect3DSwapChain': handleReceiver(IDirect3DSwapChain),
             'jagdx/IDirect3DTexture': IDirect3DTexture,
             'jagdx/IDirect3DVertexBuffer': IDirect3DVertexBuffer,
             'jagdx/IDirect3DVolumeTexture': IDirect3DVolumeTexture,

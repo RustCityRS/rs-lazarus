@@ -45,6 +45,9 @@ function canvasSurface(target: object, supersample: boolean): WebGpuSurface | nu
     if (glCanvas === null) return defaultSurface(target);
     const base = defaultSurface(glCanvas);
     if (base === null) return null;
+    const sizeTargets: WebGpuSurface['sizeTargets'] = glCanvas instanceof BrowserGlCanvas
+        ? targets => glCanvas.sizeTargets(targets, supersample)
+        : undefined;
     const onRealized = (realized: boolean): void => {
         glCanvas.setVisible(realized);
     };
@@ -52,6 +55,7 @@ function canvasSurface(target: object, supersample: boolean): WebGpuSurface | nu
         return {
             width: () => glCanvas.getWidth(),
             height: () => glCanvas.getHeight(),
+            sizeTargets,
             canvasContext: base.canvasContext,
             onRealized,
         };
@@ -59,6 +63,7 @@ function canvasSurface(target: object, supersample: boolean): WebGpuSurface | nu
     return {
         width: () => glCanvas.getBackingWidth(),
         height: () => glCanvas.getBackingHeight(),
+        sizeTargets,
         logicalWidth: () => glCanvas.getWidth(),
         logicalHeight: () => glCanvas.getHeight(),
         canvasContext: base.canvasContext,

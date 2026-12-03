@@ -110,23 +110,25 @@ export interface UnpackState {
 // Reads a width x height x depth image of `components` unsigned bytes per pixel from src (the bytes GL reads, starting
 // at the buffer position) with the GL unpack rules (2.1 section 3.6.4): row length l = ROW_LENGTH or width, row stride
 // k = a * ceil(n * l / a) for one-byte elements, image stride k * height, SKIP_PIXELS and SKIP_ROWS applied first.
-// Returns the tightly packed bytes. Throws RangeError when src is shorter than the image: the native driver would read
-// past the client memory.
-export function unpackImage(src: Uint8Array, width: number, height: number, depth: number, components: number, unpack: UnpackState): Uint8Array<ArrayBuffer> {
+// By default the result owns its pixels. A synchronous reader can borrow contiguous rows directly from the client.
+export function unpackImage(src: Uint8Array, width: number, height: number, depth: number, components: number, unpack: UnpackState): Uint8Array<ArrayBuffer>;
+export function unpackImage(src: Uint8Array, width: number, height: number, depth: number, components: number, unpack: UnpackState, borrow: boolean): Uint8Array;
+export function unpackImage(src: Uint8Array, width: number, height: number, depth: number, components: number, unpack: UnpackState, borrow = false): Uint8Array {
     const l = unpack.rowLength > 0 ? unpack.rowLength : width;
     const a = unpack.alignment;
     const rowStride = a * Math.ceil((components * l) / a);
     const imageStride = rowStride * height;
     const skip = unpack.skipPixels * components + unpack.skipRows * rowStride;
     const rowBytes = width * components;
-    const out = new Uint8Array(rowBytes * height * depth);
-    if (out.length === 0) return out;
+    const length = rowBytes * height * depth;
+    if (length === 0) return new Uint8Array(0);
     const last = skip + (depth - 1) * imageStride + (height - 1) * rowStride + rowBytes;
     if (last > src.length) throw new RangeError('GL image needs ' + last + ' bytes, the buffer holds ' + src.length);
     if (rowStride === rowBytes) {
-        out.set(skip === 0 && out.length === src.length ? src : src.subarray(skip, last));
-        return out;
+        const rows = skip === 0 && length === src.length ? src : src.subarray(skip, last);
+        return borrow ? rows : new Uint8Array(rows);
     }
+    const out = new Uint8Array(length);
     for (let z = 0; z < depth; z++) {
         for (let y = 0; y < height; y++) {
             const from = skip + z * imageStride + y * rowStride;
@@ -136,10 +138,17 @@ export function unpackImage(src: Uint8Array, width: number, height: number, dept
     return out;
 }
 
-// Convert at upload, after the Java mip generator has finished with the full-precision source.
-export function unpackRgba16f(src: Uint8Array | null, width: number, height: number, depth: number, unpack: UnpackState): Uint8Array<ArrayBuffer> {
+// GL_ARB_texture_float and GL_ARB_half_float_pixel: preserve half-float uploads and convert other RGBA inputs.
+export function unpackRgba16f(src: Uint8Array | null, width: number, height: number, depth: number, unpack: UnpackState, type: number = E.GL_FLOAT): Uint8Array<ArrayBuffer> {
+    if (src !== null && type === E.GL_HALF_FLOAT) return unpackImage(src, width, height, depth, 8, unpack);
     const out = new Uint16Array(width * height * depth * 4);
     if (src === null || out.length === 0) return new Uint8Array(out.buffer);
+    if (type === E.GL_UNSIGNED_BYTE) {
+        const values = unpackImage(src, width, height, depth, 4, unpack, true);
+        const view = new DataView(out.buffer);
+        for (let i = 0; i < values.length; i++) view.setFloat16(i * 2, values[i] / 255, true);
+        return new Uint8Array(out.buffer);
+    }
     const stride = (unpack.rowLength || width) * 16;
     const skip = unpack.skipRows * stride + unpack.skipPixels * 16;
     const input = new DataView(src.buffer, src.byteOffset, src.byteLength);
@@ -478,11 +487,10 @@ export class TextureObject {
 
     /**
      * glTexSubImage: replaces a `width` x `height` x `depth` region of an image already specified, with texels already
-     * converted to its GPU format. A level still held on the CPU is patched there. A resident level is updated with
-     * an encoded copy from a staging texture, which orders it after the draws already recorded this frame (a queue
-     * write would land before them). Returns a GL error, or 0.
+     * converted to its GPU format. A CPU level consumes the pixels here. A queue write snapshots the pixels for a
+     * resident level. If the encoder already references it, stage the write after its earlier draws. Returns a GL error, or 0.
      */
-    subImage(gpu: GpuDevice | null, face: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, texels: Uint8Array<ArrayBuffer>): number {
+    subImage(gpu: GpuDevice | null, face: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, texels: Uint8Array): number {
         const img = this.images[face].get(level);
         if (img === undefined) return E.GL_INVALID_OPERATION;
         if (x < 0 || y < 0 || z < 0 || width < 0 || height < 0 || depth < 0 || x + width > img.width || y + height > img.height || z + depth > img.depth) return E.GL_INVALID_VALUE;
@@ -505,6 +513,12 @@ export class TextureObject {
         if (target === this.gpu && this.scaledResident) throw new Error('WebGpuGL: glTexSubImage into supersampled render target ' + this.name);
         const is3d = this.target === E.GL_TEXTURE_3D;
         const extent = { width, height, depthOrArrayLayers: depth };
+        const destination = { texture: target, mipLevel: img.detached ? 0 : level, origin: { x, y, z: is3d ? z : img.detached ? 0 : face } };
+        const layout = { bytesPerRow: rowBytes, rowsPerImage: height };
+        if (!img.detached && this.gpuVersion === this.version && this.lastUseEpoch !== gpu.epoch) {
+            gpu.device.queue.writeTexture(destination, texels, layout, extent);
+            return 0;
+        }
         const staging = gpu.device.createTexture({
             label: 'gl-texture-sub-' + this.name,
             dimension: is3d ? '3d' : '2d',
@@ -512,13 +526,9 @@ export class TextureObject {
             format: gpuFormat(img.base, img.internalFormat),
             usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
         });
-        gpu.device.queue.writeTexture({ texture: staging }, texels, { bytesPerRow: rowBytes, rowsPerImage: height }, extent);
+        gpu.device.queue.writeTexture({ texture: staging }, texels, layout, extent);
         gpu.endPass();
-        gpu.getEncoder().copyTextureToTexture(
-            { texture: staging },
-            { texture: target, mipLevel: img.detached ? 0 : level, origin: { x, y, z: is3d ? z : img.detached ? 0 : face } },
-            extent
-        );
+        gpu.getEncoder().copyTextureToTexture({ texture: staging }, destination, extent);
         gpu.retire(staging);
         return 0;
     }

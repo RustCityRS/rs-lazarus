@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../../jvm/arrays';
+import { requireNonNull } from '../../../jvm';
 
 const CANONICAL: Record<string, string> = {
     'iso-8859-1': 'ISO-8859-1',

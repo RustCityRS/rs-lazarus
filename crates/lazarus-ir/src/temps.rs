@@ -262,6 +262,30 @@ fn effects_of(e: &IrExpr) -> Effects {
     out
 }
 
+/// Whether evaluating a discarded value can be skipped at its original program point.
+pub fn can_discard(
+    e: &IrExpr,
+    hierarchy: &crate::types::ClassHierarchy,
+    may_initialize: impl Fn(&str) -> bool,
+) -> bool {
+    let effects = effects_of(e);
+    if effects.calls || effects.throws || effects.allocates || !effects.writes.is_empty() {
+        return false;
+    }
+    if !effects.reads_heap() {
+        return true;
+    }
+    let mut plain_reads = true;
+    visit_exprs(e, &mut |expr| match expr {
+        IrExpr::GetStatic { field, .. } => {
+            plain_reads &= !may_initialize(&field.owner) && hierarchy.is_nonvolatile_field(field);
+        }
+        IrExpr::GetField { field, .. } => plain_reads &= hierarchy.is_nonvolatile_field(field),
+        _ => {}
+    });
+    plain_reads
+}
+
 /// The whole statement's effects, its final store included.
 fn stmt_effects(s: &IrStmt) -> Effects {
     let mut out = Effects::default();
@@ -1974,7 +1998,7 @@ pub fn stmt_exprs_mut(s: &mut IrStmt) -> Vec<&mut IrExpr> {
     }
 }
 
-fn term_visit(t: &IrTerminator, f: &mut dyn FnMut(&IrExpr)) {
+pub(crate) fn term_visit(t: &IrTerminator, f: &mut dyn FnMut(&IrExpr)) {
     match t {
         IrTerminator::CondBranch { cond, .. } => visit_cond_exprs(cond, f),
         IrTerminator::Switch { expr, .. }

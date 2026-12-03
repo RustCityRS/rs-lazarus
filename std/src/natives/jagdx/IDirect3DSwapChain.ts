@@ -1,4 +1,4 @@
-// jagdx.IDirect3DSwapChain: the device's one swap chain, whose Present shows the canvas.
+// jagdx.IDirect3DSwapChain: the device's implicit and additional presentation chains.
 
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
@@ -6,9 +6,12 @@ import { D3D_OK, D3DERR_INVALIDCALL, SurfaceResource, type SwapChainResource } f
 
 export const IDirect3DSwapChain: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3DSwapChain.GetBackBuffer returns a referenced IDirect3DSurface9 pointer.
+        // 742 jagdx.IDirect3DSwapChain.GetBackBuffer(JII)J
+        'GetBackBuffer(JII)J': (_cls, h, index, type) => index === 0 && type === 0 ? peers.peerObject<SwapChainResource>(h)?.getBackBuffer() ?? 0n : 0n,
         'Present(I)I': (self: object, _flags: number) => {
             const chain = peers.nativeOf<SwapChainResource>(self);
-            return chain === null ? D3DERR_INVALIDCALL : chain.device.present();
+            return chain === null ? D3DERR_INVALIDCALL : chain.present();
         },
         '_GetBackBuffer(IILjagdx/IDirect3DSurface;)I': (self: object, _index: number, _type: number, out: object) => {
             const chain = peers.nativeOf<SwapChainResource>(self);

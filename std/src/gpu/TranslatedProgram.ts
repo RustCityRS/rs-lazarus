@@ -4,7 +4,7 @@
 // processing (shaders/translatedIndexedShader.ts); without a fragment stage the fixed-function texture
 // environment colours the fragment.
 //
-// Every program reads its parameters from `u.regs`, an array of PROGRAM_REGISTERS vec4s after the indexed
+// Every program reads its parameters from `u.regs`, an array of vec4s after the indexed
 // uniform block, which the program owns (`registers`) and refreshes from GL state before a draw (`pack`).
 // The modelview and normal matrix come from the per-model transform (`t.modelview`, `t.normalMatrix`) and
 // the projection from the block (`u.projection`), as for fixed-function draws.
@@ -24,6 +24,8 @@ export interface ProgramInput {
 }
 
 export interface TranslatedVertex {
+    /** GLSL user inputs, by WebGPU shader location to glVertexAttribPointer index. */
+    readonly attributes?: ReadonlyMap<number, number>;
     readonly inputs: readonly ProgramInput[];
     /**
      * WGSL statements writing the vars `oPos`, `oD0`, `oD1` (colours), `oFog` (x), `oPts` and `oT0`..`oT7`, and
@@ -57,7 +59,7 @@ export interface TranslatedProgram {
     readonly fragment: TranslatedFragment | null;
     /** Varyings beyond the fixed ones, by WGSL type (vec4f, f32, ...). */
     readonly varyings: readonly { readonly name: string; readonly type: string }[];
-    /** u.regs: PROGRAM_REGISTER_FLOATS floats. */
+    /** The vec4 registers visible to this linked program, in WGSL binding order. */
     readonly registers: Float32Array;
     /** Whether the body reads t.normalMatrix. */
     readonly normalMatrix: boolean;

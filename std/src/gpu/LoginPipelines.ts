@@ -228,6 +228,7 @@ export function loginMaterial(index: number): { state: GlState; stages: IndexedS
     state.alphaFunc = E.GL_GREATER;
     state.fog.mode = E.GL_LINEAR;
     [state.blendSrc, state.blendDst] = material.blend;
+    [state.blendSrcAlpha, state.blendDstAlpha] = material.blend;
     const active = material.stages.map(i => {
         const spec = stages[i],
             unit = state.units[spec.unit],

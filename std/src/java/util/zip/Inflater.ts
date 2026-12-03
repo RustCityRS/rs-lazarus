@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../../jvm/arrays';
+import { requireNonNull } from '../../../jvm';
 import { InflateWasm } from '../../../natives/inflate';
 import { IOException } from '../../io/IOException';
 
@@ -45,10 +45,10 @@ export class Inflater {
             this.srcLen = 0;
             return written | 0;
         }
-        const bunGlobal = (globalThis as { Bun?: { inflateRawSync(data: Uint8Array): Uint8Array } }).Bun;
-        if (bunGlobal?.inflateRawSync) {
+        const bunGlobal = (globalThis as { Bun?: { inflateSync(data: Uint8Array): Uint8Array } }).Bun;
+        if (bunGlobal?.inflateSync) {
             const slice = this.src.subarray(inOff, inOff + inLen);
-            const inflated = bunGlobal.inflateRawSync(slice);
+            const inflated = bunGlobal.inflateSync(slice);
             const count = Math.min(dstLen, inflated.byteLength);
             for (let i = 0; i < count; i++) {
                 out[dstOff + i] = (inflated[i] << 24) >> 24;

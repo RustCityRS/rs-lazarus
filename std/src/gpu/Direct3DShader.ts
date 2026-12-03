@@ -12,8 +12,8 @@
 //   pixel:  inputs `pv0`, `pv1` (colours) and `pt0`..`pt7` (texture coordinates), output var `oC0`,
 //           sampler n as `texture<n>` / `sampler<n>`.
 //
-// The device's registers (u.regs): the half-pixel offset, then 256 vertex shader constants from u.regs[1],
-// then 32 pixel shader constants from u.regs[257].
+// The device keeps the half-pixel offset, 256 vertex constants and 32 pixel constants. The linked
+// shader places the ranges each stage can read next to one another in the WebGPU uniform buffer.
 //
 // Anything else (ps_1_x, vs_3_0, ps_3_0, flow control, predication) is rejected with a Direct3DShaderError,
 // which the device reports as D3DERR_INVALIDCALL: the client then goes without the effect.
@@ -35,6 +35,8 @@ export interface Direct3DShader {
     readonly stage: 'vertex' | 'pixel';
     readonly major: number;
     readonly minor: number;
+    /** Number of device float constants this stage can address, including indirect reads. */
+    readonly constantCount: number;
     /** Vertex shaders: input register -> declaration. */
     readonly inputs: ReadonlyMap<number, ShaderInput>;
     /** Pixel shaders: sampler register -> texture dimension. */
@@ -47,7 +49,7 @@ export interface Direct3DShader {
 
 export const DIRECT3D_VERTEX_CONSTANTS = 256;
 export const DIRECT3D_PIXEL_CONSTANTS = 32;
-/** Where the vertex and pixel shader constants start in u.regs. */
+/** First vec4 of each constant bank in the permanent Direct3D device state. */
 export const DIRECT3D_VERTEX_CONSTANT_BASE = 1;
 export const DIRECT3D_PIXEL_CONSTANT_BASE = DIRECT3D_VERTEX_CONSTANT_BASE + DIRECT3D_VERTEX_CONSTANTS;
 
@@ -108,13 +110,23 @@ export function direct3DProgram(vs: Direct3DShader, ps: Direct3DShader | null, r
         body += 'var oC0 = vec4f(0.0);\n' + ps.body + 'outColor = oC0;\n';
         fragment = { body, samplers: ps.samplers, fixedFog: true };
     }
+    const pixelBase = DIRECT3D_VERTEX_CONSTANT_BASE + vs.constantCount;
+    const vertexConstants = registers.subarray(0, pixelBase * 4);
+    const pixelStart = DIRECT3D_PIXEL_CONSTANT_BASE * 4;
+    const pixelConstants = registers.subarray(pixelStart, pixelStart + (ps?.constantCount ?? 0) * 4);
+    // Keep the permanent D3D register banks intact. A draw needs only the ranges its two shaders read.
+    const constants = pixelConstants.length ? new Float32Array(vertexConstants.length + pixelConstants.length) : vertexConstants;
     return {
         key: 'd3d' + vs.id + ':' + (ps?.id ?? 0),
-        globals: DIRECT3D_SHADER_HELPERS,
+        globals: DIRECT3D_SHADER_HELPERS + '\nconst d3dPixelBase = ' + pixelBase + ';\n',
         vertex: { inputs, body: vs.body, direct3D: true },
         fragment,
         varyings: [],
-        registers,
+        registers: constants,
+        pack: pixelConstants.length ? () => {
+            constants.set(vertexConstants);
+            constants.set(pixelConstants, vertexConstants.length);
+        } : undefined,
         normalMatrix: false,
     };
 }
@@ -189,6 +201,7 @@ class Translator {
     private readonly defs = new Map<number, string>();
     private readonly temps = new Set<number>();
     private usesAddress = false;
+    private constantCount = 0;
     private code = '';
     private serial = 0;
 
@@ -230,7 +243,7 @@ class Translator {
         for (const r of [...this.temps].sort((a, b) => a - b)) prologue += 'var r' + r + ' = vec4f(0.0);\n';
         if (this.usesAddress) prologue += 'var addr = vec4i(0);\n';
         if ([...this.outputs.values()].includes('oSink')) prologue += 'var oSink = vec4f(0.0);\n';
-        return { id: nextId++, stage: this.stage, major: this.major, minor: this.minor, inputs: this.inputs, samplers: this.samplers, pixelInputs: this.pixelInputs, body: prologue + this.code };
+        return { id: nextId++, stage: this.stage, major: this.major, minor: this.minor, constantCount: this.constantCount, inputs: this.inputs, samplers: this.samplers, pixelInputs: this.pixelInputs, body: prologue + this.code };
     }
 
     // ---- operands ----------------------------------------------------------------------------
@@ -247,22 +260,23 @@ class Translator {
             case INPUT:
                 return vertex ? 'v' + n : 'pv' + n;
             case CONST: {
-                const base = vertex ? DIRECT3D_VERTEX_CONSTANT_BASE : DIRECT3D_PIXEL_CONSTANT_BASE;
                 const limit = vertex ? DIRECT3D_VERTEX_CONSTANTS - 1 : DIRECT3D_PIXEL_CONSTANTS - 1;
                 const isRelative = vertex && ((token & 0x2000) !== 0 || relative !== undefined);
                 if (isRelative) {
                     this.usesAddress = true;
+                    this.constantCount = DIRECT3D_VERTEX_CONSTANTS;
                     let component = 'x';
                     if (relative !== undefined) {
                         if (regType(relative) !== ADDR) throw new Direct3DShaderError('relative address through register type ' + regType(relative));
                         component = 'xyzw'[(relative >>> 16) & 3];
                     }
-                    return 'u.regs[' + base + ' + clamp(addr.' + component + ' + ' + n + ', 0, ' + limit + ')]';
+                    return 'u.regs[' + DIRECT3D_VERTEX_CONSTANT_BASE + ' + clamp(addr.' + component + ' + ' + n + ', 0, ' + limit + ')]';
                 }
                 const def = this.defs.get(n);
                 if (def !== undefined) return def;
                 if (n > limit) throw new Direct3DShaderError('constant c' + n);
-                return 'u.regs[' + (base + n) + ']';
+                this.constantCount = Math.max(this.constantCount, n + 1);
+                return vertex ? 'u.regs[' + (DIRECT3D_VERTEX_CONSTANT_BASE + n) + ']' : 'u.regs[d3dPixelBase + ' + n + ']';
             }
             case ADDR:
                 if (vertex) {
@@ -585,7 +599,7 @@ class Translator {
         if (controls === 2) value = 'textureSampleBias(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ', ' + c + '.w)';
         else if (controls <= 1) value = 'textureSample(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ')';
         else throw new Direct3DShaderError('texld controls ' + controls);
-        this.write(dst, value);
+        this.write(dst, 'sampleColor' + sampler + '(' + value + ')');
     }
 }
 

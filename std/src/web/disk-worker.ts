@@ -3,8 +3,8 @@
 // (`disk-protocol.ts`; the page's side is `disk-link.ts`). The bundler builds it on its own, with an
 // entry that calls `runDiskWorker`, and bakes it into client.js.
 //
-// It waits for requests in short slices (Atomics.wait) and yields to its event loop between them, as
-// opening a new file's handle, deleting a file and flushing finish in the background.
+// It serves bursts over shared memory. Once idle, an asynchronous atomic wait leaves its event
+// loop free for OPFS file creation, deletion and periodic flushes.
 
 import {
     DONE,
@@ -33,7 +33,6 @@ import {
     opfsBusy,
     opfsDelete,
     opfsFlush,
-    opfsIsLocked,
     opfsListing,
     opfsOpen,
     opfsRead,
@@ -95,7 +94,7 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
             case OP_CREATE: {
                 const path = pathOf(len);
                 const file = opfsOpen(path, ctl[OP] === OP_CREATE);
-                if (file === null) return opfsIsLocked(path) ? -2 : -1;
+                if (file === null) return -1;
                 let id = idOf.get(path);
                 if (id === undefined || ids[id].file !== file) {
                     id = ids.length;
@@ -142,11 +141,21 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
         while (served < REQUESTS_PER_TURN) {
             const state = Atomics.load(ctl, STATE);
             if (state !== REQUEST) {
-                // IDLE, or DONE until the page has taken the last answer: the page's next request
-                // changes it and wakes this wait. Within a burst of requests, the next one comes soon.
                 const slice = served > 0 || opfsBusy() ? BUSY_SLICE_MS : IDLE_SLICE_MS;
-                Atomics.wait(ctl, STATE, state, slice);
-                if (Atomics.load(ctl, STATE) !== REQUEST) break;
+                const result = Atomics.wait(ctl, STATE, state, slice);
+                const next = Atomics.load(ctl, STATE);
+                if (next !== REQUEST) {
+                    if (served > 0 || result !== 'timed-out') break;
+                    // The control word can change between load and waitAsync. Its value check
+                    // also catches a request whose notification already happened.
+                    if (typeof Atomics.waitAsync === 'function') {
+                        const wake = Atomics.waitAsync(ctl, STATE, next);
+                        if (wake.async) await wake.value;
+                    } else {
+                        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                    }
+                    continue;
+                }
             }
             try {
                 ctl[RESULT] = handle();

@@ -48,8 +48,9 @@ export function handleOf(peer: object | null): bigint {
 }
 
 /** The native object a jaclib Peer stands for, or null. */
-export function nativeOf<T extends NativeObject>(peer: object | null): T | null {
+export function nativeOf<T extends NativeObject>(peer: object | bigint | null): T | null {
     if (peer === null) return null;
+    if (typeof peer === 'bigint') return peerObject<T>(peer);
     const attached = (peer as Attached)[ATTACHED];
     if (attached !== undefined && attached.gone !== true) return attached as T;
     return peerObject<T>(handleOf(peer));

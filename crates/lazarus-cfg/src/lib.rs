@@ -1742,61 +1742,14 @@ fn for_each_child_body(s: &mut StructuredStmt, f: &mut dyn FnMut(&mut Vec<Struct
     }
 }
 
-/// Removes statements that follow an unconditional `return`/`throw`/`break`/`continue` in the
-/// same statement list. Structuring can leave a shared tail duplicated after the last path's own
-/// copy; it never runs, and TypeScript stops narrowing inside it, so it would not type-check.
-/// Nothing can jump into the middle of a list: break/continue targets are enclosing constructs.
+/// Structuring can duplicate a shared tail after every path to it already exits.
+/// Clean child bodies first so an unreachable suffix cannot hide their last reachable statement.
 fn drop_unreachable_tails(stmts: &mut Vec<StructuredStmt>) {
-    if let Some(pos) = stmts.iter().position(|s| {
-        matches!(
-            s,
-            StructuredStmt::Return(_)
-                | StructuredStmt::ReturnBool(_)
-                | StructuredStmt::Throw(_)
-                | StructuredStmt::Break
-                | StructuredStmt::BreakLabel(_)
-                | StructuredStmt::Continue
-                | StructuredStmt::ContinueLabel(_)
-        )
+    if let Some(pos) = stmts.iter_mut().position(|stmt| {
+        for_each_child_body(stmt, &mut drop_unreachable_tails);
+        stmt_definitely_exits(stmt)
     }) {
         stmts.truncate(pos + 1);
-    }
-    for s in stmts.iter_mut() {
-        match s {
-            StructuredStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                drop_unreachable_tails(then_body);
-                drop_unreachable_tails(else_body);
-            }
-            StructuredStmt::While { body, .. }
-            | StructuredStmt::For { body, .. }
-            | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => drop_unreachable_tails(body),
-            StructuredStmt::Switch { cases, default, .. } => {
-                for (_, b) in cases.iter_mut() {
-                    drop_unreachable_tails(b);
-                }
-                drop_unreachable_tails(default);
-            }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                drop_unreachable_tails(try_body);
-                for c in catches.iter_mut() {
-                    drop_unreachable_tails(&mut c.body);
-                }
-            }
-            StructuredStmt::Labeled { body, .. } => {
-                // A one-element list never loses its element, only its nested tails.
-                let mut one = vec![std::mem::replace(body.as_mut(), StructuredStmt::Break)];
-                drop_unreachable_tails(&mut one);
-                if let Some(inner) = one.pop() {
-                    **body = inner;
-                }
-            }
-            _ => {}
-        }
     }
 }
 
@@ -4129,29 +4082,26 @@ fn always_terminates(body: &[StructuredStmt]) -> bool {
     )
 }
 
-/// Returns true iff every execution path through `body` ends in `Return`, `Throw`, `Break`, or
-/// `Continue` (never falling off the end of `body`).
+/// True when the last statement proves that control cannot fall off the end of this body.
 fn definitely_exits_or_continues(body: &[StructuredStmt]) -> bool {
-    match body.last() {
-        Some(
-            StructuredStmt::Return(_)
-            | StructuredStmt::ReturnBool(_)
-            | StructuredStmt::Throw(_)
-            | StructuredStmt::Break
-            | StructuredStmt::BreakLabel(_)
-            | StructuredStmt::Continue
-            | StructuredStmt::ContinueLabel(_),
-        ) => true,
-        Some(StructuredStmt::If {
+    body.last().is_some_and(stmt_definitely_exits)
+}
+
+fn stmt_definitely_exits(stmt: &StructuredStmt) -> bool {
+    match stmt {
+        StructuredStmt::Return(_)
+        | StructuredStmt::ReturnBool(_)
+        | StructuredStmt::Throw(_)
+        | StructuredStmt::Break
+        | StructuredStmt::BreakLabel(_)
+        | StructuredStmt::Continue
+        | StructuredStmt::ContinueLabel(_) => true,
+        StructuredStmt::If {
             then_body,
             else_body,
             ..
-        }) => {
-            !else_body.is_empty()
-                && definitely_exits_or_continues(then_body)
-                && definitely_exits_or_continues(else_body)
-        }
-        Some(StructuredStmt::TryCatch { try_body, catches }) => {
+        } => definitely_exits_or_continues(then_body) && definitely_exits_or_continues(else_body),
+        StructuredStmt::TryCatch { try_body, catches } => {
             definitely_exits_or_continues(try_body)
                 && catches
                     .iter()
@@ -4579,6 +4529,78 @@ mod tests {
             cond: dummy_cond(),
             then_body,
             else_body: vec![],
+        }
+    }
+
+    #[test]
+    fn drops_unreachable_return_after_exiting_try_and_catch() {
+        let handler = StructuredStmt::If {
+            cond: dummy_cond(),
+            then_body: vec![StructuredStmt::ReturnBool(dummy_cond())],
+            else_body: vec![StructuredStmt::Throw(IrExpr::Null)],
+        };
+        let mut stmts = vec![
+            StructuredStmt::TryCatch {
+                try_body: vec![StructuredStmt::Throw(IrExpr::Null)],
+                catches: vec![StructuredCatch {
+                    catch_type: None,
+                    body: vec![handler.clone(), work(1)],
+                }],
+            },
+            StructuredStmt::Return(Some(IrExpr::StackReg(
+                StackReg {
+                    slot: 0,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            ))),
+        ];
+        drop_unreachable_tails(&mut stmts);
+        assert_eq!(
+            stmts,
+            vec![StructuredStmt::TryCatch {
+                try_body: vec![StructuredStmt::Throw(IrExpr::Null)],
+                catches: vec![StructuredCatch {
+                    catch_type: None,
+                    body: vec![handler],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn keeps_reachable_tails_after_branches_handlers_and_loops() {
+        let ret = StructuredStmt::Return(None);
+        for stmt in [
+            if_then(vec![ret.clone()]),
+            StructuredStmt::TryCatch {
+                try_body: vec![work(1)],
+                catches: vec![StructuredCatch {
+                    catch_type: None,
+                    body: vec![ret.clone()],
+                }],
+            },
+            StructuredStmt::TryCatch {
+                try_body: vec![StructuredStmt::Throw(IrExpr::Null)],
+                catches: vec![
+                    StructuredCatch {
+                        catch_type: Some("java/io/IOException".into()),
+                        body: vec![ret.clone()],
+                    },
+                    StructuredCatch {
+                        catch_type: None,
+                        body: vec![],
+                    },
+                ],
+            },
+            StructuredStmt::Loop {
+                body: vec![StructuredStmt::Break],
+            },
+        ] {
+            let expected = vec![stmt, work(2), ret.clone()];
+            let mut stmts = expected.clone();
+            drop_unreachable_tails(&mut stmts);
+            assert_eq!(stmts, expected);
         }
     }
 

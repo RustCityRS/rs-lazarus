@@ -474,7 +474,7 @@ impl Writes {
 }
 
 #[derive(Clone, Copy)]
-enum Node<'a> {
+pub(crate) enum Node<'a> {
     Stmt(&'a IrStmt),
     Expr(&'a IrExpr),
     /// a catch body starts: the exception register is written
@@ -484,7 +484,11 @@ enum Node<'a> {
 }
 
 /// Visits every statement and expression, with the number of loops it is nested in.
-fn walk_block<'a>(b: &'a [StructuredStmt], depth: u32, cb: &mut impl FnMut(Node<'a>, u32)) {
+pub(crate) fn walk_block<'a>(
+    b: &'a [StructuredStmt],
+    depth: u32,
+    cb: &mut impl FnMut(Node<'a>, u32),
+) {
     for s in b {
         walk_structured(s, depth, cb);
     }

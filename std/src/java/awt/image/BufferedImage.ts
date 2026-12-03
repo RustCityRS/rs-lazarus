@@ -4,6 +4,7 @@ import { ColorModel } from './ColorModel';
 import { DataBufferInt } from './DataBufferInt';
 import { DirectColorModel } from './DirectColorModel';
 import { Raster } from './Raster';
+import { SampleModel } from './SampleModel';
 
 const LITTLE_ENDIAN = new Uint8Array(Uint32Array.of(1).buffer)[0] === 1;
 const IMAGE_WORDS = new WeakMap<ImageData, Uint32Array>();
@@ -37,6 +38,7 @@ export class BufferedImage extends Image {
     private cmodel: ColorModel | null = null;
     /** The BufferedImage.TYPE_* it was made with, or 0 (TYPE_CUSTOM) for one built on a raster. */
     private imageType = 0;
+    private raster: Raster | null = null;
 
     // java.awt.image.BufferedImage.<init>(III)V
     constructor(width: number, height: number, imageType: number);
@@ -63,11 +65,40 @@ export class BufferedImage extends Image {
         } else {
             this.cmodel = first;
             const raster = second instanceof Raster ? second : null;
+            this.raster = raster;
             this.width = raster?.sampleModel?.width ?? 0;
             this.height = raster?.sampleModel?.height ?? 0;
             this.rasterData =
                 raster?.dataBuffer instanceof DataBufferInt ? raster.dataBuffer.data : null;
         }
+    }
+
+    // java.awt.image.BufferedImage.getType()I
+    getType(): number {
+        return this.imageType;
+    }
+
+    // java.awt.image.BufferedImage.getRaster()Ljava/awt/image/WritableRaster;
+    getRaster(): Raster {
+        const bands = this.imageType === 10 ? 1 : this.imageType === 0 ? 2
+            : this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE ? 4 : 3;
+        return this.raster ??= new Raster(new SampleModel(this.width, this.height), new DataBufferInt(this.rasterData), bands);
+    }
+
+    // java.awt.image.BufferedImage.getData()Ljava/awt/image/Raster;
+    getData(): Raster {
+        return this.getRaster().copy();
+    }
+
+    // java.awt.image.BufferedImage.getRGB(IIII[III)[I
+    getRGB(x: number, y: number, width: number, height: number, dest: Int32Array | null, offset: number, stride: number): Int32Array {
+        const out = dest ?? new Int32Array(offset + (height - 1) * stride + width);
+        const pixels = this.$argbPixels()!;
+        for (let row = 0; row < height; row++) {
+            const at = (y + row) * this.width + x;
+            out.set(pixels.subarray(at, at + width), offset + row * stride);
+        }
+        return out;
     }
 
     // java.awt.image.BufferedImage.setRGB(IIII[III)V

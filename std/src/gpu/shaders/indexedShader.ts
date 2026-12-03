@@ -10,6 +10,9 @@ export interface IndexedStage extends ImmediateStage {
     target: number;
 }
 
+// Two mat4s per model. The complete uniform binding fits the 16 KiB WebGPU compatibility limit.
+export const MODEL_TRANSFORMS_PER_PAGE = 128;
+
 // OpenGL compatibility vertex processing. Light positions and eye planes have already been transformed
 // by the modelview at glLightfv/glTexGenfv time. Vertex array inputs expand to (x, y, 0, 1) as in GL.
 // Under a shader program the program's stages run instead (translatedIndexedShader).
@@ -59,11 +62,13 @@ export function indexedShader(s: GlState, slots: number[], stages: IndexedStage[
     }
     const lit = s.isEnabled(E.GL_LIGHTING);
     const parts: Record<string, string> = {
+        '@TRANSFORM_COUNT': String(MODEL_TRANSFORMS_PER_PAGE),
         '@UNIFORM_FIELDS': lit ? 'lights: array<Light,8>' : '',
         '@VARYINGS': stages.map(t => '@location(' + (2 + t.unit) + ') uv' + t.unit + ': vec4f').join(','),
         '@VERTEX_INPUTS': args,
         '@CAMERA_TRANSFORM': '',
         '@VIEW_POSITION': 'eye',
+        '@DEPTH_SIGN': s.depthNear > s.depthFar ? '-' : '',
         '@NORMAL_INPUT': input(2, 'u.currentNormal'),
         '@COLOR_INPUT': input(1, 'u.currentColor'),
         '@LIGHTING': lit ? lightingSource.replace('/* @AMBIENT */', tracked ? 'primary' : 'u.materialAmbient').replace('/* @DIFFUSE */', tracked ? 'primary' : 'u.materialDiffuse') : '',

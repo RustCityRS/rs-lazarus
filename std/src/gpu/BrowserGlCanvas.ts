@@ -1,5 +1,6 @@
 import { canvasContentBounds } from '../web/canvas-bounds';
 import type { GlCanvas } from './compat';
+import type SurfaceTargets from './SurfaceTargets';
 import { releasePresenter } from './Presenter';
 
 // Browser host for tf's AWT drawable. The existing canvas keeps its 2D context and owns mouse and keyboard input.
@@ -82,6 +83,14 @@ export default class BrowserGlCanvas implements GlCanvas {
             this.sync();
         }
         return this.surface.height;
+    }
+
+    /** The AWT drawable's logical and backing dimensions for one WebGPU draw. */
+    sizeTargets(targets: SurfaceTargets, supersample: boolean): void {
+        const w = this.input.width;
+        const h = this.input.height;
+        if (w !== this.lastSyncedW || h !== this.lastSyncedH) this.sync();
+        targets.ensureSize(supersample ? this.surface.width : w, supersample ? this.surface.height : h, w, h);
     }
 
     getContext(kind: 'webgpu'): GPUCanvasContext | null {

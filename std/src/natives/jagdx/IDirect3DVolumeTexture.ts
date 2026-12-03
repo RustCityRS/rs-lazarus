@@ -1,5 +1,6 @@
 // jagdx.IDirect3DVolumeTexture: a 3D GL texture, written by locking a box of a level.
 
+import type { TextureResource } from './resources';
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import { texture } from './IDirect3DTexture';
@@ -7,6 +8,17 @@ import { D3DERR_INVALIDCALL, type LockBufferStruct } from './resources';
 
 export const IDirect3DVolumeTexture: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3DVolumeTexture copies the requested region using the caller's byte pitch.
+        // 742 jagdx.IDirect3DVolumeTexture.Upload(JIIIIIIIIIJ)I
+        'Upload(JIIIIIIIIIJ)I': (_cls, h, level, x, y, z, w, height, depth, pitch, _flags, address) => {
+            const t = peers.peerObject<TextureResource>(h);
+            return t ? t.device.transferTexture(t, true, 0, level, x, y, z, w, height, depth, pitch, address) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DVolumeTexture.Download(JIIIIIIIIIJ)I
+        'Download(JIIIIIIIIIJ)I': (_cls, h, level, x, y, z, w, height, depth, pitch, _flags, address) => {
+            const t = peers.peerObject<TextureResource>(h);
+            return t ? t.device.transferTexture(t, false, 0, level, x, y, z, w, height, depth, pitch, address) : D3DERR_INVALIDCALL;
+        },
         'LockBox(IIIIIIIILjagdx/PixelBuffer;)I': (self: object, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, flags: number, out: object | null) => {
             const t = texture(self);
             const lock = peers.nativeOf<LockBufferStruct>(out);

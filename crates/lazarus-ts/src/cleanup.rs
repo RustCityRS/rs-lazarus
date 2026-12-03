@@ -13,38 +13,47 @@ use lazarus_mapping::ResolvedClass;
 
 use crate::jdk_map::ImportCollector;
 
-/// Is the emitted class empty or purely a trivial no-op default constructor
-/// (`constructor() {}` / `constructor() { super(); }`)?
-fn is_noop_class(body: &str) -> bool {
+/// A holder may retain a zero-argument constructor whose only action is to throw.
+/// Reflection can still invoke a described constructor and observe that exception.
+fn is_empty_holder(body: &str, described: bool) -> bool {
     let code: Vec<&str> = body
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect();
-    match code.as_slice() {
-        [open, "}"] if open.starts_with("export ") && open.ends_with('{') => true,
-        [open, "constructor() {", "}", "}"]
-        | [open, "constructor() {", "super();", "}", "}"]
-        | [open, "constructor() {}", "}"]
-            if open.starts_with("export ") && open.ends_with('{') =>
-        {
-            true
+    let [open, members @ .., "}"] = code.as_slice() else {
+        return false;
+    };
+    if !open.starts_with("export ") || !open.ends_with('{') {
+        return false;
+    }
+    match members {
+        [] | ["constructor() {}"] => true,
+        ["constructor() {", stmts @ .., "}"] => {
+            match stmts.strip_prefix(&["super();"]).unwrap_or(stmts) {
+                [] => true,
+                [stmt] => !described && stmt.starts_with("throw ") && stmt.ends_with(';'),
+                _ => false,
+            }
         }
         _ => false,
     }
 }
 
-/// The empty or no-op classes that can be left out. Classes in `roots` (entry applet, reflectively
+/// The empty holder classes that can be left out. Classes in `roots` (entry applet, reflectively
 /// instantiated `Class.forName` targets, boot-wired classes) are always kept, as is any class that
 /// a surviving class refers to (e.g. `new X()`, `extends X`, or type annotations). A chain of
-/// no-op classes that only refer to each other goes as a whole.
+/// empty holders that only refer to each other goes as a whole.
 pub(crate) fn dead_classes(
     emitted: &[(&str, &ResolvedClass, ImportCollector, String)],
     roots: &BTreeSet<String>,
+    reflect_described: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let mut dead: BTreeSet<String> = emitted
         .iter()
-        .filter(|(obf, _, _, body)| !roots.contains(*obf) && is_noop_class(body))
+        .filter(|(obf, _, _, body)| {
+            !roots.contains(*obf) && is_empty_holder(body, reflect_described.contains(*obf))
+        })
         .map(|(obf, ..)| obf.to_string())
         .collect();
     loop {
@@ -148,29 +157,100 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_class_without_any_member_is_empty() {
-        assert!(is_noop_class(
-            "// 530 obf: fk\nexport class Statics_fk {\n}\n"
-        ));
-        assert!(is_noop_class(
-            "// 530 obf: ah\nexport class Statics_ah extends Statics_wd {\n\n}\n"
-        ));
-        assert!(is_noop_class(
-            "// 530 obf: oe\nexport class Statics_oe extends Canvas {\n\n    constructor() {\n        super();\n    }\n}\n"
-        ));
-        assert!(is_noop_class(
-            "// 530 obf: x\nexport class X {\n    constructor() {\n    }\n}\n"
-        ));
-        assert!(!is_noop_class(
-            "export class A {\n    static {\n        f();\n    }\n}\n"
-        ));
-        assert!(!is_noop_class(
-            "export class Statics_cm {\n    constructor() {\n        new ParticleBase();\n    }\n}\n"
-        ));
-        assert!(!is_noop_class("export class A {\n    x: number = 0;\n}\n"));
-        assert!(!is_noop_class(
-            "let $clinitDone: boolean = false;\n\nexport class A {\n}\n"
-        ));
+    fn recognizes_empty_classes_and_trivial_default_constructors() {
+        for body in [
+            "// 530 obf: fk\nexport class Statics_fk {\n}\n",
+            "// 530 obf: ah\nexport class Statics_ah extends Statics_wd {\n\n}\n",
+            "// 530 obf: oe\nexport class Statics_oe extends Canvas {\n\n    constructor() {\n        super();\n    }\n}\n",
+            "// 530 obf: x\nexport class X {\n    constructor() {\n    }\n}\n",
+        ] {
+            assert!(is_empty_holder(body, false), "{body}");
+        }
+        for body in [
+            "export class A {\n    static {\n        f();\n    }\n}\n",
+            "export class Statics_cm {\n    constructor() {\n        new ParticleBase();\n    }\n}\n",
+            "export class A {\n    x: number = 0;\n}\n",
+            "let $clinitDone: boolean = false;\n\nexport class A {\n}\n",
+        ] {
+            assert!(!is_empty_holder(body, false), "{body}");
+        }
+    }
+
+    #[test]
+    fn throwing_constructor_holders_follow_value_type_and_runtime_references() {
+        let names = [
+            "Live",
+            "Constructed",
+            "Base",
+            "ByType",
+            "Native",
+            "Reflected",
+            "Unused",
+            "UnusedBase",
+        ];
+        let classes: Vec<_> = names
+            .iter()
+            .map(|&name| ResolvedClass {
+                obf_name: name.into(),
+                mapped_path: name.into(),
+                ts_name: name.into(),
+                provenance: String::new(),
+            })
+            .collect();
+        let emitted: Vec<_> = classes
+            .iter()
+            .map(|class| {
+                let name = class.obf_name.as_str();
+                let mut imports = ImportCollector::default();
+                let members = match name {
+                    "Live" => {
+                        imports.use_internal_val("Constructed");
+                        imports.use_internal_type("ByType");
+                        "make(arg: ByType): Constructed { return new Constructed(); }"
+                    }
+                    "Constructed" | "Unused" => {
+                        imports.use_internal_val(if name == "Constructed" {
+                            "Base"
+                        } else {
+                            "UnusedBase"
+                        });
+                        "constructor() {\nsuper();\nthrow new LangError();\n}"
+                    }
+                    _ => "constructor() {\nthrow new LangError();\n}",
+                };
+                let parent = match name {
+                    "Constructed" => " extends Base",
+                    "Unused" => " extends UnusedBase",
+                    _ => "",
+                };
+                (
+                    name,
+                    class,
+                    imports,
+                    format!("export class {name}{parent} {{\n{members}\n}}\n"),
+                )
+            })
+            .collect();
+        let roots = BTreeSet::from(["Native".into()]);
+        let described = BTreeSet::from(["Reflected".into()]);
+        assert_eq!(
+            dead_classes(&emitted, &roots, &described),
+            BTreeSet::from(["Unused".into(), "UnusedBase".into()])
+        );
+    }
+
+    #[test]
+    fn a_throw_in_a_method_or_a_static_initializer_is_live() {
+        for member in [
+            "static {\nthrow new LangError();\n}",
+            "fail(): never {\nthrow new LangError();\n}",
+            "static value = 1;\nconstructor() {\nthrow new LangError();\n}",
+        ] {
+            assert!(!is_empty_holder(
+                &format!("export class A {{\n{member}\n}}\n"),
+                false
+            ));
+        }
     }
 
     #[test]

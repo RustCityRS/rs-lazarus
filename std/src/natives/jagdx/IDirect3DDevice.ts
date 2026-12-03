@@ -1,7 +1,8 @@
 // jagdx.IDirect3DDevice: the device's natives, over Direct3DDevice.
 
 import { Direct3DShaderError, translateDirect3DShader } from '../../gpu/Direct3DShader';
-import type { ScriptClass } from '../../jvm/jni';
+import { jniGetField, type ScriptClass } from '../../jvm/jni';
+import * as memory from '../memory';
 import * as peers from '../peers';
 import Direct3DDevice from './Direct3DDevice';
 import { fillBackBufferSize } from './IDirect3D';
@@ -13,6 +14,9 @@ import {
     DeclarationResource,
     type ElementListStruct,
     type LightStruct,
+    type VertexElement,
+    type GeometryResource,
+    type TextureResource,
     QueryResource,
     ShaderResource,
     SurfaceResource,
@@ -32,25 +36,143 @@ function attach(out: object | null, resource: peers.NativeObject | null): number
     return D3D_OK;
 }
 
-function createShader(bytecode: Int8Array | null, out: object | null, stage: 'vertex' | 'pixel'): number {
-    if (bytecode === null) return D3DERR_INVALIDCALL;
+/** IDirect3DDevice9::CreateVertexShader and CreatePixelShader decode the cache bytecode. */
+function createShader(bytecode: Int8Array | null, stage: 'vertex' | 'pixel'): ShaderResource | null {
+    if (bytecode === null) return null;
     try {
         const shader = translateDirect3DShader(new Uint8Array(bytecode.buffer, bytecode.byteOffset, bytecode.length));
-        if (shader.stage !== stage) return D3DERR_INVALIDCALL;
-        return attach(out, new ShaderResource(shader));
+        return shader.stage === stage ? new ShaderResource(shader) : null;
     } catch (e) {
         if (!(e instanceof Direct3DShaderError)) throw e;
         console.warn('[jagdx] ' + stage + ' shader not supported: ' + e.message);
-        return D3DERR_INVALIDCALL;
+        return null;
     }
 }
 
-function createTexture(self: object, kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, format: number, out: object | null): number {
-    return attach(out, device(self).createTexture(kind, width, height, depth, levels, usage, format));
+/** 647 jagdx.IDirect3DDevice._CreateTexture, _CreateCubeTexture and _CreateVolumeTexture fill an output peer. */
+function createTexture(self: object, kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, format: number, pool: number, out: object | null): number {
+    return attach(out, device(self).createTexture(kind, width, height, depth, levels, usage, format, pool));
+}
+
+/** 742 jagdx returns a COM interface pointer, with zero denoting a failed creation. */
+function handle(resource: peers.NativeObject | null): bigint {
+    return resource === null ? 0n : peers.createPeer(resource);
+}
+
+/** IDirect3DDevice9::CreateVertexDeclaration reads D3DVERTEXELEMENT9 until D3DDECL_END. */
+function vertexDeclaration(address: bigint): bigint {
+    if (!address) return 0n;
+    const bytes = memory.tail(address);
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const elements: VertexElement[] = [];
+    for (let at = 0; at + 8 <= bytes.length && elements.length <= 64; at += 8) {
+        const stream = data.getUint16(at, true);
+        const type = bytes[at + 4];
+        if (stream === 255 && type === 17) return handle(new DeclarationResource(elements));
+        if (stream >= 16 || type >= 17) return 0n;
+        elements.push({ stream, offset: data.getUint16(at + 2, true), type, method: bytes[at + 5], usage: bytes[at + 6], usageIndex: bytes[at + 7] });
+    }
+    return 0n;
+}
+
+/** IDirect3DDevice9::Set{Pixel,Vertex}ShaderConstantF reads four little-endian floats per register. */
+function constants(device: Direct3DDevice, pixel: boolean, start: number, address: bigint, count: number): number {
+    if (count < 0 || !memory.owns(Number(address), count * 16)) return D3DERR_INVALIDCALL;
+    const bytes = memory.view(address, count * 16);
+    const aligned = bytes.byteOffset % 4 === 0 ? bytes : bytes.slice();
+    return device.setShaderConstants(pixel, start, new Float32Array(aligned.buffer, aligned.byteOffset, count * 4), count);
 }
 
 export const IDirect3DDevice: ScriptClass = {
     natives: {
+        // 742 jagdx.IDirect3DDevice. COM resources are Java longs and transfer buffers are addresses.
+        // 742 jagdx.IDirect3DDevice.Destroy(J)V
+        'Destroy(J)V': (_cls, h) => peers.release(h),
+        // 742 jagdx.IDirect3DDevice.CreateVertexBuffer(JIIII)J
+        'CreateVertexBuffer(JIIII)J': (_cls, h, size, usage) => handle(device(h).createBuffer(size, usage, 0)),
+        // 742 jagdx.IDirect3DDevice.CreateIndexBuffer(JIIII)J
+        'CreateIndexBuffer(JIIII)J': (_cls, h, size, usage, format) => format === 101 || format === 102 ? handle(device(h).createBuffer(size, usage, format === 101 ? 2 : 4)) : 0n,
+        // 742 jagdx.IDirect3DDevice.CreateVertexDeclaration(JJ)J
+        'CreateVertexDeclaration(JJ)J': (_cls, _h, address) => vertexDeclaration(address),
+        // 742 jagdx.IDirect3DDevice.SetStreamSource(JIJII)I
+        'SetStreamSource(JIJII)I': (_cls, h, stream, buffer, offset, stride) => device(h).setStreamSource(stream, peers.peerObject<GeometryResource>(buffer), offset, stride),
+        // 742 jagdx.IDirect3DDevice.SetIndices(JJ)I
+        'SetIndices(JJ)I': (_cls, h, buffer) => device(h).setIndices(peers.peerObject<GeometryResource>(buffer)),
+        // 742 jagdx.IDirect3DDevice.SetVertexDeclaration(JJ)I
+        'SetVertexDeclaration(JJ)I': (_cls, h, decl) => device(h).setVertexDeclaration(peers.peerObject<DeclarationResource>(decl)),
+        // 742 jagdx.IDirect3DDevice.DrawIndexedPrimitiveIB(JJIIIIII)I
+        'DrawIndexedPrimitiveIB(JJIIIIII)I': (_cls, h, buffer, type, base, _min, _count, first, primitives) =>
+            device(h).drawIndexedPrimitive(type, base, first, primitives, peers.peerObject<GeometryResource>(buffer)),
+        // 742 jagdx.IDirect3DDevice.SetTexture(JIJ)I
+        'SetTexture(JIJ)I': (_cls, h, stage, tex) => device(h).setTexture(stage, peers.peerObject<TextureResource>(tex)),
+        // 742 jagdx.IDirect3DDevice.CreateTexture(JIIIIII)J
+        'CreateTexture(JIIIIII)J': (_cls, h, w, ht, levels, usage, format, pool) => handle(device(h).createTexture('2d', w, ht, 1, levels, usage, format, pool)),
+        // 742 jagdx.IDirect3DDevice.CreateCubeTexture(JIIIII)J
+        'CreateCubeTexture(JIIIII)J': (_cls, h, edge, levels, usage, format, pool) => handle(device(h).createTexture('cube', edge, edge, 1, levels, usage, format, pool)),
+        // 742 jagdx.IDirect3DDevice.CreateVolumeTexture(JIIIIIII)J
+        'CreateVolumeTexture(JIIIIIII)J': (_cls, h, w, ht, depth, levels, usage, format, pool) => handle(device(h).createTexture('3d', w, ht, depth, levels, usage, format, pool)),
+        // 742 jagdx.IDirect3DDevice.CreateVertexShader(J[B)J
+        'CreateVertexShader(J[B)J': (_cls, _h, bytes) => handle(createShader(bytes, 'vertex')),
+        // 742 jagdx.IDirect3DDevice.CreatePixelShader(J[B)J
+        'CreatePixelShader(J[B)J': (_cls, _h, bytes) => handle(createShader(bytes, 'pixel')),
+        // 742 jagdx.IDirect3DDevice.SetVertexShader(JJ)I
+        'SetVertexShader(JJ)I': (_cls, h, shader) => device(h).setVertexShader(peers.peerObject<ShaderResource>(shader)),
+        // 742 jagdx.IDirect3DDevice.SetPixelShader(JJ)I
+        'SetPixelShader(JJ)I': (_cls, h, shader) => device(h).setPixelShader(peers.peerObject<ShaderResource>(shader)),
+        // 742 jagdx.IDirect3DDevice.SetVertexShaderConstantF(JIJI)I
+        'SetVertexShaderConstantF(JIJI)I': (_cls, h, start, address, count) => constants(device(h), false, start, address, count),
+        // 742 jagdx.IDirect3DDevice.SetPixelShaderConstantF(JIJI)I
+        'SetPixelShaderConstantF(JIJI)I': (_cls, h, start, address, count) => constants(device(h), true, start, address, count),
+        // 742 jagdx.IDirect3DDevice.SetLight(JIJ)I
+        'SetLight(JIJ)I': (_cls, h, i, light) => {
+            const value = peers.peerObject<LightStruct>(light);
+            return value ? device(h).setLight(i, value) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DDevice.CreateEventQuery(J)J
+        'CreateEventQuery(J)J': () => handle(new QueryResource()),
+        // 742 jagdx.IDirect3DDevice.GetSwapChain(JI)J
+        'GetSwapChain(JI)J': (_cls, h, index) => index === 0 ? handle(new SwapChainResource(device(h))) : 0n,
+        // 742 jagdx.IDirect3DDevice.CreateAdditionalSwapChain(JLjagdx/D3DPRESENT_PARAMETERS;)J
+        'CreateAdditionalSwapChain(JLjagdx/D3DPRESENT_PARAMETERS;)J': (_cls, h, params) => {
+            if (!params) return 0n;
+            const d = device(h);
+            fillBackBufferSize(d, params);
+            const width = jniGetField<number>(params, 'BackBufferWidth:I'), height = jniGetField<number>(params, 'BackBufferHeight:I');
+            const format = jniGetField<number>(params, 'BackBufferFormat:I') || 22, samples = jniGetField<number>(params, 'MultiSampleType:I');
+            const backBuffer = d.createSurface(false, width, height, format, samples);
+            return backBuffer ? handle(new SwapChainResource(d, backBuffer)) : 0n;
+        },
+        // 742 jagdx.IDirect3DDevice.GetBackBuffer(JIII)J
+        'GetBackBuffer(JIII)J': (_cls, h, chain, index, type) => chain === 0 && index === 0 && type === 0 ? device(h).windowSurface(false) : 0n,
+        // 742 jagdx.IDirect3DDevice.UpdateTexture(JJJ)I
+        'UpdateTexture(JJJ)I': (_cls, h, from, to) => {
+            const source = peers.peerObject<TextureResource>(from), dest = peers.peerObject<TextureResource>(to);
+            return source && dest ? device(h).updateTexture(source, dest) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DDevice.GetRenderTarget(JI)J
+        'GetRenderTarget(JI)J': (_cls, h, index) => index === 0 ? device(h).getSurface(false) : 0n,
+        // 742 jagdx.IDirect3DDevice.GetDepthStencilSurface(J)J
+        'GetDepthStencilSurface(J)J': (_cls, h) => device(h).getSurface(true),
+        // 742 jagdx.IDirect3DDevice.SetRenderTarget(JIJ)I
+        'SetRenderTarget(JIJ)I': (_cls, h, index, surface) => index === 0 ? device(h).setSurface(false, surface) : D3DERR_INVALIDCALL,
+        // 742 jagdx.IDirect3DDevice.SetDepthStencilSurface(JJ)I
+        'SetDepthStencilSurface(JJ)I': (_cls, h, surface) => device(h).setSurface(true, surface),
+        // 742 jagdx.IDirect3DDevice.CreateRenderTarget(JIIIIIZ)J
+        'CreateRenderTarget(JIIIIIZ)J': (_cls, h, w, height, format, samples) => device(h).createSurface(false, w, height, format, samples),
+        // 742 jagdx.IDirect3DDevice.CreateDepthStencilSurface(JIIIIIZ)J
+        'CreateDepthStencilSurface(JIIIIIZ)J': (_cls, h, w, height, format, samples) => device(h).createSurface(true, w, height, format, samples),
+        // 742 jagdx.IDirect3DDevice.CreateOffscreenPlainSurface(JIIII)J
+        'CreateOffscreenPlainSurface(JIIII)J': (_cls, h, w, height, format) => w > 0 && height > 0 && (format === 21 || format === 22) ? handle(new SurfaceResource('memory', w, height, device(h), 0n, 0, format)) : 0n,
+        // 742 jagdx.IDirect3DDevice.StretchRect(JJIIIIJIIIII)I
+        'StretchRect(JJIIIIJIIIII)I': (_cls, h, from, x, y, w, height, to, dx, dy, dw, dh, filter) => {
+            const src = peers.peerObject<SurfaceResource>(from), dst = peers.peerObject<SurfaceResource>(to);
+            return src && dst ? device(h).stretchRect(src, x, y, w, height, dst, dx, dy, dw, dh, filter) : D3DERR_INVALIDCALL;
+        },
+        // 742 jagdx.IDirect3DDevice.GetRenderTargetData(JJJ)V
+        'GetRenderTargetData(JJJ)V': (_cls, h, from, to) => {
+            const src = peers.peerObject<SurfaceResource>(from), dst = peers.peerObject<SurfaceResource>(to);
+            if (src && dst) device(h).stretchRect(src, 0, 0, src.width, src.height, dst, 0, 0, dst.width, dst.height);
+        },
         // Scenes need no bracketing: GL draws whenever it is current.
         'BeginScene()I': () => D3D_OK,
         'EndScene()I': () => D3D_OK,
@@ -112,18 +234,18 @@ export const IDirect3DDevice: ScriptClass = {
         '_CreateVertexBuffer(IIIILjagdx/IDirect3DVertexBuffer;)I': (self: object, length: number, usage: number, _fvf: number, _pool: number, out: object | null) => attach(out, device(self).createBuffer(length, usage, 0)),
         '_CreateIndexBuffer(IIIILjagdx/IDirect3DIndexBuffer;)I': (self: object, length: number, usage: number, format: number, _pool: number, out: object | null) =>
             format === 101 || format === 102 ? attach(out, device(self).createBuffer(length, usage, format === 101 ? 2 : 4)) : D3DERR_INVALIDCALL,
-        '_CreateTexture(IIIIIILjagdx/IDirect3DTexture;)I': (self: object, width: number, height: number, levels: number, usage: number, format: number, _pool: number, out: object | null) =>
-            createTexture(self, '2d', width, height, 1, levels, usage, format, out),
-        '_CreateCubeTexture(IIIIILjagdx/IDirect3DCubeTexture;)I': (self: object, edge: number, levels: number, usage: number, format: number, _pool: number, out: object | null) =>
-            createTexture(self, 'cube', edge, edge, 1, levels, usage, format, out),
-        '_CreateVolumeTexture(IIIIIIILjagdx/IDirect3DVolumeTexture;)I': (self: object, width: number, height: number, depth: number, levels: number, usage: number, format: number, _pool: number, out: object | null) =>
-            createTexture(self, '3d', width, height, depth, levels, usage, format, out),
+        '_CreateTexture(IIIIIILjagdx/IDirect3DTexture;)I': (self: object, width: number, height: number, levels: number, usage: number, format: number, pool: number, out: object | null) =>
+            createTexture(self, '2d', width, height, 1, levels, usage, format, pool, out),
+        '_CreateCubeTexture(IIIIILjagdx/IDirect3DCubeTexture;)I': (self: object, edge: number, levels: number, usage: number, format: number, pool: number, out: object | null) =>
+            createTexture(self, 'cube', edge, edge, 1, levels, usage, format, pool, out),
+        '_CreateVolumeTexture(IIIIIIILjagdx/IDirect3DVolumeTexture;)I': (self: object, width: number, height: number, depth: number, levels: number, usage: number, format: number, pool: number, out: object | null) =>
+            createTexture(self, '3d', width, height, depth, levels, usage, format, pool, out),
         '_CreateVertexDeclaration(Ljagdx/VertexElementCollection;Ljagdx/IDirect3DVertexDeclaration;)I': (_self: object, elements: object | null, out: object | null) => {
             const list = peers.nativeOf<ElementListStruct>(elements);
             return list === null ? D3DERR_INVALIDCALL : attach(out, new DeclarationResource(list.elements.slice()));
         },
-        '_CreateVertexShader([BLjagdx/IDirect3DVertexShader;)I': (_self: object, bytecode: Int8Array | null, out: object | null) => createShader(bytecode, out, 'vertex'),
-        '_CreatePixelShader([BLjagdx/IDirect3DPixelShader;)I': (_self: object, bytecode: Int8Array | null, out: object | null) => createShader(bytecode, out, 'pixel'),
+        '_CreateVertexShader([BLjagdx/IDirect3DVertexShader;)I': (_self: object, bytecode: Int8Array | null, out: object | null) => attach(out, createShader(bytecode, 'vertex')),
+        '_CreatePixelShader([BLjagdx/IDirect3DPixelShader;)I': (_self: object, bytecode: Int8Array | null, out: object | null) => attach(out, createShader(bytecode, 'pixel')),
         '_CreateRenderTarget(IIIIIZLjagdx/IDirect3DSurface;)I': (_self: object, width: number, height: number, _format: number, _samples: number, _quality: number, _lockable: boolean, out: object | null) =>
             attach(out, new SurfaceResource('memory', width, height)),
         '_CreateOffscreenPlainSurface(IIIILjagdx/IDirect3DSurface;)I': (_self: object, width: number, height: number, _format: number, _pool: number, out: object | null) =>

@@ -1,7 +1,5 @@
 import type ByteBuffer from '../../../../../../java/nio/ByteBuffer';
-import { JavaError } from '../../../../../../jvm/exceptions';
-import { doubleToInt } from '../../../../../../jvm/math';
-import { arrayAtF32, arrayPutF32, requireNonNull } from '../../../../../../jvm/arrays';
+import { JavaError, arrayAtF32, arrayPutF32, doubleToInt, requireNonNull } from '../../../../../../jvm';
 import type Extract from './Extract';
 
 // com.sun.opengl.impl.mipmap.Extract233rev: the Extract for GL_UNSIGNED_BYTE_2_3_3_REV (RGB in bits 2-0, 5-3, 7-6).

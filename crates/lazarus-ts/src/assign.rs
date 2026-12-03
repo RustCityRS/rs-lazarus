@@ -1,11 +1,10 @@
-//! Definite assignment, as TypeScript reckons it (or more cautiously): the variables some read
-//! of which may come before any assignment. Only those need the default value a declaration at
-//! the top of the method gives them; the rest are declared bare (`let x: number;`).
+//! Local and temporary assignments in structured TypeScript. An unread store can lose its
+//! binding. Only variables that may be read before assignment need a default initializer.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lazarus_cfg::StructuredStmt;
-use lazarus_ir::{IrCondition, IrExpr, IrStmt, LocalVar};
+use lazarus_ir::{ClassHierarchy, IrCondition, IrExpr, IrStmt, LocalVar};
 
 use crate::fields::children;
 
@@ -13,6 +12,65 @@ use crate::fields::children;
 pub enum Var {
     Local(LocalVar),
     Temp(u32),
+}
+
+/// Branch folding and loop reconstruction can remove the last read of a flag or a temporary.
+pub fn prune_unread(
+    body: &mut Vec<StructuredStmt>,
+    hierarchy: &ClassHierarchy,
+    owner: &str,
+    lazy_classes: &BTreeSet<String>,
+) {
+    if crate::hoist::has_dispatch(body) {
+        return;
+    }
+    loop {
+        let (mut locals, mut local_writes) = (BTreeMap::new(), BTreeMap::new());
+        let (mut temps, mut temp_writes) = (BTreeMap::new(), BTreeMap::new());
+        crate::count_refs_stmts(
+            body,
+            &mut locals,
+            &mut local_writes,
+            &mut temps,
+            &mut temp_writes,
+        );
+        local_writes.retain(|lv, writes| locals.get(lv) == Some(writes));
+        temp_writes.retain(|id, writes| temps.get(id) == Some(writes));
+        if local_writes.is_empty() && temp_writes.is_empty() {
+            return;
+        }
+        let mut keep = |stmt: &mut IrStmt| {
+            let value = match stmt {
+                IrStmt::AssignLocal { dst, value } if local_writes.contains_key(dst) => value,
+                IrStmt::AssignTemp { id, value, .. } if temp_writes.contains_key(id) => value,
+                _ => return true,
+            };
+            if lazarus_ir::temps::can_discard(value, hierarchy, |cls| {
+                cls != owner && lazy_classes.contains(cls)
+            }) {
+                return false;
+            }
+            *stmt = IrStmt::Expr(std::mem::replace(value, IrExpr::Null));
+            true
+        };
+        body.retain_mut(|stmt| retain_ir_stores(stmt, &mut keep));
+    }
+}
+
+fn retain_ir_stores(stmt: &mut StructuredStmt, keep: &mut impl FnMut(&mut IrStmt) -> bool) -> bool {
+    match stmt {
+        StructuredStmt::Ir(ir) => return keep(ir),
+        StructuredStmt::Labeled { body, .. } => return retain_ir_stores(body, keep),
+        StructuredStmt::For { init, step, .. } => {
+            init.take_if(|ir| !keep(ir));
+            step.take_if(|ir| !keep(ir));
+        }
+        _ => {}
+    }
+    crate::hoist::for_each_child_body(stmt, &mut |body| {
+        body.retain_mut(|s| retain_ir_stores(s, keep));
+    });
+    true
 }
 
 /// The variables of `body` read where they may not have been assigned yet.
@@ -213,5 +271,46 @@ impl Da {
         for c in children(e) {
             self.expr(c, cur);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lazarus_ir::{IrType, TypeBucket};
+
+    #[test]
+    fn pruning_a_folded_flag_preserves_the_value_read_by_a_postincrement() {
+        let live = LocalVar {
+            slot: 1,
+            bucket: TypeBucket::Int,
+        };
+        let dead = LocalVar { slot: 2, ..live };
+        let init = StructuredStmt::Ir(IrStmt::AssignLocal {
+            dst: live,
+            value: IrExpr::IntConst(7),
+        });
+        let ret = StructuredStmt::Return(Some(IrExpr::PostIncLocal {
+            var: live,
+            delta: 1,
+        }));
+        let mut body = vec![
+            init.clone(),
+            StructuredStmt::Ir(IrStmt::AssignTemp {
+                id: 0,
+                ty: IrType::Int,
+                value: IrExpr::IntConst(1),
+            }),
+            StructuredStmt::Labeled {
+                label: 1,
+                body: Box::new(StructuredStmt::Ir(IrStmt::AssignLocal {
+                    dst: dead,
+                    value: IrExpr::Temp(0, IrType::Int),
+                })),
+            },
+            ret.clone(),
+        ];
+        prune_unread(&mut body, &ClassHierarchy::default(), "M", &BTreeSet::new());
+        assert_eq!(body, [init, ret]);
     }
 }

@@ -92,7 +92,7 @@ function stageCode({ unit, format, env }: ImmediateStage, floatingTarget: boolea
 }
 
 // The RGBA a texel of a base format reads as in GL.
-function expandFormat(raw: string, format: BaseFormat): string {
+export function expandFormat(raw: string, format: BaseFormat): string {
     if (format === E.GL_LUMINANCE_ALPHA) return 'vec4f(' + raw + '.rrr,' + raw + '.g)';
     if (format === E.GL_ALPHA) return 'vec4f(0.0,0.0,0.0,' + raw + '.r)';
     if (format === E.GL_LUMINANCE) return 'vec4f(' + raw + '.rrr,1.0)';

@@ -1,0 +1,221 @@
+import { expect, spyOn, test } from 'bun:test';
+import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
+import { direct3DProgram, translateDirect3DShader } from '../src/gpu/Direct3DShader';
+import { GLX as GL } from '../src/gpu/GlEnums';
+import GpuDevice from '../src/gpu/GpuDevice';
+import IndexedRenderer from '../src/gpu/IndexedRenderer';
+import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
+import { PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
+import WebGpuGL from '../src/gpu/WebGpuGL';
+import ByteBuffer from '../src/java/nio/ByteBuffer';
+import { JniMethod, jniLoadFile } from '../src/jvm/jni';
+import { JaclibLibrary } from '../src/natives/jaclib';
+import { JagdxLibrary } from '../src/natives/jagdx';
+import type { DeclarationResource } from '../src/natives/jagdx/resources';
+import * as memory from '../src/natives/memory';
+import { peerObject } from '../src/natives/peers';
+import { Unsafe } from '../src/sun/misc/Unsafe';
+
+test('D3D shader constants retain their values across linked layouts and indirect addressing', () => {
+    const shader = (...words: number[]) => translateDirect3DShader(new Uint8Array(Uint32Array.from([...words, 0xffff]).buffer));
+    const vertex = shader(0xfffe0200, 0x02000001, 0xc00f0000, 0xa0e40002); // mov oPos, c2
+    const pixel = shader(0xffff0200, 0x02000001, 0x800f0800, 0xa0e4001f); // mov oC0, c31
+    const indexed = shader(0xfffe0200, 0x03000001, 0xc00f0000, 0xa0e42002, 0xb0000000); // mov oPos, c[a0.x+2]
+    const registers = Float32Array.from({ length: PROGRAM_REGISTER_FLOATS }, (_, i) => i);
+    const pair = direct3DProgram(vertex, pixel, registers);
+    expect(pair.registers.length).toBe((1 + 3 + 32) * 4);
+    pair.pack!({} as never);
+    expect(pair.registers.subarray(0, 16)).toEqual(registers.subarray(0, 16));
+    expect(pair.registers.subarray(16)).toEqual(registers.subarray(257 * 4));
+    registers[288 * 4] = -7;
+    pair.pack!({} as never);
+    expect(pair.registers[(4 + 31) * 4]).toBe(-7);
+    expect(pair.globals).toContain('d3dPixelBase = 4;');
+    expect(pair.fragment!.body).toContain('u.regs[d3dPixelBase + 31]');
+    expect(direct3DProgram(indexed, pixel, registers).registers.length).toBe(PROGRAM_REGISTER_FLOATS);
+    expect(direct3DProgram(vertex, null, registers).registers.length).toBe(16);
+});
+
+test('counted Unsafe float stores preserve unaligned bits, forward overlap and a failing prefix', () => {
+    const unsafe = Unsafe.theUnsafe;
+    const base = memory.allocate(64);
+    const values = Float32Array.of(-0, Infinity, NaN, -1.5);
+    try {
+        // Include a signaling NaN. Compare to the scalar JVM implementation, including its conversion to float.
+        new Uint32Array(values.buffer)[2] = 0x7f800001;
+        values.forEach((value, i) => unsafe.putFloat(base + BigInt(1 + i * 4), value));
+        unsafe.putFloatArray(base + 17n, values);
+        expect(memory.view(base + 17n, 16)).toEqual(memory.view(base + 1n, 16));
+        const alias = new Float32Array(memory.nativeMemory().buffer, Number(base) + 36, 3);
+        alias.set([1, 2, 3]);
+        unsafe.putFloatArray(base + 40n, alias);
+        expect([...alias]).toEqual([1, 1, 1]);
+        expect(() => unsafe.putFloatArray(base + 60n, Float32Array.of(45, 67))).toThrow(RangeError);
+        expect(new DataView(memory.nativeMemory().buffer).getFloat32(Number(base) + 60, true)).toBe(45);
+        unsafe.putFloatArray(0n, new Float32Array());
+    } finally {
+        memory.free(base);
+    }
+});
+
+test('Unsafe graphic-buffer writes preserve unaligned values, allocation bounds and memory growth', () => {
+    const unsafe = Unsafe.theUnsafe;
+    const base = memory.allocate(16);
+    try {
+        unsafe.putByte(base, 0x80);
+        unsafe.putShort(base + 1n, 0x1234);
+        unsafe.putInt(base + 3n, 0x12345678);
+        unsafe.putFloat(base + 7n, -1.5);
+        expect(Array.from(memory.view(base, 11))).toEqual([128, 52, 18, 120, 86, 52, 18, 0, 0, 192, 191]);
+        expect(() => unsafe.putInt(base + 13n, 1)).toThrow(RangeError);
+        memory.nativeMemory().grow(1);
+        unsafe.putInt(base + 12n, 0x01020304);
+        expect(Array.from(memory.view(base + 12n, 4))).toEqual([4, 3, 2, 1]);
+    } finally {
+        memory.free(base);
+    }
+    expect(() => unsafe.putByte(base, 1)).toThrow(RangeError);
+    const smaller = memory.allocate(2);
+    try {
+        expect(smaller).toBe(base);
+        unsafe.putShort(smaller, -1);
+        expect(() => unsafe.putInt(smaller, 1)).toThrow(RangeError);
+        expect(Array.from(memory.view(smaller, 2))).toEqual([255, 255]);
+    } finally {
+        memory.free(smaller);
+    }
+});
+
+test('742 bloom submits a triangle whose only vertex stream is TEXCOORD0', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, {
+        gpu: Object.create(GpuDevice.prototype),
+        alphaBits: 0,
+        targets() { throw new Error('unexpected framebuffer access'); },
+        front() { throw new Error('unexpected front buffer access'); }
+    });
+    const coords = ByteBuffer.wrap(new Uint8Array(Float32Array.of(0, 1, 2).buffer));
+    gl.glTexCoordPointer(1, GL.GL_FLOAT, 0, coords);
+    gl.glEnableClientState(GL.GL_TEXTURE_COORD_ARRAY);
+    // vs_2_0, dcl_texcoord0 v0, mov oPos, v0, end
+    const words = Uint32Array.of(0xfffe0200, 0x0200001f, 0x80000005, 0x900f0000, 0x02000001, 0xc00f0000, 0x90e40000, 0xffff);
+    const shader = translateDirect3DShader(new Uint8Array(words.buffer));
+    const program = direct3DProgram(shader, null, new Float32Array(PROGRAM_REGISTER_FLOATS));
+    const draw = spyOn(IndexedRenderer.prototype, 'draw').mockImplementation(() => {});
+    const indexed = spyOn(IndexedRenderer.prototype, 'drawOffset').mockImplementation(() => {});
+    try {
+        gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3);
+        expect(draw).not.toHaveBeenCalled();
+        gl.setDirect3DProgram(program);
+        gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3);
+        expect(draw).toHaveBeenCalledTimes(1);
+        expect(draw.mock.calls[0].slice(2)).toEqual([3, 0, 2, 'triangle-list']);
+        gl.glDrawElements(GL.GL_TRIANGLES, 3, GL.GL_UNSIGNED_SHORT, 0n);
+        gl.drawDirect3DIndices(4, 0, 0, 1);
+        expect(indexed).toHaveBeenCalledTimes(2);
+        gl.setDirect3DProgram(null);
+        gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3);
+        expect(draw).toHaveBeenCalledTimes(1);
+    } finally {
+        draw.mockRestore();
+        indexed.mockRestore();
+    }
+});
+
+test('JNI direct addresses follow existing slices and typed views through pinning and native memory growth', async () => {
+    await JaclibLibrary.load();
+    jniLoadFile('jaclib.dll');
+    const address = new JniMethod('jaclib/memory/DirectBufferHelper', 'getDirectBufferAddress', '(Ljava/lang/Object;)J');
+    const buffer = ByteBuffer.allocateDirect(16);
+    buffer.putInt(4, 0x12345678).position(4);
+    const slice = buffer.slice(), words = slice.asIntBuffer();
+    const base = address.call(null, buffer) as bigint;
+    expect(base).toBeGreaterThan(0n);
+    expect(address.call(null, slice)).toBe(base + 4n);
+    expect(address.call(null, words)).toBe(base + 4n);
+    expect(address.call(null, ByteBuffer.allocate(8))).toBe(0n);
+    expect(Array.from(memory.view(base + 4n, 4))).toEqual([0x12, 0x34, 0x56, 0x78]);
+    const reserve = memory.allocate(memory.nativeMemory().buffer.byteLength);
+    try {
+        memory.view(base + 4n, 4)[0] = 0x21;
+        expect(words.get(0)).toBe(0x21345678);
+        slice.putInt(0, 0x456789ab);
+        expect(buffer.getInt(4)).toBe(0x456789ab);
+        expect(address.call(null, slice)).toBe(base + 4n);
+    } finally {
+        memory.free(reserve);
+    }
+});
+
+test('742 jagdx links the static COM ABI and reads a native D3DVERTEXELEMENT9 array', async () => {
+    await JagdxLibrary.load();
+    jniLoadFile('jagdx.dll');
+    const create = new JniMethod('jagdx/IDirect3DDevice', 'CreateVertexDeclaration', '(JJ)J');
+    const add = new JniMethod('jagdx/IUnknown', 'AddRef', '(J)I');
+    const release = new JniMethod('jagdx/IUnknown', 'Release', '(J)I');
+    const block = memory.allocate(16);
+    try {
+        memory.view(block, 16).set([0, 0, 12, 0, 2, 0, 3, 1, 255, 0, 0, 0, 17, 0, 0, 0]);
+        const handle = create.call(null, 0n, block) as bigint;
+        expect(peerObject<DeclarationResource>(handle)?.elements).toEqual([{ stream: 0, offset: 12, type: 2, method: 0, usage: 3, usageIndex: 1 }]);
+        expect(add.call(null, handle)).toBe(2);
+        expect(release.call(null, handle)).toBe(1);
+        expect(release.call(null, handle)).toBe(0);
+        expect(peerObject(handle)).toBeNull();
+        memory.view(block, 16)[8] = 16;
+        expect(create.call(null, 0n, block)).toBe(0n);
+    } finally {
+        memory.free(block);
+    }
+    const legacy = new JniMethod('jagdx/IDirect3DDevice', 'BeginScene', '()I');
+    const modern = new JniMethod('jagdx/IDirect3DDevice', 'BeginScene', '(J)I');
+    expect(legacy.call(null)).toBe(0);
+    expect(modern.call(null, 1n)).toBe(0);
+});
+
+test('shader samplers only conflict when active targets share a texture unit', () => {
+    const vertex = new GlslShader(1n, GL.GL_VERTEX_SHADER_ARB);
+    const fragment = new GlslShader(2n, GL.GL_FRAGMENT_SHADER_ARB);
+    vertex.source = 'void main(){gl_Position=gl_Vertex;}';
+    fragment.source = '#define ShaderMode 4\n' +
+        'uniform sampler2D ui; uniform samplerCube sky; uniform sampler3D unused;' +
+        'void main(){gl_FragColor=texture2D(ui,vec2(0.0))+textureCube(sky,vec3(1.0));' +
+        'if(ShaderMode==2||ShaderMode==3){gl_FragColor+=texture3D(unused,vec3(0.0));}}';
+    vertex.compile();
+    fragment.compile();
+    const program = new GlslProgram(3n);
+    program.shaders.add(vertex);
+    program.shaders.add(fragment);
+    program.link();
+    expect(program.linked).toBe(true);
+    expect(program.uniformLocation('unused')).toBe(-1);
+    expect(program.indexedProgram()).toBeNull();
+    program.setUniform(program.uniformLocation('sky'), 1);
+    expect([...program.indexedProgram()!.fragment!.samplers]).toEqual([[0, '2d'], [1, 'cube']]);
+});
+
+test('742 light uniforms only read the remaining elements of a GLSL array', () => {
+    const vertex = new GlslShader(1n, GL.GL_VERTEX_SHADER_ARB);
+    vertex.source = 'uniform vec4 lights[4]; void main(){gl_Position=gl_Vertex+lights[3];}';
+    vertex.compile();
+    const program = new GlslProgram(2n);
+    program.shaders.add(vertex);
+    program.link();
+    expect(program.linked).toBe(true);
+    const location = program.uniformLocation('lights[2]');
+    const values = Float32Array.of(0, 1, 2, 3, 4, 5, 6, 7, 8);
+    expect(program.setUniformVectors(location, 4, 8, values, 1)).toBe(true);
+    expect(Array.from(program.indexedProgram()!.registers.subarray(8, 16))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(program.setUniformVectors(location, 4, 8, values, 2)).toBe(false);
+});
+
+test('742 half-float render textures retain signed HDR values across an upload and a subimage', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE);
+    const target = GL.GL_TEXTURE_2D;
+    gl.glTexImage2D(target, 0, GL.GL_RGBA16F, 2, 1, 0, GL.GL_RGBA, GL.GL_HALF_FLOAT, null);
+    const half = Uint16Array.of(0x4000, 0xbc00, 0, 0x3c00);
+    gl.glTexSubImage2D(target, 0, 1, 0, 1, 1, GL.GL_RGBA, GL.GL_HALF_FLOAT, ByteBuffer.wrap(new Uint8Array(half.buffer)));
+    gl.glTexSubImage2D(target, 0, 0, 0, 1, 1, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, ByteBuffer.wrap(Uint8Array.of(255, 0, 0, 255)));
+    const bytes = new Uint8Array(16);
+    gl.glGetTexImage(target, 0, GL.GL_RGBA, GL.GL_HALF_FLOAT, bytes);
+    expect(Array.from(new Uint16Array(bytes.buffer))).toEqual([0x3c00, 0, 0, 0x3c00, ...half]);
+});

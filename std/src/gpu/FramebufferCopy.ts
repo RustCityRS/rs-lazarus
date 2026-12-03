@@ -6,7 +6,7 @@ import type GpuDevice from './GpuDevice';
 // display size rather than the GL window size, so the copy is a render pass that samples the region (flipped back to
 // GL's bottom-up rows, filtered down to one texel per GL pixel) rather than a texture copy.
 
-const programs = new WeakMap<GPUDevice, Map<GPUTextureFormat, { pipeline: GPURenderPipeline; sampler: GPUSampler }>>();
+const programs = new WeakMap<GPUDevice, Map<string, { pipeline: GPURenderPipeline; sampler: GPUSampler }>>();
 
 const shaderSource = `
 struct Copy { src: vec4f, dst: vec4f, scale: vec4f, bias: vec4f }
@@ -61,25 +61,28 @@ export function copyWindowToTexture(
     width: number,
     height: number,
     transfer: PixelTransfer = IDENTITY,
-    source: CopySource = WINDOW
+    source: CopySource = WINDOW,
+    filter: GPUFilterMode = 'linear'
 ): void {
     if (width <= 0 || height <= 0 || windowWidth <= 0 || windowHeight <= 0) return;
     const device = gpu.device;
     let byFormat = programs.get(device);
     if (!byFormat) programs.set(device, (byFormat = new Map()));
-    let program = byFormat.get(dest.format);
+    const key = dest.format + '/' + dest.sampleCount + '/' + filter;
+    let program = byFormat.get(key);
     if (!program) {
         const module = device.createShaderModule({ label: 'gl-copy-tex-image', code: shaderSource });
         program = {
             pipeline: device.createRenderPipeline({
                 label: 'gl-copy-tex-image',
                 layout: 'auto',
+                multisample: { count: dest.sampleCount },
                 vertex: { module, entryPoint: 'vertex' },
                 fragment: { module, entryPoint: 'fragment', targets: [{ format: dest.format }] }
             }),
-            sampler: device.createSampler({ minFilter: 'linear', magFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' })
+            sampler: device.createSampler({ minFilter: filter, magFilter: filter, addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' })
         };
-        byFormat.set(dest.format, program);
+        byFormat.set(key, program);
     }
     const { pipeline, sampler } = program;
     // GL row y of the window is at normalized v = 1 - y / windowHeight of the top-down buffer; an attachment keeps it
@@ -150,8 +153,17 @@ export function blitRegion(gpu: GpuDevice, source: AttachmentRegion, dest: Attac
     width = Math.min(width - clipX, source.width - srcX, dest.width - dstX);
     height = Math.min(height - clipY, source.height - srcY, dest.height - dstY);
     if (width <= 0 || height <= 0) return;
+    if (!stretchRegion(gpu, source, dest, srcX, srcY, width, height, dstX, dstY, width, height)) {
+        throw new Error('glBlitFramebufferEXT incompatible attachment images');
+    }
+}
+
+/** IDirect3DDevice9::StretchRect copies or resolves a surface rectangle in storage row order. */
+export function stretchRegion(gpu: GpuDevice, source: AttachmentRegion, dest: AttachmentRegion,
+    srcX: number, srcY: number, srcWidth: number, srcHeight: number, dstX: number, dstY: number, dstWidth: number, dstHeight: number,
+    filter: GPUFilterMode = 'linear'): boolean {
     if (source.texture === dest.texture && source.level === dest.level && source.layer === dest.layer) {
-        throw new Error('glBlitFramebufferEXT within one attachment image');
+        return false;
     }
     // The GL rectangles in each image's storage texels: a supersampled render target (the bloom capture and its
     // resolve target, at the window's display scale) holds more texels than its GL size.
@@ -159,39 +171,39 @@ export function blitRegion(gpu: GpuDevice, source: AttachmentRegion, dest: Attac
         dst = storageOf(dest);
     const sx0 = Math.round((srcX * src.width) / source.width),
         sy0 = Math.round((srcY * src.height) / source.height),
-        sw = Math.min(Math.round(((srcX + width) * src.width) / source.width), src.width) - sx0,
-        sh = Math.min(Math.round(((srcY + height) * src.height) / source.height), src.height) - sy0;
+        sw = Math.min(Math.round(((srcX + srcWidth) * src.width) / source.width), src.width) - sx0,
+        sh = Math.min(Math.round(((srcY + srcHeight) * src.height) / source.height), src.height) - sy0;
     const dx0 = Math.round((dstX * dst.width) / dest.width),
         dy0 = Math.round((dstY * dst.height) / dest.height),
-        dw = Math.min(Math.round(((dstX + width) * dst.width) / dest.width), dst.width) - dx0,
-        dh = Math.min(Math.round(((dstY + height) * dst.height) / dest.height), dst.height) - dy0;
-    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+        dw = Math.min(Math.round(((dstX + dstWidth) * dst.width) / dest.width), dst.width) - dx0,
+        dh = Math.min(Math.round(((dstY + dstHeight) * dst.height) / dest.height), dst.height) - dy0;
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return true;
     const sameSize = sw === dw && sh === dh;
-    if (dst.texture.sampleCount > 1) {
+    if (dst.texture.sampleCount > 1 && src.texture.sampleCount > 1) {
         // Into a multisample renderbuffer: only a whole one of the same kind (WebGPU copies those only whole).
         const whole = sx0 === 0 && sy0 === 0 && dx0 === 0 && dy0 === 0 && sameSize && sw === src.width && sh === src.height && dw === dst.width && dh === dst.height;
         if (!whole || src.texture.sampleCount !== dst.texture.sampleCount || src.texture.format !== dst.texture.format) {
-            throw new Error('glBlitFramebufferEXT into a multisample renderbuffer');
+            return false;
         }
         gpu.endPass();
         gpu.getEncoder().copyTextureToTexture({ texture: src.texture }, { texture: dst.texture }, { width: sw, height: sh });
-        return;
+        return true;
     }
     if (src.texture.sampleCount > 1) {
         // Each destination texel resolves the source texel under its centre (the same one when the scales match).
         const ratioX = sw / dw,
             ratioY = sh / dh;
         resolveRegion(gpu, src, dst, ratioX, ratioY, sx0 - dx0 * ratioX, sy0 - dy0 * ratioY, dx0, dy0, dw, dh);
-        return;
+        return true;
     }
-    if (sameSize && src.texture.format === dst.texture.format) {
+    if (sameSize && src.texture.format === dst.texture.format && dst.texture.sampleCount === 1) {
         gpu.endPass();
         gpu.getEncoder().copyTextureToTexture(
             { texture: src.texture, mipLevel: src.level, origin: { x: sx0, y: sy0, z: src.layer } },
             { texture: dst.texture, mipLevel: dst.level, origin: { x: dx0, y: dy0, z: dst.layer } },
             { width: sw, height: sh, depthOrArrayLayers: 1 }
         );
-        return;
+        return true;
     }
     // Converting formats or scales: a draw sampling the source region (normalized, so the source is measured in
     // destination texels).
@@ -201,7 +213,8 @@ export function blitRegion(gpu: GpuDevice, source: AttachmentRegion, dest: Attac
         level: src.level,
         layer: src.layer,
         bottomUp: true
-    });
+    }, filter);
+    return true;
 }
 
 // A multisample renderbuffer's resolve: each texel the mean of its samples, in linear light like the window's resolve

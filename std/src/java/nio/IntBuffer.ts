@@ -1,6 +1,7 @@
-import { requireNonNull } from '../../jvm/arrays';
-import Buffer, { checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
+import { requireNonNull } from '../../jvm';
+import Buffer, { type BufferStorage, checkFromIndexSize, copyElements, createCapacityException, createSameBufferException, indexOutOfBounds, unsupportedOperation } from './Buffer';
 import BufferOverflowException from './BufferOverflowException';
+import BufferUnderflowException from './BufferUnderflowException';
 import ByteOrder from './ByteOrder';
 
 // java.nio.IntBuffer with the behaviour of HeapIntBuffer (allocate, wrap: int[] storage in native order) and of the
@@ -17,18 +18,16 @@ export default class IntBuffer extends Buffer {
     private readonly address: number;
 
     // the storage bytes and their element order
-    private readonly data: DataView;
     private readonly bigEndian: boolean;
     private readonly direct: boolean;
 
     // java.nio.HeapIntBuffer.<init>([IIIIIILjava/lang/foreign/MemorySegment;)V (hb != null)
     // java.nio.ByteBufferAsIntBufferB/L.<init>(Ljava/nio/ByteBuffer;IIIIJLjava/lang/foreign/MemorySegment;)V (hb == null)
     // Not for ported code: use allocate, wrap or ByteBuffer.asIntBuffer.
-    constructor(mark: number, pos: number, lim: number, cap: number, hb: Int32Array | null, offset: number, data: DataView, address: number, bigEndian: boolean, direct: boolean) {
-        super(mark, pos, lim, cap);
+    constructor(mark: number, pos: number, lim: number, cap: number, hb: Int32Array | null, offset: number, data: DataView | BufferStorage, address: number, bigEndian: boolean, direct: boolean) {
+        super(mark, pos, lim, cap, data);
         this.hb = hb;
         this.offset = offset;
-        this.data = data;
         this.address = address;
         this.bigEndian = bigEndian;
         this.direct = direct;
@@ -67,9 +66,22 @@ export default class IntBuffer extends Buffer {
     get(): number;
     // java.nio.IntBuffer.get(I)I
     get(index: number): number;
-    get(index?: number): number {
-        if (index === undefined) return this.data.getInt32(this.ix(this.nextGetIndex()), !this.bigEndian);
-        return this.data.getInt32(this.ix(this.checkIndex(index)), !this.bigEndian);
+    // java.nio.IntBuffer.get([I)Ljava/nio/IntBuffer;
+    // java.nio.IntBuffer.get([III)Ljava/nio/IntBuffer;
+    get(dst: Int32Array | null, offset?: number, length?: number): this;
+    // Implements the java.nio.IntBuffer.get overloads above.
+    get(arg?: number | Int32Array | null, offset = 0, length?: number): number | this {
+        if (arg === undefined) return this.data.getInt32(this.ix(this.nextGetIndex()), !this.bigEndian);
+        if (typeof arg === 'number') return this.data.getInt32(this.ix(this.checkIndex(arg)), !this.bigEndian);
+        const dst = requireNonNull(arg);
+        const count = length ?? dst.length;
+        checkFromIndexSize(offset, count, dst.length);
+        if (count > this.remaining()) throw new BufferUnderflowException();
+        const pos = this.position();
+        const bytes = new Uint8Array(this.data.buffer, this.data.byteOffset + this.ix(pos), count * 4).slice();
+        copyElements(bytes, !this.bigEndian, new DataView(dst.buffer, dst.byteOffset, dst.byteLength), offset * 4, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, 4);
+        this.position(pos + count);
+        return this;
     }
 
     // java.nio.IntBuffer.put(I)Ljava/nio/IntBuffer;
