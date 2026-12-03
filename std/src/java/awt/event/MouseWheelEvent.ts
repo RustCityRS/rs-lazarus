@@ -6,7 +6,7 @@ export class MouseWheelEvent extends MouseEvent {
     public readonly wheelRotation: number;
 
     constructor(x: number = 0, y: number = 0, wheelRotation: number = 0) {
-        super(x, y, false);
+        super(x, y);
         this.wheelRotation = wheelRotation;
     }
 

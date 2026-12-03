@@ -14,13 +14,10 @@ export enum CameraKey {
     Down = 40,
 }
 
+export type MouseInputKind = 'pressed' | 'released' | 'moved' | 'dragged' | 'entered' | 'exited';
+
 export interface PointerSurfaceCallbacks {
-    onMousePressed(x: number, y: number, secondary: boolean): void;
-    onMouseReleased(x: number, y: number, secondary: boolean): void;
-    onMouseMoved(x: number, y: number, secondary: boolean): void;
-    onMouseDragged(x: number, y: number, secondary: boolean): void;
-    onMouseEntered(x: number, y: number): void;
-    onMouseExited(x: number, y: number): void;
+    onMouse(kind: MouseInputKind, x: number, y: number, button: number, modifiers: number): void;
     onCameraKey(key: CameraKey, down: boolean): void;
     onFocusGained(): void;
     onFocusLost(): void;
@@ -48,6 +45,11 @@ const SCENE_PAN_THRESHOLD_PX = 20;
 const INTERFACE_DRAG_THRESHOLD_PX = 5;
 const LONG_PRESS_RIGHT_CLICK_MS = 500;
 const TAP_HOLD_MS = 40;
+
+// DOM button indices are left, middle, right. The corresponding MouseEvent.buttons bits are 1, 4, 2.
+const DOM_BUTTON_BITS = [1, 4, 2];
+// java.awt.event.InputEvent.BUTTON1_MASK, BUTTON2_MASK, BUTTON3_MASK (getModifiers).
+const LEFT_MASK = 16, MIDDLE_MASK = 8, RIGHT_MASK = 4;
 
 /**
  * Revision-agnostic touch region classifier:
@@ -89,7 +91,9 @@ export class BrowserPointerSurface {
     private readonly ac = new AbortController();
     private contact: TouchContact | null = null;
     private releaseTap: (() => void) | null = null;
-    private mouseDown = false;
+    private mouseButtons = 0;
+    private mouseX = 0;
+    private mouseY = 0;
     private cachedBounds: CanvasRect | null = null;
     private cachedCanvasW = -1;
     private cachedCanvasH = -1;
@@ -112,6 +116,7 @@ export class BrowserPointerSurface {
     }
 
     destroy(): void {
+        this.releaseMouseButtons();
         this.cancelTouch();
         this.releaseTap?.();
         this.boundsObserver?.disconnect();
@@ -180,6 +185,7 @@ export class BrowserPointerSurface {
     private bindPointerEvents(): void {
         const signal = this.ac.signal;
         const hasPointerEvents = typeof PointerEvent !== 'undefined';
+        const releaseTarget: GlobalEventHandlers = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : this.canvas;
 
         this.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault(), { signal });
 
@@ -188,8 +194,7 @@ export class BrowserPointerSurface {
                 'pointerenter',
                 (ev) => {
                     if (ev.pointerType === 'mouse') {
-                        const [x, y] = this.toCanvasPos(ev);
-                        this.callbacks.onMouseEntered(x, y);
+                        this.mouseEvent('entered', ev);
                     }
                 },
                 { signal },
@@ -198,21 +203,20 @@ export class BrowserPointerSurface {
                 'pointerleave',
                 (ev) => {
                     if (ev.pointerType === 'mouse') {
-                        const [x, y] = this.toCanvasPos(ev);
-                        this.callbacks.onMouseExited(x, y);
+                        this.mouseEvent('exited', ev);
                     }
                 },
                 { signal },
             );
             this.canvas.addEventListener('pointerdown', (ev) => this.handlePointerDown(ev), { signal });
-            this.canvas.addEventListener('pointermove', (ev) => this.handlePointerMove(ev), { signal });
-            if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-                window.addEventListener('pointerup', (ev) => this.handlePointerUp(ev), { signal });
-            } else {
-                this.canvas.addEventListener('pointerup', (ev) => this.handlePointerUp(ev), { signal });
-            }
+            releaseTarget.addEventListener('pointermove', (ev) => {
+                if (ev.target === this.canvas || (ev.pointerType === 'mouse' && this.mouseButtons !== 0)) this.handlePointerMove(ev);
+            }, { signal });
+            releaseTarget.addEventListener('pointerup', (ev) => this.handlePointerUp(ev), { signal });
             const onCancel = (ev: PointerEvent): void => {
-                if (this.contact !== null && this.contact.id === ev.pointerId) {
+                if (ev.pointerType === 'mouse') {
+                    this.releaseMouseButtons();
+                } else if (this.contact !== null && this.contact.id === ev.pointerId) {
                     this.cancelTouch();
                 }
             };
@@ -220,62 +224,26 @@ export class BrowserPointerSurface {
             this.canvas.addEventListener('lostpointercapture', onCancel, { signal });
             this.canvas.addEventListener('touchend', (ev) => ev.preventDefault(), { signal, passive: false });
         } else {
-            // Fallback for headless environments without PointerEvent
-            this.canvas.addEventListener(
-                'mousedown',
-                (ev) => {
-                    this.canvas.focus();
-                    this.mouseDown = true;
-                    const [x, y] = this.toCanvasPos(ev);
-                    this.callbacks.onMousePressed(x, y, ev.button === 2 || ev.metaKey);
-                },
-                { signal },
-            );
-            this.canvas.addEventListener(
-                'mouseup',
-                (ev) => {
-                    this.mouseDown = false;
-                    const [x, y] = this.toCanvasPos(ev);
-                    this.callbacks.onMouseReleased(x, y, ev.button === 2 || ev.metaKey);
-                },
-                { signal },
-            );
-            this.canvas.addEventListener(
-                'mousemove',
-                (ev) => {
-                    const [x, y] = this.toCanvasPos(ev);
-                    const secondary = (ev.buttons & 2) !== 0;
-                    if (this.mouseDown) this.callbacks.onMouseDragged(x, y, secondary);
-                    else this.callbacks.onMouseMoved(x, y, secondary);
-                },
-                { signal },
-            );
-            this.canvas.addEventListener(
-                'mouseenter',
-                (ev) => {
-                    const [x, y] = this.toCanvasPos(ev);
-                    this.callbacks.onMouseEntered(x, y);
-                },
-                { signal },
-            );
-            this.canvas.addEventListener(
-                'mouseleave',
-                (ev) => {
-                    const [x, y] = this.toCanvasPos(ev);
-                    this.callbacks.onMouseExited(x, y);
-                },
-                { signal },
-            );
+            this.canvas.addEventListener('mousedown', (ev) => this.mouseEvent('pressed', ev), { signal });
+            releaseTarget.addEventListener('mouseup', (ev) => this.mouseEvent('released', ev), { signal });
+            releaseTarget.addEventListener('mousemove', (ev) => {
+                if (ev.target === this.canvas || this.mouseButtons !== 0) this.mouseEvent('moved', ev);
+            }, { signal });
+            this.canvas.addEventListener('mouseenter', (ev) => this.mouseEvent('entered', ev), { signal });
+            this.canvas.addEventListener('mouseleave', (ev) => this.mouseEvent('exited', ev), { signal });
         }
 
         this.canvas.addEventListener('focus', () => this.callbacks.onFocusGained(), { signal });
-        this.canvas.addEventListener('blur', () => this.callbacks.onFocusLost(), { signal });
+        this.canvas.addEventListener('blur', () => {
+            this.releaseMouseButtons();
+            this.callbacks.onFocusLost();
+        }, { signal });
 
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener(
                 'blur',
                 () => {
-                    this.mouseDown = false;
+                    this.releaseMouseButtons();
                     this.cancelTouch();
                     this.releaseTap?.();
                     this.callbacks.onFocusLost();
@@ -285,18 +253,54 @@ export class BrowserPointerSurface {
         }
     }
 
+    /** Translates DOM button changes and held buttons into MouseEvent.getButton and InputEvent.getModifiers. */
+    private mouseEvent(kind: MouseInputKind, ev: MouseEvent): void {
+        let button = 0;
+        let buttons = this.mouseButtons;
+        if (kind === 'pressed' || kind === 'released') {
+            const bit = DOM_BUTTON_BITS[ev.button];
+            const pressed = kind === 'pressed';
+            if (!bit || pressed === ((buttons & bit) !== 0)) return;
+            if (pressed) {
+                this.releaseTap?.();
+                this.cancelTouch();
+                this.callbacks.onMouseInput?.();
+                this.canvas.focus();
+                if (ev.button === 1) ev.preventDefault(); // The browser otherwise starts middle-button autoscroll.
+                this.mouseButtons |= bit;
+            } else {
+                this.mouseButtons &= ~bit;
+            }
+            button = ev.button + 1;
+            buttons = bit; // Legacy AWT press and release modifiers identify the button that changed.
+        } else if (kind === 'moved' && buttons !== 0) {
+            kind = 'dragged';
+        }
+        const modifiers = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.metaKey ? 4 : 0) | (ev.altKey ? 8 : 0)
+            | (buttons & 1 ? LEFT_MASK : 0) | (buttons & 4 ? MIDDLE_MASK : 0) | (buttons & 2 ? RIGHT_MASK : 0);
+        [this.mouseX, this.mouseY] = this.toCanvasPos(ev);
+        this.callbacks.onMouse(kind, this.mouseX, this.mouseY, button, modifiers);
+    }
+
+    /** Releases an interrupted AWT drag at its last coordinates when the canvas loses focus or pointer capture. */
+    private releaseMouseButtons(): void {
+        if (this.mouseButtons === 0) return;
+        const buttons = this.mouseButtons;
+        this.mouseButtons = 0;
+        const masks = [LEFT_MASK, MIDDLE_MASK, RIGHT_MASK];
+        for (let i = 0; i < DOM_BUTTON_BITS.length; i++) {
+            if (buttons & DOM_BUTTON_BITS[i]) this.callbacks.onMouse('released', this.mouseX, this.mouseY, i + 1, masks[i]);
+        }
+    }
+
     private handlePointerDown(ev: PointerEvent): void {
-        this.releaseTap?.();
-        const [x, y] = this.toCanvasPos(ev);
         if (ev.pointerType === 'mouse') {
-            this.cancelTouch();
-            this.callbacks.onMouseInput?.();
-            this.canvas.focus();
-            this.mouseDown = true;
-            this.callbacks.onMousePressed(x, y, ev.button === 2 || ev.metaKey);
+            this.mouseEvent('pressed', ev);
             return;
         }
 
+        this.releaseTap?.();
+        const [x, y] = this.toCanvasPos(ev);
         // Second finger down → cancel active 1-finger gesture so native pinch-zoom takes over cleanly
         if (this.contact !== null) {
             this.cancelTouch();
@@ -335,19 +339,21 @@ export class BrowserPointerSurface {
     }
 
     private handlePointerMove(ev: PointerEvent): void {
-        const [x, y] = this.toCanvasPos(ev);
         if (ev.pointerType === 'mouse') {
-            const secondary = (ev.buttons & 2) !== 0;
-            if (this.mouseDown) this.callbacks.onMouseDragged(x, y, secondary);
-            else this.callbacks.onMouseMoved(x, y, secondary);
+            // While another button is held, Pointer Events reports a new press or release in pointermove.
+            if (this.mouseButtons !== 0 && ev.button >= 0 && DOM_BUTTON_BITS[ev.button]) {
+                this.mouseEvent((ev.buttons & DOM_BUTTON_BITS[ev.button]) !== 0 ? 'pressed' : 'released', ev);
+            }
+            this.mouseEvent('moved', ev);
             return;
         }
 
+        const [x, y] = this.toCanvasPos(ev);
         const touch = this.contact;
         if (touch === null || touch.id !== ev.pointerId) return;
 
         if (touch.dragging) {
-            this.callbacks.onMouseDragged(x, y, false);
+            this.callbacks.onMouse('dragged', x, y, 0, LEFT_MASK);
             return;
         }
 
@@ -364,32 +370,30 @@ export class BrowserPointerSurface {
             }
         } else if (touch.area === TouchArea.Interface && dist > INTERFACE_DRAG_THRESHOLD_PX) {
             touch.dragging = true;
-            this.callbacks.onMouseMoved(touch.pressX, touch.pressY, false);
-            this.callbacks.onMousePressed(touch.pressX, touch.pressY, false);
-            this.callbacks.onMouseDragged(x, y, false);
+            this.callbacks.onMouse('moved', touch.pressX, touch.pressY, 0, 0);
+            this.callbacks.onMouse('pressed', touch.pressX, touch.pressY, 1, LEFT_MASK);
+            this.callbacks.onMouse('dragged', x, y, 0, LEFT_MASK);
         }
         touch.lastScreenX = ev.screenX;
         touch.lastScreenY = ev.screenY;
     }
 
     private handlePointerUp(ev: PointerEvent): void {
-        const [x, y] = this.toCanvasPos(ev);
         if (ev.pointerType === 'mouse') {
-            if (!this.mouseDown) return;
-            this.mouseDown = false;
-            this.callbacks.onMouseReleased(x, y, ev.button === 2 || ev.metaKey);
+            this.mouseEvent('released', ev);
             return;
         }
 
         const touch = this.contact;
         if (touch === null || touch.id !== ev.pointerId) return;
+        const [x, y] = this.toCanvasPos(ev);
         this.contact = null;
 
         const isLongPress = !touch.dragging && ev.timeStamp - touch.startedAt >= LONG_PRESS_RIGHT_CLICK_MS;
-        this.callbacks.onMouseMoved(x, y, isLongPress);
+        this.callbacks.onMouse('moved', x, y, 0, 0);
 
         if (touch.dragging) {
-            this.callbacks.onMouseReleased(x, y, false);
+            this.callbacks.onMouse('released', x, y, 1, LEFT_MASK);
             return;
         }
         if (touch.horizontal !== null || touch.vertical !== null) {
@@ -399,15 +403,17 @@ export class BrowserPointerSurface {
         }
 
         // Short tap (left click) or long press (right click), held across a 50 Hz game tick
-        this.callbacks.onMousePressed(x, y, isLongPress);
+        const button = isLongPress ? 3 : 1;
+        const mask = isLongPress ? RIGHT_MASK : LEFT_MASK;
+        this.callbacks.onMouse('pressed', x, y, button, mask);
         const timer = setTimeout(() => {
             this.releaseTap = null;
-            this.callbacks.onMouseReleased(x, y, isLongPress);
+            this.callbacks.onMouse('released', x, y, button, mask);
         }, TAP_HOLD_MS);
         this.releaseTap = () => {
             clearTimeout(timer);
             this.releaseTap = null;
-            this.callbacks.onMouseReleased(x, y, isLongPress);
+            this.callbacks.onMouse('released', x, y, button, mask);
         };
         this.callbacks.onTap?.(x, y, ev.clientX, ev.clientY);
     }
@@ -417,7 +423,7 @@ export class BrowserPointerSurface {
         if (touch === null) return;
         this.contact = null;
         if (touch.dragging) {
-            this.callbacks.onMouseReleased(touch.pressX, touch.pressY, false);
+            this.callbacks.onMouse('released', touch.pressX, touch.pressY, 1, LEFT_MASK);
         }
         if (touch.horizontal !== null) this.callbacks.onCameraKey(touch.horizontal, false);
         if (touch.vertical !== null) this.callbacks.onCameraKey(touch.vertical, false);

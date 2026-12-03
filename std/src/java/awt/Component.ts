@@ -117,7 +117,7 @@ export class Component implements ImageObserver {
     $input(event: AwtInput): void {
         switch (event.k) {
             case 'mouse': {
-                const me = new MouseEvent(event.x, event.y, event.secondary);
+                const me = new MouseEvent(event.x, event.y, event.button, event.modifiers);
                 switch (event.kind) {
                     case 'pressed':
                         for (const l of this.mouseListeners) l.mousePressed(me);

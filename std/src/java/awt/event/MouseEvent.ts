@@ -7,12 +7,13 @@ export class MouseEvent extends InputEvent {
     // java.awt.event.MouseEvent.y:I
     public readonly y: number;
 
-    constructor(x: number = 0, y: number = 0, metaDown: boolean = false) {
+    /** Builds the AWT event from the page's changed button and legacy InputEvent modifiers. */
+    constructor(x: number = 0, y: number = 0, private readonly button: number = 0, modifiers: number = 0) {
         super();
         this.x = x;
         this.y = y;
-        this.metaDown = metaDown;
-        this.modifiers = metaDown ? 4 : 16;
+        this.metaDown = (modifiers & 4) !== 0;
+        this.modifiers = modifiers;
     }
 
     // java.awt.event.MouseEvent.getX()I
@@ -27,8 +28,7 @@ export class MouseEvent extends InputEvent {
 
     // java.awt.event.MouseEvent.getButton()I
     getButton(): number {
-        // BUTTON3 for the secondary (meta) button, BUTTON1 otherwise.
-        return this.metaDown ? 3 : 1;
+        return this.button;
     }
 
     // java.awt.event.MouseEvent.getClickCount()I

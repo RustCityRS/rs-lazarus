@@ -4,11 +4,11 @@
 
 import { isFocusLostSuppressed } from './awt-host';
 import { MobileKeyboard } from './mobile-keyboard';
-import { BrowserPointerSurface, type CameraKey } from './touch-surface';
+import { BrowserPointerSurface, type CameraKey, type MouseInputKind } from './touch-surface';
 
 /** One AWT-level input event, as a component's listeners receive it. */
 export type AwtInput =
-    | { k: 'mouse'; kind: 'pressed' | 'released' | 'moved' | 'dragged' | 'entered' | 'exited'; x: number; y: number; secondary: boolean }
+    | { k: 'mouse'; kind: MouseInputKind; x: number; y: number; button: number; modifiers: number }
     | { k: 'key'; kind: 'pressed' | 'released' | 'typed'; keyCode: number; keyChar: number; modifiers: number }
     | { k: 'wheel'; x: number; y: number; rotation: number }
     | { k: 'focus'; gained: boolean };
@@ -54,8 +54,6 @@ export function attachPageInput(
     const touchArrows = new Set<CameraKey>();
     const key = (kind: 'pressed' | 'released' | 'typed', keyCode: number, keyChar: number, modifiers = 0) =>
         sink.input({ k: 'key', kind, keyCode, keyChar, modifiers });
-    const mouse = (kind: 'pressed' | 'released' | 'moved' | 'dragged' | 'entered' | 'exited', x: number, y: number, secondary: boolean) =>
-        sink.input({ k: 'mouse', kind, x, y, secondary });
 
     canvas.tabIndex = 0;
 
@@ -105,12 +103,7 @@ export function attachPageInput(
     const pointer = new BrowserPointerSurface(
         canvas,
         {
-            onMousePressed: (x, y, secondary) => mouse('pressed', x, y, secondary),
-            onMouseReleased: (x, y, secondary) => mouse('released', x, y, secondary),
-            onMouseMoved: (x, y, secondary) => mouse('moved', x, y, secondary),
-            onMouseDragged: (x, y, secondary) => mouse('dragged', x, y, secondary),
-            onMouseEntered: (x, y) => mouse('entered', x, y, false),
-            onMouseExited: (x, y) => mouse('exited', x, y, false),
+            onMouse: (kind, x, y, button, modifiers) => sink.input({ k: 'mouse', kind, x, y, button, modifiers }),
             onCameraKey: (k, down) => {
                 if (touchArrows.has(k) === down) return;
                 if (down) touchArrows.add(k);

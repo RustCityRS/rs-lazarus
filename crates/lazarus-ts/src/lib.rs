@@ -7841,9 +7841,12 @@ fn emit_class(
                 optional_shared: &optional_shared,
             };
             let mut method_out = String::new();
-            let shader_patch =
-                shader_742::decoder_epilogue(options.revision_label.as_deref(), cf, m, resolver);
-            ctx.emit_method(body, specialized, shader_patch.as_deref(), &mut method_out)?;
+            ctx.emit_method(
+                body,
+                specialized,
+                options.revision_label.as_deref(),
+                &mut method_out,
+            )?;
             let newly: Vec<LocalVar> = ctx
                 .wide_null_needed
                 .iter()
@@ -9278,7 +9281,7 @@ impl<'a> MethodEmitCtx<'a> {
         &mut self,
         structured: &[StructuredStmt],
         null_prefix: bool,
-        epilogue: Option<&str>,
+        revision: Option<&str>,
         out: &mut String,
     ) -> Result<()> {
         let rm = &self.resolver.methods[&(
@@ -9737,6 +9740,16 @@ impl<'a> MethodEmitCtx<'a> {
             }
         }
 
+        if let Some(code) = shader_742::sprite_colour_prologue(
+            revision,
+            self.cf,
+            self.method,
+            self.resolver,
+            &param_arg_names,
+        ) {
+            out.push_str(&code);
+        }
+
         // Drop-in WASM fast paths, falling back to the method's own body when they decline.
         let kernel = self.wasm_kernels.get(&(
             self.cf.this_class.clone(),
@@ -10089,8 +10102,10 @@ impl<'a> MethodEmitCtx<'a> {
             }
             self.emit_structured_stmt(st, 2, out)?;
         }
-        if let Some(code) = epilogue {
-            out.push_str(code);
+        if let Some(code) =
+            shader_742::decoder_epilogue(revision, self.cf, self.method, self.resolver)
+        {
+            out.push_str(&code);
         }
 
         // Guard TS CFA for non-void methods where structured control flow ends in a loop/branch

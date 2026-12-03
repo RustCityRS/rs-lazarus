@@ -269,6 +269,7 @@ function warnOnce(message: string): void {
 
 export default class Direct3DDevice implements NativeObject {
     refs?: number;
+    gone?: boolean;
     readonly gl: WebGpuGL;
     /** Texture stages the driver's indexed draws read. */
     readonly units: number;

@@ -3,7 +3,7 @@
 // run translated to WGSL (gpu/Direct3DShader.ts).
 
 import { ensureWebGpuDevice } from '../../gpu';
-import { registerScriptLibrary, type ScriptClass } from '../../jvm/jni';
+import { registerScriptLibrary, type ScriptClass, type ScriptNative } from '../../jvm/jni';
 import * as peers from '../peers';
 import { D3DLIGHT } from './D3DLIGHT';
 import { GeometryBuffer } from './GeometryBuffer';
@@ -20,7 +20,43 @@ import { IDirect3DVolumeTexture } from './IDirect3DVolumeTexture';
 import { PixelBuffer } from './PixelBuffer';
 import { VertexElementCollection } from './VertexElementCollection';
 
-/** 742 moved the native receiver to an explicit first long. Earlier clients pass a jaclib peer. */
+/** The number of parameters in a method descriptor. */
+function arity(descriptor: string): number {
+    let n = 0;
+    for (let i = 1; descriptor[i] !== ')'; i++) {
+        while (descriptor[i] === '[') i++;
+        if (descriptor[i] === 'L') i = descriptor.indexOf(';', i);
+        n++;
+    }
+    return n;
+}
+
+/** A 742 static native (the handle first) as a call of the peer-based native with `n` more arguments, without rest arguments. */
+function forwarder(native: ScriptNative, n: number): ScriptNative {
+    switch (n) {
+        case 0:
+            return (_cls, h) => native(h);
+        case 1:
+            return (_cls, h, a) => native(h, a);
+        case 2:
+            return (_cls, h, a, b) => native(h, a, b);
+        case 3:
+            return (_cls, h, a, b, c) => native(h, a, b, c);
+        case 4:
+            return (_cls, h, a, b, c, d) => native(h, a, b, c, d);
+        case 5:
+            return (_cls, h, a, b, c, d, e) => native(h, a, b, c, d, e);
+        case 6:
+            return (_cls, h, a, b, c, d, e, f) => native(h, a, b, c, d, e, f);
+        default:
+            return (_cls, h, ...args) => native(h, ...args);
+    }
+}
+
+/**
+ * 742 moved the native receiver to an explicit first long. Earlier clients pass a jaclib peer.
+ * Natives 742 calls every draw have `(J...)` entries of their own; the rest forward here.
+ */
 function handleReceiver(binding: ScriptClass): ScriptClass {
     return {
         natives: binding.natives,
@@ -29,7 +65,7 @@ function handleReceiver(binding: ScriptClass): ScriptClass {
             if (!descriptor.startsWith('(J')) return null;
             const instance = '(' + descriptor.slice(2);
             const native = binding.natives[name + instance] ?? binding.natives['_' + name + instance];
-            return native ? (_cls, handle, ...args) => native(handle, ...args) : null;
+            return native ? forwarder(native, arity(instance)) : null;
         },
     };
 }

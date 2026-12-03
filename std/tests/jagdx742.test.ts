@@ -11,7 +11,7 @@ import ByteBuffer from '../src/java/nio/ByteBuffer';
 import { JniMethod, jniLoadFile } from '../src/jvm/jni';
 import { JaclibLibrary } from '../src/natives/jaclib';
 import { JagdxLibrary } from '../src/natives/jagdx';
-import type { DeclarationResource } from '../src/natives/jagdx/resources';
+import type { DeclarationResource, LightStruct } from '../src/natives/jagdx/resources';
 import * as memory from '../src/natives/memory';
 import { peerObject } from '../src/natives/peers';
 import { Unsafe } from '../src/sun/misc/Unsafe';
@@ -170,6 +170,22 @@ test('742 jagdx links the static COM ABI and reads a native D3DVERTEXELEMENT9 ar
     const modern = new JniMethod('jagdx/IDirect3DDevice', 'BeginScene', '(J)I');
     expect(legacy.call(null)).toBe(0);
     expect(modern.call(null, 1n)).toBe(0);
+});
+
+test('742 jagdx handle-first natives reach their object with every argument, and a destroyed handle stops resolving', async () => {
+    await JagdxLibrary.load();
+    jniLoadFile('jagdx.dll');
+    const native = (name: string, descriptor: string) => new JniMethod('jagdx/D3DLIGHT', name, descriptor);
+    const handle = native('Create', '()J').call(null) as bigint;
+    native('SetDiffuse', '(JFFFF)V').call(null, handle, 0.25, 0.5, 0.75, 1);
+    native('SetSpotParams', '(JFFF)V').call(null, handle, 1, 2, 3);
+    native('SetType', '(JI)V').call(null, handle, 3);
+    const light = peerObject<LightStruct>(handle)!;
+    expect(Array.from(light.diffuse)).toEqual([0.25, 0.5, 0.75, 1]);
+    expect([light.falloff, light.theta, light.phi, light.type]).toEqual([1, 2, 3, 3]);
+    native('Destroy', '(J)V').call(null, handle);
+    expect(peerObject(handle)).toBeNull();
+    expect(() => native('SetRange', '(JF)V').call(null, handle, 5)).toThrow('D3DLIGHT released');
 });
 
 test('shader samplers only conflict when active targets share a texture unit', () => {

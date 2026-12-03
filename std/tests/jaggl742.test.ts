@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { GLX as GL } from '../src/gpu/GlEnums';
 import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
 import { unpackImage } from '../src/gpu/TextureObject';
@@ -15,6 +15,7 @@ import ByteBuffer from '../src/java/nio/ByteBuffer';
 import type GpuDevice from '../src/gpu/GpuDevice';
 import SurfaceTargets from '../src/gpu/SurfaceTargets';
 import DrawPass from '../src/gpu/DrawPass';
+import { FramebufferObject } from '../src/gpu/FramebufferObject';
 
 test('GL draws forward the model matrix index independently of their vertex and index offsets', () => {
     const draw = mock(() => {});
@@ -53,6 +54,49 @@ test('GL bloom can exchange color-only and depth-attached FBOs without allocatin
         expect(targets.hasDepth).toBe(attachDepth);
         expect(passes.at(-1)!.depthStencilAttachment?.view).toBe(attachDepth ? depthView : undefined);
         targets.endPass();
+    }
+});
+
+test('742 GLX bloom resolves the multisampled depth attachment within the GL scissor', () => {
+    const view = {} as GPUTextureView;
+    const image = (sampleCount: number) => ({
+        texture: { width: 16, height: 12, format: 'depth24plus', sampleCount, createView: () => view } as unknown as GPUTexture,
+        width: 8, height: 6, level: 0, layer: 0
+    });
+    const setScissorRect = mock(() => {});
+    const beginRenderPass = mock((_desc: GPURenderPassDescriptor) => ({
+        setPipeline() {}, setBindGroup() {}, setViewport() {}, setScissorRect, draw() {}, end() {}
+    }));
+    const gpu = {
+        endPass() {}, getEncoder: () => ({ beginRenderPass }), uniform: () => ({ buffer: {}, offset: 0 }),
+        device: {
+            createShaderModule() {}, createBindGroup() {},
+            createRenderPipeline: () => ({ getBindGroupLayout() {} })
+        }
+    } as unknown as GpuDevice;
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, {
+        gpu, alphaBits: 0,
+        targets() { throw new Error('unexpected window framebuffer'); },
+        front() { throw new Error('unexpected front buffer'); }
+    });
+    gl.glBindFramebufferEXT(GL.GL_READ_FRAMEBUFFER_EXT, 1);
+    gl.glBindFramebufferEXT(GL.GL_DRAW_FRAMEBUFFER_EXT, 2);
+    gl.glEnable(GL.GL_SCISSOR_TEST);
+    gl.glScissor(1, 2, 4, 3);
+    const depth = spyOn(FramebufferObject.prototype, 'depthImage').mockReturnValueOnce(image(4)).mockReturnValueOnce(image(1));
+    try {
+        const blit = (filter: number) => gl.glBlitFramebufferEXT(0, 0, 8, 6, 0, 0, 8, 6, GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT, filter);
+        blit(GL.GL_LINEAR);
+        expect(gl.glGetError()).toBe(GL.GL_INVALID_OPERATION);
+        expect(beginRenderPass).not.toHaveBeenCalled();
+        blit(GL.GL_NEAREST);
+        expect(gl.glGetError()).toBe(GL.GL_NO_ERROR);
+        expect(beginRenderPass.mock.calls[0][0]).toMatchObject({
+            colorAttachments: [], depthStencilAttachment: { view, depthLoadOp: 'load', depthStoreOp: 'store' }
+        });
+        expect(setScissorRect).toHaveBeenCalledWith(2, 4, 8, 6);
+    } finally {
+        depth.mockRestore();
     }
 });
 

@@ -3004,33 +3004,36 @@ export default class WebGpuGL implements GL {
     // GL_EXT_framebuffer_blit: a rectangle of the read framebuffer's read buffer (and depth) into the draw framebuffer.
     // With anti-aliasing on, GLPostProcessing draws the scene into a multisample framebuffer object and blits it into
     // the texture its bloom passes read. Framebuffer object to framebuffer object, unscaled, which is all it does.
-    glBlitFramebufferEXT(srcX0: GLint, srcY0: GLint, srcX1: GLint, srcY1: GLint, dstX0: GLint, dstY0: GLint, dstX1: GLint, dstY1: GLint, mask: GLbitfield, _filter: GLenum): void {
+    glBlitFramebufferEXT(srcX0: GLint, srcY0: GLint, srcX1: GLint, srcY1: GLint, dstX0: GLint, dstY0: GLint, dstX1: GLint, dstY1: GLint, mask: GLbitfield, filter: GLenum): void {
         if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT)) !== 0) throw unsupported('glBlitFramebufferEXT mask', mask);
         const width = srcX1 - srcX0,
             height = srcY1 - srcY0;
         if (width < 0 || height < 0 || dstX1 - dstX0 !== width || dstY1 - dstY0 !== height) throw unsupported('glBlitFramebufferEXT scaled or mirrored width', width);
         this.emit(() => {
+            if (filter !== E.GL_NEAREST && filter !== E.GL_LINEAR) {
+                this.state.setError(E.GL_INVALID_ENUM);
+                return;
+            }
+            if ((mask & E.GL_DEPTH_BUFFER_BIT) !== 0 && filter !== E.GL_NEAREST) {
+                this.state.setError(E.GL_INVALID_OPERATION);
+                return;
+            }
             const read = this.readFramebuffer,
                 draw = this.drawFramebuffer;
             if (read === null || draw === null) throw unsupported('glBlitFramebufferEXT window framebuffer', 0);
             if (width === 0 || height === 0) return;
             const gpu = this.requireHost().gpu;
+            const scissor = (this.state.enabled.mask & ServerFlag.Scissor) !== 0 ? this.state.scissor : undefined;
             if ((mask & E.GL_COLOR_BUFFER_BIT) !== 0) {
                 // GL copies no colour when there is no read or draw buffer.
                 const source = read.readSource(gpu),
                     dest = draw.drawDestination(gpu);
-                if (source !== null && dest !== null) blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height);
+                if (source !== null && dest !== null) blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
             }
             if ((mask & E.GL_DEPTH_BUFFER_BIT) !== 0) {
                 const source = read.depthImage(gpu),
                     dest = draw.depthImage(gpu);
-                if (source === null || dest === null) return;
-                // WebGPU copies depth only as whole images.
-                const whole = srcX0 === 0 && srcY0 === 0 && dstX0 === 0 && dstY0 === 0 && width === source.width && height === source.height && width === dest.width && height === dest.height;
-                const same = source.texture.format === dest.texture.format && source.texture.sampleCount === dest.texture.sampleCount && source.texture.width === dest.texture.width && source.texture.height === dest.texture.height;
-                if (!whole || !same) throw unsupported('glBlitFramebufferEXT partial, resolving or rescaling depth width', width);
-                gpu.endPass();
-                gpu.getEncoder().copyTextureToTexture({ texture: source.texture }, { texture: dest.texture }, { width: source.texture.width, height: source.texture.height });
+                if (source !== null && dest !== null) blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
             }
         });
     }

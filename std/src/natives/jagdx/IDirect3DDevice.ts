@@ -24,9 +24,19 @@ import {
     type TextureKind,
 } from './resources';
 
-function device(self: object): Direct3DDevice {
+// 742 names the device by its handle on every call: the last one looked up.
+let lastHandle = 0n;
+let lastDevice: Direct3DDevice | null = null;
+
+/** The device behind a 647 jaclib peer or a 742 handle. */
+function device(self: object | bigint): Direct3DDevice {
+    if (self === lastHandle && lastDevice !== null && lastDevice.gone !== true) return lastDevice;
     const value = peers.nativeOf<Direct3DDevice>(self);
     if (value === null) throw new Error('IllegalStateException: jagdx device released');
+    if (typeof self === 'bigint') {
+        lastHandle = self;
+        lastDevice = value;
+    }
     return value;
 }
 
@@ -173,6 +183,38 @@ export const IDirect3DDevice: ScriptClass = {
             const src = peers.peerObject<SurfaceResource>(from), dst = peers.peerObject<SurfaceResource>(to);
             if (src && dst) device(h).stretchRect(src, 0, 0, src.width, src.height, dst, 0, 0, dst.width, dst.height);
         },
+        // 742's per-draw natives, each its own function: the 647 forms below take a jaclib peer.
+        // 742 jagdx.IDirect3DDevice.BeginScene(J)I
+        'BeginScene(J)I': () => D3D_OK,
+        // 742 jagdx.IDirect3DDevice.EndScene(J)I
+        'EndScene(J)I': () => D3D_OK,
+        // 742 jagdx.IDirect3DDevice.TestCooperativeLevel(J)I
+        'TestCooperativeLevel(J)I': () => D3D_OK,
+        // 742 jagdx.IDirect3DDevice.SetRenderState(JII)I
+        'SetRenderState(JII)I': (_cls, h, state, value) => device(h).setRenderState(state, value),
+        // 742 jagdx.IDirect3DDevice.SetRenderStateb(JIZ)I
+        'SetRenderStateb(JIZ)I': (_cls, h, state, value) => device(h).setRenderState(state, value ? 1 : 0),
+        // 742 jagdx.IDirect3DDevice.SetRenderStatef(JIF)I
+        'SetRenderStatef(JIF)I': (_cls, h, state, value) => device(h).setRenderStateFloat(state, value),
+        // 742 jagdx.IDirect3DDevice.SetTextureStageState(JIII)I
+        'SetTextureStageState(JIII)I': (_cls, h, stage, type, value) => device(h).setTextureStageState(stage, type, value),
+        // 742 jagdx.IDirect3DDevice.SetSamplerState(JIII)I
+        'SetSamplerState(JIII)I': (_cls, h, sampler, type, value) => device(h).setSamplerState(sampler, type, value),
+        // 742 jagdx.IDirect3DDevice.SetTransform(JI[F)I
+        'SetTransform(JI[F)I': (_cls, h, state, matrix) => (matrix === null ? D3DERR_INVALIDCALL : device(h).setTransform(state, matrix)),
+        // 742 jagdx.IDirect3DDevice.LightEnable(JIZ)Z
+        'LightEnable(JIZ)Z': (_cls, h, index, enabled) => device(h).lightEnable(index, enabled),
+        // 742 jagdx.IDirect3DDevice.SetViewport(JIIIIFF)I
+        'SetViewport(JIIIIFF)I': (_cls, h, x, y, width, height) => device(h).setViewport(x, y, width, height),
+        // 742 jagdx.IDirect3DDevice.SetScissorRect(JIIII)I
+        'SetScissorRect(JIIII)I': (_cls, h, left, top, right, bottom) => device(h).setScissorRect(left, top, right, bottom),
+        // 742 jagdx.IDirect3DDevice.Clear(JIIFI)I
+        'Clear(JIIFI)I': (_cls, h, flags, color, z) => device(h).clear(flags, color, z),
+        // 742 jagdx.IDirect3DDevice.DrawPrimitive(JIII)I
+        'DrawPrimitive(JIII)I': (_cls, h, type, first, primitives) => device(h).drawPrimitive(type, first, primitives),
+        // 742 jagdx.IDirect3DDevice.DrawIndexedPrimitive(JIIIIII)I
+        'DrawIndexedPrimitive(JIIIIII)I': (_cls, h, type, baseVertex, _minIndex, _vertices, firstIndex, primitives) =>
+            device(h).drawIndexedPrimitive(type, baseVertex, firstIndex, primitives),
         // Scenes need no bracketing: GL draws whenever it is current.
         'BeginScene()I': () => D3D_OK,
         'EndScene()I': () => D3D_OK,

@@ -2,21 +2,28 @@ import { expect, spyOn, test } from 'bun:test';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { CRC32 } from '../src/java/util/zip/CRC32';
 import { ObjectOps } from '../src/jvm/object';
-import { setFiberPriority } from '../src/jvm/thread-scheduler';
+import { setFiberPriority, sleepInternal } from '../src/jvm/thread-scheduler';
 import type { DiskLink } from '../src/web/disk-link';
 import { opfsOpen, opfsRead, opfsSetLength, opfsWrite, useDiskWorker } from '../src/web/opfs-fs';
 
-test('a background thread yields before taking its next monitor and resumes with its own fiber', async () => {
+/** A browser task: the scheduler's browser-turn probe runs, so the browser has just had a turn. */
+const browserTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * A priority-1 `background` thread starts its time slice on a monitor at t=100, then at `at` asks for
+ * the monitor again just before a `foreground` thread does: which of them gets it first.
+ */
+async function monitorOrder(clock: { mockReturnValue(value: number): unknown }, at: number): Promise<{ order: number[]; background: number; foreground: number }> {
     const previous = ObjectOps.fiber();
     const background = ObjectOps.allocFiber();
     const foreground = ObjectOps.allocFiber();
     const lock = {};
-    const clock = spyOn(performance, 'now').mockReturnValue(100);
     try {
         setFiberPriority(background, 1);
+        clock.mockReturnValue(100);
         await ObjectOps.monitorEnter(lock, background);
         ObjectOps.monitorExit(lock, background);
-        clock.mockReturnValue(110);
+        clock.mockReturnValue(at);
         const order: number[] = [];
         const next = ObjectOps.monitorEnter(lock, background).then(() => {
             order.push(ObjectOps.fiber());
@@ -26,10 +33,44 @@ test('a background thread yields before taking its next monitor and resumes with
         order.push(ObjectOps.fiber());
         ObjectOps.monitorExit(lock, foreground);
         await next;
-        expect(order).toEqual([foreground, background]);
+        return { order, background, foreground };
     } finally {
         setFiberPriority(background, 5);
         ObjectOps.setFiber(previous);
+    }
+}
+
+test('a background thread keeps the JS thread at a monitor while nothing else is waiting for it', async () => {
+    await browserTurn();
+    const clock = spyOn(performance, 'now');
+    try {
+        const { order, background, foreground } = await monitorOrder(clock, 110);
+        expect(order).toEqual([background, foreground]);
+    } finally {
+        clock.mockRestore();
+    }
+});
+
+test('a background thread yields at its next monitor once a sleeping thread is due, and resumes with its own fiber', async () => {
+    await browserTurn();
+    const clock = spyOn(performance, 'now').mockReturnValue(100);
+    const sleeping = sleepInternal(5n);
+    try {
+        const { order, background, foreground } = await monitorOrder(clock, 110);
+        expect(order).toEqual([foreground, background]);
+    } finally {
+        clock.mockRestore();
+        await sleeping;
+    }
+});
+
+test('a background thread yields at its next monitor once the browser has gone a display frame without a turn', async () => {
+    await browserTurn();
+    const clock = spyOn(performance, 'now');
+    try {
+        const { order, background, foreground } = await monitorOrder(clock, 120);
+        expect(order).toEqual([foreground, background]);
+    } finally {
         clock.mockRestore();
     }
 });

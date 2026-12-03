@@ -1,4 +1,5 @@
 import type GpuDevice from './GpuDevice';
+import { DEPTH_FORMAT } from './GpuDevice';
 
 // glCopyTexSubImage2D / glCopyTexImage2D: a region of the window into a texture level. Host code, not a Java port.
 //
@@ -137,15 +138,20 @@ function storageOf(image: AttachmentRegion): AttachmentRegion {
 }
 
 /**
- * glBlitFramebufferEXT's colour copy between two framebuffer object attachments: the `width` x `height` rectangle
+ * glBlitFramebufferEXT's colour or depth copy between two framebuffer object attachments: the `width` x `height` rectangle
  * at (srcX, srcY) of `source` to (dstX, dstY) of `dest`, unscaled in GL terms, clipped to both. Both keep GL rows
  * bottom-up. Supersampled images (more storage texels than GL pixels) are measured in their storage texels: a
  * multisample source resolves (resolveRegion); same-size regions of one format copy exactly (a float capture keeps
  * values above 1 for the bloom threshold); anything else (formats, scales) converts through a draw.
  */
-export function blitRegion(gpu: GpuDevice, source: AttachmentRegion, dest: AttachmentRegion, srcX: number, srcY: number, dstX: number, dstY: number, width: number, height: number): void {
-    const clipX = Math.max(0, -srcX, -dstX);
-    const clipY = Math.max(0, -srcY, -dstY);
+export function blitRegion(gpu: GpuDevice, source: AttachmentRegion, dest: AttachmentRegion, srcX: number, srcY: number, dstX: number, dstY: number, width: number, height: number, scissor?: Int32Array): void {
+    if (source.texture === dest.texture && source.level === dest.level && source.layer === dest.layer && srcX === dstX && srcY === dstY) return;
+    if (scissor) {
+        width = Math.min(width, scissor[0] + scissor[2] - dstX);
+        height = Math.min(height, scissor[1] + scissor[3] - dstY);
+    }
+    const clipX = Math.max(0, -srcX, -dstX, scissor ? scissor[0] - dstX : 0);
+    const clipY = Math.max(0, -srcY, -dstY, scissor ? scissor[1] - dstY : 0);
     srcX += clipX;
     dstX += clipX;
     srcY += clipY;
@@ -179,30 +185,24 @@ export function stretchRegion(gpu: GpuDevice, source: AttachmentRegion, dest: At
         dh = Math.min(Math.round(((dstY + dstHeight) * dst.height) / dest.height), dst.height) - dy0;
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return true;
     const sameSize = sw === dw && sh === dh;
-    if (dst.texture.sampleCount > 1 && src.texture.sampleCount > 1) {
-        // Into a multisample renderbuffer: only a whole one of the same kind (WebGPU copies those only whole).
-        const whole = sx0 === 0 && sy0 === 0 && dx0 === 0 && dy0 === 0 && sameSize && sw === src.width && sh === src.height && dw === dst.width && dh === dst.height;
-        if (!whole || src.texture.sampleCount !== dst.texture.sampleCount || src.texture.format !== dst.texture.format) {
-            return false;
-        }
-        gpu.endPass();
-        gpu.getEncoder().copyTextureToTexture({ texture: src.texture }, { texture: dst.texture }, { width: sw, height: sh });
-        return true;
-    }
-    if (src.texture.sampleCount > 1) {
-        // Each destination texel resolves the source texel under its centre (the same one when the scales match).
-        const ratioX = sw / dw,
-            ratioY = sh / dh;
-        resolveRegion(gpu, src, dst, ratioX, ratioY, sx0 - dx0 * ratioX, sy0 - dy0 * ratioY, dx0, dy0, dw, dh);
-        return true;
-    }
-    if (sameSize && src.texture.format === dst.texture.format && dst.texture.sampleCount === 1) {
+    const depth = src.texture.format === DEPTH_FORMAT;
+    if (depth !== (dst.texture.format === DEPTH_FORMAT)) return false;
+    // WebGPU texture copies of depth or multisampled attachments must cover the entire subresource.
+    const whole = sx0 === 0 && sy0 === 0 && dx0 === 0 && dy0 === 0 && sw === src.width && sh === src.height && dw === dst.width && dh === dst.height;
+    if (sameSize && src.texture.format === dst.texture.format && src.texture.sampleCount === dst.texture.sampleCount && (whole || (!depth && src.texture.sampleCount === 1))) {
         gpu.endPass();
         gpu.getEncoder().copyTextureToTexture(
             { texture: src.texture, mipLevel: src.level, origin: { x: sx0, y: sy0, z: src.layer } },
             { texture: dst.texture, mipLevel: dst.level, origin: { x: dx0, y: dy0, z: dst.layer } },
             { width: sw, height: sh, depthOrArrayLayers: 1 }
         );
+        return true;
+    }
+    if (!depth && src.texture.sampleCount > 1 && dst.texture.sampleCount > 1) return false;
+    if (depth || src.texture.sampleCount > 1) {
+        const ratioX = sw / dw,
+            ratioY = sh / dh;
+        resolveRegion(gpu, src, dst, ratioX, ratioY, sx0 - dx0 * ratioX, sy0 - dy0 * ratioY, dx0, dy0, dw, dh);
         return true;
     }
     // Converting formats or scales: a draw sampling the source region (normalized, so the source is measured in
@@ -220,16 +220,18 @@ export function stretchRegion(gpu: GpuDevice, source: AttachmentRegion, dest: At
 // A multisample renderbuffer's resolve: each texel the mean of its samples, in linear light like the window's resolve
 // (SurfaceTargets resolves through an sRGB view), so anti-aliased edges look the same with post-processing on.
 // Values above 1 (a float capture) follow the same curve.
-const resolvePrograms = new WeakMap<GPUDevice, Map<GPUTextureFormat, GPURenderPipeline>>();
+const resolvePrograms = new WeakMap<GPUDevice, Map<string, GPURenderPipeline>>();
 
-const resolveSource = `
+const resolveVertex = `
 struct Resolve { map: vec4f }
 @group(0) @binding(0) var<uniform> resolve: Resolve;
-@group(0) @binding(1) var samples: texture_multisampled_2d<f32>;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
     return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
-}
+}`;
+
+const resolveColour = `
+@group(0) @binding(1) var samples: texture_multisampled_2d<f32>;
 fn toLinear(c: vec3f) -> vec3f {
     let v = max(c, vec3f(0));
     return select(pow((v + 0.055) / 1.055, vec3f(2.4)), v / 12.92, v <= vec3f(0.04045));
@@ -252,8 +254,19 @@ fn fromLinear(l: vec3f) -> vec3f {
     return vec4f(fromLinear(rgb / f32(count)), alpha / f32(count));
 }`;
 
+/** GL_EXT_framebuffer_blit preserves individual depth samples on a multisample copy and selects one on a resolve. */
+function resolveDepth(srcSamples: number, dstSamples: number): string {
+    const perSample = srcSamples > 1 && dstSamples > 1;
+    return `
+@group(0) @binding(1) var depths: ${srcSamples > 1 ? 'texture_depth_multisampled_2d' : 'texture_depth_2d'};
+@fragment fn fragment(@builtin(position) position: vec4f${perSample ? ', @builtin(sample_index) sampleIndex: u32' : ''}) -> @builtin(frag_depth) f32 {
+    let texel = vec2i(floor((floor(position.xy) + 0.5) * resolve.map.xy + resolve.map.zw));
+    return textureLoad(depths, texel, ${perSample ? 'i32(sampleIndex)' : '0'});
+}`;
+}
+
 /**
- * Resolves the multisample `source` into texels (dstX, dstY, width, height) of `dest`: destination texel centre p reads
+ * Blits depth or resolves multisampled colour into texels (dstX, dstY, width, height) of `dest`: destination texel centre p reads
  * source texel floor(p * ratio + offset).
  */
 function resolveRegion(
@@ -272,16 +285,22 @@ function resolveRegion(
     const device = gpu.device;
     let byFormat = resolvePrograms.get(device);
     if (!byFormat) resolvePrograms.set(device, (byFormat = new Map()));
-    let pipeline = byFormat.get(dest.texture.format);
+    const { format, sampleCount } = dest.texture;
+    const depth = format === DEPTH_FORMAT;
+    const key = format + '/' + source.texture.sampleCount + '/' + sampleCount;
+    let pipeline = byFormat.get(key);
     if (!pipeline) {
-        const module = device.createShaderModule({ label: 'gl-blit-resolve', code: resolveSource });
+        const code = resolveVertex + (depth ? resolveDepth(source.texture.sampleCount, sampleCount) : resolveColour);
+        const module = device.createShaderModule({ label: 'gl-blit-resolve', code });
         pipeline = device.createRenderPipeline({
             label: 'gl-blit-resolve',
             layout: 'auto',
             vertex: { module, entryPoint: 'vertex' },
-            fragment: { module, entryPoint: 'fragment', targets: [{ format: dest.texture.format }] }
+            multisample: { count: sampleCount },
+            fragment: { module, entryPoint: 'fragment', targets: depth ? [] : [{ format }] },
+            depthStencil: depth ? { format, depthCompare: 'always', depthWriteEnabled: true } : undefined
         });
-        byFormat.set(dest.texture.format, pipeline);
+        byFormat.set(key, pipeline);
     }
     const data = Float32Array.of(ratioX, ratioY, offsetX, offsetY);
     const slot = gpu.uniform(new Uint8Array(data.buffer));
@@ -289,12 +308,16 @@ function resolveRegion(
         layout: pipeline.getBindGroupLayout(0),
         entries: [
             { binding: 0, resource: { buffer: slot.buffer, offset: slot.offset, size: data.byteLength } },
-            { binding: 1, resource: source.texture.createView({ dimension: '2d' }) }
+            { binding: 1, resource: source.texture.createView({ dimension: '2d', baseMipLevel: source.level, mipLevelCount: 1, baseArrayLayer: source.layer, arrayLayerCount: 1 }) }
         ]
     });
     gpu.endPass();
     const view = dest.texture.createView({ dimension: '2d', baseMipLevel: dest.level, mipLevelCount: 1, baseArrayLayer: dest.layer, arrayLayerCount: 1 });
-    const pass = gpu.getEncoder().beginRenderPass({ label: 'gl-blit-resolve', colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }] });
+    const pass = gpu.getEncoder().beginRenderPass({
+        label: 'gl-blit-resolve',
+        colorAttachments: depth ? [] : [{ view, loadOp: 'load', storeOp: 'store' }],
+        depthStencilAttachment: depth ? { view, depthLoadOp: 'load', depthStoreOp: 'store' } : undefined
+    });
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, group);
     pass.setViewport(0, 0, dest.width, dest.height, 0, 1);
