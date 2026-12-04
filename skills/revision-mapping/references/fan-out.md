@@ -73,7 +73,10 @@ X/Z pair swapped, and 289's OldVis pair swapped.
 python consistency.py A B        # adjacent revisions; writes WORK/cons/A-B-cNN.md
 ```
 
-It carries A's final names into B with the matcher and lists disagreements. Hand
+It carries A's final names into B with the matcher and lists disagreements. Where the matcher's class pairs between A
+and B are unreliable (different lineages or obfuscator generations), pass `--pins` built from B's
+final class names: a class pairs with A's class of the same name, the rest stay unpaired (OSRS 1
+from 530: 131 pinned, 53 unpaired, ~200 disagreements). Hand
 `templates/consistency-prompt.md` to a worker per task. 244–274 had ~50 disagreements per pair:
 ~70% matcher twin-pairings (both names right), the rest real swaps (hintOffsetX/Z, compass
 offsets/lengths, Pix2D drawRect params). Fixes go to `frag/<rev>/zzzz-<task>.tsv`, applied last.
@@ -112,7 +115,24 @@ Order: `apply.py` → `families.py` → write the fixes into `frag/REV/zz-verify
 - **Same-simple-name relocation targets** (`Client` and `jagex5/client/Client`) bundle as two
   classes with one export name. List every relocation target by simple name before check.py.
 - **A subclass field named like a base-class field** is a TypeScript error (`override`): rename
-  the subclass one.
+  the subclass one. `prune.py` drops the subclass name (it checks the class a static is relocated
+  to), so the draft still type-checks; the verifier then gives it its own name.
+- **Statics with one target and name** (`SpriteLoader.yOffsets` from two workers) and **targets
+  with one simple name** (`jagex3/client/Client.x` beside `Client`): `apply.py` lists both under
+  duplicate names. Settle them there; prune would only drop both names.
+- **Aim for prune dropping nothing** at the end: every name it drops is a collision to settle,
+  not a name to lose. Pruning `merged-REV.tsv` before `tasks.py` puts what it drops back into the
+  residue, so workers get those items.
+
+Lessons from OSRS 1 (15 workers, names only):
+- Workers found ~30 class pairs the matcher (and the pins) got wrong, mostly look-alike config
+  and enum classes (NpcType/LocType crossed, EnumType as ParamType, ModeWhat as an image cache),
+  and members carried by position across a different opcode layout (ObjType, SeqType, IfType).
+  Let workers fix names inside their own classes; collect the cross-class findings for the
+  verifier.
+- Coordinate pairs (x/z) can be swapped for a whole class by the matcher, and workers then follow
+  the draft consistently. Settle axes by how the values index the tile arrays (`[level][x][z]`),
+  never by the current names.
 
 ## Verification failures and their usual cause
 

@@ -1,12 +1,12 @@
 ---
 name: revision-mapping
-description: Build, extend, fix or reorganise rs-lazarus mapping files (clients/<group>/<rev>/mapping.tsv, e.g. clients/rs2/225, clients/beta/186), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, `sync` rows that remove awaits from draw calls, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
+description: Build, extend, fix or reorganise rs-lazarus mapping files (e.g. clients/rs2/225/mapping.tsv or clients/beta/186/mapping.tsv), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, auditing both `sync` and `maybe_async` methods, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
 ---
 
 # Revision mapping
 
 A mapping names everything the obfuscator renamed in one client revision: classes (with package
-paths), fields, methods, parameters, local variables, plus `jni`, `sync` and `applet` rows. The
+paths), fields, methods, parameters, local variables, plus `jni`, `sync`, `maybe_async` and `applet` rows. The
 decompiler (`lazarus decompile ... -m mapping.tsv`) applies it. This skill is the playbook and the
 tooling for doing that for any revision. It works with any agent that can run shell commands and
 Python, on any OS where rs-lazarus builds.
@@ -23,8 +23,8 @@ The work splits into a small amount of judgement and a large amount of volume. M
 each part. Tell the user this up front and let them pick models before you fan anything out:
 
 - **Orchestrator (one session):** use a strong model. It plans, tunes the matcher, reads the
-  verification output, judges conflicts, reviews static initialisation order, and writes `sync`
-  rows with reasons.
+  verification output, judges conflicts, reviews static initialisation order, and records the
+  reasons for `sync` and `maybe_async` rows.
 - **Naming workers (dozens of sessions):** a cheaper, general-purpose model is enough, and often
   just as good. Each item is local: read a method, look at its counterpart, choose a name. Volume
   dominates the cost: ~1.2k tokens per remaining item, all-inclusive.
@@ -35,7 +35,7 @@ each part. Tell the user this up front and let them pick models before you fan a
 
 If your platform lets you set the model per worker, set it per role. Otherwise suggest the user
 switch their default model to a cheaper general one before a large fan-out, and switch back for
-verification and sync analysis.
+verification and the async audit.
 
 ## Ground rules
 
@@ -49,9 +49,9 @@ verification and sync analysis.
 - Regenerate `out/` only with a current binary (build lazarus first), and never while another
   regeneration runs.
 - Every change ends with the gate: `check.py` = decompile exit 0 and 0 TypeScript errors.
-- Run every phase for every revision. Never skip one on an assumption, e.g. that a revision needs
-  no `sync` rows because its neighbours have none: measure it, and report what you found even when
-  the answer is "nothing to change".
+- Run every phase for every revision. Audit both `sync` and `maybe_async` against the target's
+  own code, including rows carried from neighbouring revisions. Report the findings for each
+  even when the audit yields zero rows.
 
 ## Setup
 
@@ -81,7 +81,7 @@ not an existing path resolves inside WORK, so commands stay the same on every OS
 | 6 | Verify each revision: apply, prune, decompile, type-check, fix | `apply.py`, `prune.py`, `check.py` | `fan-out.md` |
 | 7 | Static initialisation order of relocated statics | `clinit_deps.py`, `strip_targets.py` | `format-and-conventions.md` §statics |
 | 8 | Cross-revision consistency (twins swapped in one revision) | `consistency.py` | `fan-out.md` |
-| 9 | `sync` rows: remove awaits that cannot matter in the browser | `check.py --async-report`, `seedblame.py` | `async-sync.md` |
+| 9 | Audit blocking seeds for `sync` and frequently called static methods for `maybe_async` | `check.py --async-report`, `seedblame.py`, `show.py` | `async-sync.md` |
 | 10 | Install, layout moves, regenerate every client | `promote.py`, `restructure.py`, the repo's CI script | `format-and-conventions.md` |
 
 Phases 0–4 are deterministic and cheap: do them yourself, then stop and show the numbers before
@@ -112,7 +112,8 @@ python consistency.py A T
 python clinit_deps.py T final-T.tsv
 python check.py T final-T.tsv --async-report async-T.txt
 python seedblame.py async-T.txt 25
-    (classify every seed: references/async-sync.md; sync rows only with a reason that holds)
+    (follow references/async-sync.md to review blocking seeds and hot static callers)
+    (apply any sync and maybe_async rows, rerun check.py, and inspect the generated methods)
 python promote.py T
 ```
 
@@ -151,6 +152,9 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
 - **Low coverage after matching?** Check whether the target's obfuscator keeps uncalled originals
   (`uncalled.py`). They must stay out of matching and naming: the matcher excludes them, and
   lazarus's dead-code pass drops them from the output.
+- **Class pairs look wrong** (a source's subsystem the target lacks, weak scores, a different
+  obfuscator generation)? Settle them by field types and member votes and rerun with `--pins`
+  (`matcher.md` §pins).
 - **Matcher accuracy is unknown?** Run it between two hand-mapped revisions with a similar gap and
   score it (`score.py`) before trusting it on a new one.
 - **Many conflicts?** Most are the two hand-made mappings using different names for one thing.
@@ -209,7 +213,10 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
 - `scripts/dump.py`: jar to JSON via `tools/jardump` (lazarus's own classfile and local-web code).
 - `scripts/skeleton.py`: `lazarus init-mapping` (Fernflower defaults and detected applet params).
 - `scripts/uncalled.py`: how much of a jar is uncalled obfuscator leftovers.
-- `scripts/matcher.py`, `scripts/match.py`: the cross-revision matcher and its wrapper.
+- `scripts/matcher.py`, `scripts/match.py`: the cross-revision matcher and its wrapper (`--pins`
+  settles class pairs by hand).
+- `scripts/deadcode.py`: the methods lazarus leaves out as never called (its own rules), used by
+  the matcher and every script that skips dead code.
 - `scripts/score.py`, `scripts/agree.py`: score a draft against a known mapping; compare two drafts.
 - `scripts/cs2names.py`: CS2 commands from a command table (finds the dispatcher itself).
 - `scripts/merge.py`: primary (a source or `file:PATH`) + secondary drafts, giving `merged-REV.tsv`
@@ -240,5 +247,5 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
   - `format-and-conventions.md`: format and conventions, incl. statics and initialisation order;
   - `matcher.md`: matcher internals and lessons;
   - `fan-out.md`: workers, verifiers, consistency;
-  - `async-sync.md`: the sync-row method;
+  - `async-sync.md` covers the `sync` and `maybe_async` audits.
   - `sources.md`: where names come from.

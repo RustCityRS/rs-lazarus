@@ -1,4 +1,4 @@
-# `sync` rows: fewer awaits in draw calls
+# Auditing `sync` and `maybe_async`
 
 lazarus makes a method `async` only if it can block: sleep, join, wait, stream/network I/O, media
 loading, or a call to such a method. One blocking leaf can make thousands of callers async, and a
@@ -27,7 +27,7 @@ method it calls). `seedblame.py` follows those chains to their seeds and counts,
 seeds worth looking at. Blame shifts to the next seed when you remove one, because many methods
 are async for several reasons. Remeasure after each change.
 
-## Classify each big seed
+## Audit blocking seeds for `sync`
 
 Open it with `show.py REV method ...` and ask: what does it wait for, and could that wait ever be
 needed in the browser? Patterns that qualify (precedents from earlier revisions):
@@ -43,18 +43,45 @@ Seeds that must stay async:
 - image decoding (`MediaTracker.waitForAll`: really async in the browser);
 - audio device setup;
 - socket connects;
-- file and cache reads the caller uses the result of.
+- file and cache reads the caller uses the result of;
+- a close or shutdown that **spins** (sleeps in a loop) until another thread changes a flag before
+  it joins. OSRS 1 `ClientStream.close` waits `while (writer.status == 0) sleep(1)` for the
+  signlink thread to start the writer. Under `sync` the sleep does not wait and no other thread
+  runs, so the loop never ends. The join-only closes above are safe; read the whole method.
 
-## Test, then commit the rows
+## Audit hot static methods for `maybe_async`
 
-1. Copy the mapping and add candidate rows: `sync <class> <member> <desc>` with an empty name and
-   a reason comment.
-2. Run `check.py ... --async-report`. Read the warnings: `sync row X: no such method` means the
-   method is gone (often a dead copy lazarus dropped), and `sync X does not wait for async Y` is
-   informational. Compare the async count.
-3. Keep only rows with a reason that holds. Expect overlap: many methods are async for several
-   seeds at once (e.g. a connection close joins both its reader and writer thread, so both close()
-   rows are needed before the count drops). Example: six rows took one revision from 1,710 to 694.
+Start from the report's `all async methods with reasons` section. The seed ranking measures how
+many methods inherit a wait. Use the target's call sites to find methods invoked for each widget,
+script opcode or draw. Review any carried `maybe_async` rows and look for additional candidates.
+For example, 742's CS2 dispatcher `afv.i` returns directly for `ADD` and waits for the handler
+for `DETAIL_ANTIALIASING`. Its recursive interface traversal `client.jk` is another candidate.
+OSRS 1's interpreter `ScriptRunner.run` (`bv.r`) is one: the client drains its hook queues through
+it every game tick, and only `if_close`, the command path and the error report can suspend. Its
+interface-close traversals (`runHooks`, `runInterfaceHooks`) run only when an interface closes, so
+they need no row.
+
+Inspect the bytecode with `show.py REV method CLASS MEMBER 'DESC'` and follow the callers with
+`show.py REV callers CLASS MEMBER 'DESC'`. For a candidate, identify the common branch that
+returns without waiting and a reachable branch that must wait before continuing. Check recursive
+calls and enclosing loops as well. An unconditional async wrapper in the common path still
+creates a Promise. Lazarus applies this annotation to blocking static methods other than
+`<clinit>`. A method that already runs synchronously needs no row.
+
+## Verify the rows
+
+1. In the draft, use the target's class, member and descriptor, leave the name empty, and document
+   the reason. For `sync`, explain why skipping the wait is safe. For `maybe_async`, name the
+   immediate path and the operation that can suspend.
+2. Re-run `check.py ... --async-report`. Require a successful decompile and zero TypeScript
+   errors. A `sync row X: no such method` warning can indicate a dead copy that Lazarus dropped.
+   `sync X does not wait for async Y` is informational. Compare the async count for `sync` changes.
+   Several seeds can make the same caller async, as when a connection joins both its reader and
+   writer threads.
+3. For each `maybe_async` row, inspect the generated method in the check output. Its wrapper
+   calls `runWithSuspension` on a private `$steps` generator. Trace the immediate path to a
+   direct return and the blocking path to `yield* suspendOn(...)` before execution continues.
+   The method can still appear in the async report because the blocking path remains reachable.
 
 The decompiler side is in `crates/lazarus-ts/src/lib.rs` (`compute_async_methods_from_ir`,
 `write_async_report`).

@@ -7,8 +7,9 @@ A field or method row whose name cell is "-" removes that name (and a method's p
 rows), e.g. a name a carried-over draft put on a dead twin that collides with its live copy.
 Reports, and drops, malformed rows and rows whose key does not exist in REV's jar (typos: keys
 must be copied from show.py, never computed); reports keys two non-zz fragments name differently,
-duplicate names (fields of a class, params of a method, class names), and what is still unnamed
-(never-called methods excluded: lazarus leaves them out). Lazarus refuses param and local rows
+duplicate names (fields of a class, params of a method, class names, statics relocated to one
+target under one name), and what is still unnamed
+(never-called methods and statics nothing uses excluded: lazarus leaves them out). Lazarus refuses param and local rows
 without their method's row: a constructor gets its `method` row added, any other method is reported.
 """
 import glob
@@ -18,7 +19,8 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-from common import WORK, dead_methods, load_jar, read_rows, row_key, write_rows
+from deadcode import is_obfuscated_name
+from common import WORK, dead_methods, load_jar, read_rows, row_key, unused_statics, write_rows
 
 KINDS = ("class", "field", "method", "param", "local", "applet", "jni", "sync", "maybe_async")
 IDENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -31,6 +33,7 @@ def main():
     jar = load_jar(rev)
     classes = {c["name"]: c for c in jar["classes"]}
     fields = {(c, f["name"], f["desc"]) for c, cl in classes.items() for f in cl["fields"]}
+    fields_static = {(c, f["name"], f["desc"]): f["static"] for c, cl in classes.items() for f in cl["fields"]}
     methods = {(c, m["name"], m["desc"]): m for c, cl in classes.items() for m in cl["methods"]}
     dead = dead_methods(jar)
     for p in glob.glob(str(WORK / f"d-{rev}-from-*.match.json")):
@@ -102,30 +105,48 @@ def main():
 
     dups = []
     scope = defaultdict(list)
+    cname = {k[1]: c[6] for k, c in base.items() if k[0] == "class"}
     for k, c in base.items():
+        # statics land in their relocation target: two with one target and name collide there
+        static = (fields_static.get(k[1:4]) if k[0] == "field" else
+                  methods[k[1:4]]["static"] if k[0] == "method" and k[1:4] in methods else False)
+        if static and k[2] != "<clinit>":
+            t, _, n = c[6].rpartition(".")
+            scope[(f"static {k[0]}s of", t or cname.get(k[1], k[1]))].append((n, k))
         if k[0] == "field":
             scope[("fields of", k[1])].append((c[6], k))
         elif k[0] == "param":
             scope[("params of", k[1], k[2], k[3])].append((c[6], k))
         elif k[0] == "class":
             scope[("classes",)].append((c[6], k))
+    # classes and relocation targets with one simple name bundle as two exports of one name
+    simple = defaultdict(set)
+    for k, c in base.items():
+        if k[0] == "class":
+            simple[c[6].split("/")[-1]].add(c[6])
+        elif k[0] in ("field", "method") and "." in c[6]:
+            simple[c[6].rpartition(".")[0].split("/")[-1]].add(c[6].rpartition(".")[0])
+    for n, paths in simple.items():
+        if len(paths) > 1:
+            dups.append(f"classes and targets named {n!r}: " + ", ".join(sorted(paths)))
     for s, items in scope.items():
         for n, cc in Counter(n for n, _ in items).items():
             if cc > 1:
                 dups.append(f"{' '.join(s)}: {n!r} x{cc}: " + ", ".join("|".join(k[1:6]) for nn, k in items if nn == n))
 
+    unused = unused_statics(jar, dead)   # lazarus does not emit them
     missing, miss_ex = Counter(), defaultdict(list)
     for cn, cl in classes.items():
         if ("class", cn, "", "", "", "") not in base:
             missing["class"] += 1; miss_ex["class"].append(cn)
         for f in cl["fields"]:
-            if ("field", cn, f["name"], f["desc"], "", "") not in base:
+            if ("field", cn, f["name"], f["desc"], "", "") not in base and f"{cn}|{f['name']}|{f['desc']}" not in unused:
                 missing["field"] += 1; miss_ex["field"].append(f"{cn}|{f['name']}|{f['desc']}")
         for m in cl["methods"]:
             mk = (cn, m["name"], m["desc"])
             if "|".join(mk) in dead:
                 continue
-            if ("method",) + mk + ("", "") not in base and m["name"] != "<init>":
+            if ("method",) + mk + ("", "") not in base and m["name"] != "<init>" and is_obfuscated_name(m["name"]):
                 missing["method"] += 1; miss_ex["method"].append("|".join(mk))
             for s in m["entry_slots"][(0 if m["static"] else 1):]:
                 if ("param",) + mk + (str(s), "") not in base:

@@ -10,15 +10,19 @@ to SRC, `python match.py SRC2 SRC --out WORK/same`), the hand-made mappings just
 names, so the primary name stays; otherwise it is a CONFLICT for a worker.
 Applet rows come from the revision's own mapping/skeleton (clients/REV/mapping.tsv), worded as in
 the source mappings where they name the same parameter.
+A class whose members got names but which has no class pair itself (a holder of scattered statics)
+gets a placeholder class row, ROOT/statics/Statics_<cls>.
 Writes WORK/merged-REV.tsv and WORK/residue-REV.json: conflicts, duplicate names, rows only the
-secondary supplied, and everything still unnamed (never-called methods left out: lazarus drops them).
+secondary supplied, and everything still unnamed (never-called methods and statics nothing uses left
+out: lazarus drops them).
 """
 import json
 import re
 import sys
 from collections import Counter, defaultdict
 
-from common import WORK, client_dir, dead_methods, load_jar, read_tsv, row_key, work_path, write_rows
+from deadcode import is_obfuscated_name
+from common import WORK, client_dir, dead_methods, load_jar, read_tsv, row_key, unused_statics, work_path, write_rows
 
 JUNK = re.compile(r"^field\d+$")
 args = sys.argv[1:]
@@ -78,6 +82,18 @@ if own.exists():
         if k[0] == "applet":
             merged[k] = next((s[k] for s in srcs if k in s), row)
 
+# A class with named members but no class row (an unpaired holder of scattered statics, whose
+# statics were matched one by one): lazarus needs the class row, so it gets ROOT/statics/Statics_<cls>.
+roots = Counter(row[6].split("/")[0] for k, row in merged.items() if k[0] == "class" and "/" in row[6])
+root = roots.most_common(1)[0][0] if roots else "statics"
+taken = {row[6] for k, row in merged.items() if k[0] == "class"}
+for cn in sorted({k[1] for k in merged if k[0] not in ("class", "applet")} - {k[1] for k in merged if k[0] == "class"}):
+    name = f"{root}/statics/Statics_{cn}"
+    while name in taken:
+        name += "_"
+    taken.add(name)
+    merged[("class", cn, "", "", "", "")] = ["class", cn, "", "", "", "", name, "holder of scattered statics (no class pair)"]
+
 dups = []
 scope = defaultdict(list)
 for k, row in merged.items():
@@ -92,19 +108,20 @@ for s, items in scope.items():
 
 jar = load_jar(rev)
 dead |= dead_methods(jar)
+unused = unused_statics(jar, dead)   # never emitted: no name needed
 missing = defaultdict(list)
 for c in jar["classes"]:
     cn = c["name"]
     if ("class", cn, "", "", "", "") not in merged:
         missing["class"].append(cn)
     for f in c["fields"]:
-        if ("field", cn, f["name"], f["desc"], "", "") not in merged:
+        if ("field", cn, f["name"], f["desc"], "", "") not in merged and f"{cn}|{f['name']}|{f['desc']}" not in unused:
             missing["field"].append(f"{cn}|{f['name']}|{f['desc']}")
     for m in c["methods"]:
         mk = (cn, m["name"], m["desc"])
         if "|".join(mk) in dead:
             continue
-        if ("method",) + mk + ("", "") not in merged and m["name"] not in ("<init>",):
+        if ("method",) + mk + ("", "") not in merged and m["name"] != "<init>" and is_obfuscated_name(m["name"]):
             missing["method"].append("|".join(mk))
         for s in m["entry_slots"][(0 if m["static"] else 1):]:
             if ("param",) + mk + (str(s), "") not in merged:

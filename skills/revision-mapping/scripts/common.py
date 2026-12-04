@@ -10,6 +10,8 @@ import os
 import sys
 from pathlib import Path
 
+from deadcode import uncalled_methods
+
 REPO = Path(os.environ.get("REPO") or Path(__file__).resolve().parents[3])
 WORK = Path(os.environ.get("WORK") or REPO / "target" / "mapping-work")
 CLIENTS = REPO / "clients"  # one folder per client, in a group: clients/rs2/225, clients/beta/186
@@ -117,22 +119,39 @@ def is_obf(name):
     return len(name) <= 2 or (len(name) == 3 and name.isalpha() and name not in REAL_SHORT)
 
 
-def dead_methods(jar):
-    """'cls|name|desc' of methods lazarus's dead-code pass will leave out (approximately: an
-    obfuscated name nothing invokes by name+descriptor, not native, in a class without natives).
-    The decompiler's own pass (crates/lazarus-ts/src/deadcode.rs) follows the class hierarchy and
-    drops a few more; nothing here is ever kept by lazarus when this says dead."""
-    called = set()
+def dead_methods(jar, jni=()):
+    """'cls|name|desc' of the methods lazarus's dead-code pass leaves out (deadcode.py: the same rules
+    as crates/lazarus-ts/src/deadcode.rs, calls resolved through the class hierarchy). Pass the
+    mapping's `jni` keys (class, member, desc) to keep those, as lazarus does."""
+    return {"|".join(k) for k in uncalled_methods(jar["classes"], jni)}
+
+
+def unused_statics(jar, dead=None):
+    """'cls|name|desc' of static fields no live method reads or writes. lazarus does not emit
+    them, so they need no name (OSRS 1: 517 of its 2,800 fields)."""
+    if dead is None:
+        dead = dead_methods(jar)
+    cls = {c["name"]: c for c in jar["classes"]}
+    declared = {(c["name"], f["name"], f["desc"]): f["static"] for c in jar["classes"] for f in c["fields"]}
+
+    def resolve(owner, name, desc):
+        while owner in cls:
+            if (owner, name, desc) in declared:
+                return owner, name, desc
+            owner = cls[owner]["super"]
+        return None
+
+    used = set()
     for c in jar["classes"]:
         for m in c["methods"]:
-            if m["body"]:
-                for _, _, o, a in m["body"]["code"]:
-                    if o.startswith("Invoke") and a:
-                        called.add((a[1], a[2]))
-    native = {c["name"] for c in jar["classes"] if any(m["access"] & 0x100 for m in c["methods"])}
-    return {f"{c['name']}|{m['name']}|{m['desc']}" for c in jar["classes"] if c["name"] not in native
-            for m in c["methods"] if is_obf(m["name"]) and not m["name"].startswith("<")
-            and not m["access"] & 0x100 and (m["name"], m["desc"]) not in called}
+            if f"{c['name']}|{m['name']}|{m['desc']}" in dead or not m["body"]:
+                continue
+            for _, _, op, a in m["body"]["code"]:
+                if op in ("GetField", "GetStatic", "PutField", "PutStatic") and a:
+                    k = resolve(*a)
+                    if k:
+                        used.add(k)
+    return {"|".join(k) for k, static in declared.items() if static and k not in used}
 
 
 def lazarus_exe():

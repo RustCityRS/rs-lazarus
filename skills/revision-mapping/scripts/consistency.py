@@ -1,14 +1,15 @@
 """Cross-revision consistency: carry revision A's (final) names into revision B with the matcher and
 list where B's names disagree, grouped into worker tasks.
 
-usage: python consistency.py A B [--a-mapping PATH] [--b-mapping PATH] [--cap 45]
+usage: python consistency.py A B [--a-mapping PATH] [--b-mapping PATH] [--cap 45] [--pins PINS.tsv]
 
 A's mapping defaults to WORK/final-A.tsv if present, else clients/A/mapping.tsv; B's likewise.
 Writes WORK/c-A-B.tsv (+ .match.json), prints agreement per kind, and writes
 WORK/cons/cNN.md tasks (one per class group). Each disagreement is one of:
   (a) the matcher paired two different members (twins: X/Z, offsets/lengths, player/npc), both
       names right: no change;  (b) one side is wrong: fix it;  (c) both wrong.
-Only the code decides; prefer the established revision's name when both fit. Never "fix" a
+--pins (matcher.py's format) fixes the class pairs, e.g. built from B's final class names where
+the two revisions' matcher pairs are unreliable. Only the code decides; prefer the established revision's name when both fit. Never "fix" a
 hand-made reference mapping silently: report its errors.
 """
 import json
@@ -35,7 +36,8 @@ def default_mapping(rev):
 am = work_path(args[args.index("--a-mapping") + 1]) if "--a-mapping" in args else default_mapping(a)
 bm = work_path(args[args.index("--b-mapping") + 1]) if "--b-mapping" in args else default_mapping(b)
 pre = WORK / f"c-{a}-{b}"
-subprocess.run([sys.executable, str(Path(__file__).with_name("matcher.py")), str(jar_json(a)), str(am), str(jar_json(b)), str(pre)], check=True)
+pins = ["--pins", str(work_path(args[args.index("--pins") + 1]))] if "--pins" in args else []
+subprocess.run([sys.executable, str(Path(__file__).with_name("matcher.py")), str(jar_json(a)), str(am), str(jar_json(b)), str(pre), *pins], check=True)
 JUNK = re.compile(r"^field\d+$")
 got = {k: v[6] for k, v in read_tsv(str(pre) + ".tsv").items() if k[0] != "applet"}
 want = {k: v[6] for k, v in read_tsv(bm).items() if k[0] != "applet"}

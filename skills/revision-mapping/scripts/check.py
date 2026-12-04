@@ -39,6 +39,8 @@ print(f"{rev}: decompile exit {code} (log {log})")
 for line in text.splitlines():
     if re.search(r"warning|note:|dead code|Methods:|error", line, re.I):
         print("  " + line.strip()[:220])
+if code != 0:
+    sys.exit(f"{rev}: decompile failed; nothing to type-check")
 if not (out / "node_modules").exists():
     subprocess.run(["bun", "install"], cwd=out, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=os.name == "nt")
 tsc = REPO / "std" / "node_modules" / "typescript" / "bin" / "tsc"

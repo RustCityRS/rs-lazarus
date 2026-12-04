@@ -25,6 +25,12 @@ Then place the job in one of three scenarios:
 | **S2: far / new generation** | the nearest mapping is ~100 revisions away, or `uncalled.py` shows thousands of uncalled methods, 3-letter names, field multipliers | ~70% of classes, ~20–30% of methods carry over. Most of the rest is new code: name it by behaviour, in subsystem waves |
 | **S3: partial** | a draft already exists | use the draft as the base (`--primary file:...`), add a fresh match as secondary, and work on the residue only |
 
+**A new obfuscator generation** (field multipliers, dummy parameters, several dead copies per
+method, scattered statics) leaves class scores weak even when methods match. Check the class pairs
+of every source side by side before merging and pin the wrong ones (`matcher.md` §pins). Where one
+source keeps a concept only as statics and another as an instance class, pair that class from the
+second.
+
 **Choosing sources.** Match from every candidate (`match.py <S> <T>`, one per candidate,
 concurrently if you can) and keep the one that matches more. Closer is not always better: a
 source that shares a subsystem with the target beats a closer one that lacks it. With two good
@@ -102,14 +108,18 @@ python tasks.py <T> [<T2> ...] --cap 140 --kinds class,field,method --only <pref
 Settle with `templates/consistency-prompt.md`. Report any error found in a hand-made mapping; do
 not fix it silently.
 
-## 5. Async and `sync`
+## 5. Audit `sync` and `maybe_async`
 
-Once names exist (`references/async-sync.md`). Do this for every revision, even when its neighbours
-have no `sync` rows: their having none says nothing about this one.
-1. `check.py ... --async-report`, then `seedblame.py`.
-2. Classify the big seeds, test the candidate rows, and keep only those with a reason that holds.
-3. Report the async count, whether the draw path awaits, and each seed's class (must stay async,
-   or a `sync` row and why), also when no row is needed.
+Once names exist, run both checks for every revision. Follow the [async audit](async-sync.md).
+
+1. Run `check.py ... --async-report` and use `seedblame.py` to find the blocking operations that
+   affect the most callers. For each, establish whether the browser must wait or a `sync` row is safe.
+2. Review the report's frequently called static methods for `maybe_async`. Trace a path that
+   finishes immediately and one that genuinely waits. Include matched methods and new candidates
+   in the target's interface traversal, script dispatch or other hot paths.
+3. Verify the retained rows in the generated client. Report the async count, where the draw path
+   still waits, and the findings for each row kind. If either audit yields no rows, say what you
+   checked and why.
 
 ## 6. Natives
 
@@ -137,6 +147,14 @@ and 289.
   6 consistency workers (~240 disagreements, 52 real fixes).
 - Every revision ended complete at 0 errors. Workers also found an error in hand-made 289
   (OldVis pair swapped), which was reported, then fixed with consent.
+
+**S2: a new lineage (OSRS 1).** The first Old School gamepack: 2007 code under the 2013
+obfuscator, 184 classes, 2,305 dead method copies.
+- 530 (primary) and 289 (secondary, for the instance classes 530 keeps as statics: World, Pix2D,
+  Pix3D) with 60+ pins: ~45 settled by field types and votes, the rest static-only holders kept
+  unpaired. The draft named 163 classes, 1,196 fields and 551 methods at 0 errors.
+- Left: ~2,150 name items in 15 tasks (1,726 missing, 146 conflicts, 271 secondary-only) and
+  ~8,400 params/locals. 517 statics nothing uses need no name (lazarus does not emit them).
 
 **S2/S3: a revision 95 revisions past its reference.** 742, from 647.
 - Its obfuscator keeps an uncalled original beside every method (13,038 uncalled methods), uses

@@ -1,13 +1,19 @@
 """Cross-revision matcher: carries a mapping from a named jar (S) to another revision's jar (T).
 
-usage: python matcher.py S.json S.tsv T.json OUT_PREFIX
+usage: python matcher.py S.json S.tsv T.json OUT_PREFIX [--pins PINS.tsv]
 
 Writes OUT_PREFIX.tsv (rows for T, mapping format) and OUT_PREFIX.match.json (the class, field and
 method correspondences with scores, plus what stayed unmatched).
+
+PINS.tsv settles class pairs the scores get wrong, one `S_CLASS<TAB>T_CLASS` per line (# comments
+allowed). S_CLASS is S's obfuscated name or its mapped name (full path or simple name); `-` for
+S_CLASS keeps T_CLASS unpaired.
 """
 import json, sys, re, time
 from collections import defaultdict, Counter
 from difflib import SequenceMatcher
+
+from deadcode import uncalled_methods
 
 HEADER = "kind\tclass\tmember\tdesc\tslot\tstart\tname\tcomment"
 DESC_CLASS = re.compile(r"L([^;]+);")
@@ -99,9 +105,12 @@ class Side:
 
 
 class Matcher:
-    def __init__(self, S, T, s_rows):
+    def __init__(self, S, T, s_rows, pins=()):
         self.S, self.T = Side(S), Side(T)
         self.s_rows = s_rows
+        # pinned class pairs (S -> T) and T classes that must stay unpaired
+        self.pins = {a: b for a, b in pins if a != "-"}
+        self.unpaired = {b for a, b in pins if a == "-"}
         self.cls = {}      # S class -> T class
         self.fld = {}      # S field key -> T field key
         self.mth = {}      # S method key -> T method key
@@ -109,22 +118,17 @@ class Matcher:
         self.mvotes = {}
         # scattered statics (relocation targets in the source mapping) say nothing about a class
         self.scattered = any("." in r[6] for r in s_rows if r[0] in ("field", "method"))
-        # T methods nothing calls (the obfuscator's leftover originals): never match candidates
-        called = set()
-        for m in T["methods"].values():
-            if m["body"]:
-                for _, _, o, a in m["body"]["code"]:
-                    if o.startswith("Invoke") and a:
-                        called.add((a[1], a[2]))
-        native_classes = {k[0] for k, m in T["methods"].items() if m["access"] & 0x100}
-        self.t_dead = {k for k, m in T["methods"].items()
-                       if is_obf(k[1]) and k[1] not in ("<init>", "<clinit>") and not m["access"] & 0x100
-                       and (k[1], k[2]) not in called and k[0] not in native_classes}
+        # T methods no call reaches (the obfuscator's leftover copies; lazarus leaves them out):
+        # never match candidates
+        self.t_dead = uncalled_methods(T["classes"])
         print(f"T methods never called (left out of matching): {len(self.t_dead)}", flush=True)
         self.dummy_slots = defaultdict(set)  # S method -> slots named dummy
+        self.named_slots = defaultdict(set)  # S method -> slots with a param row
         for r in s_rows:
-            if r[0] == "param" and r[6] == "dummy":
-                self.dummy_slots[(r[1], r[2], r[3])].add(int(r[4]))
+            if r[0] == "param" and r[4].isdigit():
+                self.named_slots[(r[1], r[2], r[3])].add(int(r[4]))
+                if r[6] == "dummy":
+                    self.dummy_slots[(r[1], r[2], r[3])].add(int(r[4]))
 
     # ---------- descriptor translation ----------
     def s_type(self, t):
@@ -181,10 +185,11 @@ class Matcher:
         return inter / tot if tot else 1.0
 
     def match_classes(self, rounds=3):
-        fixed = {n for n in self.S.internal if not is_obf(n.split("/")[-1])}
+        fixed = {n for n in self.S.internal if not is_obf(n.split("/")[-1]) and n not in self.pins}
         for n in fixed:
             if n in self.T.internal:
                 self.cls[n] = n
+        self.cls.update(self.pins)
         for _ in range(rounds):
             sfe = {n: self.class_features(self.S, n, self.s_type) for n in self.S.internal}
             tfe = {n: self.class_features(self.T, n, self.t_type) for n in self.T.internal}
@@ -211,7 +216,7 @@ class Matcher:
                         sc += 4.0 * cv[sn][tn] / tot
                     pairs.append((sc, sn, tn))
             pairs.sort(reverse=True)
-            new, used_t = {}, set()
+            new, used_t = dict(self.pins), set(self.pins.values()) | self.unpaired
             for n in fixed:
                 if n in self.T.internal:
                     new[n] = n
@@ -226,10 +231,36 @@ class Matcher:
 
     # ---------- tokens ----------
     def tokens(self, side_name, m):
+        return self.token_seq(side_name, m)[0]
+
+    @staticmethod
+    def strip_multipliers(toks):
+        """Drop field multipliers (`x * -1598334121`, the obfuscator's per-build constants) so a jar
+        that has them compares with one that does not: an `Ldc:big` with the IMul/LMul it feeds,
+        directly or across the field read or load it multiplies. Returns the kept indices."""
+        keep, skip, n = [], set(), len(toks)
+        for j, t in enumerate(toks):
+            if j in skip:
+                continue
+            if t == "Ldc:big":
+                for span in (1, 2, 3):
+                    if j + span < n and toks[j + span] in ("IMul", "LMul") and all(
+                            toks[j + q].startswith(("GetField", "GetStatic", "ALoad", "ILoad", "LLoad"))
+                            for q in range(1, span)):
+                        skip.add(j + span)
+                        break
+                else:
+                    keep.append(j)
+                continue
+            keep.append(j)
+        return keep
+
+    def token_seq(self, side_name, m):
+        """(tokens, the code index of each token) for a method body, multipliers left out."""
         side = self.S if side_name == "S" else self.T
         out = []
         if not m["body"]:
-            return out
+            return out, []
         inv_f = self.inv_fld if side_name == "T" else None
         inv_m = self.inv_mth if side_name == "T" else None
         typer = self.s_type if side_name == "S" else self.t_type
@@ -267,7 +298,8 @@ class Matcher:
             else:
                 tok = op + (":" + json.dumps(arg, sort_keys=True) if arg is not None else "")
             out.append(tok)
-        return out
+        keep = self.strip_multipliers(out)
+        return [out[j] for j in keep], keep
 
     @property
     def inv_fld(self):
@@ -289,6 +321,17 @@ class Matcher:
             slot += slot_size(p)
         return core, r
 
+    def unnamed_primitive(self, key):
+        """Whether S's method has a primitive parameter its mapping leaves unnamed: possibly a
+        dummy the mapping does not call one, which T may lack."""
+        ps, _ = param_types(key[2])
+        slot = 0 if self.S.jar["methods"][key]["static"] else 1
+        for p in ps:
+            if p in ("I", "B", "Z", "S") and slot not in self.named_slots.get(key, ()):
+                return True
+            slot += slot_size(p)
+        return False
+
     def desc_compatible(self, skey, tkey):
         core, sr = self.core_params(skey)
         tps, tr = param_types(tkey[2])
@@ -298,20 +341,26 @@ class Matcher:
             return False
         core = [self.s_type(p) for p in core]
         tps2 = [self.t_type(p) for p in tps]
+        optional = self.unnamed_primitive(skey)
         extra = len(tps2) - len(core)
-        if extra < 0 or extra > 1:
+        if extra > 1 or extra < (-1 if optional else 0):
             return False
-        # core must be a subsequence of T's params, the extra one primitive
-        i = 0
-        skipped = []
-        for p in tps2:
-            if i < len(core) and (p == core[i] or (("?" in p or "?" in core[i]) and p[:1] == core[i][:1] and p.count("[") == core[i].count("["))):
-                i += 1
-            else:
-                skipped.append(p)
-        if i != len(core):
+        # every core param needs its own T param, in any order (the obfuscator reorders parameters
+        # between builds); the one left over, if any, is T's dummy: a primitive. One unnamed
+        # primitive of S's may go without (a dummy S's mapping does not call one).
+        left, missed = list(tps2), []
+        for p in sorted(core, key=lambda p: "?" in p):     # exact types first
+            i = next((i for i, q in enumerate(left) if q == p), None)
+            if i is None:
+                i = next((i for i, q in enumerate(left) if ("?" in p or "?" in q) and p[:1] == q[:1]
+                          and p.count("[") == q.count("[")), None)
+            if i is None:
+                missed.append(p)
+                continue
+            del left[i]
+        if missed and not (optional and len(missed) == 1 and missed[0] in ("I", "B", "Z", "S") and not left):
             return False
-        return all(p in ("I", "B", "Z", "S") for p in skipped)
+        return all(p in ("I", "B", "Z", "S") for p in left)
 
     def match_methods(self, threshold=0.5):
         S, T = self.S.jar, self.T.jar
@@ -341,6 +390,8 @@ class Matcher:
             if sm["static"]:
                 core, sr = self.core_params(sk)
                 pool = t_static.get((sr[:1], len(core)), []) + t_static.get((sr[:1], len(core) + 1), [])
+                if core and self.unnamed_primitive(sk):
+                    pool += t_static.get((sr[:1], len(core) - 1), [])
                 pool = [tk for tk in pool if (sk[1] == "<clinit>") == (tk[1] == "<clinit>")]
                 if sk[1] == "<clinit>":
                     pool = [tk for tk in pool if tk[0] == self.cls.get(sk[0])]
@@ -402,14 +453,14 @@ class Matcher:
     # ---------- alignment-based votes ----------
     def align(self, sk, tk):
         sm, tm = self.S.jar["methods"][sk], self.T.jar["methods"][tk]
-        st, tt = self.tokens("S", sm), self.tokens("T", tm)
+        (st, si), (tt, ti) = self.token_seq("S", sm), self.token_seq("T", tm)
         sm_ = SequenceMatcher(None, st, tt, autojunk=False)
         pairs = []
         for tag, i1, i2, j1, j2 in sm_.get_opcodes():
             if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
                 w = (1.0 if i2 - i1 >= 4 else 0.4) if tag == "equal" else 0.0
                 for a, b in zip(range(i1, i2), range(j1, j2)):
-                    pairs.append((a, b, w))
+                    pairs.append((si[a], ti[b], w))   # code indices, not token positions
         return pairs
 
     def vote_members(self):
@@ -774,11 +825,36 @@ def write_tsv(path, rows):
             fh.write("\t".join(r) + "\n")
 
 
+def load_pins(path, S, rows):
+    """PINS.tsv lines -> [(S class or '-', T class)], S given by obfuscated or mapped name."""
+    by_name = {}
+    for r in rows:
+        if r[0] == "class" and r[6]:
+            by_name.setdefault(r[6], r[1])
+            by_name.setdefault(r[6].split("/")[-1], r[1])
+    pins = []
+    for n, line in enumerate(open(path, encoding="utf8").read().splitlines(), 1):
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        a, b = line.split()[:2]   # tabs or spaces: class names have neither
+        if a != "-" and a not in S["classes"]:
+            if a not in by_name:
+                sys.exit(f"{path}:{n}: no S class {a!r}")
+            a = by_name[a]
+        pins.append((a, b))
+    return pins
+
+
 def main():
     s_json, s_tsv, t_json, out = sys.argv[1:5]
     S, T = load_jar(s_json), load_jar(t_json)
     rows = load_tsv(s_tsv)
-    m = Matcher(S, T, rows)
+    pins = load_pins(sys.argv[sys.argv.index("--pins") + 1], S, rows) if "--pins" in sys.argv else ()
+    for a, b in pins:
+        if b not in T["classes"]:
+            sys.exit(f"pins: no T class {b!r}")
+    m = Matcher(S, T, rows, pins)
     m.run()
     final, unplaced = m.transfer()
     write_tsv(out + ".tsv", final)
