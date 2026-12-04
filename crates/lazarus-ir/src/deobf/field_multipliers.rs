@@ -216,24 +216,54 @@ pub struct FieldEncoding {
     pub decoder: i64,
 }
 
-/// The only inverse pair among the witnesses, `Err` when there is more than one.
+/// The largest scale a read can fold into its decoder (see [`scaled_factor`]).
+const MAX_SCALE_BITS: u32 = 16;
+
+/// An even read factor that can be a decoder times the read's own scale: `stored * (decoder *
+/// 512)` reads the field times 512, as `field * 512` folds once the obfuscator has put the
+/// decoder in. The scale's factors of two push the top bits out of the decoder, so only an
+/// encoder can prove it: their product is the scale.
+fn scaled_factor(n: i64) -> bool {
+    n != 0 && n & 1 == 0 && n.trailing_zeros() <= MAX_SCALE_BITS && !plain(n)
+}
+
+/// The only encoding the witnesses agree on, `Err` when they give more than one. A read
+/// witnesses an encoder when their product is 1. Only when none is, a [`scaled_factor`]
+/// witnesses a random encoder under which it reads a positive scale of at most 2^16 (`768`
+/// for 742's `sunlight`): a random even read lands that close to zero once in 2^16 tries, and
+/// a plain field's `x * 3` is no encoder. An exact pair goes first because a constant step
+/// witnesses its own negation too (see [`Fields::observe_write`]), which reads a doubled field
+/// as `-2`: 742's `flashTicks`.
 fn unique_pair(
     width: Width,
     writes: &HashSet<i64>,
     reads: &HashSet<i64>,
 ) -> Result<Option<FieldEncoding>, ()> {
-    let mut pairs = writes.iter().flat_map(|&encoder| {
-        reads.iter().filter_map(move |&decoder| {
-            (width.multiply(encoder, decoder) == 1).then_some(FieldEncoding {
-                width,
-                encoder,
-                decoder,
-            })
-        })
-    });
-    match (pairs.next(), pairs.next()) {
-        (first, None) => Ok(first),
-        _ => Err(()),
+    let unique = |witness: &dyn Fn(i64, i64) -> bool| {
+        let mut found = None;
+        for &encoder in writes.iter().filter(|&&n| n & 1 != 0) {
+            for _ in reads.iter().filter(|&&read| witness(encoder, read)) {
+                let codec = FieldEncoding {
+                    width,
+                    encoder,
+                    decoder: width.inverse(encoder),
+                };
+                if found.replace(codec).is_some_and(|f| f != codec) {
+                    return Err(());
+                }
+            }
+        }
+        Ok(found)
+    };
+    match unique(&|encoder, read| width.multiply(encoder, read) == 1)? {
+        Some(codec) => Ok(Some(codec)),
+        None => unique(&|encoder, read| {
+            let scale = width.multiply(encoder, read);
+            read & 1 == 0
+                && scale > 0
+                && scale <= 1 << MAX_SCALE_BITS
+                && random_factor(width, encoder)
+        }),
     }
 }
 
@@ -533,14 +563,14 @@ pub fn decode_field_multipliers_with_encodings(
                     return;
                 };
                 if let Some((factor, value)) = width.product(e)
-                    && obfuscating_factor(factor)
+                    && (obfuscating_factor(factor) || scaled_factor(factor))
                     && let Some(id) = loaded_field(value).and_then(|f| fields.id(f))
                     && fields.widths[id] == width
                 {
-                    if converted.iter().any(|&c| std::ptr::eq(c, e)) {
-                        evidence[id].copy_reads.insert(factor);
-                    } else {
+                    if !converted.iter().any(|&c| std::ptr::eq(c, e)) {
                         evidence[id].reads.insert(factor);
+                    } else if obfuscating_factor(factor) {
+                        evidence[id].copy_reads.insert(factor);
                     }
                 }
             };
@@ -945,6 +975,130 @@ mod tests {
         assert!(evidence.codec(Width::Int, true).is_none());
         evidence.post_increment = true;
         assert!(evidence.codec(Width::Long, true).is_none());
+    }
+
+    /// 742's `exactStartX`: written `x * -978482103`, only ever read as `exactStartX *
+    /// 407630336`, the decoder times 512 folded into one factor.
+    #[test]
+    fn a_read_with_a_folded_scale_proves_the_encoder() {
+        let field = MemberRef {
+            owner: "Child".into(),
+            name: "exactStartX".into(),
+            descriptor: "I".into(),
+            is_interface: false,
+        };
+        let classes = [class(
+            "Child",
+            "java/lang/Object",
+            vec![FieldInfo {
+                access_flags: AccessFlags(0),
+                name: "exactStartX".into(),
+                descriptor: "I".into(),
+                constant_value: None,
+                signature: None,
+            }],
+        )];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let input = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let this = IrExpr::This("Child".into());
+        let read = IrExpr::GetField {
+            field: field.clone(),
+            receiver: Box::new(this.clone()),
+            ty: IrType::Int,
+        };
+        let put = |value| IrStmt::PutField {
+            field: field.clone(),
+            receiver: this.clone(),
+            value,
+        };
+        let decode = |read_factor| {
+            let mut methods = [vec![method(
+                vec![put(binary(
+                    BinOp::IMul,
+                    input.clone(),
+                    IrExpr::IntConst(-978482103),
+                ))],
+                binary(BinOp::IMul, read.clone(), IrExpr::IntConst(read_factor)),
+            )]];
+            let encodings =
+                decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+            let [method] = &methods[0][..] else {
+                unreachable!()
+            };
+            (encodings, method.blocks[0].clone())
+        };
+
+        let (encodings, block) = decode(407630336);
+        assert_eq!(
+            encodings.get(&("Child".into(), "exactStartX".into(), "I".into())),
+            Some(&FieldEncoding {
+                width: Width::Int,
+                encoder: -978482103,
+                decoder: -2054412807,
+            })
+        );
+        assert_eq!(block.stmts, vec![put(input.clone())]);
+        assert_eq!(
+            block.terminator,
+            IrTerminator::Return(Some(binary(
+                BinOp::IMul,
+                read.clone(),
+                IrExpr::IntConst(512)
+            )))
+        );
+
+        // Any small scale: 742's `sunlight` is read times 768, its encoder times the factor.
+        let (_, block) = decode((-2054412807_i32).wrapping_mul(768));
+        assert_eq!(
+            block.terminator,
+            IrTerminator::Return(Some(binary(
+                BinOp::IMul,
+                read.clone(),
+                IrExpr::IntConst(768)
+            )))
+        );
+
+        // An even factor whose product with the encoder is no small scale proves nothing.
+        assert!(decode(407630336 + 1024).0.is_empty());
+    }
+
+    #[test]
+    fn a_scaled_read_needs_a_random_encoder() {
+        let mut evidence = Evidence::default();
+        // A plain field: `f = x * 3`, read `f * 1431655766`, which is 2 times 3's inverse.
+        evidence.writes.insert(3);
+        evidence.reads.insert(1431655766);
+        assert!(evidence.codec(Width::Int, false).is_none());
+        // The same read beside its exact inverse is one encoding, not two.
+        evidence.reads.insert(-1431655765);
+        assert_eq!(
+            evidence.codec(Width::Int, false).map(|c| c.decoder),
+            Some(-1431655765)
+        );
+
+        // 742's `flashTicks`: `flashTicks -= 1` witnesses the encoder and its negation, and the
+        // field is read times 1, 2 and 5. The exact pair settles it.
+        let (encoder, decoder) = (-254772903, 34488041);
+        assert_eq!(Width::Int.multiply(encoder, decoder), 1);
+        let mut evidence = Evidence::default();
+        evidence.writes.extend([encoder, -encoder]);
+        evidence.reads.extend([decoder, 2 * decoder, 5 * decoder]);
+        assert_eq!(
+            evidence.codec(Width::Int, false).map(|c| c.encoder),
+            Some(encoder)
+        );
+        // Without it, the scaled read alone still decodes it, under the positive scale.
+        evidence.reads = HashSet::from([2 * decoder]);
+        assert_eq!(
+            evidence.codec(Width::Int, false).map(|c| c.encoder),
+            Some(encoder)
+        );
     }
 
     #[test]
