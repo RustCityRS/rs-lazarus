@@ -1,4 +1,5 @@
 import { GLX as E, GlUnsupported } from './GlEnums';
+import { stretchRegion } from './FramebufferCopy';
 import type { TextureTarget } from './GlState';
 import type GpuDevice from './GpuDevice';
 
@@ -372,7 +373,7 @@ export class TextureObject {
 
     /** Stores the texture at `x` x `y` its GL size from its next realization (contents undefined, as a new target's). */
     setRenderScale(x: number, y: number): void {
-        if (this.renderScale !== null && this.renderScale.x === x && this.renderScale.y === y) return;
+        if ((this.renderScale?.x ?? 1) === x && (this.renderScale?.y ?? 1) === y) return;
         this.renderScale = x === 1 && y === 1 ? null : { x, y };
         this.version++;
     }
@@ -524,9 +525,12 @@ export class TextureObject {
             this.version++;
             return 0;
         }
-        const target = img.detached?.texture ?? (this.residentDevice === gpu ? this.gpu : null);
+        let target = img.detached?.texture ?? (this.residentDevice === gpu ? this.gpu : null);
         if (gpu === null || target === null) return 0;
-        if (target === this.gpu && this.scaledResident) throw new Error('WebGpuGL: glTexSubImage into supersampled render target ' + this.name);
+        if (target === this.gpu && this.scaledResident) {
+            this.setRenderScale(1, 1);
+            target = this.realize(gpu, true);
+        }
         const is3d = this.target === E.GL_TEXTURE_3D;
         const extent = { width, height, depthOrArrayLayers: depth };
         const destination = { texture: target, mipLevel: img.detached ? 0 : level, origin: { x, y, z: is3d ? z : img.detached ? 0 : face } };
@@ -621,9 +625,15 @@ export class TextureObject {
                         );
                     } else {
                         if (!resident) throw new Error('WebGpuGL: missing resident texture level');
-                        const source = img.detached ? { texture: img.detached.texture } : { texture: resident, mipLevel: level, origin };
-                        gpu.endPass();
-                        gpu.getEncoder().copyTextureToTexture(source, destination, extent);
+                        if (level === 0 && resident === this.gpu && this.scaledResident) {
+                            // A CPU update or new mip chain needs the whole resolved image on the logical grid.
+                            const region = { level: 0, layer: face, width: img.width, height: img.height };
+                            stretchRegion(gpu, { ...region, texture: resident }, { ...region, texture }, 0, 0, img.width, img.height, 0, 0, img.width, img.height, 'nearest');
+                        } else {
+                            const source = img.detached ? { texture: img.detached.texture } : { texture: resident, mipLevel: level, origin };
+                            gpu.endPass();
+                            gpu.getEncoder().copyTextureToTexture(source, destination, extent);
+                        }
                     }
                     if (img.data !== null || img.detached) changes.push({ face, level, image: { ...img, data: null, detached: undefined } });
                 }

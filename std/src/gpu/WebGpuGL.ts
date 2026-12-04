@@ -943,7 +943,7 @@ export default class WebGpuGL implements GL {
         if (!color && !depth) return;
         if (color && this.drawFramebuffer === null && s.drawBuffer !== E.GL_BACK && s.drawBuffer !== E.GL_BACK_LEFT) throw notYet('H2', 'glClear with draw buffer ' + s.drawBuffer);
         const host = this.requireHost();
-        const t = host.targets();
+        let t = host.targets();
         let rect = this.clearRect;
         rect.x = 0;
         rect.y = 0;
@@ -958,6 +958,17 @@ export default class WebGpuGL implements GL {
         const alpha = t.alphaBits === 0 ? 1 : c[3];
         const full = rect.x === 0 && rect.y === 0 && rect.width === t.width && rect.height === t.height;
         if (full && (!color || s.colorMask === 15)) {
+            // A fixed-size D3D scene keeps its MSAA surfaces across display resizes. A full colour
+            // and depth clear is the point at which both can adopt the new pixel grid without losing data.
+            if (color && depth && t.sampleCount > 1 && this.drawFramebuffer?.bottomUp === false) {
+                const window = this.windowTargets();
+                const attachment = this.drawFramebuffer.color[0];
+                if (attachment && 'renderbuffer' in attachment && t.logicalWidth === window.logicalWidth && t.logicalHeight === window.logicalHeight
+                    && (t.width !== window.width || t.height !== window.height)) {
+                    attachment.renderbuffer.matchStorage(host.gpu, window.width, window.height);
+                    t = host.targets();
+                }
+            }
             t.beginPass(color ? { r: c[0], g: c[1], b: c[2], a: alpha } : null, depth ? s.clearDepth : null);
         } else {
             const cc = this.clearColorScratch;
@@ -2829,8 +2840,20 @@ export default class WebGpuGL implements GL {
         window.flushUi();
         const size = { width: window.logicalWidth, height: window.logicalHeight, level: 0, layer: 0 };
         const src = this.readFramebuffer ? this.readFramebuffer.readSource(gpu) : { ...size, texture: window.resolved() };
+        if (!src) return false;
+        // D3D9 resolves a whole multisampled surface into an equally sized single-sample texture.
+        // Keep its storage on the source's pixel grid so post-processing can sample every resolved texel.
+        if (src.texture.sampleCount > 1 && sx === 0 && sy === 0 && dx === 0 && dy === 0 &&
+            sw === src.width && sh === src.height && dw === sw && dh === sh) {
+            const attachment = this.drawFramebuffer?.color[0];
+            if (attachment && 'texture' in attachment && attachment.level === 0 && attachment.texture.target === E.GL_TEXTURE_2D &&
+                attachment.texture.images[0].size === 1) {
+                const image = attachment.texture.baseImage();
+                if (image?.width === dw && image.height === dh) attachment.texture.setRenderScale(src.texture.width / sw, src.texture.height / sh);
+            }
+        }
         const dst = this.drawFramebuffer ? this.drawFramebuffer.drawDestination(gpu) : { ...size, texture: window.backTexture };
-        return !!src && !!dst && stretchRegion(gpu, src, dst, sx, sy, sw, sh, dx, dy, dw, dh, linear ? 'linear' : 'nearest');
+        return !!dst && stretchRegion(gpu, src, dst, sx, sy, sw, sh, dx, dy, dw, dh, linear ? 'linear' : 'nearest');
     }
 
     /** IDirect3DDevice9::SetRenderTarget uses D3D's top-down surface storage for offscreen draws as well. */

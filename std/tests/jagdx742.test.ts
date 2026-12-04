@@ -6,6 +6,7 @@ import { GLX as GL } from '../src/gpu/GlEnums';
 import GpuDevice from '../src/gpu/GpuDevice';
 import IndexedRenderer from '../src/gpu/IndexedRenderer';
 import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
+import SurfaceTargets from '../src/gpu/SurfaceTargets';
 import { PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
 import WebGpuGL from '../src/gpu/WebGpuGL';
 import { WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory } from '../src/gpu/WebGpuDrawableFactory';
@@ -320,5 +321,52 @@ test('destroying a drawable releases framebuffer storage still owned by its cont
     } finally {
         destroyFrame.mockRestore();
         destroyBuffer.mockRestore();
+    }
+});
+
+test('DirectX preserves the display pixel grid only for a full same-size MSAA texture resolve', () => {
+    const pass = { setPipeline() {}, setBindGroup() {}, setViewport() {}, setScissorRect() {}, draw() {}, end() {} };
+    const gpu = {
+        endPass() {}, getEncoder: () => ({ beginRenderPass: () => pass, copyTextureToTexture() {} }), uniform: () => ({ buffer: {}, offset: 0 }),
+        device: { createShaderModule() {}, createBindGroup() {}, createRenderPipeline: () => ({ getBindGroupLayout() {} }) }
+    } as unknown as GpuDevice;
+    const window = new SurfaceTargets(gpu, 4, 0);
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, { gpu, alphaBits: 0, targets: () => window, front() { throw new Error(); } });
+    gl.glBindFramebufferEXT(GL.GL_READ_FRAMEBUFFER_EXT, gl.createDirect3DFramebuffer());
+    gl.glBindFramebufferEXT(GL.GL_DRAW_FRAMEBUFFER_EXT, gl.createDirect3DFramebuffer());
+    gl.glBindTexture(GL.GL_TEXTURE_2D, 1);
+    gl.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR);
+    gl.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, 8, 6, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, null);
+    gl.glFramebufferTexture2DEXT(GL.GL_DRAW_FRAMEBUFFER_EXT, GL.GL_COLOR_ATTACHMENT0_EXT, GL.GL_TEXTURE_2D, 1, 0);
+    const texture = gl.samplerTexture(0, '2d')!;
+    const version = texture.version;
+    const image = (width: number, height: number, sampleCount: number) => ({
+        width: 8, height: 6, layer: 0, level: 0,
+        texture: { width, height, sampleCount, format: 'rgba8unorm', createView() {} } as unknown as GPUTexture
+    });
+    const read = spyOn(FramebufferObject.prototype, 'readSource').mockReturnValue(image(16, 12, 4));
+    const draw = spyOn(FramebufferObject.prototype, 'drawDestination').mockReturnValue(image(8, 6, 1));
+    const scale = spyOn(texture, 'setRenderScale');
+    try {
+        expect(gl.stretchDirect3DSurfaces(1, 0, 7, 6, 1, 0, 7, 6, false)).toBe(true);
+        expect(gl.stretchDirect3DSurfaces(0, 0, 8, 6, 0, 0, 4, 3, false)).toBe(true);
+        const resolve = () => gl.stretchDirect3DSurfaces(0, 0, 8, 6, 0, 0, 8, 6, false);
+        read.mockReturnValue(image(8, 6, 1));
+        expect(resolve()).toBe(true);
+        expect(scale).not.toHaveBeenCalled();
+        read.mockReturnValue(image(16, 12, 4));
+        expect(resolve()).toBe(true);
+        expect(scale).toHaveBeenLastCalledWith(2, 2);
+        expect(resolve()).toBe(true);
+        expect(texture.version).toBe(version + 1);
+        read.mockReturnValue(image(8, 6, 4));
+        expect(resolve()).toBe(true);
+        expect(scale).toHaveBeenLastCalledWith(1, 1);
+        expect(resolve()).toBe(true);
+        expect(texture.version).toBe(version + 2);
+    } finally {
+        scale.mockRestore();
+        draw.mockRestore();
+        read.mockRestore();
     }
 });

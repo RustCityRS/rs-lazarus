@@ -18,11 +18,18 @@ struct Copy { src: vec4f, dst: vec4f, scale: vec4f, bias: vec4f }
     let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
     return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
 }
+// Map a destination texel to the normalized source rectangle used by both copy operations.
+fn sampleSource(position: vec2f) -> vec4f {
+    let local = (position - copy.dst.xy) / copy.dst.zw;
+    return textureSampleLevel(window, linearSampler, copy.src.xy + local * copy.src.zw, 0);
+}
+// glCopyTexSubImage applies GL's pixel-transfer scale, bias and clamp.
 @fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    // dst: the texel rectangle (x, y, width, height); src: the window region in normalized coordinates (u0, v0, du, dv).
-    let local = (position.xy - copy.dst.xy) / copy.dst.zw;
-    // GL's pixel transfer: each component scaled, biased and clamped.
-    return clamp(textureSampleLevel(window, linearSampler, copy.src.xy + local * copy.src.zw, 0) * copy.scale + copy.bias, vec4f(0), vec4f(1));
+    return clamp(sampleSource(position.xy) * copy.scale + copy.bias, vec4f(0), vec4f(1));
+}
+// Framebuffer blits and D3D9 StretchRect preserve the range of floating-point attachments.
+@fragment fn blit(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    return sampleSource(position.xy);
 }`;
 
 /** GL's pixel transfer colour scale and bias (RGBA). */
@@ -45,7 +52,7 @@ const WINDOW: CopySource = { level: 0, layer: 0, bottomUp: false };
 /**
  * Copies the window rectangle (x, y, width, height) in GL coordinates of a `windowWidth` x `windowHeight` window,
  * held by `window` at any scale, to texels (xoffset, yoffset) of `dest` (mip `level`, array layer `layer`), the
- * window's GL row y going to texel row yoffset.
+ * window's GL row y going to texel row yoffset. Pass null for a framebuffer blit without GL pixel transfer.
  */
 export function copyWindowToTexture(
     gpu: GpuDevice,
@@ -61,7 +68,7 @@ export function copyWindowToTexture(
     y: number,
     width: number,
     height: number,
-    transfer: PixelTransfer = IDENTITY,
+    transfer: PixelTransfer | null = IDENTITY,
     source: CopySource = WINDOW,
     filter: GPUFilterMode = 'linear'
 ): void {
@@ -69,7 +76,8 @@ export function copyWindowToTexture(
     const device = gpu.device;
     let byFormat = programs.get(device);
     if (!byFormat) programs.set(device, (byFormat = new Map()));
-    const key = dest.format + '/' + dest.sampleCount + '/' + filter;
+    const fragment = transfer === null ? 'blit' : 'fragment';
+    const key = dest.format + '/' + dest.sampleCount + '/' + filter + '/' + fragment;
     let program = byFormat.get(key);
     if (!program) {
         const module = device.createShaderModule({ label: 'gl-copy-tex-image', code: shaderSource });
@@ -79,7 +87,7 @@ export function copyWindowToTexture(
                 layout: 'auto',
                 multisample: { count: dest.sampleCount },
                 vertex: { module, entryPoint: 'vertex' },
-                fragment: { module, entryPoint: 'fragment', targets: [{ format: dest.format }] }
+                fragment: { module, entryPoint: fragment, targets: [{ format: dest.format }] }
             }),
             sampler: device.createSampler({ minFilter: filter, magFilter: filter, addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' })
         };
@@ -88,7 +96,7 @@ export function copyWindowToTexture(
     const { pipeline, sampler } = program;
     // GL row y of the window is at normalized v = 1 - y / windowHeight of the top-down buffer; an attachment keeps it
     // at v = y / height.
-    const { pixelScale: k, pixelBias: b } = transfer;
+    const { pixelScale: k, pixelBias: b } = transfer ?? IDENTITY;
     const v0 = source.bottomUp ? y / windowHeight : 1 - y / windowHeight;
     const dv = source.bottomUp ? height / windowHeight : -height / windowHeight;
     const data = Float32Array.of(x / windowWidth, v0, width / windowWidth, dv, xoffset, yoffset, width, height, k[0], k[1], k[2], k[3], b[0], b[1], b[2], b[3]);
@@ -209,7 +217,7 @@ export function stretchRegion(gpu: GpuDevice, source: AttachmentRegion, dest: At
     // destination texels).
     const kx = dw / sw,
         ky = dh / sh;
-    copyWindowToTexture(gpu, src.texture, src.width * kx, src.height * ky, dst.texture, dst.level, dst.layer, dx0, dy0, sx0 * kx, sy0 * ky, dw, dh, IDENTITY, {
+    copyWindowToTexture(gpu, src.texture, src.width * kx, src.height * ky, dst.texture, dst.level, dst.layer, dx0, dy0, sx0 * kx, sy0 * ky, dw, dh, null, {
         level: src.level,
         layer: src.layer,
         bottomUp: true
