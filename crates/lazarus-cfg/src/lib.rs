@@ -727,7 +727,21 @@ impl<'a> StructCtx<'a> {
                         }
                     }
                 }
-                let mut exit_block = if non_terminal_exits.len() <= 1 {
+                let mut exit_block = if let Some(latch) =
+                    self.exits_to_enclosing_latch(cur, loop_set, loop_stack)
+                    && non_terminal_exits.iter().all(|&e| {
+                        dominates(self.doms, cur, e)
+                            && self.pre_break_converges_to(
+                                cur,
+                                e,
+                                Some(latch),
+                                loop_set,
+                                active_ex_edges,
+                                loop_stack,
+                            ) != PreBreakOutcome::Invalid
+                    }) {
+                    Some(latch)
+                } else if non_terminal_exits.len() <= 1 {
                     non_terminal_exits.into_iter().next()
                 } else {
                     // Handle pre-`break` tail blocks (e.g. `found = true; break;` or
@@ -1026,6 +1040,40 @@ impl<'a> StructCtx<'a> {
         }
 
         Some(out)
+    }
+
+    /// The enclosing loop's `for` latch when this loop's own test leaves for it: `for (...) {
+    /// for (...) { ... } i += 32; }` compiles the inner loop's failing condition to a jump to
+    /// `i += 32`, the statement after the inner loop. That is where the inner loop ends, not a
+    /// `continue outer` (which also jumps there, from inside the body). The test is the header's
+    /// branch (`while`/`for`) or the branch of a block that jumps back (`do`/`while`).
+    fn exits_to_enclosing_latch(
+        &self,
+        header: u32,
+        loop_set: &BTreeSet<u32>,
+        loop_stack: &[LoopFrame],
+    ) -> Option<u32> {
+        let latch = loop_stack.last()?.latch?;
+        if loop_stack
+            .iter()
+            .any(|f| f.header == latch || f.exit == Some(latch))
+        {
+            return None;
+        }
+        let tests_leave = |b: u32| {
+            matches!(
+                self.block_map.get(&b).map(|b| &b.terminator),
+                Some(IrTerminator::CondBranch { true_target, false_target, .. })
+                    if (*true_target == latch && loop_set.contains(false_target))
+                        || (*false_target == latch && loop_set.contains(true_target))
+            )
+        };
+        let latches = self
+            .back_edges
+            .get(&header)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        (tests_leave(header) || latches.iter().any(|&l| tests_leave(l))).then_some(latch)
     }
 
     /// Resolves a single post-loop continuation `M` (or `None` if all exits are pre-`break`/terminal
@@ -2575,14 +2623,8 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                 then_body,
                 else_body,
             } if !else_body.is_empty() && always_terminates(&then_body) => {
-                // If both branches terminate and `then_body` is a deeper nested chain than `else_body`,
-                // keep the shallower leaf in the `if` guard and flatten the deeper chain below it.
                 let prefer_else_guard = always_terminates(&else_body)
-                    && (if_nesting_depth(&then_body) > if_nesting_depth(&else_body)
-                        || (if_nesting_depth(&then_body) == if_nesting_depth(&else_body)
-                            && cond_is_negative(&cond)
-                            && !cond_is_negative(&cond.clone().invert())
-                            && then_body.len() >= else_body.len()));
+                    && swap_exiting_arms(&cond, &then_body, &else_body);
                 if prefer_else_guard {
                     out.push(StructuredStmt::If {
                         cond: cond.invert(),
@@ -3180,14 +3222,7 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
             && definitely_exits_or_continues(&out[i + 1..])
         {
             let tail = &out[i + 1..];
-            let then_depth = if_nesting_depth(then_body);
-            let tail_depth = if_nesting_depth(tail);
-            let should_unwind = then_depth > tail_depth
-                || (then_depth == tail_depth
-                    && cond_is_negative(cond)
-                    && !cond_is_negative(&cond.clone().invert())
-                    && then_body.len() >= tail.len());
-            if should_unwind {
+            if swap_exiting_arms(cond, then_body, tail) {
                 seq.push(StructuredStmt::If {
                     cond: cond.clone().invert(),
                     then_body: tail.to_vec(),
@@ -3203,6 +3238,23 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
     }
 
     *stmts = seq;
+}
+
+/// Whether `if (c) { a } else { b }` (or a guard `if (c) { a }` and the statements `b` after it),
+/// where both leave, reads better as `if (!c) { b } a`. A deeper `a` flattens below a shallow
+/// guard. An `a` that goes round the loop again is the rest of the body after a guard that
+/// leaves it: `if (hit) { found = 1; break; } i += 128;`, where the `continue` drops and the step
+/// can become the `for` update. Otherwise a negative test turns positive.
+fn swap_exiting_arms(cond: &IrCondition, a: &[StructuredStmt], b: &[StructuredStmt]) -> bool {
+    let (depth_a, depth_b) = (if_nesting_depth(a), if_nesting_depth(b));
+    if depth_a != depth_b {
+        return depth_a > depth_b;
+    }
+    let loops_on = |s: &[StructuredStmt]| matches!(s.last(), Some(StructuredStmt::Continue));
+    if loops_on(a) != loops_on(b) {
+        return loops_on(a);
+    }
+    cond_is_negative(cond) && !cond_is_negative(&cond.clone().invert()) && a.len() >= b.len()
 }
 
 fn if_nesting_depth(stmts: &[StructuredStmt]) -> usize {
@@ -4795,5 +4847,188 @@ mod tests {
             }),
         };
         assert!(!has_do_while(&polished(labeled)));
+    }
+
+    fn local(slot: u16) -> IrExpr {
+        IrExpr::Local(
+            LocalVar {
+                slot,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        )
+    }
+
+    fn set(slot: u16, value: IrExpr) -> IrStmt {
+        IrStmt::AssignLocal {
+            dst: LocalVar {
+                slot,
+                bucket: TypeBucket::Int,
+            },
+            value,
+        }
+    }
+
+    fn bump(slot: u16) -> IrStmt {
+        set(
+            slot,
+            IrExpr::BinOp {
+                op: lazarus_ir::BinOp::IAdd,
+                lhs: Box::new(local(slot)),
+                rhs: Box::new(IrExpr::IntConst(1)),
+                ty: IrType::Int,
+            },
+        )
+    }
+
+    /// `slot < 10`, branching to `body` or `out`
+    fn test_below_10(id: u32, slot: u16, body: u32, out: u32) -> IrBlock {
+        mk_block(
+            id,
+            IrTerminator::CondBranch {
+                cond: IrCondition::IntCmp {
+                    op: CmpOp::Lt,
+                    lhs: local(slot),
+                    rhs: IrExpr::IntConst(10),
+                },
+                true_target: body,
+                false_target: out,
+            },
+            vec![],
+        )
+    }
+
+    fn block(id: u32, stmts: Vec<IrStmt>, terminator: IrTerminator) -> IrBlock {
+        IrBlock {
+            stmts,
+            ..mk_block(id, terminator, vec![])
+        }
+    }
+
+    fn structured(blocks: Vec<IrBlock>) -> Vec<StructuredStmt> {
+        structure_method(&IrMethod {
+            class_name: "Test".into(),
+            method_name: "loops".into(),
+            descriptor: "()V".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Void,
+            blocks,
+            locals: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+        })
+    }
+
+    /// The statements as `v<slot>` assignments, `for(init;step)`, `while`, `loop`, `if`, jumps.
+    fn shape(stmts: &[StructuredStmt]) -> String {
+        let slot = |st: &IrStmt| match st {
+            IrStmt::AssignLocal { dst, .. } => format!("v{}", dst.slot),
+            _ => "ir".into(),
+        };
+        let parts: Vec<String> = stmts
+            .iter()
+            .map(|s| match s {
+                StructuredStmt::Ir(st) => slot(st),
+                StructuredStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } if else_body.is_empty() => format!("if {{ {} }}", shape(then_body)),
+                StructuredStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => format!(
+                    "if {{ {} }} else {{ {} }}",
+                    shape(then_body),
+                    shape(else_body)
+                ),
+                StructuredStmt::For {
+                    init, step, body, ..
+                } => format!(
+                    "for({};{}) {{ {} }}",
+                    init.as_deref().map(slot).unwrap_or_default(),
+                    step.as_deref().map(slot).unwrap_or_default(),
+                    shape(body)
+                ),
+                StructuredStmt::While { body, .. } => format!("while {{ {} }}", shape(body)),
+                StructuredStmt::Loop { body } => format!("loop {{ {} }}", shape(body)),
+                StructuredStmt::Labeled { label, body } => {
+                    format!("L{label}: {}", shape(std::slice::from_ref(body)))
+                }
+                StructuredStmt::Break => "break".into(),
+                StructuredStmt::BreakLabel(l) => format!("break L{l}"),
+                StructuredStmt::Continue => "continue".into(),
+                StructuredStmt::ContinueLabel(l) => format!("continue L{l}"),
+                StructuredStmt::Return(_) => "return".into(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        parts.join(" ")
+    }
+
+    #[test]
+    fn an_inner_loop_ends_at_the_outer_loops_step() {
+        // for (i...) { for (j...) { for (k...) { w = 1; } } }, each test at the bottom: an
+        // inner test fails into the step of the loop around it
+        let blocks = vec![
+            block(0, vec![set(1, IrExpr::IntConst(0))], IrTerminator::Goto(9)),
+            block(1, vec![set(2, IrExpr::IntConst(0))], IrTerminator::Goto(7)),
+            block(2, vec![set(5, IrExpr::IntConst(0))], IrTerminator::Goto(4)),
+            block(
+                3,
+                vec![set(3, IrExpr::IntConst(1)), bump(5)],
+                IrTerminator::Goto(4),
+            ),
+            test_below_10(4, 5, 3, 6),
+            block(6, vec![bump(2)], IrTerminator::Goto(7)),
+            test_below_10(7, 2, 2, 8),
+            block(8, vec![bump(1)], IrTerminator::Goto(9)),
+            test_below_10(9, 1, 1, 10),
+            mk_block(10, IrTerminator::Return(None), vec![]),
+        ];
+        assert_eq!(
+            shape(&structured(blocks)),
+            "for(v1;v1) { for(v2;v2) { for(v5;v5) { v3 } } } return"
+        );
+    }
+
+    #[test]
+    fn a_break_out_of_an_inner_loop_lands_before_the_outer_loops_step() {
+        // for (i = 0; i < 10; i++) {
+        //     v = 0;
+        //     for (y = 0; y < 10; y++) { if (hit) { v = 1; break; } }
+        //     w = v;
+        // }
+        // with `hit` tested as `h == 0` going on to `y++`, as javac writes `if (hit)`
+        let blocks = vec![
+            block(0, vec![set(1, IrExpr::IntConst(0))], IrTerminator::Goto(7)),
+            block(
+                1,
+                vec![set(4, IrExpr::IntConst(0)), set(2, IrExpr::IntConst(0))],
+                IrTerminator::Goto(4),
+            ),
+            mk_block(
+                2,
+                IrTerminator::CondBranch {
+                    cond: dummy_cond(),
+                    true_target: 6,
+                    false_target: 3,
+                },
+                vec![],
+            ),
+            block(3, vec![set(4, IrExpr::IntConst(1))], IrTerminator::Goto(5)),
+            test_below_10(4, 2, 2, 5),
+            block(5, vec![set(3, local(4)), bump(1)], IrTerminator::Goto(7)),
+            block(6, vec![bump(2)], IrTerminator::Goto(4)),
+            test_below_10(7, 1, 1, 8),
+            mk_block(8, IrTerminator::Return(None), vec![]),
+        ];
+        assert_eq!(
+            shape(&structured(blocks)),
+            "for(v1;v1) { v4 for(v2;v2) { if { v4 break } } v3 } return"
+        );
     }
 }

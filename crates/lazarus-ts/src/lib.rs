@@ -10553,7 +10553,15 @@ impl<'a> MethodEmitCtx<'a> {
                 let before = self.non_null.clone();
                 let c = self.emit_cond(cond)?;
                 let step_s = match step {
-                    Some(st) => self.emit_ir_stmt_inline(st)?,
+                    Some(st) => match counting_step(cond, st) {
+                        Some((lv, by))
+                            if by != 1 && by != -1 && !self.address_locals.contains(&lv) =>
+                        {
+                            let (sign, by) = if by < 0 { ('-', -by) } else { ('+', by) };
+                            format!("{} {sign}= {by}", self.local_name(lv))
+                        }
+                        _ => self.emit_ir_stmt_inline(st)?,
+                    },
                     None => String::new(),
                 };
                 let _ = writeln!(out, "{pad}for ({init_s}; {c}; {step_s}) {{");
@@ -13806,6 +13814,60 @@ impl<'a> MethodEmitCtx<'a> {
     }
 }
 
+/// The counter and amount of a `for` step `i = (i + 32) | 0` whose test bounds `i` on the side it
+/// moves (`i <= 384`, `i < n`; `i >= 0` going down): the step is written `i += 32`, without
+/// `| 0`, as a `+ 1` step is written `i++`. A constant bound must leave room for the last step.
+fn counting_step(cond: &IrCondition, step: &IrStmt) -> Option<(LocalVar, i32)> {
+    let IrStmt::AssignLocal {
+        dst,
+        value: IrExpr::BinOp { op, lhs, rhs, .. },
+    } = step
+    else {
+        return None;
+    };
+    let by = match (op, lhs.as_ref(), rhs.as_ref()) {
+        (BinOp::IAdd, IrExpr::Local(l, _), IrExpr::IntConst(c))
+        | (BinOp::IAdd, IrExpr::IntConst(c), IrExpr::Local(l, _))
+            if l == dst =>
+        {
+            *c
+        }
+        (BinOp::ISub, IrExpr::Local(l, _), IrExpr::IntConst(c)) if l == dst => c.checked_neg()?,
+        _ => return None,
+    };
+    let IrCondition::IntCmp { op, lhs, rhs } = cond else {
+        return None;
+    };
+    // `i OP bound`, turned around when the counter is on the right
+    let (op, bound) = match (lhs, rhs) {
+        (IrExpr::Local(l, _), b) if l == dst => (*op, b),
+        (b, IrExpr::Local(l, _)) if l == dst => (
+            match op {
+                CmpOp::Lt => CmpOp::Gt,
+                CmpOp::Le => CmpOp::Ge,
+                CmpOp::Gt => CmpOp::Lt,
+                CmpOp::Ge => CmpOp::Le,
+                other => *other,
+            },
+            b,
+        ),
+        _ => return None,
+    };
+    // the largest value the counter has before a step that the test lets through, moving `by`
+    let last = |k: i32| match op {
+        CmpOp::Lt if by > 0 => Some(i64::from(k) - 1),
+        CmpOp::Le if by > 0 => Some(i64::from(k)),
+        CmpOp::Gt if by < 0 => Some(i64::from(k) + 1),
+        CmpOp::Ge if by < 0 => Some(i64::from(k)),
+        _ => None,
+    };
+    let fits = match bound {
+        IrExpr::IntConst(k) => last(*k).is_some_and(|v| i32::try_from(v + i64::from(by)).is_ok()),
+        _ => last(0).is_some(),
+    };
+    (by != 0 && by != i32::MIN && fits).then_some((*dst, by))
+}
+
 fn stack_reg_name(reg: StackReg) -> String {
     let suffix = match reg.bucket {
         TypeBucket::Int => "i",
@@ -16233,4 +16295,83 @@ fn all_writes_bool_compatible(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    fn i() -> IrExpr {
+        IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        )
+    }
+
+    fn step(op: BinOp, by: i32) -> IrStmt {
+        IrStmt::AssignLocal {
+            dst: LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            value: IrExpr::BinOp {
+                op,
+                lhs: Box::new(i()),
+                rhs: Box::new(IrExpr::IntConst(by)),
+                ty: IrType::Int,
+            },
+        }
+    }
+
+    fn test(op: CmpOp, lhs: IrExpr, rhs: IrExpr) -> IrCondition {
+        IrCondition::IntCmp { op, lhs, rhs }
+    }
+
+    fn by(cond: IrCondition, st: IrStmt) -> Option<i32> {
+        counting_step(&cond, &st).map(|(_, by)| by)
+    }
+
+    #[test]
+    fn a_step_toward_the_bound_of_its_test_needs_no_wrap() {
+        let n = || {
+            IrExpr::Local(
+                LocalVar {
+                    slot: 2,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            )
+        };
+        let k = IrExpr::IntConst;
+        assert_eq!(
+            by(test(CmpOp::Le, i(), k(384)), step(BinOp::IAdd, 32)),
+            Some(32)
+        );
+        assert_eq!(
+            by(test(CmpOp::Gt, i(), k(0)), step(BinOp::ISub, 3)),
+            Some(-3)
+        );
+        assert_eq!(by(test(CmpOp::Gt, n(), i()), step(BinOp::IAdd, 8)), Some(8));
+        // moving away from the bound, or with no bound, the counter can wrap
+        assert_eq!(by(test(CmpOp::Ge, i(), k(0)), step(BinOp::IAdd, 32)), None);
+        assert_eq!(by(test(CmpOp::Ne, i(), n()), step(BinOp::IAdd, 32)), None);
+        // a constant bound must leave room for the last step
+        assert_eq!(
+            by(
+                test(CmpOp::Lt, i(), k(i32::MAX - 31)),
+                step(BinOp::IAdd, 32)
+            ),
+            Some(32)
+        );
+        assert_eq!(
+            by(
+                test(CmpOp::Le, i(), k(i32::MAX - 31)),
+                step(BinOp::IAdd, 32)
+            ),
+            None
+        );
+    }
 }
