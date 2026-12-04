@@ -2,6 +2,7 @@
 *.js linguist-detectable=false
 *.mjs linguist-detectable=false
 *.java linguist-detectable=false
+*.test.ts linguist-detectable=false
 
 # Auto-detect text files, normalize to LF in repo, native line endings on checkout
 * text=auto
