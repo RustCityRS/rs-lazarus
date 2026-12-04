@@ -15,6 +15,7 @@ mod js5_index_store;
 mod loopopt;
 mod notice;
 mod null_args;
+mod scope;
 mod shader_742;
 mod shutdown;
 mod unsafe_copy;
@@ -7831,10 +7832,8 @@ fn emit_class(
                 local_var_names: BTreeMap::new(),
                 temp_types: BTreeMap::new(),
                 non_null: NonNullState::default(),
-                for_scoped_locals: HashSet::new(),
-                inline_decl_locals: BTreeMap::new(),
+                scope: scope::Scoping::default(),
                 inline_decl_temps: HashSet::new(),
-                declared_inline_locals: HashSet::new(),
                 declared_inline_temps: HashSet::new(),
                 non_null_elem_arrays: HashSet::new(),
                 used_stack_regs: BTreeSet::new(),
@@ -9237,13 +9236,10 @@ struct MethodEmitCtx<'a> {
     local_var_names: BTreeMap<LocalVar, String>,
     temp_types: BTreeMap<u32, IrType>,
     non_null: NonNullState,
-    /// Non-param locals scoped strictly to `for (let x = ...; ...)` headers.
-    for_scoped_locals: HashSet<LocalVar>,
-    /// Non-param locals declared inline at first assignment (`true` = `const`, `false` = `let`).
-    inline_decl_locals: BTreeMap<LocalVar, bool>,
+    /// Non-param locals declared where they are assigned, not at the top of the method.
+    scope: scope::Scoping,
     /// Single-def temps declared inline at assignment (`const $tN = ...;`).
     inline_decl_temps: HashSet<u32>,
-    declared_inline_locals: HashSet<LocalVar>,
     declared_inline_temps: HashSet<u32>,
     /// Single-def local object arrays unconditionally populated with non-null elements in a `for` loop.
     non_null_elem_arrays: HashSet<LocalVar>,
@@ -10036,8 +10032,8 @@ impl<'a> MethodEmitCtx<'a> {
             }
         }
 
-        // Compute block-scoped `for (let x = ...)` locals, inline-declared locals (`const`/`let`),
-        // and inline-declared single-def temps (`const $tN = ...;`) when not using `Dispatch`.
+        // Where locals are declared (`const`/`let` at an assignment, `for (let x = ...)`), and
+        // inline-declared single-def temps (`const $tN = ...;`), when not using `Dispatch`.
         let param_set: HashSet<LocalVar> = self.param_var_names.keys().copied().collect();
         let params: HashSet<LocalVar> = self
             .ir
@@ -10049,12 +10045,26 @@ impl<'a> MethodEmitCtx<'a> {
             })
             .collect();
         self.address_locals = address_locals::find(structured, &params);
-        if !is_dispatch {
-            let (for_locals, inline_locals, inline_temps) =
-                analyze_inline_declarations(structured, &self.ir.locals, &param_set);
-            self.for_scoped_locals = for_locals;
-            self.inline_decl_locals = inline_locals;
-            self.inline_decl_temps = inline_temps;
+        // variables some read of which may come before an assignment keep a default value
+        let early: Option<HashSet<assign::Var>> =
+            (!is_dispatch).then(|| assign::read_unassigned(structured));
+        if let Some(early) = &early {
+            let candidates: HashSet<LocalVar> = self
+                .ir
+                .locals
+                .keys()
+                .filter(|lv| !param_set.contains(lv))
+                .copied()
+                .collect();
+            let unassigned: HashSet<LocalVar> = early
+                .iter()
+                .filter_map(|v| match v {
+                    assign::Var::Local(lv) => Some(*lv),
+                    assign::Var::Temp(_) => None,
+                })
+                .collect();
+            self.scope = scope::analyze(structured, &candidates, &unassigned);
+            self.inline_decl_temps = find_inline_temps(structured);
             self.non_null_elem_arrays = find_non_null_elem_local_arrays(
                 structured,
                 self.non_null_sigs,
@@ -10079,9 +10089,6 @@ impl<'a> MethodEmitCtx<'a> {
                 _ => None,
             })
             .collect();
-        // variables some read of which may come before an assignment keep a default value
-        let early: Option<HashSet<assign::Var>> =
-            (!is_dispatch).then(|| assign::read_unassigned(structured));
         for (lv, ty) in &self.ir.locals {
             if !is_dispatch && !used_local_refs.contains_key(lv) {
                 continue;
@@ -10121,22 +10128,11 @@ impl<'a> MethodEmitCtx<'a> {
             }
             used_names.insert(vname.clone());
             self.local_var_names.insert(*lv, vname.clone());
-            if self.for_scoped_locals.contains(lv) || self.inline_decl_locals.contains_key(lv) {
+            if self.scope.scoped.contains(lv) {
                 continue;
             }
-            let ts_ty = if self.non_null_elem_arrays.contains(lv)
-                && let IrType::Array(elem) = ty
-                && let ArrayElemType::Ref(cls) = elem.as_ref()
-            {
-                let elem_nn =
-                    non_null_class_ts(cls, self.resolver, self.internal_classes, self.imports);
-                format!("Array<{elem_nn}> | null")
-            } else {
-                ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports)
-            };
-            let ts_ty = self.place_ts(generics::Loc::Local(mkey.clone(), *lv), ty, ts_ty);
+            let ts_ty = self.declared_local_ts(*lv, ty);
             let address = self.address_locals.contains(lv);
-            let ts_ty = if address { "number".to_string() } else { ts_ty };
             if early
                 .as_ref()
                 .is_some_and(|e| !e.contains(&assign::Var::Local(*lv)))
@@ -10330,6 +10326,24 @@ impl<'a> MethodEmitCtx<'a> {
         Ok(())
     }
 
+    /// The type a local is declared with when its declaration does not assign it.
+    fn declared_local_ts(&mut self, lv: LocalVar, ty: &IrType) -> String {
+        if self.address_locals.contains(&lv) {
+            return "number".to_string();
+        }
+        let ts_ty = if self.non_null_elem_arrays.contains(&lv)
+            && let IrType::Array(elem) = ty
+            && let ArrayElemType::Ref(cls) = elem.as_ref()
+        {
+            let elem_nn =
+                non_null_class_ts(cls, self.resolver, self.internal_classes, self.imports);
+            format!("Array<{elem_nn}> | null")
+        } else {
+            ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports)
+        };
+        self.place_ts(generics::Loc::Local(self.method_key(), lv), ty, ts_ty)
+    }
+
     fn emit_structured_stmt(
         &mut self,
         st: &StructuredStmt,
@@ -10337,6 +10351,12 @@ impl<'a> MethodEmitCtx<'a> {
         out: &mut String,
     ) -> Result<()> {
         let pad = "    ".repeat(indent);
+        // locals assigned on every path through this statement before any later use reads them
+        for lv in self.scope.bare_before(st).to_vec() {
+            let ty = self.ir.locals[&lv].clone();
+            let ts_ty = self.declared_local_ts(lv, &ty);
+            let _ = writeln!(out, "{pad}let {}: {ts_ty};", self.local_name(lv));
+        }
         match st {
             StructuredStmt::Ir(ir_st) => self.emit_ir_stmt(ir_st, indent, out),
             StructuredStmt::If {
@@ -10462,13 +10482,14 @@ impl<'a> MethodEmitCtx<'a> {
                 step,
                 body,
             } => {
+                let loop_local = self.scope.loop_local(init.as_deref());
                 if let Some(fill) = self.array_fills.recognize(st)
-                    && self.for_scoped_locals.contains(&fill.index)
+                    && loop_local == Some(fill.index)
                 {
                     return self.emit_array_fill(fill, indent, out);
                 }
                 if let Some(copy) = unsafe_copy::float_copy(st)
-                    && self.for_scoped_locals.contains(&copy.index)
+                    && loop_local == Some(copy.index)
                 {
                     let src = self.emit_expr(copy.source)?;
                     let recv = self.emit_receiver(copy.receiver, "sun/misc/Unsafe")?;
@@ -10480,12 +10501,10 @@ impl<'a> MethodEmitCtx<'a> {
                     );
                     return Ok(());
                 }
-                // a variable living past the loop, declared by its first assignment here
-                let declares = init.as_deref().is_some_and(|st| {
-                    matches!(st, IrStmt::AssignLocal { dst, .. }
-                        if self.inline_decl_locals.contains_key(dst)
-                            && !self.declared_inline_locals.contains(dst))
-                });
+                // a variable living past the loop, declared by its assignment here
+                let declares = init
+                    .as_deref()
+                    .is_some_and(|st| self.scope.declares(st).is_some());
                 let init_s = match init {
                     Some(st) if declares => {
                         self.emit_ir_stmt(st, indent, out)?;
@@ -10493,14 +10512,12 @@ impl<'a> MethodEmitCtx<'a> {
                     }
                     Some(st) => {
                         let raw = self.emit_ir_stmt_inline(st)?;
-                        if let IrStmt::AssignLocal { dst, .. } = st.as_ref()
-                            && self.for_scoped_locals.contains(dst)
-                        {
+                        if let Some(dst) = loop_local {
                             // TypeScript infers a `let` from its initializer *after* narrowing,
                             // so `let x = a.next` under `a.next !== null` would reject a later
                             // `x = x.next`; reference locals carry their declared type.
-                            let ty = self.local_type(*dst);
-                            let name = self.local_name(*dst);
+                            let ty = self.local_type(dst);
+                            let name = self.local_name(dst);
                             let prefix = format!("{name} = ");
                             match (&ty, raw.strip_prefix(&prefix)) {
                                 (IrType::Ref(_) | IrType::Array(_), Some(rhs)) => {
@@ -10511,7 +10528,7 @@ impl<'a> MethodEmitCtx<'a> {
                                         self.imports,
                                     );
                                     let ts_ty = self.place_ts(
-                                        generics::Loc::Local(self.method_key(), *dst),
+                                        generics::Loc::Local(self.method_key(), dst),
                                         &ty,
                                         ts_ty,
                                     );
@@ -11022,13 +11039,13 @@ impl<'a> MethodEmitCtx<'a> {
                 }
                 return Ok(());
             }
-            if !ex_live_after && let Some((dst, rest)) = extract_direct_catch_local(body, ex_reg) {
+            if !ex_live_after && let Some((bind, rest)) = extract_direct_catch_local(body, ex_reg) {
                 let _ = writeln!(out, "{pad}}} catch ($ex: unknown) {{");
                 if self.tracks_fiber {
                     self.imports.use_jvm_val("ObjectOps");
                     let _ = writeln!(out, "{pad}    ObjectOps.setFiber($fiber);");
                 }
-                self.emit_direct_catch_binding(dst, indent + 1, out);
+                self.emit_direct_catch_binding(bind, indent + 1, out);
                 for s in rest {
                     self.emit_structured_stmt(s, indent + 1, out)?;
                 }
@@ -11113,8 +11130,8 @@ impl<'a> MethodEmitCtx<'a> {
             }
             let body = strip_discarded_ex_stmt(&c.body, ex_reg);
             let ex_live_after = shared_exception && !stmts_always_exit(body);
-            if !ex_live_after && let Some((dst, rest)) = extract_direct_catch_local(body, ex_reg) {
-                self.emit_direct_catch_binding(dst, indent + 2, out);
+            if !ex_live_after && let Some((bind, rest)) = extract_direct_catch_local(body, ex_reg) {
+                self.emit_direct_catch_binding(bind, indent + 2, out);
                 for s in rest {
                     self.emit_structured_stmt(s, indent + 2, out)?;
                 }
@@ -11163,7 +11180,12 @@ impl<'a> MethodEmitCtx<'a> {
         Ok(())
     }
 
-    fn emit_direct_catch_binding(&mut self, dst: LocalVar, indent: usize, out: &mut String) {
+    /// `bind`: `dst = $s0`, the catch body's first statement.
+    fn emit_direct_catch_binding(&mut self, bind: &IrStmt, indent: usize, out: &mut String) {
+        let IrStmt::AssignLocal { dst, .. } = *bind else {
+            unreachable!("a catch binding assigns a local");
+        };
+        let decl = self.scope.declares(bind);
         let pad = "    ".repeat(indent);
         let name = self.local_name(dst);
         let target_ty = self.local_type(dst);
@@ -11178,9 +11200,7 @@ impl<'a> MethodEmitCtx<'a> {
                 self.imports,
             ),
         };
-        if let Some(&is_const) = self.inline_decl_locals.get(&dst)
-            && self.declared_inline_locals.insert(dst)
-        {
+        if let Some(is_const) = decl {
             let kw = if is_const { "const" } else { "let" };
             if is_const {
                 let _ = writeln!(out, "{pad}{kw} {name} = $ex as {cast_ty};");
@@ -11422,9 +11442,7 @@ impl<'a> MethodEmitCtx<'a> {
                 } else {
                     let v = self.emit_address_number(value)?;
                     let v = strip_outer_parens_safe(&v);
-                    if let Some(&is_const) = self.inline_decl_locals.get(dst)
-                        && self.declared_inline_locals.insert(*dst)
-                    {
+                    if let Some(is_const) = self.scope.declares(st) {
                         format!(
                             "{} {name}: number = {v}",
                             if is_const { "const" } else { "let" }
@@ -11453,9 +11471,7 @@ impl<'a> MethodEmitCtx<'a> {
                     let elem_nn =
                         non_null_class_ts(cls, self.resolver, self.internal_classes, self.imports);
                     let rhs = format!("new Array<{elem_nn}>({len_clean})");
-                    if let Some(&is_const) = self.inline_decl_locals.get(dst)
-                        && self.declared_inline_locals.insert(*dst)
-                    {
+                    if let Some(is_const) = self.scope.declares(st) {
                         let kw = if is_const { "const" } else { "let" };
                         if is_const {
                             let _ = writeln!(out, "{pad}{kw} {name} = {rhs};");
@@ -11482,9 +11498,7 @@ impl<'a> MethodEmitCtx<'a> {
                 // TypeScript narrows a local to the literal `null` after `x = null` (not after
                 // `x = null as T`); track it so a later null test or dereference is noticed.
                 let narrows_to_null = matches!(value, IrExpr::Null) && nullable_ref && !null_only;
-                if let Some(&is_const) = self.inline_decl_locals.get(dst)
-                    && self.declared_inline_locals.insert(*dst)
-                {
+                if let Some(is_const) = self.scope.declares(st) {
                     let place = generics::Loc::Local(self.method_key(), *dst);
                     // A `const` from `c ? 1 : 0` would get the literal type `0 | 1`, which a later
                     // redundant test narrows to `never`-overlapping literals (TS2367).
@@ -14843,366 +14857,93 @@ fn scan_dense_nn_arrays(
     }
 }
 
-fn analyze_inline_declarations(
-    stmts: &[StructuredStmt],
-    declared_locals: &BTreeMap<LocalVar, IrType>,
-    param_set: &HashSet<LocalVar>,
-) -> (HashSet<LocalVar>, BTreeMap<LocalVar, bool>, HashSet<u32>) {
-    let mut total_local_refs: BTreeMap<LocalVar, usize> = BTreeMap::new();
-    let mut total_local_writes: BTreeMap<LocalVar, usize> = BTreeMap::new();
-    let mut total_temp_refs: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut total_temp_writes: BTreeMap<u32, usize> = BTreeMap::new();
+/// Single-def temps declared where they are assigned (`const $tN = ...;`): those whose every use
+/// lies in the block holding their one assignment, after it.
+fn find_inline_temps(stmts: &[StructuredStmt]) -> HashSet<u32> {
+    let mut total_refs = BTreeMap::new();
+    let mut total_writes = BTreeMap::new();
     count_refs_stmts(
         stmts,
-        &mut total_local_refs,
-        &mut total_local_writes,
-        &mut total_temp_refs,
-        &mut total_temp_writes,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut total_refs,
+        &mut total_writes,
     );
-
-    // 1. Find `for`-scoped locals: sum of refs inside top-most `For`s initialized by `lv` equals total refs
-    let mut for_init_refs: BTreeMap<LocalVar, usize> = BTreeMap::new();
-    let mut nested_for_conflict: HashSet<LocalVar> = HashSet::new();
-    collect_for_init_refs(
-        stmts,
-        &mut HashSet::new(),
-        &mut for_init_refs,
-        &mut nested_for_conflict,
-    );
-
-    let mut for_locals = HashSet::new();
-    for &lv in declared_locals.keys() {
-        if param_set.contains(&lv) || nested_for_conflict.contains(&lv) {
-            continue;
-        }
-        let tot = total_local_refs.get(&lv).copied().unwrap_or(0);
-        let in_for = for_init_refs.get(&lv).copied().unwrap_or(0);
-        if tot > 0 && tot == in_for {
-            for_locals.insert(lv);
-        }
-    }
-
-    // 2. Find single-block inline-declared locals (`const` if 1 write, `let` if >1 writes)
-    //    and single-block single-write temps (`const $tN`)
-    let mut inline_locals: BTreeMap<LocalVar, bool> = BTreeMap::new();
-    let mut inline_temps: HashSet<u32> = HashSet::new();
-    find_inline_in_block(
-        stmts,
-        declared_locals,
-        param_set,
-        &for_locals,
-        &total_local_refs,
-        &total_local_writes,
-        &total_temp_refs,
-        &total_temp_writes,
-        &mut inline_locals,
-        &mut inline_temps,
-    );
-
-    (for_locals, inline_locals, inline_temps)
+    let mut inline = HashSet::new();
+    find_inline_temps_in_block(stmts, &total_refs, &total_writes, &mut inline);
+    inline
 }
 
-#[allow(clippy::too_many_arguments)]
-fn find_inline_in_block(
+fn find_inline_temps_in_block(
     stmts: &[StructuredStmt],
-    declared_locals: &BTreeMap<LocalVar, IrType>,
-    param_set: &HashSet<LocalVar>,
-    for_locals: &HashSet<LocalVar>,
-    total_local_refs: &BTreeMap<LocalVar, usize>,
-    total_local_writes: &BTreeMap<LocalVar, usize>,
-    total_temp_refs: &BTreeMap<u32, usize>,
-    total_temp_writes: &BTreeMap<u32, usize>,
-    inline_locals: &mut BTreeMap<LocalVar, bool>,
-    inline_temps: &mut HashSet<u32>,
+    total_refs: &BTreeMap<u32, usize>,
+    total_writes: &BTreeMap<u32, usize>,
+    inline: &mut HashSet<u32>,
 ) {
-    let mut blk_l_refs = BTreeMap::new();
-    let mut blk_l_writes = BTreeMap::new();
-    let mut blk_t_refs = BTreeMap::new();
-    let mut blk_t_writes = BTreeMap::new();
+    let mut blk_refs = BTreeMap::new();
     count_refs_stmts(
         stmts,
-        &mut blk_l_refs,
-        &mut blk_l_writes,
-        &mut blk_t_refs,
-        &mut blk_t_writes,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut blk_refs,
+        &mut BTreeMap::new(),
     );
-
-    // Check top-level statements of THIS block in order: if the first reference in this block
-    // to a var whose total method refs all live inside this block is a plain assignment (not
-    // reading itself), then it can be declared inline right at that statement!
-    let mut seen_locals: HashSet<LocalVar> = HashSet::new();
-    let mut seen_temps: HashSet<u32> = HashSet::new();
+    // a temp whose first reference in this block assigns it, with every reference here
+    let mut seen: HashSet<u32> = HashSet::new();
     for s in stmts {
-        if let StructuredStmt::Ir(IrStmt::AssignLocal { dst, value }) = s
-            && declared_locals.contains_key(dst)
-            && !param_set.contains(dst)
-            && !for_locals.contains(dst)
-            && !seen_locals.contains(dst)
-            && !inline_locals.contains_key(dst)
-            && blk_l_refs.get(dst).copied().unwrap_or(0)
-                == total_local_refs.get(dst).copied().unwrap_or(0)
-            && total_local_refs.get(dst).copied().unwrap_or(0) > 0
+        if let StructuredStmt::Ir(IrStmt::AssignTemp { id, value, .. }) = s
+            && !seen.contains(id)
+            && total_writes.get(id) == Some(&1)
+            && blk_refs.get(id) == total_refs.get(id)
         {
-            let mut val_l = BTreeMap::new();
-            let mut val_t = BTreeMap::new();
-            count_refs_expr(value, &mut val_l, &mut BTreeMap::new(), &mut val_t);
-            if !val_l.contains_key(dst) {
-                let writes = total_local_writes.get(dst).copied().unwrap_or(0);
-                inline_locals.insert(*dst, writes == 1);
-            }
-        }
-        // `x = v` opening a `for` whose loop is the first to use `x`: declared just before it
-        // (`let x = v; for (; ...)`), when `x` outlives the loop
-        if let StructuredStmt::For {
-            init: Some(init), ..
-        } = s
-            && let IrStmt::AssignLocal { dst, value } = init.as_ref()
-            && declared_locals.contains_key(dst)
-            && !param_set.contains(dst)
-            && !for_locals.contains(dst)
-            && !seen_locals.contains(dst)
-            && !inline_locals.contains_key(dst)
-            && blk_l_refs.get(dst).copied().unwrap_or(0)
-                == total_local_refs.get(dst).copied().unwrap_or(0)
-        {
-            let mut val_l = BTreeMap::new();
+            let mut value_temps = BTreeMap::new();
             count_refs_expr(
                 value,
-                &mut val_l,
                 &mut BTreeMap::new(),
                 &mut BTreeMap::new(),
+                &mut value_temps,
             );
-            if !val_l.contains_key(dst) {
-                let writes = total_local_writes.get(dst).copied().unwrap_or(0);
-                inline_locals.insert(*dst, writes == 1);
+            if !value_temps.contains_key(id) {
+                inline.insert(*id);
             }
         }
-        if let StructuredStmt::Ir(IrStmt::AssignTemp { id, value, .. }) = s
-            && !seen_temps.contains(id)
-            && !inline_temps.contains(id)
-            && total_temp_writes.get(id).copied().unwrap_or(0) == 1
-            && blk_t_refs.get(id).copied().unwrap_or(0)
-                == total_temp_refs.get(id).copied().unwrap_or(0)
-            && total_temp_refs.get(id).copied().unwrap_or(0) > 0
-        {
-            let mut val_l = BTreeMap::new();
-            let mut val_t = BTreeMap::new();
-            count_refs_expr(value, &mut val_l, &mut BTreeMap::new(), &mut val_t);
-            if !val_t.contains_key(id) {
-                inline_temps.insert(*id);
-            }
-        }
-
-        let mut s_l = BTreeMap::new();
-        let mut s_t = BTreeMap::new();
+        let mut s_temps = BTreeMap::new();
         count_refs_stmt_single(
             s,
-            &mut s_l,
             &mut BTreeMap::new(),
-            &mut s_t,
+            &mut BTreeMap::new(),
+            &mut s_temps,
             &mut BTreeMap::new(),
         );
-        seen_locals.extend(s_l.keys().copied());
-        seen_temps.extend(s_t.keys().copied());
+        seen.extend(s_temps.keys().copied());
 
-        // Recurse into child blocks (so vars strictly inside `if`/`while`/`for` blocks are declared there!)
+        let mut inner = |body: &[StructuredStmt]| {
+            find_inline_temps_in_block(body, total_refs, total_writes, inline);
+        };
         match s {
             StructuredStmt::If {
                 then_body,
                 else_body,
                 ..
             } => {
-                find_inline_in_block(
-                    then_body,
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
-                find_inline_in_block(
-                    else_body,
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
+                inner(then_body);
+                inner(else_body);
             }
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
-                find_inline_in_block(
-                    body,
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
-            }
-            StructuredStmt::Labeled { body, .. } => {
-                find_inline_in_block(
-                    std::slice::from_ref(body.as_ref()),
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
-            }
+            | StructuredStmt::Loop { body } => inner(body),
+            StructuredStmt::Labeled { body, .. } => inner(std::slice::from_ref(body.as_ref())),
             StructuredStmt::Switch { cases, default, .. } => {
                 for (_, b) in cases {
-                    find_inline_in_block(
-                        b,
-                        declared_locals,
-                        param_set,
-                        for_locals,
-                        total_local_refs,
-                        total_local_writes,
-                        total_temp_refs,
-                        total_temp_writes,
-                        inline_locals,
-                        inline_temps,
-                    );
+                    inner(b);
                 }
-                find_inline_in_block(
-                    default,
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
+                inner(default);
             }
             StructuredStmt::TryCatch { try_body, catches } => {
-                find_inline_in_block(
-                    try_body,
-                    declared_locals,
-                    param_set,
-                    for_locals,
-                    total_local_refs,
-                    total_local_writes,
-                    total_temp_refs,
-                    total_temp_writes,
-                    inline_locals,
-                    inline_temps,
-                );
+                inner(try_body);
                 for c in catches {
-                    find_inline_in_block(
-                        &c.body,
-                        declared_locals,
-                        param_set,
-                        for_locals,
-                        total_local_refs,
-                        total_local_writes,
-                        total_temp_refs,
-                        total_temp_writes,
-                        inline_locals,
-                        inline_temps,
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn collect_for_init_refs(
-    stmts: &[StructuredStmt],
-    active_for_vars: &mut HashSet<LocalVar>,
-    for_init_refs: &mut BTreeMap<LocalVar, usize>,
-    conflicts: &mut HashSet<LocalVar>,
-) {
-    for s in stmts {
-        match s {
-            StructuredStmt::For {
-                init,
-                cond,
-                step,
-                body,
-            } => {
-                let init_var = init.as_deref().and_then(|st| match st {
-                    IrStmt::AssignLocal { dst, .. } => Some(*dst),
-                    _ => None,
-                });
-                let mut added = false;
-                if let Some(lv) = init_var {
-                    if active_for_vars.contains(&lv) {
-                        conflicts.insert(lv);
-                    } else {
-                        let mut l_refs = BTreeMap::new();
-                        count_refs_stmt_single(
-                            s,
-                            &mut l_refs,
-                            &mut BTreeMap::new(),
-                            &mut BTreeMap::new(),
-                            &mut BTreeMap::new(),
-                        );
-                        *for_init_refs.entry(lv).or_default() +=
-                            l_refs.get(&lv).copied().unwrap_or(0);
-                        active_for_vars.insert(lv);
-                        added = true;
-                    }
-                }
-                let _ = (cond, step);
-                collect_for_init_refs(body, active_for_vars, for_init_refs, conflicts);
-                if added && let Some(lv) = init_var {
-                    active_for_vars.remove(&lv);
-                }
-            }
-            StructuredStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                collect_for_init_refs(then_body, active_for_vars, for_init_refs, conflicts);
-                collect_for_init_refs(else_body, active_for_vars, for_init_refs, conflicts);
-            }
-            StructuredStmt::While { body, .. }
-            | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
-                collect_for_init_refs(body, active_for_vars, for_init_refs, conflicts);
-            }
-            StructuredStmt::Labeled { body, .. } => {
-                collect_for_init_refs(
-                    std::slice::from_ref(body.as_ref()),
-                    active_for_vars,
-                    for_init_refs,
-                    conflicts,
-                );
-            }
-            StructuredStmt::Switch { cases, default, .. } => {
-                for (_, b) in cases {
-                    collect_for_init_refs(b, active_for_vars, for_init_refs, conflicts);
-                }
-                collect_for_init_refs(default, active_for_vars, for_init_refs, conflicts);
-            }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                collect_for_init_refs(try_body, active_for_vars, for_init_refs, conflicts);
-                for c in catches {
-                    collect_for_init_refs(&c.body, active_for_vars, for_init_refs, conflicts);
+                    inner(&c.body);
                 }
             }
             _ => {}
@@ -15430,20 +15171,22 @@ fn strip_discarded_ex_stmt(body: &[StructuredStmt], ex_reg: StackReg) -> &[Struc
 }
 
 /// If a catch body starts with `dst = $s0_r` and `$s0_r` is not referenced anywhere in the rest
-/// of the catch body, returns `Some((dst, rest))` so the emitter can bind `dst` directly from
+/// of the catch body, returns that statement and the rest so the emitter can bind `dst` directly from
 /// `$ex` without declaring or assigning `$s0_r`.
 fn extract_direct_catch_local(
     body: &[StructuredStmt],
     ex_reg: StackReg,
-) -> Option<(LocalVar, &[StructuredStmt])> {
-    if let Some(StructuredStmt::Ir(IrStmt::AssignLocal {
-        dst,
-        value: IrExpr::StackReg(r, _),
-    })) = body.first()
+) -> Option<(&IrStmt, &[StructuredStmt])> {
+    if let Some(StructuredStmt::Ir(
+        bind @ IrStmt::AssignLocal {
+            value: IrExpr::StackReg(r, _),
+            ..
+        },
+    )) = body.first()
         && *r == ex_reg
         && !uses_stack_reg_in_stmts(&body[1..], ex_reg)
     {
-        return Some((*dst, &body[1..]));
+        return Some((bind, &body[1..]));
     }
     None
 }
