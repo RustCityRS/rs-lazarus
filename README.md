@@ -1,6 +1,6 @@
 # rs-lazarus
 
-Decompiles RuneScape client JARs into strict TypeScript projects that run in the browser.
+Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript projects that run in the browser.
 
 ## What it does
 
@@ -92,13 +92,13 @@ In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or 
 
 ### Add a revision
 
-Create `clients/<group>/<revision>/` and put the game JAR there as `client.jar`. The group is `rs2` for released RuneScape 2 clients and `beta` for the 2003 beta. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
+Create `clients/<group>/<revision>/` and put the game JAR there as `client.jar`. The group is `rs2` for released RuneScape 2 clients, `beta` for the beta clients, and `osrs` for Old School RuneScape. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
 
 ```sh
 ../../../target/release/lazarus init-mapping client.jar -o mapping.tsv
 ```
 
-Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, `clients/beta/186` to `beta/186`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
+Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, `clients/beta/186` to `beta/186`, `clients/osrs/1` to `osrs/1`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
 
 ### Other commands
 

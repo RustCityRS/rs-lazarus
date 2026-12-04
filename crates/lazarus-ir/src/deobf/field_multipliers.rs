@@ -206,6 +206,8 @@ struct Evidence {
     /// Constants stored or added, odd or even: `logical * encoder` for some plain `logical`.
     literals: HashSet<i64>,
     post_increment: bool,
+    /// Some store writes anything but a literal 0.
+    nonzero_store: bool,
 }
 
 /// Factors for translating between a decompiled field and its original bits at a JVM boundary.
@@ -255,16 +257,45 @@ fn unique_pair(
         }
         Ok(found)
     };
-    match unique(&|encoder, read| width.multiply(encoder, read) == 1)? {
-        Some(codec) => Ok(Some(codec)),
-        None => unique(&|encoder, read| {
-            let scale = width.multiply(encoder, read);
-            read & 1 == 0
-                && scale > 0
-                && scale <= 1 << MAX_SCALE_BITS
-                && random_factor(width, encoder)
-        }),
+    if let Some(codec) = unique(&|encoder, read| width.multiply(encoder, read) == 1)? {
+        return Ok(Some(codec));
     }
+    if let Some(codec) = unique(&|encoder, read| {
+        let scale = width.multiply(encoder, read);
+        read & 1 == 0 && scale > 0 && scale <= 1 << MAX_SCALE_BITS && random_factor(width, encoder)
+    })? {
+        return Ok(Some(codec));
+    }
+    scaled_write_pair(width, writes, reads)
+}
+
+/// The mirror of a scaled read: a store folds the stored value's scale into its encoder, so no
+/// write factor is the encoder itself. OSRS 1 writes `mapBuildBaseX = (zoneX - 6) * (encoder *
+/// 8)` and a config decoder `contrast = g1() * (encoder * 25)`. A write then witnesses a random
+/// read decoder when their product is a scale from 2 to 2^16: a random factor lands there once
+/// in 2^16 tries.
+fn scaled_write_pair(
+    width: Width,
+    writes: &HashSet<i64>,
+    reads: &HashSet<i64>,
+) -> Result<Option<FieldEncoding>, ()> {
+    let mut found = None;
+    for &decoder in reads.iter().filter(|&&n| random_factor(width, n)) {
+        for &write in writes {
+            let scale = width.multiply(write, decoder);
+            if scale > 1 && scale <= 1 << MAX_SCALE_BITS {
+                let codec = FieldEncoding {
+                    width,
+                    encoder: width.inverse(decoder),
+                    decoder,
+                };
+                if found.replace(codec).is_some_and(|f| f != codec) {
+                    return Err(());
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 impl Evidence {
@@ -292,21 +323,62 @@ impl Evidence {
         if self.post_increment || self.literals.is_empty() {
             return None;
         }
-        let mut found = None;
-        for &decoder in self.reads.iter().filter(|&&n| random_factor(width, n)) {
-            let decodes = |n: &i64| plain(width.multiply(*n, decoder));
-            if self.literals.iter().all(decodes) && self.writes.iter().all(decodes) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(FieldEncoding {
-                    width,
-                    encoder: width.inverse(decoder),
-                    decoder,
-                });
-            }
+        let passing: Vec<i64> = self
+            .reads
+            .iter()
+            .filter(|&&n| random_factor(width, n))
+            .filter(|&&decoder| {
+                let decodes = |n: &i64| plain(width.multiply(*n, decoder));
+                self.literals.iter().all(decodes) && self.writes.iter().all(decodes)
+            })
+            .copied()
+            .collect();
+        // A read at a small scale passes too: OSRS 1 stores the loading percentage (5, 10, ...
+        // 100) and also reads it times 3 for the bar's width, a decoder that reads 15 ... 300.
+        // The decoder is the one every other passing read is a small multiple of.
+        let base = |&decoder: &i64| {
+            let encoder = width.inverse(decoder);
+            passing.iter().all(|&other| {
+                let scale = width.multiply(other, encoder);
+                other == decoder || (scale > 1 && scale <= 1 << MAX_SCALE_BITS)
+            })
+        };
+        let [decoder] = passing.iter().copied().filter(base).collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        Some(FieldEncoding {
+            width,
+            encoder: width.inverse(decoder),
+            decoder,
+        })
+    }
+}
+
+impl Evidence {
+    /// A field that only ever holds 0 (every store writes a literal 0, or there is none) reads
+    /// as 0 under any decoding, so its read factor can go whatever it is. OSRS 1's CollisionMap
+    /// `originX` is set to 0 and read `originX * -1742571293` everywhere. Every read must agree
+    /// on one random decoder (scaled reads at a small positive scale of it), so a field read
+    /// times something unrelated stays as it is.
+    fn zero_codec(&self, width: Width) -> Option<FieldEncoding> {
+        if self.post_increment || self.nonzero_store {
+            return None;
         }
-        found
+        let mut odd = self.reads.iter().filter(|&&n| n & 1 != 0);
+        let decoder = *odd.next()?;
+        if odd.next().is_some() || !random_factor(width, decoder) {
+            return None;
+        }
+        let encoder = width.inverse(decoder);
+        let consistent = self.reads.iter().all(|&read| {
+            let scale = width.multiply(read, encoder);
+            read == decoder || (read & 1 == 0 && scale > 0 && scale <= 1 << MAX_SCALE_BITS)
+        });
+        consistent.then_some(FieldEncoding {
+            width,
+            encoder,
+            decoder,
+        })
     }
 }
 
@@ -351,7 +423,8 @@ fn recover_encodings(
         propagate_encodings(&mut codecs, evidence, widths, copies, true);
     }
     // Last resorts for fields still undecided: a copy whose two ends prove each other (the
-    // source encoder times the copy factor inverts the destination decoder), then constants.
+    // source encoder times the copy factor inverts the destination decoder, up to the copy's
+    // scale), then constants, then fields that only ever hold 0.
     loop {
         let mut found = false;
         for &(src, dst, factor) in copies {
@@ -364,7 +437,13 @@ fn recover_encodings(
                 .iter()
                 .flat_map(|&w| evidence[dst].reads.iter().map(move |&r| (w, r)))
                 .filter(|&(w, r)| random_factor(width, w) && random_factor(width, r))
-                .filter(|&(w, r)| width.multiply(width.multiply(w, factor), r) == 1)
+                .filter(|&(w, r)| {
+                    // 1 for a plain copy, a small positive scale for a scaled one (OSRS 1's
+                    // `radius = soundRadius * 128`: the encoder, the factor and the decoder
+                    // multiply to 128)
+                    let scale = width.multiply(width.multiply(w, factor), r);
+                    scale > 0 && scale <= 1 << MAX_SCALE_BITS
+                })
                 .take(2)
                 .collect();
             let [(encoder, _)] = joint[..] else {
@@ -379,7 +458,13 @@ fn recover_encodings(
         }
         for (id, codec) in codecs.iter_mut().enumerate() {
             if codec.is_none() {
-                *codec = evidence[id].literal_codec(widths[id]);
+                // a copy's destination holds what the source does, not only 0
+                let copied_into = copies.iter().any(|&(_, dst, _)| dst == id);
+                *codec = evidence[id].literal_codec(widths[id]).or_else(|| {
+                    (!copied_into)
+                        .then(|| evidence[id].zero_codec(widths[id]))
+                        .flatten()
+                });
                 found |= codec.is_some();
             }
         }
@@ -406,7 +491,8 @@ fn propagate_encodings(
                 _ => continue,
             };
             let combined = widths[id].multiply(factor, outer);
-            if obfuscating_factor(combined) && factors.insert(combined) {
+            if (obfuscating_factor(combined) || scaled_factor(combined)) && factors.insert(combined)
+            {
                 candidates.insert(id);
             }
         }
@@ -480,8 +566,26 @@ impl Fields<'_> {
 
     fn observe_write(&self, id: usize, term: &IrExpr, evidence: &mut Evidence) {
         let width = self.widths[id];
+        // A sum stores each term times the encoder: `x = tileX * (encoder * 128) + encoder *
+        // 64` (a tile centre). Every product's factor witnesses the encoder at its scale.
+        let mut terms = Vec::new();
+        width.additive_terms(term, &mut terms);
+        if terms.len() > 1 {
+            for term in terms {
+                if let Some((factor, _)) = width.product(term) {
+                    if obfuscating_factor(factor) || scaled_factor(factor) {
+                        evidence.writes.insert(factor);
+                    }
+                } else if let Some(constant) = width.literal(term)
+                    && constant != 0
+                {
+                    evidence.literals.insert(constant);
+                }
+            }
+            return;
+        }
         if let Some((factor, _)) = width.product(term) {
-            if obfuscating_factor(factor) {
+            if obfuscating_factor(factor) || scaled_factor(factor) {
                 evidence.writes.insert(factor);
             }
         } else if let Some(constant) = width.literal(term) {
@@ -580,6 +684,9 @@ pub fn decode_field_multipliers_with_encodings(
                     && let Some(id) = fields.id(field)
                 {
                     let width = fields.widths[id];
+                    if width.literal(value) != Some(0) {
+                        evidence[id].nonzero_store = true;
+                    }
                     let term = fields.written_term(id, value);
                     let conversions = fields.conversions(id, term);
                     if conversions.is_empty() {
@@ -587,7 +694,9 @@ pub fn decode_field_multipliers_with_encodings(
                     }
                     for (factor, src, term) in conversions {
                         converted.push(term);
-                        if factor & 1 != 0 {
+                        // `radius = soundRadius * k`, k folding a scale (128) in: once one field
+                        // is proven, the other's factor is that scale times its own codec.
+                        if factor & 1 != 0 || scaled_factor(factor) {
                             copies.insert((src, id, factor));
                         }
                         if obfuscating_factor(factor) {
@@ -1382,5 +1491,158 @@ mod tests {
         let mut actual = mixed.clone();
         decode_shared_temps(&mut actual, &factors);
         assert_eq!(actual, mixed);
+    }
+
+    /// OSRS 1's `mapBuildBaseX = (zoneX - 6) * 8` stores `x * (encoder * 8)`, and a config
+    /// decoder's `contrast = g1() * 25` stores `x * (encoder * 25)`: no write is the encoder
+    /// itself, but each times the read decoder is the store's scale.
+    #[test]
+    fn a_write_with_a_folded_scale_proves_the_decoder() {
+        let (encoder, decoder) = (-978482103, -2054412807);
+        assert_eq!(Width::Int.multiply(encoder, decoder), 1);
+        for scale in [8, 25, 128] {
+            let mut evidence = Evidence::default();
+            evidence.writes.insert(Width::Int.multiply(encoder, scale));
+            evidence.reads.insert(decoder);
+            assert_eq!(
+                evidence.codec(Width::Int, false),
+                Some(FieldEncoding {
+                    width: Width::Int,
+                    encoder,
+                    decoder
+                }),
+                "scale {scale}"
+            );
+        }
+        // A plain field: `f = x * 6`, read times a random constant whose product with 6 is no
+        // small scale, proves nothing.
+        let mut evidence = Evidence::default();
+        evidence.writes.insert(6);
+        evidence.reads.insert(decoder);
+        assert!(evidence.codec(Width::Int, false).is_none());
+        // Two decoders a scaled write could witness are no encoding.
+        let mut evidence = Evidence::default();
+        evidence.writes.insert(Width::Int.multiply(encoder, 8));
+        evidence
+            .reads
+            .extend([decoder, Width::Int.multiply(decoder, -1)]);
+        evidence.writes.insert(Width::Int.multiply(encoder, -16));
+        assert!(evidence.codec(Width::Int, false).is_none());
+    }
+
+    /// OSRS 1's CollisionMap `originX` is only ever set to 0 and read `originX * -1742571293`.
+    #[test]
+    fn a_field_that_only_holds_zero_drops_its_read_factor() {
+        let decoder = -1742571293;
+        let mut evidence = Evidence::default();
+        evidence
+            .reads
+            .extend([decoder, Width::Int.multiply(decoder, 128)]);
+        let codec = evidence.zero_codec(Width::Int).unwrap();
+        assert_eq!(codec.decoder, decoder);
+        assert_eq!(Width::Int.multiply(codec.encoder, decoder), 1);
+        // A store of anything else, or a read that agrees with no single decoder, keeps it.
+        evidence.nonzero_store = true;
+        assert!(evidence.zero_codec(Width::Int).is_none());
+        evidence.nonzero_store = false;
+        evidence.reads.insert(3);
+        assert!(evidence.zero_codec(Width::Int).is_none());
+        let mut evidence = Evidence::default();
+        evidence.reads.insert(decoder);
+        evidence.post_increment = true;
+        assert!(evidence.zero_codec(Width::Int).is_none());
+    }
+
+    /// OSRS 1 stores the loading percentage (5 ... 100) as literals and reads it both as itself
+    /// and times 3 (the bar's width): both decoders turn every literal plain, and the one the
+    /// other is a small multiple of is the field's.
+    #[test]
+    fn constants_pick_the_decoder_a_scaled_read_is_a_multiple_of() {
+        let (encoder, decoder) = (-978482103, -2054412807);
+        let mut evidence = Evidence::default();
+        for percent in [5, 10, 20, 30, 100] {
+            evidence
+                .literals
+                .insert(Width::Int.multiply(encoder, percent));
+        }
+        evidence
+            .reads
+            .extend([decoder, Width::Int.multiply(decoder, 3)]);
+        assert_eq!(
+            evidence.literal_codec(Width::Int).map(|c| c.decoder),
+            Some(decoder)
+        );
+    }
+
+    /// A tile centre stores `tileX * (encoder * 128) + encoder * 64`: the product in the sum is
+    /// the write witness, and the store decodes to `tileX * 128 + 64`.
+    #[test]
+    fn a_summed_store_witnesses_its_scaled_terms() {
+        let field = MemberRef {
+            owner: "Child".into(),
+            name: "x".into(),
+            descriptor: "I".into(),
+            is_interface: false,
+        };
+        let classes = [class(
+            "Child",
+            "java/lang/Object",
+            vec![FieldInfo {
+                access_flags: AccessFlags(0),
+                name: "x".into(),
+                descriptor: "I".into(),
+                constant_value: None,
+                signature: None,
+            }],
+        )];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let (encoder, decoder) = (-978482103, -2054412807);
+        let input = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let this = IrExpr::This("Child".into());
+        let read = IrExpr::GetField {
+            field: field.clone(),
+            receiver: Box::new(this.clone()),
+            ty: IrType::Int,
+        };
+        let put = |value| IrStmt::PutField {
+            field: field.clone(),
+            receiver: this.clone(),
+            value,
+        };
+        let mut methods = [vec![method(
+            vec![put(binary(
+                BinOp::IAdd,
+                binary(
+                    BinOp::IMul,
+                    input.clone(),
+                    IrExpr::IntConst(Width::Int.multiply(encoder, 128) as i32),
+                ),
+                IrExpr::IntConst(Width::Int.multiply(encoder, 64) as i32),
+            ))],
+            binary(BinOp::IMul, read.clone(), IrExpr::IntConst(decoder as i32)),
+        )]];
+        let encodings = decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+        assert_eq!(
+            encodings
+                .get(&("Child".into(), "x".into(), "I".into()))
+                .map(|c| c.decoder),
+            Some(decoder)
+        );
+        let block = &methods[0][0].blocks[0];
+        assert_eq!(
+            block.stmts,
+            vec![put(binary(
+                BinOp::IAdd,
+                binary(BinOp::IMul, input.clone(), IrExpr::IntConst(128)),
+                IrExpr::IntConst(64),
+            ))]
+        );
+        assert_eq!(block.terminator, IrTerminator::Return(Some(read)));
     }
 }
