@@ -9,7 +9,7 @@ use super::{rewrite_child_exprs, rewrite_cond_children, simplify_int_obfuscation
 use crate::temps::{
     stmt_exprs, stmt_exprs_mut, term_visit, term_visit_mut, visit_exprs_mut, visit_exprs_pub,
 };
-use crate::{BinOp, ClassHierarchy, IrExpr, IrMethod, IrStmt, IrTerminator, IrType};
+use crate::{BinOp, ClassHierarchy, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, UnOp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Width {
@@ -45,6 +45,16 @@ impl Width {
         }
     }
 
+    /// The multiplicative inverse of an odd factor (Newton's iteration: each step doubles the
+    /// correct low bits, from the 3 that `n * n == 1 (mod 8)` gives).
+    fn inverse(self, n: i64) -> i64 {
+        let mut x = n;
+        for _ in 0..5 {
+            x = self.multiply(x, 2i64.wrapping_sub(self.multiply(n, x)));
+        }
+        x
+    }
+
     fn product(self, e: &IrExpr) -> Option<(i64, &IrExpr)> {
         let IrExpr::BinOp { op, lhs, rhs, .. } = e else {
             return None;
@@ -74,8 +84,35 @@ impl Width {
         Some(factor)
     }
 
+    fn negation(self, e: &IrExpr) -> bool {
+        matches!(
+            (self, e),
+            (Self::Int, IrExpr::UnOp { op: UnOp::INeg, .. })
+                | (Self::Long, IrExpr::UnOp { op: UnOp::LNeg, .. })
+        )
+    }
+
+    /// The operands of a sum or difference, through negations.
+    fn additive_terms<'e>(self, e: &'e IrExpr, out: &mut Vec<&'e IrExpr>) {
+        match e {
+            IrExpr::BinOp { op, lhs, rhs, .. }
+                if matches!(
+                    (self, op),
+                    (Self::Int, BinOp::IAdd | BinOp::ISub)
+                        | (Self::Long, BinOp::LAdd | BinOp::LSub)
+                ) =>
+            {
+                self.additive_terms(lhs, out);
+                self.additive_terms(rhs, out);
+            }
+            IrExpr::UnOp { operand, .. } if self.negation(e) => self.additive_terms(operand, out),
+            _ => out.push(e),
+        }
+    }
+
     fn absorbs(self, e: &IrExpr) -> bool {
         match e {
+            IrExpr::UnOp { operand, .. } if self.negation(e) => self.absorbs(operand),
             IrExpr::BinOp { op, lhs, rhs, .. }
                 if matches!(
                     (self, op),
@@ -104,6 +141,14 @@ impl Width {
         }
         if let Some(n) = self.take_factor(e) {
             self.scale(e, self.multiply(n, factor));
+            return;
+        }
+        // -(x) * f is -(x * f): a negated encoded value such as -(stored * decoder) * encoder.
+        if self.negation(e)
+            && let IrExpr::UnOp { operand, .. } = e
+            && self.absorbs(operand)
+        {
+            self.scale(operand, factor);
             return;
         }
         // An encoded counter update such as (stored + encoder * step) * decoder
@@ -153,6 +198,13 @@ fn stored_field(stmt: &IrStmt) -> Option<(&MemberRef, &IrExpr)> {
 struct Evidence {
     reads: HashSet<i64>,
     writes: HashSet<i64>,
+    /// Factors of stores that convert another field (`dst = k * src`, `dst = dst + k * src`).
+    /// When both fields are encoded, k is the source decoder times the destination encoder, and
+    /// a copy each way gives a second inverse pair that belongs to neither field.
+    copy_reads: HashSet<i64>,
+    copy_writes: HashSet<i64>,
+    /// Constants stored or added, odd or even: `logical * encoder` for some plain `logical`.
+    literals: HashSet<i64>,
     post_increment: bool,
 }
 
@@ -164,23 +216,79 @@ pub struct FieldEncoding {
     pub decoder: i64,
 }
 
+/// The only inverse pair among the witnesses, `Err` when there is more than one.
+fn unique_pair(
+    width: Width,
+    writes: &HashSet<i64>,
+    reads: &HashSet<i64>,
+) -> Result<Option<FieldEncoding>, ()> {
+    let mut pairs = writes.iter().flat_map(|&encoder| {
+        reads.iter().filter_map(move |&decoder| {
+            (width.multiply(encoder, decoder) == 1).then_some(FieldEncoding {
+                width,
+                encoder,
+                decoder,
+            })
+        })
+    });
+    match (pairs.next(), pairs.next()) {
+        (first, None) => Ok(first),
+        _ => Err(()),
+    }
+}
+
 impl Evidence {
-    fn codec(&self, width: Width) -> Option<FieldEncoding> {
+    /// A pair from the field's own accesses wins. Copy factors count only when those give none.
+    fn codec(&self, width: Width, with_copies: bool) -> Option<FieldEncoding> {
         if self.post_increment {
             return None;
         }
-        let mut pairs = self.writes.iter().flat_map(|&encoder| {
-            self.reads.iter().filter_map(move |&decoder| {
-                (width.multiply(encoder, decoder) == 1).then_some(FieldEncoding {
-                    width,
-                    encoder,
-                    decoder,
-                })
-            })
-        });
-        let first = pairs.next()?;
-        pairs.next().is_none().then_some(first)
+        match unique_pair(width, &self.writes, &self.reads) {
+            Ok(Some(codec)) => Some(codec),
+            Err(()) => None,
+            Ok(None) if !with_copies => None,
+            Ok(None) => {
+                let writes = self.writes.union(&self.copy_writes).copied().collect();
+                let reads = self.reads.union(&self.copy_reads).copied().collect();
+                unique_pair(width, &writes, &reads).ok().flatten()
+            }
+        }
     }
+
+    /// The one read decoder under which every stored constant and every write factor decodes
+    /// to a plain value: `-1844687476` read times `-2014621233` is 52. An unencoded field read
+    /// times a large odd constant fails this, since its small constants decode to noise.
+    fn literal_codec(&self, width: Width) -> Option<FieldEncoding> {
+        if self.post_increment || self.literals.is_empty() {
+            return None;
+        }
+        let mut found = None;
+        for &decoder in self.reads.iter().filter(|&&n| random_factor(width, n)) {
+            let decodes = |n: &i64| plain(width.multiply(*n, decoder));
+            if self.literals.iter().all(decodes) && self.writes.iter().all(decodes) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(FieldEncoding {
+                    width,
+                    encoder: width.inverse(decoder),
+                    decoder,
+                });
+            }
+        }
+        found
+    }
+}
+
+/// Whether a decoded constant is a plausible plain value rather than noise: a random 32-bit
+/// product lands this close to zero once in 128 tries, a 64-bit one once in 2^39.
+fn plain(v: i64) -> bool {
+    v != 0 && v.unsigned_abs() <= 1 << 24
+}
+
+/// An obfuscator's factors are random: anything plain (`x * 3`, `x * 15`) is ordinary arithmetic.
+fn random_factor(width: Width, n: i64) -> bool {
+    obfuscating_factor(n) && !plain(n) && !plain(width.inverse(n))
 }
 
 fn obfuscating_factor(n: i64) -> bool {
@@ -189,6 +297,8 @@ fn obfuscating_factor(n: i64) -> bool {
 
 /// A copy between encoded fields can fold the source decoder and destination encoder into
 /// one factor. A proven field reveals the other factor; its inverse still needs a witness.
+/// Fields are first proven from their own accesses, so that a pair made of two copy factors
+/// (the other field's representation, not a decoding) is the last resort.
 fn recover_encodings(
     evidence: &mut [Evidence],
     widths: &[Width],
@@ -197,8 +307,66 @@ fn recover_encodings(
     let mut codecs: Vec<_> = evidence
         .iter()
         .zip(widths)
-        .map(|(e, &w)| e.codec(w))
+        .map(|(e, &w)| e.codec(w, false))
         .collect();
+    propagate_encodings(&mut codecs, evidence, widths, copies, false);
+    let mut found = false;
+    for (id, codec) in codecs.iter_mut().enumerate() {
+        if codec.is_none() {
+            *codec = evidence[id].codec(widths[id], true);
+            found |= codec.is_some();
+        }
+    }
+    if found {
+        propagate_encodings(&mut codecs, evidence, widths, copies, true);
+    }
+    // Last resorts for fields still undecided: a copy whose two ends prove each other (the
+    // source encoder times the copy factor inverts the destination decoder), then constants.
+    loop {
+        let mut found = false;
+        for &(src, dst, factor) in copies {
+            if codecs[src].is_some() || codecs[dst].is_some() {
+                continue;
+            }
+            let width = widths[src];
+            let joint: Vec<_> = evidence[src]
+                .writes
+                .iter()
+                .flat_map(|&w| evidence[dst].reads.iter().map(move |&r| (w, r)))
+                .filter(|&(w, r)| random_factor(width, w) && random_factor(width, r))
+                .filter(|&(w, r)| width.multiply(width.multiply(w, factor), r) == 1)
+                .take(2)
+                .collect();
+            let [(encoder, _)] = joint[..] else {
+                continue;
+            };
+            evidence[src].reads.insert(width.inverse(encoder));
+            evidence[dst].writes.insert(width.multiply(encoder, factor));
+            for id in [src, dst] {
+                codecs[id] = evidence[id].codec(width, true);
+                found |= codecs[id].is_some();
+            }
+        }
+        for (id, codec) in codecs.iter_mut().enumerate() {
+            if codec.is_none() {
+                *codec = evidence[id].literal_codec(widths[id]);
+                found |= codec.is_some();
+            }
+        }
+        if !found {
+            return codecs;
+        }
+        propagate_encodings(&mut codecs, evidence, widths, copies, true);
+    }
+}
+
+fn propagate_encodings(
+    codecs: &mut [Option<FieldEncoding>],
+    evidence: &mut [Evidence],
+    widths: &[Width],
+    copies: &HashSet<(usize, usize, i64)>,
+    with_copies: bool,
+) {
     loop {
         let mut candidates = HashSet::new();
         for &(src, dst, factor) in copies {
@@ -214,11 +382,11 @@ fn recover_encodings(
         }
         let mut found = false;
         for id in candidates {
-            codecs[id] = evidence[id].codec(widths[id]);
+            codecs[id] = evidence[id].codec(widths[id], with_copies);
             found |= codecs[id].is_some();
         }
         if !found {
-            return codecs;
+            return;
         }
     }
 }
@@ -242,11 +410,11 @@ impl Fields<'_> {
             .copied()
     }
 
-    fn observe_write(&self, id: usize, value: &IrExpr, evidence: &mut Evidence) {
-        let width = self.widths[id];
+    /// What a store to field `id` writes: the step of a counter update, else the whole value.
+    fn written_term<'e>(&self, id: usize, value: &'e IrExpr) -> &'e IrExpr {
         // A counter can have no setter: stored += step * encoder is also a write witness.
         let same_field = |v: &IrExpr| loaded_field(v).and_then(|f| self.id(f)) == Some(id);
-        let term = match value {
+        match value {
             IrExpr::BinOp {
                 op: BinOp::IAdd | BinOp::LAdd | BinOp::ISub | BinOp::LSub,
                 lhs,
@@ -260,17 +428,41 @@ impl Fields<'_> {
                 ..
             } if same_field(rhs) => lhs.as_ref(),
             _ => value,
-        };
+        }
+    }
+
+    /// The terms of a written sum that are another field of the same width times a constant:
+    /// `dst = k * src`, `dst = dst + k * src`, `dst = x - k * src`. Each `k` is the source
+    /// decoder times the destination encoder, as for a copy.
+    fn conversions<'e>(&self, id: usize, term: &'e IrExpr) -> Vec<(i64, usize, &'e IrExpr)> {
+        let width = self.widths[id];
+        let mut terms = Vec::new();
+        width.additive_terms(term, &mut terms);
+        terms
+            .into_iter()
+            .filter_map(|term| {
+                let (factor, value) = width.product(term)?;
+                let src = loaded_field(value).and_then(|f| self.id(f))?;
+                (src != id && self.widths[src] == width).then_some((factor, src, term))
+            })
+            .collect()
+    }
+
+    fn observe_write(&self, id: usize, term: &IrExpr, evidence: &mut Evidence) {
+        let width = self.widths[id];
         if let Some((factor, _)) = width.product(term) {
             if obfuscating_factor(factor) {
                 evidence.writes.insert(factor);
             }
-        } else if let Some(unit) = width.literal(term)
-            && obfuscating_factor(unit)
-        {
-            // javac can fold an encoded +1 or -1 into the literal itself.
-            evidence.writes.insert(unit);
-            evidence.writes.insert(width.multiply(-1, unit));
+        } else if let Some(constant) = width.literal(term) {
+            if constant != 0 {
+                evidence.literals.insert(constant);
+            }
+            if obfuscating_factor(constant) {
+                // javac can fold an encoded +1 or -1 into the literal itself.
+                evidence.writes.insert(constant);
+                evidence.writes.insert(width.multiply(-1, constant));
+            }
         }
     }
 }
@@ -281,18 +473,16 @@ pub fn decode_field_multipliers(
     classes: &[ClassFile],
     methods: &mut [Vec<IrMethod>],
     hierarchy: &ClassHierarchy,
-    externally_accessible: impl Fn(&str, bool) -> bool,
 ) -> usize {
-    decode_field_multipliers_with_encodings(classes, methods, hierarchy, externally_accessible)
-        .len()
+    decode_field_multipliers_with_encodings(classes, methods, hierarchy).len()
 }
 
 /// Also return the witnessed encodings keyed by declaring class, JVM name and descriptor.
+/// Reflection and JNI apply them, so code outside the client still sees the original bits.
 pub fn decode_field_multipliers_with_encodings(
     classes: &[ClassFile],
     methods: &mut [Vec<IrMethod>],
     hierarchy: &ClassHierarchy,
-    externally_accessible: impl Fn(&str, bool) -> bool,
 ) -> HashMap<(String, String, String), FieldEncoding> {
     let mut fields = Fields {
         hierarchy,
@@ -308,9 +498,7 @@ pub fn decode_field_multipliers_with_encodings(
             };
             // Scaling changes only the bits of an access. A volatile field still has
             // exactly the same reads and writes, in the same order.
-            if f.constant_value.is_some()
-                || externally_accessible(&cf.this_class, f.access_flags.is_static())
-            {
+            if f.constant_value.is_some() {
                 continue;
             }
             fields.ids.insert(
@@ -323,8 +511,19 @@ pub fn decode_field_multipliers_with_encodings(
     let mut evidence: Vec<_> = fields.widths.iter().map(|_| Evidence::default()).collect();
     let mut copies = HashSet::new();
     for method in methods.iter().flatten() {
+        // Temps assigned once, for a counter update a JVM dup saved before its store.
+        let mut temp_defs: HashMap<u32, Option<&IrExpr>> = HashMap::new();
+        for stmt in method.blocks.iter().flat_map(|b| &b.stmts) {
+            if let IrStmt::AssignTemp { id, value, .. } = stmt {
+                temp_defs
+                    .entry(*id)
+                    .and_modify(|def| *def = None)
+                    .or_insert(Some(value));
+            }
+        }
         for block in &method.blocks {
-            let observe = |e: &IrExpr, evidence: &mut [Evidence]| {
+            // `converted` are a store's `k * src` terms, whose factors go to the copy witnesses.
+            let observe = |e: &IrExpr, converted: &[&IrExpr], evidence: &mut [Evidence]| {
                 if let IrExpr::PostIncField { field, .. } | IrExpr::PostIncStatic { field, .. } = e
                     && let Some(id) = fields.id(field)
                 {
@@ -338,29 +537,55 @@ pub fn decode_field_multipliers_with_encodings(
                     && let Some(id) = loaded_field(value).and_then(|f| fields.id(f))
                     && fields.widths[id] == width
                 {
-                    evidence[id].reads.insert(factor);
+                    if converted.iter().any(|&c| std::ptr::eq(c, e)) {
+                        evidence[id].copy_reads.insert(factor);
+                    } else {
+                        evidence[id].reads.insert(factor);
+                    }
                 }
             };
             for stmt in &block.stmts {
+                let mut converted = Vec::new();
                 if let Some((field, value)) = stored_field(stmt)
                     && let Some(id) = fields.id(field)
                 {
-                    fields.observe_write(id, value, &mut evidence[id]);
                     let width = fields.widths[id];
-                    let (factor, value) = width.product(value).unwrap_or((1, value));
+                    let term = fields.written_term(id, value);
+                    let conversions = fields.conversions(id, term);
+                    if conversions.is_empty() {
+                        fields.observe_write(id, term, &mut evidence[id]);
+                    }
+                    for (factor, src, term) in conversions {
+                        converted.push(term);
+                        if factor & 1 != 0 {
+                            copies.insert((src, id, factor));
+                        }
+                        if obfuscating_factor(factor) {
+                            evidence[id].copy_writes.insert(factor);
+                        }
+                    }
+                    // t = f + step; f = t: the step is a write witness as well.
+                    if let IrExpr::Temp(temp, _) = value
+                        && let Some(&Some(def)) = temp_defs.get(temp)
+                    {
+                        let step = fields.written_term(id, def);
+                        if !std::ptr::eq(step, def) && fields.conversions(id, step).is_empty() {
+                            fields.observe_write(id, step, &mut evidence[id]);
+                        }
+                    }
+                    // A plain copy: both fields share one encoding.
                     if let Some(src) = loaded_field(value).and_then(|f| fields.id(f))
                         && src != id
                         && fields.widths[src] == width
-                        && factor & 1 != 0
                     {
-                        copies.insert((src, id, factor));
+                        copies.insert((src, id, 1));
                     }
                 }
                 for root in stmt_exprs(stmt) {
-                    visit_exprs_pub(root, &mut |e| observe(e, &mut evidence));
+                    visit_exprs_pub(root, &mut |e| observe(e, &converted, &mut evidence));
                 }
             }
-            term_visit(&block.terminator, &mut |e| observe(e, &mut evidence));
+            term_visit(&block.terminator, &mut |e| observe(e, &[], &mut evidence));
         }
     }
     let codecs = recover_encodings(&mut evidence, &fields.widths, &copies);
@@ -637,12 +862,8 @@ mod tests {
                     binary(BinOp::IMul, read.clone(), decode.clone()),
                 )],
             ];
-            let encodings = decode_field_multipliers_with_encodings(
-                &classes,
-                &mut methods,
-                &hierarchy,
-                |_, _| false,
-            );
+            let encodings =
+                decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
             let declared = ("Parent".into(), "score".into(), "I".into());
             assert_eq!(
                 encodings.get(&declared),
@@ -676,7 +897,7 @@ mod tests {
             let block = &mut without_setter[1][0].blocks[0];
             block.stmts = vec![block.stmts[witness].clone()];
             assert_eq!(
-                decode_field_multipliers(&classes, &mut without_setter, &hierarchy, |_, _| false),
+                decode_field_multipliers(&classes, &mut without_setter, &hierarchy),
                 1
             );
             assert_eq!(
@@ -685,13 +906,7 @@ mod tests {
             );
         }
         assert_eq!(
-            decode_field_multipliers(&classes, &mut methods, &hierarchy, |owner, _| owner
-                == "Parent"),
-            0
-        );
-        assert_eq!(methods, original);
-        assert_eq!(
-            decode_field_multipliers(&classes, &mut methods, &hierarchy, |_, _| false),
+            decode_field_multipliers(&classes, &mut methods, &hierarchy),
             1
         );
         let result = &methods[1][0].blocks[0];
@@ -719,17 +934,170 @@ mod tests {
         let mut evidence = Evidence::default();
         evidence.writes.insert(3);
         evidence.reads.insert(31);
-        assert!(evidence.codec(Width::Int).is_none());
+        assert!(evidence.codec(Width::Int, true).is_none());
         evidence.reads.insert(-1431655765); // inverse of 3 at 32 bits
-        assert!(evidence.codec(Width::Int).is_some());
-        assert!(evidence.codec(Width::Long).is_none());
+        assert!(evidence.codec(Width::Int, true).is_some());
+        assert!(evidence.codec(Width::Long, true).is_none());
         evidence.reads.insert(-6148914691236517205); // inverse of 3 at 64 bits
-        assert!(evidence.codec(Width::Long).is_some());
+        assert!(evidence.codec(Width::Long, true).is_some());
         evidence.writes.insert(-483578759);
         evidence.reads.insert(1394179529);
-        assert!(evidence.codec(Width::Int).is_none());
+        assert!(evidence.codec(Width::Int, true).is_none());
         evidence.post_increment = true;
-        assert!(evidence.codec(Width::Long).is_none());
+        assert!(evidence.codec(Width::Long, true).is_none());
+    }
+
+    #[test]
+    fn copy_factors_count_only_when_the_fields_own_accesses_give_no_pair() {
+        let (encoder, decoder) = (1481912413, -553311243);
+        let (copy_in, copy_out) = (1481683301, -96003987); // mutually inverse
+        let mut evidence = Evidence::default();
+        evidence.copy_writes.insert(copy_in);
+        evidence.copy_reads.insert(copy_out);
+        assert!(evidence.codec(Width::Int, false).is_none());
+        let composite = evidence
+            .codec(Width::Int, true)
+            .map(|c| (c.encoder, c.decoder));
+        assert_eq!(composite, Some((copy_in, copy_out)));
+        evidence.writes.insert(encoder);
+        evidence.reads.insert(decoder);
+        for with_copies in [false, true] {
+            let own = evidence
+                .codec(Width::Int, with_copies)
+                .map(|c| (c.encoder, c.decoder));
+            assert_eq!(own, Some((encoder, decoder)));
+        }
+        evidence.writes.insert(copy_in);
+        evidence.reads.insert(copy_out);
+        assert!(evidence.codec(Width::Int, true).is_none());
+    }
+
+    /// 742's script state `pc` and its gosub frame copy: copies each way between two encoded
+    /// fields, plus a constant step in the other field's encoding.
+    #[test]
+    fn copies_between_encoded_fields_decode_both_fields() {
+        let field = |owner: &str, name: &str| MemberRef {
+            owner: owner.into(),
+            name: name.into(),
+            descriptor: "I".into(),
+            is_interface: false,
+        };
+        let declare = |name: &str| FieldInfo {
+            access_flags: AccessFlags(AccessFlags::STATIC),
+            name: name.into(),
+            descriptor: "I".into(),
+            constant_value: None,
+            signature: None,
+        };
+        let classes = [
+            class("State", "java/lang/Object", vec![declare("pc")]),
+            class("Frame", "java/lang/Object", vec![declare("pc")]),
+            class("Op", "java/lang/Object", vec![declare("jump")]),
+        ];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let int = IrExpr::IntConst;
+        let get = |owner: &str, name: &str| IrExpr::GetStatic {
+            field: field(owner, name),
+            ty: IrType::Int,
+        };
+        let put = |owner: &str, name: &str, value| IrStmt::PutStatic {
+            field: field(owner, name),
+            value,
+        };
+        let input = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let (pc_enc, pc_dec) = (1481912413, -553311243);
+        let (frame_enc, frame_dec) = (-1137946727, -9202519);
+        let (jump_enc, jump_dec) = (573955873, 700343521);
+        let mul = |a: i32, b: i32| a.wrapping_mul(b);
+        let stmts = vec![
+            put(
+                "State",
+                "pc",
+                binary(
+                    BinOp::IAdd,
+                    get("State", "pc"),
+                    binary(BinOp::IMul, input.clone(), int(pc_enc)),
+                ),
+            ),
+            put("Frame", "pc", int(-frame_enc)), // encoded -1
+            put(
+                "Frame",
+                "pc",
+                binary(BinOp::IMul, int(mul(pc_dec, frame_enc)), get("State", "pc")),
+            ),
+            put(
+                "State",
+                "pc",
+                binary(BinOp::IMul, int(mul(frame_dec, pc_enc)), get("Frame", "pc")),
+            ),
+            put(
+                "Op",
+                "jump",
+                binary(BinOp::IMul, input.clone(), int(jump_enc)),
+            ),
+            put(
+                "State",
+                "pc",
+                binary(
+                    BinOp::IAdd,
+                    get("State", "pc"),
+                    binary(BinOp::IMul, int(mul(pc_enc, jump_dec)), get("Op", "jump")),
+                ),
+            ),
+        ];
+        let result = binary(
+            BinOp::IAdd,
+            binary(BinOp::IMul, get("State", "pc"), int(pc_dec)),
+            binary(BinOp::IMul, int(jump_dec), get("Op", "jump")),
+        );
+        let mut methods = [vec![], vec![], vec![method(stmts, result)]];
+        let encodings = decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+        let codec = |owner: &str, name: &str| {
+            let c = encodings.get(&(owner.into(), name.into(), "I".into()))?;
+            Some((c.encoder, c.decoder))
+        };
+        assert_eq!(
+            codec("State", "pc"),
+            Some((i64::from(pc_enc), i64::from(pc_dec)))
+        );
+        assert_eq!(
+            codec("Frame", "pc"),
+            Some((i64::from(frame_enc), i64::from(frame_dec)))
+        );
+        let block = &methods[2][0].blocks[0];
+        assert_eq!(
+            block.stmts,
+            vec![
+                put(
+                    "State",
+                    "pc",
+                    binary(BinOp::IAdd, get("State", "pc"), input.clone())
+                ),
+                put("Frame", "pc", int(-1)),
+                put("Frame", "pc", get("State", "pc")),
+                put("State", "pc", get("Frame", "pc")),
+                put("Op", "jump", input),
+                put(
+                    "State",
+                    "pc",
+                    binary(BinOp::IAdd, get("State", "pc"), get("Op", "jump"))
+                ),
+            ]
+        );
+        assert_eq!(
+            block.terminator,
+            IrTerminator::Return(Some(binary(
+                BinOp::IAdd,
+                get("State", "pc"),
+                get("Op", "jump")
+            )))
+        );
     }
 
     #[test]
@@ -743,32 +1111,79 @@ mod tests {
             (2, 1, width.multiply(dec_c, enc_b)),
             (0, 3, width.multiply(dec_a, enc_b)),
         ]);
-        let mut evidence: [Evidence; 4] = Default::default();
-        evidence[0].writes.insert(enc_a);
-        evidence[1].reads.insert(dec_b);
-        evidence[2].writes.insert(enc_c);
-        evidence[3].reads.insert(dec_c);
-        assert!(
-            recover_encodings(&mut evidence, &[width; 4], &copies)
-                .iter()
-                .all(Option::is_none)
-        );
+        let factors = |evidence: &mut [Evidence; 4]| -> Vec<_> {
+            recover_encodings(evidence, &[width; 4], &copies)
+                .into_iter()
+                .map(|c| c.map(|c| (c.encoder, c.decoder)))
+                .collect()
+        };
+        let mut unproven: [Evidence; 4] = Default::default();
+        unproven[0].writes.insert(enc_a);
+        unproven[2].writes.insert(enc_c);
+        unproven[3].reads.insert(dec_c); // not field 3's decoder: the copy from 0 disagrees
+        assert_eq!(factors(&mut unproven), [None; 4]);
 
-        evidence[0].reads.insert(dec_a);
-        let result = recover_encodings(&mut evidence, &[width; 4], &copies);
-        let factors: Vec<_> = result
-            .into_iter()
-            .map(|c| c.map(|c| (c.encoder, c.decoder)))
-            .collect();
-        assert_eq!(
-            factors,
-            [
-                Some((enc_a, dec_a)),
-                Some((enc_b, dec_b)),
-                Some((enc_c, dec_c)),
-                None
-            ]
-        );
+        let decided = [
+            Some((enc_a, dec_a)),
+            Some((enc_b, dec_b)),
+            Some((enc_c, dec_c)),
+            None,
+        ];
+        // Field 0 proven on its own, or the copy 0 -> 1 proving both its ends.
+        for source_read in [true, false] {
+            let mut evidence: [Evidence; 4] = Default::default();
+            evidence[0].writes.insert(enc_a);
+            evidence[1].reads.insert(dec_b);
+            evidence[2].writes.insert(enc_c);
+            evidence[3].reads.insert(dec_c);
+            if source_read {
+                evidence[0].reads.insert(dec_a);
+            }
+            assert_eq!(factors(&mut evidence), decided);
+        }
+    }
+
+    #[test]
+    fn constants_decode_a_field_only_under_one_plain_making_decoder() {
+        let width = Width::Int;
+        let (encoder, decoder) = (-277668544_i64, 1357474757_i64); // 1000000, as 742 stores it
+        assert_eq!(width.multiply(width.inverse(decoder), decoder), 1);
+        assert_eq!(Width::Long.multiply(Width::Long.inverse(3), 3), 1);
+        let mut evidence = Evidence::default();
+        evidence.reads.insert(decoder);
+        evidence.literals.insert(encoder);
+        let found = evidence
+            .literal_codec(width)
+            .map(|c| (c.encoder, c.decoder));
+        assert_eq!(found, Some((width.inverse(decoder), decoder)));
+        assert_eq!(width.multiply(encoder, decoder), 1000000);
+        // A small constant decodes to noise under a large odd factor: no encoding.
+        evidence.literals.insert(5);
+        assert!(evidence.literal_codec(width).is_none());
+        evidence.literals.remove(&5);
+        // Ordinary arithmetic such as x * 3 is no decoder, though 3 keeps constants plain.
+        let mut small = Evidence::default();
+        small.reads.insert(3);
+        small.literals.insert(-91);
+        assert!(small.literal_codec(width).is_none());
+        // A second decoder that also makes every constant plain is ambiguous.
+        evidence.reads.insert(width.multiply(decoder, -1));
+        assert!(evidence.literal_codec(width).is_none());
+    }
+
+    #[test]
+    fn a_negated_encoded_value_decodes_inside_the_negation() {
+        // 742's WaveStream: step = -(step * 1), stored encoded, reads as -(step * enc) * dec.
+        let (encoder, decoder) = (1151273631, -274099873);
+        let step = IrExpr::Temp(0, IrType::Int);
+        let neg = |operand| IrExpr::UnOp {
+            op: UnOp::INeg,
+            operand: Box::new(operand),
+            ty: IrType::Int,
+        };
+        let mut value = neg(binary(BinOp::IMul, step.clone(), IrExpr::IntConst(encoder)));
+        Width::Int.scale(&mut value, decoder);
+        assert_eq!(value, neg(step));
     }
 
     #[test]

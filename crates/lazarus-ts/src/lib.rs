@@ -126,18 +126,6 @@ pub struct EmitSummary {
     pub static_groups_created: usize,
 }
 
-fn recover_integer_fields(
-    classes: &[ClassFile],
-    methods: &mut [Vec<IrMethod>],
-    resolver: &NameResolver,
-    hierarchy: &ClassHierarchy,
-) -> HashMap<fields::FieldKey, FieldEncoding> {
-    let native = collect_jni_classes(classes, resolver);
-    decode_field_multipliers_with_encodings(classes, methods, hierarchy, |owner, _| {
-        native.contains(owner)
-    })
-}
-
 /// Decompile an entire set of JVM classes into a strict TypeScript project directory.
 pub fn analyze_project_statics(
     classes: &[ClassFile],
@@ -183,7 +171,7 @@ pub fn analyze_project_statics(
         }
     }
     fold_post_deobf_opaque_predicates(classes, &mut lifted_by_class, &hierarchy);
-    recover_integer_fields(classes, &mut lifted_by_class, &resolver, &hierarchy);
+    decode_field_multipliers_with_encodings(classes, &mut lifted_by_class, &hierarchy);
     js5_index_store::connect(&mut lifted_by_class);
     let _dead_fields = strip_dead_write_only_fields(classes, &mut lifted_by_class, &hierarchy);
     decode_jagstring_literals(classes, &mut lifted_by_class);
@@ -283,8 +271,9 @@ pub fn emit_project(
         }
     }
     fold_post_deobf_opaque_predicates(classes, &mut lifted_by_class, &hierarchy);
+    // Reflection and the JNI tables re-encode these, so outside code still sees the original bits.
     let field_encodings =
-        recover_integer_fields(classes, &mut lifted_by_class, &resolver, &hierarchy);
+        decode_field_multipliers_with_encodings(classes, &mut lifted_by_class, &hierarchy);
     if !field_encodings.is_empty() {
         eprintln!(
             "integer fields: recovered {} encoder/decoder pairs",
@@ -6843,13 +6832,15 @@ fn collect_jni_classes(classes: &[ClassFile], resolver: &NameResolver) -> BTreeS
 }
 
 /// The `registerJniClass` table of one class: every emitted field and method by JVM name and
-/// descriptor, with the parameters kept when the decompiler dropped unused ones.
+/// descriptor, with the parameters kept when the decompiler dropped unused ones, and a decoded
+/// field's encoder and decoder, so native code reads and writes its original bits.
 fn jni_class_table(
     cf: &ClassFile,
     resolver: &NameResolver,
     dead_fields: &HashSet<StaticFieldKey>,
     inlined_wrappers: &HashSet<MethodKey>,
     dropped_params: &DroppedParamsMap,
+    field_encodings: &HashMap<fields::FieldKey, FieldEncoding>,
 ) -> String {
     let mut fields = Vec::new();
     let mut static_fields = Vec::new();
@@ -6861,10 +6852,17 @@ fn jni_class_table(
         let Some(rf) = resolver.fields.get(&key) else {
             continue;
         };
+        let prop = quote_ts_string(&rf.ts_name);
+        let value = match field_encodings.get(&key) {
+            Some(c) => {
+                let suffix = if f.descriptor == "J" { "n" } else { "" };
+                format!("[{prop}, {}{suffix}, {}{suffix}]", c.encoder, c.decoder)
+            }
+            None => prop,
+        };
         let entry = format!(
-            "{}: {}",
-            quote_ts_string(&format!("{}:{}", f.name, f.descriptor)),
-            quote_ts_string(&rf.ts_name)
+            "{}: {value}",
+            quote_ts_string(&format!("{}:{}", f.name, f.descriptor))
         );
         if f.access_flags.is_static() {
             static_fields.push(entry);
@@ -7368,7 +7366,14 @@ fn emit_class(
     // Classes native code can reach publish their members under JVM names for JNI lookups, in
     // the generated `$jni.ts` table rather than in the class.
     if !is_interface && jni_classes.contains(&cf.this_class) {
-        let table = jni_class_table(cf, resolver, dead_fields, inlined_wrappers, dropped_params);
+        let table = jni_class_table(
+            cf,
+            resolver,
+            dead_fields,
+            inlined_wrappers,
+            dropped_params,
+            field_encodings,
+        );
         jni_out.push(ClassDescription {
             class: cf.this_class.clone(),
             ts_name: rc.ts_name.clone(),

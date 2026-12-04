@@ -31,14 +31,31 @@ import { ObjectOps } from './object';
 /** A method name for native callers; the tuple form lists the parameters the decompiler kept. */
 export type JniMethodName = string | readonly [string, readonly number[]];
 
+/**
+ * A field's property. The tuple form is a field the decompiler stores decoded (the obfuscator kept
+ * it multiplied): native code reads `value * encoder` and its writes are stored times `decoder`,
+ * so it sees the field's original JVM bits.
+ */
+export type JniFieldName =
+    | string
+    | readonly [prop: string, encoder: number, decoder: number]
+    | readonly [prop: string, encoder: bigint, decoder: bigint];
+
 /** The members of one class that native code may reach, keyed by JVM name and descriptor. */
 export interface JniClassInfo {
     /** `name:descriptor` -> property, e.g. `'nativeid:J': 'nativeid'`. */
-    readonly fields?: Readonly<Record<string, string>>;
+    readonly fields?: Readonly<Record<string, JniFieldName>>;
     /** `name(params)ret` -> method, e.g. `'WA(S)Z': 'askForTexture'`. */
     readonly methods?: Readonly<Record<string, JniMethodName>>;
-    readonly staticFields?: Readonly<Record<string, string>>;
+    readonly staticFields?: Readonly<Record<string, JniFieldName>>;
     readonly staticMethods?: Readonly<Record<string, JniMethodName>>;
+}
+
+/** An int or long times a field's encoder or decoder; any other value, or no factor, unchanged. */
+function scaleField(value: unknown, factor: number | bigint | undefined): unknown {
+    if (typeof value === 'number' && typeof factor === 'number') return Math.imul(value, factor);
+    if (typeof value === 'bigint' && typeof factor === 'bigint') return BigInt.asIntN(64, value * factor);
+    return value;
 }
 
 interface RegisteredClass {
@@ -726,6 +743,17 @@ interface ResolvedField {
     readonly prop: string;
     /** The field's descriptor, for storing what native code sets as its type. */
     readonly sig: string;
+    /** A decoded field's factors (`JniFieldName`): to its JVM bits, and back. */
+    readonly encoder?: number | bigint;
+    readonly decoder?: number | bigint;
+}
+
+/** A field table entry (`JniFieldName`) with the field's descriptor; null when `entry` is none. */
+function resolveField(entry: unknown, sig: string): ResolvedField | null {
+    if (typeof entry === 'string') return { prop: entry, sig };
+    if (!Array.isArray(entry)) return null;
+    const [prop, encoder, decoder] = entry as unknown as Exclude<JniFieldName, string>;
+    return { prop, sig, encoder, decoder };
 }
 
 interface ResolvedMethod {
@@ -779,12 +807,12 @@ function fieldId(cls: unknown, name: string, sig: string): number {
     const cacheKey = `${classNameOf(cls)}|${key}`;
     const cached = fieldIdCache.get(cacheKey);
     if (cached !== undefined) return cached;
-    const prop = findMember(cls, 'fields', key);
-    if (typeof prop !== 'string') {
+    const field = resolveField(findMember(cls, 'fields', key), sig);
+    if (field === null) {
         setPending(new JavaError(`NoSuchFieldError: ${classNameOf(cls)}.${name}`));
         return 0;
     }
-    fieldIds.push({ prop, sig });
+    fieldIds.push(field);
     const id = fieldIds.length - 1;
     fieldIdCache.set(cacheKey, id);
     return id;
@@ -831,14 +859,19 @@ function memberProp(obj: object, kind: 'fields' | 'methods', key: string): JniMe
     return entry;
 }
 
-/** Reads instance field `name:descriptor` of `obj`, e.g. `jniGetField(buffer, 'a:J')`. */
+/** Reads instance field `name:descriptor` of `obj` as its JVM bits, e.g. `jniGetField(buffer, 'a:J')`. */
 export function jniGetField<T = unknown>(obj: object, field: string): T {
-    return (obj as Record<string, unknown>)[memberProp(obj, 'fields', field) as string] as T;
+    const entry = memberProp(obj, 'fields', field) as JniFieldName;
+    const target = obj as Record<string, unknown>;
+    return (typeof entry === 'string' ? target[entry] : scaleField(target[entry[0]], entry[1])) as T;
 }
 
-/** Writes instance field `name:descriptor` of `obj`. */
+/** Writes instance field `name:descriptor` of `obj` from its JVM bits. */
 export function jniSetField(obj: object, field: string, value: unknown): void {
-    (obj as Record<string, unknown>)[memberProp(obj, 'fields', field) as string] = value;
+    const entry = memberProp(obj, 'fields', field) as JniFieldName;
+    const target = obj as Record<string, unknown>;
+    if (typeof entry === 'string') target[entry] = value;
+    else target[entry[0]] = scaleField(value, entry[2]);
 }
 
 /** Calls instance method `name(params)ret` of `obj` with every Java argument. */
@@ -1041,8 +1074,8 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
     const methodCache: IdCache = new WeakMap();
     // GetPointerField / SetPointerField (jni.h): the property of an object's long field, by the address of the
     // field's name (a string literal) and the object's class, resolved once.
-    const pointerFields = new Map<number, WeakMap<object, string | null>>();
-    const pointerTarget = (handle: number, namePtr: number): [Record<string, unknown>, string] | null => {
+    const pointerFields = new Map<number, WeakMap<object, ResolvedField | null>>();
+    const pointerTarget = (handle: number, namePtr: number): [Record<string, unknown>, ResolvedField] | null => {
         const target = jniObject(handle) as Record<string, unknown> | null;
         if (target === null || typeof target !== 'object') {
             setPending(new NullPointerException(null));
@@ -1057,8 +1090,7 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
         let prop = byClass.get(cls);
         if (prop === undefined) {
             const [name, sig] = boundMember(lib, lib.readCString(namePtr), 'J', true);
-            const found = findMember(cls, 'fields', `${name}:${sig}`);
-            prop = typeof found === 'string' ? found : null;
+            prop = resolveField(findMember(cls, 'fields', `${name}:${sig}`), sig);
             byClass.set(cls, prop);
         }
         if (prop === null) {
@@ -1071,13 +1103,13 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
         get_pointer_field: (handle: number, namePtr: number) => {
             const at = pointerTarget(handle, namePtr);
             if (at === null) return 0;
-            const value = at[0][at[1]];
+            const value = scaleField(at[0][at[1].prop], at[1].encoder);
             // An address: the long's low 32 bits.
             return typeof value === 'bigint' ? Number(value) | 0 : (value as number) | 0;
         },
         set_pointer_field: (handle: number, namePtr: number, value: number) => {
             const at = pointerTarget(handle, namePtr);
-            if (at !== null) at[0][at[1]] = BigInt(value >>> 0);
+            if (at !== null) at[0][at[1].prop] = scaleField(BigInt(value >>> 0), at[1].decoder);
         },
         find_class: (namePtr: number) => local(findClass(lib.readCString(namePtr))),
         throw_new: (cls: number, msgPtr: number) => {
@@ -1157,7 +1189,7 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 return 0;
             }
             const value = target[field.prop];
-            return typeof value === 'boolean' ? (value ? 1 : 0) : (value as number) | 0;
+            return typeof value === 'boolean' ? (value ? 1 : 0) : (scaleField((value as number) | 0, field.encoder) as number);
         },
         set_field_i32: (objHandle: number, id: number, value: number) => {
             const field = fieldIds[id];
@@ -1180,7 +1212,7 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                     target[field.prop] = (value << 16) >> 16;
                     break;
                 default:
-                    target[field.prop] = value | 0;
+                    target[field.prop] = scaleField(value | 0, field.decoder);
             }
         },
         get_field_i64: (objHandle: number, id: number) => {
@@ -1191,7 +1223,8 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 return 0n;
             }
             const value = target[field.prop];
-            return typeof value === 'bigint' ? BigInt.asIntN(64, value) : BigInt((value as number) | 0);
+            const bits = typeof value === 'bigint' ? BigInt.asIntN(64, value) : BigInt((value as number) | 0);
+            return scaleField(bits, field.encoder) as bigint;
         },
         set_field_i64: (objHandle: number, id: number, value: bigint) => {
             const field = fieldIds[id];
@@ -1200,7 +1233,7 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 setPending(new NullPointerException(null));
                 return;
             }
-            target[field.prop] = BigInt.asIntN(64, value);
+            target[field.prop] = scaleField(BigInt.asIntN(64, value), field.decoder);
         },
         array_length: (handle: number) => {
             const value = jniObject(handle) as { length?: number } | null;
