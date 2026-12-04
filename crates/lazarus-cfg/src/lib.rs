@@ -1373,6 +1373,7 @@ fn polish_structured(stmts: &mut Vec<StructuredStmt>) {
     // into idiomatic `if / else if / else` chains, flatten disjoint negated-guard staircases
     // (`if (x != C) { if (x == K) { ... } else { ... } }`), and recover `v >= lo && v < hi` ranges.
     fold_loop_else_if_chains(stmts);
+    fold_else_exit_chains(stmts, true);
     flatten_disjoint_ne_guards_in_stmts(stmts);
     normalize_else_if_ranges_in_stmts(stmts);
     merge_duplicated_branch_tails(stmts);
@@ -3292,6 +3293,68 @@ fn fold_loop_else_if_chains(stmts: &mut Vec<StructuredStmt>) {
     }
 }
 
+/// `else { if (c) { X; return; } rest }` -> `else if (c) { X } else { rest }`. An arm that
+/// always exits lets the statements after it be the next `else`, so a dispatch chain the guard
+/// flattening split apart (`else { if (op == 40) { ...; return; } if (op == 41) ... }`) reads as
+/// one `if / else if` chain again. Only inside an `else`: a method body after a guard clause
+/// stays flat. The arm keeps its exit unless the chain ends the method (`tail`), where a bare
+/// `return;` is redundant.
+fn fold_else_exit_chains(stmts: &mut [StructuredStmt], tail: bool) {
+    // A statement ends the method when only bare `return;`s follow it (the emitter drops the
+    // method's final one).
+    let ends = stmts
+        .iter()
+        .rposition(|s| !matches!(s, StructuredStmt::Return(None)))
+        .unwrap_or(0);
+    for (i, s) in stmts.iter_mut().enumerate() {
+        let tail = tail && i >= ends;
+        if let StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } = s
+        {
+            chain_exiting_arm(else_body, tail);
+            fold_else_exit_chains(then_body, tail);
+            fold_else_exit_chains(else_body, tail);
+        } else {
+            for_each_child_body(s, &mut |body| fold_else_exit_chains(body, false));
+        }
+    }
+}
+
+fn chain_exiting_arm(body: &mut Vec<StructuredStmt>, tail: bool) {
+    let Some(StructuredStmt::If {
+        then_body,
+        else_body,
+        ..
+    }) = body.first()
+    else {
+        return;
+    };
+    // `if (c) { return; }` alone would leave an empty `else if (c) {}`, and
+    // `if (c) { X; break; } break;` reads better as the shared tail `if (c) { X } break;`.
+    if !else_body.is_empty()
+        || then_body.len() < 2
+        || !always_terminates(then_body)
+        || body[1..] == then_body[then_body.len() - 1..]
+    {
+        return;
+    }
+    let rest = body.split_off(1);
+    if let Some(StructuredStmt::If {
+        then_body,
+        else_body,
+        ..
+    }) = body.first_mut()
+    {
+        if tail && matches!(then_body.last(), Some(StructuredStmt::Return(None))) {
+            then_body.pop();
+        }
+        *else_body = rest;
+    }
+}
+
 fn is_continue_if(s: &StructuredStmt) -> bool {
     matches!(
         s,
@@ -4391,6 +4454,86 @@ mod tests {
             is_handler_entry: false,
             handler_catch_type: None,
         }
+    }
+
+    #[test]
+    fn exiting_arms_inside_an_else_continue_its_else_if_chain() {
+        let opcode = |k| IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::Local(
+                LocalVar {
+                    slot: 1,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            ),
+            rhs: IrExpr::IntConst(k),
+        };
+        let work = |k| StructuredStmt::Ir(IrStmt::Expr(IrExpr::IntConst(k)));
+        let arm = |k, body: Vec<StructuredStmt>, else_body| StructuredStmt::If {
+            cond: opcode(k),
+            then_body: body,
+            else_body,
+        };
+        let ret = || StructuredStmt::Return(None);
+        // 742's ObjType.decode: `else { if (op == 40) { ...; return; } if (op == 41) ... }`.
+        let split = || {
+            arm(
+                1,
+                vec![work(1)],
+                vec![
+                    arm(40, vec![work(40), ret()], vec![]),
+                    arm(41, vec![work(41), ret()], vec![]),
+                    work(99),
+                ],
+            )
+        };
+        let mut tail = vec![split()];
+        fold_else_exit_chains(&mut tail, true);
+        let chain = |exit: bool| {
+            let body = |k| {
+                let mut b = vec![work(k)];
+                if exit {
+                    b.push(ret());
+                }
+                b
+            };
+            arm(
+                1,
+                vec![work(1)],
+                vec![arm(40, body(40), vec![arm(41, body(41), vec![work(99)])])],
+            )
+        };
+        assert_eq!(tail, vec![chain(false)]);
+
+        // The method's own final `return;` follows the chain until the emitter drops it.
+        let mut before_return = vec![split(), ret()];
+        fold_else_exit_chains(&mut before_return, true);
+        assert_eq!(before_return, vec![chain(false), ret()]);
+
+        // Mid-method the arms keep their exits.
+        let mut middle = vec![split(), work(7)];
+        fold_else_exit_chains(&mut middle, true);
+        assert_eq!(middle, vec![chain(true), work(7)]);
+
+        // An arm whose rest only repeats its exit is left for the shared-tail merge.
+        let shared = vec![arm(
+            1,
+            vec![work(1)],
+            vec![
+                arm(2, vec![work(2), StructuredStmt::Break], vec![]),
+                StructuredStmt::Break,
+            ],
+        )];
+        let mut kept = shared.clone();
+        fold_else_exit_chains(&mut kept, false);
+        assert_eq!(kept, shared);
+
+        // A guard clause at the top of a body stays flat.
+        let guard = vec![arm(1, vec![work(1), ret()], vec![]), work(2)];
+        let mut flat = guard.clone();
+        fold_else_exit_chains(&mut flat, true);
+        assert_eq!(flat, guard);
     }
 
     #[test]
