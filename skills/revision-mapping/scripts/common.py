@@ -14,7 +14,7 @@ from deadcode import uncalled_methods
 
 REPO = Path(os.environ.get("REPO") or Path(__file__).resolve().parents[3])
 WORK = Path(os.environ.get("WORK") or REPO / "target" / "mapping-work")
-CLIENTS = REPO / "clients"  # one folder per client, in a group: clients/rs2/225, clients/beta/186
+CLIENTS = REPO / "clients"  # one folder per client, by game: clients/rs2/225, clients/rs2/beta/186
 HEADER = "kind\tclass\tmember\tdesc\tslot\tstart\tname\tcomment"
 WORK.mkdir(parents=True, exist_ok=True)
 
@@ -27,9 +27,10 @@ RESOURCES = {
 
 
 def client_dir(rev):
-    """The folder of a revision's client.jar and mapping.tsv: clients/<group>/<rev> (rs2, beta, ...),
-    or clients/<rev>. A revision with no folder yet gets clients/rs2/<rev>."""
-    found = [p for p in [CLIENTS / rev, *CLIENTS.glob(f"*/{rev}")] if (p / "client.jar").exists()]
+    """The folder of a revision's client.jar and mapping.tsv, at any depth below clients/:
+    clients/<game>/<rev> (rs2, osrs, rs3), a beta in clients/<game>/beta/<rev>, or clients/<rev>.
+    A revision with no folder yet gets clients/rs2/<rev>."""
+    found = sorted({jar.parent for jar in CLIENTS.rglob("client.jar") if jar.parent.name == rev})
     if len(found) > 1:
         sys.exit(f"revision {rev} is in more than one client folder: {', '.join(map(str, found))}")
     return found[0] if found else CLIENTS / "rs2" / rev

@@ -122,6 +122,12 @@ class Matcher:
         # never match candidates
         self.t_dead = uncalled_methods(T["classes"])
         print(f"T methods never called (left out of matching): {len(self.t_dead)}", flush=True)
+        # T classes with real names S lacks (bundled libraries: org/bouncycastle, org/json, ...; any
+        # class in a package, even DSA or Mac) are not obfuscated code: they pair with nothing, and
+        # their members neither
+        self.t_real = {n for n in self.T.internal if ("/" in n or not is_obf(n)) and n not in self.S.internal}
+        if self.t_real:
+            print(f"T classes with real names S lacks (left out of matching): {len(self.t_real)}", flush=True)
         self.dummy_slots = defaultdict(set)  # S method -> slots named dummy
         self.named_slots = defaultdict(set)  # S method -> slots with a param row
         for r in s_rows:
@@ -205,7 +211,7 @@ class Matcher:
                 nsm, nsf = sum(sm.values()), sum(sf.values())
                 s_if = bool(self.S.jar["classes"][sn]["access"] & 0x200)
                 for tn, (tsup, tf, tm, ts, ti) in tfe.items():
-                    if s_if != bool(self.T.jar["classes"][tn]["access"] & 0x200):
+                    if tn in self.t_real or s_if != bool(self.T.jar["classes"][tn]["access"] & 0x200):
                         continue
                     ntm, ntf = sum(tm.values()), sum(tf.values())
                     if not cv[sn][tn] and (ntm > 3 * nsm + 4 or nsm > 3 * ntm + 4 or ntf > 3 * nsf + 4 or nsf > 3 * ntf + 4):
@@ -372,7 +378,7 @@ class Matcher:
         t_static = defaultdict(list)   # (return shape, param count) -> static methods
         tcount = {k: Counter(v) for k, v in ttoks.items()}
         for tk, tm in T["methods"].items():
-            if tk in self.t_dead:
+            if tk in self.t_dead or tk[0] in self.t_real:
                 continue
             if tm["static"]:
                 ps, r = param_types(tk[2])
@@ -481,11 +487,11 @@ class Matcher:
                     continue
                 if so in ("GetStatic", "PutStatic", "GetField", "PutField"):
                     x, y = self.S.resolve_field(*sa), self.T.resolve_field(*ta)
-                    if x and y:
+                    if x and y and y[0] not in self.t_real:
                         fv[x][y] += 1
                 elif so.startswith("Invoke"):
                     x, y = self.S.resolve_method(*sa), self.T.resolve_method(*ta)
-                    if x and y:
+                    if x and y and y[0] not in self.t_real:
                         mv[x][y] += 1
         return fv, mv
 

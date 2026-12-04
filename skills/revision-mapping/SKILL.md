@@ -1,6 +1,6 @@
 ---
 name: revision-mapping
-description: Build, extend, fix or reorganise rs-lazarus mapping files (e.g. clients/rs2/225/mapping.tsv or clients/beta/186/mapping.tsv), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, auditing both `sync` and `maybe_async` methods, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
+description: Build, extend, fix or reorganise rs-lazarus mapping files (e.g. clients/rs2/225/mapping.tsv or clients/rs2/beta/186/mapping.tsv), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, auditing both `sync` and `maybe_async` methods, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
 ---
 
 # Revision mapping
@@ -235,7 +235,7 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
 - `scripts/strip_targets.py`: a no-relocation copy of a mapping, for reference builds.
 - `scripts/seedblame.py`: which blocking seeds make how many methods async.
 - `scripts/consistency.py`: adjacent-revision disagreements to settle.
-- `scripts/promote.py`: install a finished draft as the revision's `mapping.tsv` (`clients/<group>/REV/`).
+- `scripts/promote.py`: install a finished draft as the revision's `mapping.tsv` (`clients/<game>/REV/`, `clients/<game>/beta/REV/`).
 - `scripts/restructure.py`: package/class path moves, including relocation targets.
 - `scripts/empty_classes.py`: empty generated classes nothing uses (a decompiler bug if any).
 - `scripts/leaks.py`: search the stored leaked-client symbols (names only; their ids are scrambled).
