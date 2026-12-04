@@ -1,5 +1,10 @@
 import type GpuDevice from './GpuDevice';
 import { DEPTH_FORMAT } from './GpuDevice';
+import shaderSource from '../wgsl/copyTexImage.wgsl' with { type: 'text' };
+import resolveVertex from '../wgsl/resolveVertex.wgsl' with { type: 'text' };
+import resolveColour from '../wgsl/resolveColour.wgsl' with { type: 'text' };
+import mipSource from '../wgsl/generateMipmap.wgsl' with { type: 'text' };
+import mip3dSource from '../wgsl/generateMipmap3d.wgsl' with { type: 'text' };
 
 // glCopyTexSubImage2D / glCopyTexImage2D: a region of the window into a texture level. Host code, not a Java port.
 //
@@ -8,29 +13,6 @@ import { DEPTH_FORMAT } from './GpuDevice';
 // GL's bottom-up rows, filtered down to one texel per GL pixel) rather than a texture copy.
 
 const programs = new WeakMap<GPUDevice, Map<string, { pipeline: GPURenderPipeline; sampler: GPUSampler }>>();
-
-const shaderSource = `
-struct Copy { src: vec4f, dst: vec4f, scale: vec4f, bias: vec4f }
-@group(0) @binding(0) var<uniform> copy: Copy;
-@group(0) @binding(1) var window: texture_2d<f32>;
-@group(0) @binding(2) var linearSampler: sampler;
-@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
-}
-// Map a destination texel to the normalized source rectangle used by both copy operations.
-fn sampleSource(position: vec2f) -> vec4f {
-    let local = (position - copy.dst.xy) / copy.dst.zw;
-    return textureSampleLevel(window, linearSampler, copy.src.xy + local * copy.src.zw, 0);
-}
-// glCopyTexSubImage applies GL's pixel-transfer scale, bias and clamp.
-@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    return clamp(sampleSource(position.xy) * copy.scale + copy.bias, vec4f(0), vec4f(1));
-}
-// Framebuffer blits and D3D9 StretchRect preserve the range of floating-point attachments.
-@fragment fn blit(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    return sampleSource(position.xy);
-}`;
 
 /** GL's pixel transfer colour scale and bias (RGBA). */
 export interface PixelTransfer {
@@ -230,38 +212,6 @@ export function stretchRegion(gpu: GpuDevice, source: AttachmentRegion, dest: At
 // Values above 1 (a float capture) follow the same curve.
 const resolvePrograms = new WeakMap<GPUDevice, Map<string, GPURenderPipeline>>();
 
-const resolveVertex = `
-struct Resolve { map: vec4f }
-@group(0) @binding(0) var<uniform> resolve: Resolve;
-@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
-}`;
-
-const resolveColour = `
-@group(0) @binding(1) var samples: texture_multisampled_2d<f32>;
-fn toLinear(c: vec3f) -> vec3f {
-    let v = max(c, vec3f(0));
-    return select(pow((v + 0.055) / 1.055, vec3f(2.4)), v / 12.92, v <= vec3f(0.04045));
-}
-fn fromLinear(l: vec3f) -> vec3f {
-    return select(1.055 * pow(l, vec3f(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3f(0.0031308));
-}
-@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    // Source and destination both keep GL rows bottom-up: the source texel under this one's centre, scaled by map.xy
-    // (1 when both images have the same scale) and offset by map.zw.
-    let texel = vec2i(floor(position.xy * resolve.map.xy + resolve.map.zw));
-    let count = i32(textureNumSamples(samples));
-    var rgb = vec3f(0);
-    var alpha = 0.0;
-    for (var i = 0; i < count; i++) {
-        let s = textureLoad(samples, texel, i);
-        rgb += toLinear(s.rgb);
-        alpha += s.a;
-    }
-    return vec4f(fromLinear(rgb / f32(count)), alpha / f32(count));
-}`;
-
 /** GL_EXT_framebuffer_blit preserves individual depth samples on a multisample copy and selects one on a resolve. */
 function resolveDepth(srcSamples: number, dstSamples: number): string {
     const perSample = srcSamples > 1 && dstSamples > 1;
@@ -338,18 +288,6 @@ function resolveRegion(
 // texels under each new one (the box filter GL drivers use).
 const mipPrograms = new WeakMap<GPUDevice, Map<GPUTextureFormat, { pipeline: GPURenderPipeline; sampler: GPUSampler }>>();
 
-const mipSource = `
-@group(0) @binding(0) var above: texture_2d<f32>;
-@group(0) @binding(1) var linearSampler: sampler;
-@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
-}
-@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let size = vec2f(textureDimensions(above, 0)) * 0.5;
-    return textureSampleLevel(above, linearSampler, position.xy / max(floor(size), vec2f(1)), 0);
-}`;
-
 /** Fills mip levels 1..levels-1 of every layer of `texture` from level 0, on the GPU. */
 export function generateMipmaps(gpu: GpuDevice, texture: GPUTexture, layers: number, levels: number): void {
     const device = gpu.device;
@@ -393,20 +331,6 @@ export function generateMipmaps(gpu: GpuDevice, texture: GPUTexture, layers: num
 
 // The same for a 3D texture: each new texel averages the 2x2x2 block above it, one trilinear sample at its centre.
 const mip3dPrograms = new WeakMap<GPUDevice, Map<GPUTextureFormat, { pipeline: GPURenderPipeline; sampler: GPUSampler }>>();
-
-const mip3dSource = `
-struct Slice { r: vec4f }
-@group(0) @binding(0) var above: texture_3d<f32>;
-@group(0) @binding(1) var linearSampler: sampler;
-@group(0) @binding(2) var<uniform> slice: Slice;
-@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4f(uv * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
-}
-@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let size = max(floor(vec2f(textureDimensions(above, 0).xy) * 0.5), vec2f(1));
-    return textureSampleLevel(above, linearSampler, vec3f(position.xy / size, slice.r.x), 0);
-}`;
 
 /** Fills mip levels 1..levels-1 of a 3D texture from level 0, on the GPU, a depth slice per pass. */
 export function generateMipmaps3d(gpu: GpuDevice, texture: GPUTexture, levels: number): void {

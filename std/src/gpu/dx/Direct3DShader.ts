@@ -21,6 +21,7 @@
 import type { SamplerDimension, TranslatedFragment, TranslatedProgram } from '../TranslatedProgram';
 import { GLX as E } from '../GlEnums';
 import { textureTargetSlot } from '../GlState';
+import direct3DHelpers from '../../wgsl/direct3DHelpers.wgsl' with { type: 'text' };
 
 export class Direct3DShaderError extends Error {}
 
@@ -651,38 +652,4 @@ class Translator {
 }
 
 /** WGSL helpers the translated bodies call. */
-export const DIRECT3D_SHADER_HELPERS = `
-fn d3dRcp(x: f32) -> f32 {
-    if (x == 1.0) { return 1.0; }
-    if (x == 0.0) { return 0x1.fffffep+127f; }
-    return 1.0 / x;
-}
-fn d3dRsq(x: f32) -> f32 {
-    let a = abs(x);
-    if (a == 1.0) { return 1.0; }
-    if (a == 0.0) { return 0x1.fffffep+127f; }
-    return inverseSqrt(a);
-}
-fn d3dLog(x: f32) -> f32 {
-    let a = abs(x);
-    if (a == 0.0) { return -0x1.fffffep+127f; }
-    return log2(a);
-}
-fn d3dLit(s: vec4f) -> vec4f {
-    var r = vec4f(1.0, 0.0, 0.0, 1.0);
-    if (s.x > 0.0) {
-        r.y = s.x;
-        if (s.y > 0.0) { r.z = pow(s.y, clamp(s.w, -127.9961, 127.9961)); }
-    }
-    return r;
-}
-fn d3dExpp(w: f32) -> vec4f {
-    let f = floor(w);
-    return vec4f(exp2(f), w - f, exp2(w), 1.0);
-}
-fn d3dLogp(w: f32) -> vec4f {
-    let l = d3dLog(w);
-    let e = floor(l);
-    return vec4f(e, abs(w) / exp2(e), l, 1.0);
-}
-`;
+export const DIRECT3D_SHADER_HELPERS = direct3DHelpers;
