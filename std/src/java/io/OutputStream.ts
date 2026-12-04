@@ -1,5 +1,6 @@
 // java.io.OutputStream
 export abstract class OutputStream {
+    // java.io.OutputStream.<init>()V
     $jdkInit(..._args: unknown[]): void {}
 
     // java.io.OutputStream.write(I)V

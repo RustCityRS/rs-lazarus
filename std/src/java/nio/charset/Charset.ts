@@ -16,6 +16,7 @@ const CANONICAL: Record<string, string> = {
 export class Charset {
     private readonly canonicalName: string;
 
+    // Constructs a java.nio.charset.Charset from its canonical name.
     private constructor(canonicalName: string) {
         this.canonicalName = canonicalName;
     }

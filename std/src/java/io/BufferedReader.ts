@@ -11,6 +11,7 @@ export class BufferedReader extends Reader {
         this.reader = reader;
     }
 
+    // Reader dispatch for java.io.BufferedReader.readLine()Ljava/lang/String;
     override readLineInternal(): string | null {
         return this.reader ? this.reader.readLineInternal() : null;
     }

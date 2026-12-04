@@ -1,3 +1,4 @@
+import { CharFlag, charFlags, lowerChar, titleChar, upperChar } from '../../jvm/character';
 import { Class } from './Class';
 
 // java.lang.Character
@@ -19,29 +20,42 @@ export class Character {
 
     // java.lang.Character.toUpperCase(C)C
     static toUpperCase(ch: number): number {
-        const s = String.fromCharCode(ch & 0xffff).toUpperCase();
-        return s.length === 1 ? s.charCodeAt(0) : ch & 0xffff;
+        return upperChar(ch);
     }
 
     // java.lang.Character.toLowerCase(C)C
     static toLowerCase(ch: number): number {
-        const s = String.fromCharCode(ch & 0xffff).toLowerCase();
-        return s.length === 1 ? s.charCodeAt(0) : ch & 0xffff;
+        return lowerChar(ch);
     }
 
     // java.lang.Character.isUpperCase(C)Z
     static isUpperCase(ch: number): boolean {
-        return /\p{Lu}/u.test(String.fromCharCode(ch & 0xffff));
+        return (charFlags(ch) & CharFlag.Upper) !== 0;
     }
 
     // java.lang.Character.isTitleCase(C)Z
     static isTitleCase(ch: number): boolean {
-        return /\p{Lt}/u.test(String.fromCharCode(ch & 0xffff));
+        return (charFlags(ch) & CharFlag.Title) !== 0;
+    }
+
+    // java.lang.Character.toTitleCase(C)C
+    static toTitleCase(ch: number): number {
+        return titleChar(ch);
+    }
+
+    // java.lang.Character.isLetter(C)Z
+    static isLetter(ch: number): boolean {
+        return (charFlags(ch) & CharFlag.Letter) !== 0;
+    }
+
+    // java.lang.Character.isSpaceChar(C)Z: space, line and paragraph separators
+    static isSpaceChar(ch: number): boolean {
+        return (charFlags(ch) & CharFlag.Space) !== 0;
     }
 
     // java.lang.Character.isLetterOrDigit(C)Z
     static isLetterOrDigit(ch: number): boolean {
-        return /[\p{L}\p{Nd}]/u.test(String.fromCharCode(ch & 0xffff));
+        return (charFlags(ch) & (CharFlag.Letter | CharFlag.Digit)) !== 0;
     }
 
     // java.lang.Character.isISOControl(C)Z

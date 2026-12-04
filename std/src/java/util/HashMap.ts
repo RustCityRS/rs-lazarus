@@ -85,18 +85,22 @@ export class HashMap<K = unknown, V = unknown> implements JavaMap<K, V> {
         return mapView(this, () => [...this.buckets.values()].flat(), () => this.version, select);
     }
 
+    // java.util.HashMap.entrySet()Ljava/util/Set;
     entrySet(): JavaSet<Map_Entry<K, V>> {
         return this.view<Map_Entry<K, V>>(entry => entry);
     }
 
+    // java.util.HashMap.keySet()Ljava/util/Set;
     keySet(): JavaSet<K> {
         return this.view<K>(entry => entry.key);
     }
 
+    // java.util.HashMap.values()Ljava/util/Collection;
     values(): Collection<V> {
         return this.view<V>(entry => entry.value);
     }
 
+    // java.util.HashMap.putAll(Ljava/util/Map;)V
     putAll(source: JavaMap<K, V> | null): void {
         putAll(this, source);
     }

@@ -8,14 +8,18 @@ import type { Set } from './Set';
 export class HashSet<T = unknown> implements Set<T> {
     private readonly map: HashMap<T, boolean>;
 
+    // java.util.HashSet.<init>()V
+    // java.util.HashSet.<init>(I)V
     constructor(capacity = 16) {
         this.map = new HashMap(capacity);
     }
 
+    // java.util.HashSet.add(Ljava/lang/Object;)Z
     add(value: T | null): boolean {
         return this.map.put(value, true) === null;
     }
 
+    // java.util.AbstractCollection.addAll(Ljava/util/Collection;)Z
     addAll(source: Collection<T> | null): boolean {
         const it = requireNonNull(requireNonNull(source).iterator());
         let changed = false;
@@ -25,11 +29,18 @@ export class HashSet<T = unknown> implements Set<T> {
         return changed;
     }
 
+    // java.util.HashSet.clear()V
     clear(): void { this.map.clear(); }
+    // java.util.HashSet.contains(Ljava/lang/Object;)Z
     contains(value: unknown): boolean { return this.map.containsKey(value); }
+    // java.util.HashSet.remove(Ljava/lang/Object;)Z
     remove(value: unknown): boolean { return this.map.remove(value) !== null; }
+    // java.util.HashSet.size()I
     size(): number { return this.map.size(); }
+    // java.util.HashSet.isEmpty()Z
     isEmpty(): boolean { return this.map.size() === 0; }
+    // java.util.HashSet.iterator()Ljava/util/Iterator;
     iterator(): Iterator<T> { return this.map.keySet().iterator(); }
+    // java.util.AbstractCollection.toArray()[Ljava/lang/Object;
     toArray(): Array<T | null> { return this.map.keySet().toArray(); }
 }

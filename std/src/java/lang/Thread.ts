@@ -41,6 +41,8 @@ export class Thread implements Runnable {
         return this.name;
     }
 
+    // java.lang.Thread.<init>()V
+    // java.lang.Thread.<init>(Ljava/lang/Runnable;)V
     $jdkInit(target?: Runnable | null): void {
         if (target !== undefined) this.target = target;
     }

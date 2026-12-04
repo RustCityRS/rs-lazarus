@@ -10,6 +10,7 @@ export class Line_Info {
         this.lineClass = lineClass;
     }
 
+    // javax.sound.sampled.Line$Info.<init>(Ljava/lang/Class;)V
     $jdkInit(lineClass?: Class | null): void {
         if (lineClass !== undefined) this.lineClass = lineClass;
     }

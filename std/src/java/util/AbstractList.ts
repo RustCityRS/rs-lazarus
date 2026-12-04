@@ -50,6 +50,7 @@ export abstract class AbstractList<T = unknown> implements List<T> {
     toArray(): Array<T | null>;
     // java.util.AbstractCollection.toArray([Ljava/lang/Object;)[Ljava/lang/Object;
     toArray(dest: unknown[] | null): unknown[];
+    // Implements the java.util.AbstractList.toArray overloads above.
     toArray(dest?: unknown[] | null): unknown[] {
         if (dest === undefined) return this.items.slice();
         if (requireNonNull(dest).length < this.items.length) return this.items.slice();

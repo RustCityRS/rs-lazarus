@@ -34,6 +34,7 @@ export class Field extends AccessibleObject {
     private readonly prop?: string;
     private readonly descriptor?: string;
 
+    // Creates a java.lang.reflect.Field from generated reflection metadata.
     constructor(
         declaringClass: string,
         name: string,

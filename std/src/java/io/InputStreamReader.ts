@@ -23,6 +23,7 @@ export class InputStreamReader extends Reader {
         this.input = input;
     }
 
+    // Supplies decoded lines to java.io.BufferedReader.readLine()Ljava/lang/String;
     override readLineInternal(): string | null {
         if (this.lines === null) {
             const bytes = drainSync(this.input);

@@ -19,6 +19,8 @@ export class WeakReference extends Reference {
     }
 
     // Called as `super.<init>(referent, queue)` by decompiled subclasses built through factories.
+    // java.lang.ref.WeakReference.<init>(Ljava/lang/Object;)V
+    // java.lang.ref.WeakReference.<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V
     $jdkInit(referent: unknown = null, _queue?: ReferenceQueue | null): void {
         this.weakRef = null;
         this.fallbackRef = null;

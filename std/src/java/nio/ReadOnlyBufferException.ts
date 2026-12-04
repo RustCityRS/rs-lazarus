@@ -1,10 +1,10 @@
-// java.nio.ReadOnlyBufferException (an UnsupportedOperationException, so a RuntimeException): a content mutation,
-// array() or arrayOffset() on a read-only buffer.
-export default class ReadOnlyBufferException extends Error {
+import { UnsupportedOperationException } from '../lang/UnsupportedOperationException';
+
+// java.nio.ReadOnlyBufferException
+export default class ReadOnlyBufferException extends UnsupportedOperationException {
     // java.nio.ReadOnlyBufferException.<init>()V
     constructor() {
-        super('ReadOnlyBufferException');
-        this.name = 'ReadOnlyBufferException';
+        super();
     }
 }
 

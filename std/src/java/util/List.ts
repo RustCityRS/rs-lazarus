@@ -4,6 +4,7 @@ import type { Iterator } from './Iterator';
 
 // java.util.List
 export interface List<T = unknown> extends Collection<T> {
+    // java.util.List.toArray()[Ljava/lang/Object;
     toArray(): Array<T | null>;
     // java.util.List.iterator()Ljava/util/Iterator;
     iterator(): Iterator<T>;

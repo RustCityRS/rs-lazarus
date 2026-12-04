@@ -43,6 +43,7 @@ export default class ShortBuffer extends Buffer {
     static wrap(array: Int16Array | null): ShortBuffer;
     // java.nio.ShortBuffer.wrap([SII)Ljava/nio/ShortBuffer;
     static wrap(array: Int16Array | null, offset: number, length: number): ShortBuffer;
+    // Implements the java.nio.ShortBuffer.wrap overloads above.
     static wrap(array: Int16Array | null, offset?: number, length?: number): ShortBuffer {
         if (offset === undefined || length === undefined) {
             const whole = requireNonNull(array);
@@ -58,13 +59,14 @@ export default class ShortBuffer extends Buffer {
 
     // java.nio.HeapShortBuffer.ix(I)I, ByteBufferAsShortBufferB.byteOffset(J)J
     private ix(i: number): number {
-        return this.address + (i << 1);
+        return this.address + i * 2;
     }
 
     // java.nio.ShortBuffer.get()S
     get(): number;
     // java.nio.ShortBuffer.get(I)S
     get(index: number): number;
+    // Implements the java.nio.ShortBuffer.get overloads above.
     get(index?: number): number {
         if (index === undefined) return this.data.getInt16(this.ix(this.nextGetIndex()), !this.bigEndian);
         return this.data.getInt16(this.ix(this.checkIndex(index)), !this.bigEndian);
@@ -80,6 +82,7 @@ export default class ShortBuffer extends Buffer {
     put(src: Int16Array | null, offset: number, length: number): this;
     // java.nio.ShortBuffer.put(Ljava/nio/ShortBuffer;)Ljava/nio/ShortBuffer;
     put(src: ShortBuffer): this;
+    // Implements the java.nio.ShortBuffer.put overloads above.
     put(a: number | Int16Array | ShortBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
             if (b === undefined) this.data.setInt16(this.ix(this.nextPutIndex()), a, !this.bigEndian);
@@ -100,7 +103,7 @@ export default class ShortBuffer extends Buffer {
         checkFromIndexSize(offset, length, array.length);
         const pos = this.position();
         if (length > this.limit() - pos) throw new BufferOverflowException();
-        const elements = new Uint8Array(array.buffer, array.byteOffset + (offset << 1), length << 1).slice();
+        const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 2, length * 2);
         copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 2);
         this.position(pos + length);
         return this;

@@ -19,6 +19,7 @@ export class Graphics {
     private clip: Shape = null;
     private readonly ctx: CanvasRenderingContext2D | null;
 
+    // java.awt.Graphics.<init>()V
     constructor(ctx: CanvasRenderingContext2D | null = null) {
         this.ctx = ctx;
     }

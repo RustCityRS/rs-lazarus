@@ -94,6 +94,7 @@ export class Class {
     /** The prototype of this class's objects, once getClass has seen one: it carries their interface marks. */
     private instancePrototype: object | null = null;
 
+    // Creates a java.lang.Class mirror from its registered name.
     constructor(name: string) {
         this.name = name;
     }

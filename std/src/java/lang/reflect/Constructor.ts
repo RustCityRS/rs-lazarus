@@ -10,6 +10,7 @@ export type ConstructorFactory = (args: unknown[]) => unknown;
 export class Constructor extends AccessibleObject {
     private readonly factory: ConstructorFactory;
 
+    // Creates a java.lang.reflect.Constructor from generated reflection metadata.
     constructor(factory: ConstructorFactory) {
         super();
         this.factory = factory;

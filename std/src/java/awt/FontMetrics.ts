@@ -6,6 +6,7 @@ export class FontMetrics {
     public readonly font: Font | null;
     private readonly ctx: CanvasRenderingContext2D | null;
 
+    // java.awt.FontMetrics.<init>(Ljava/awt/Font;)V
     constructor(font: Font | null, ctx: CanvasRenderingContext2D | null = null) {
         this.font = font;
         this.ctx = ctx;

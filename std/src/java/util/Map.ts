@@ -11,12 +11,15 @@ export interface Map<K = unknown, V = unknown> {
     containsKey(key: unknown): boolean;
     // java.util.Map.entrySet()Ljava/util/Set;
     entrySet(): Set<Map_Entry<K, V>>;
+    // java.util.Map.keySet()Ljava/util/Set;
     keySet(): Set<K>;
+    // java.util.Map.values()Ljava/util/Collection;
     values(): Collection<V>;
     // java.util.Map.get(Ljava/lang/Object;)Ljava/lang/Object;
     get(key: unknown): V | null;
     // java.util.Map.put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
     put(key: K | null, value: V | null): V | null;
+    // java.util.Map.putAll(Ljava/util/Map;)V
     putAll(source: Map<K, V> | null): void;
     // java.util.Map.remove(Ljava/lang/Object;)Ljava/lang/Object;
     remove(key: unknown): V | null;

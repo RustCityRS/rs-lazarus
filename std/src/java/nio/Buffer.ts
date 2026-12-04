@@ -1,10 +1,7 @@
+import { IndexOutOfBoundsException } from '../lang/IndexOutOfBoundsException';
 import BufferOverflowException from './BufferOverflowException';
 import BufferUnderflowException from './BufferUnderflowException';
 import InvalidMarkException from './InvalidMarkException';
-
-// Java exception conventions used by the nio port (src/util): IndexOutOfBoundsException is an index error
-// (RangeError), IllegalArgumentException and UnsupportedOperationException are plain host errors named by their
-// message, a null dereference is TypeError('Null reference') from requireNonNull. All of them are RuntimeExceptions.
 
 // new java.lang.IndexOutOfBoundsException()
 export function indexOutOfBounds(): RangeError {
@@ -26,28 +23,28 @@ export function createSameBufferException(): Error {
     return new Error('IllegalArgumentException: The source buffer is this buffer');
 }
 
-// java.util.Objects.checkFromIndexSize(III)I
+// java.nio.Buffer.checkBounds(III)V / java.util.Objects.checkFromIndexSize(III)I
 export function checkFromIndexSize(fromIndex: number, size: number, length: number): number {
-    if ((length | fromIndex | size) < 0 || size > length - fromIndex) throw indexOutOfBounds();
+    if ((length | fromIndex | size) < 0 || size > length - fromIndex) throw new IndexOutOfBoundsException();
     return fromIndex;
 }
 
-// Element moves of a bulk put. Java copies raw memory (System.arraycopy, Unsafe.copyMemory, or copySwapMemory when
-// the two orders differ) with memmove semantics, so `src` must already be a snapshot of the source elements.
-// Moving bits instead of values keeps float NaN payloads, which a JS number cannot carry.
+// Bulk java.nio.IntBuffer, FloatBuffer and ShortBuffer transfers copy raw bits, including float NaN payloads.
 export function copyElements(src: Uint8Array, srcLittleEndian: boolean, dst: DataView, dstIndex: number, dstLittleEndian: boolean, size: number): void {
     if (srcLittleEndian === dstLittleEndian) {
         new Uint8Array(dst.buffer, dst.byteOffset + dstIndex, src.length).set(src);
         return;
     }
-    const from = new DataView(src.buffer, src.byteOffset, src.byteLength);
+    // TypedArray.set handles overlap above. Byte swapping reads one element at a time.
+    const bytes = src.buffer === dst.buffer ? src.slice() : src;
+    const from = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     for (let i = 0; i < src.length; i += size) {
         if (size === 2) dst.setUint16(dstIndex + i, from.getUint16(i, srcLittleEndian), dstLittleEndian);
         else dst.setUint32(dstIndex + i, from.getUint32(i, srcLittleEndian), dstLittleEndian);
     }
 }
 
-/** Storage shared by a java.nio buffer and its slices and typed views. JNI may move it to native memory once. */
+/** Storage shared by a java.nio.Buffer and its slices and typed views. JNI may move it to native memory once. */
 export class BufferStorage {
     private byteView: Uint8Array;
     private dataView: DataView;
@@ -128,6 +125,7 @@ export default abstract class Buffer {
     position(): number;
     // java.nio.Buffer.position(I)Ljava/nio/Buffer;
     position(newPosition: number): this;
+    // Implements the java.nio.Buffer.position overloads above.
     position(newPosition?: number): number | this {
         if (newPosition === undefined) return this.positionField;
         if (newPosition > this.limitField || newPosition < 0) throw this.createPositionException(newPosition);
@@ -146,6 +144,7 @@ export default abstract class Buffer {
     limit(): number;
     // java.nio.Buffer.limit(I)Ljava/nio/Buffer;
     limit(newLimit: number): this;
+    // Implements the java.nio.Buffer.limit overloads above.
     limit(newLimit?: number): number | this {
         if (newLimit === undefined) return this.limitField;
         if (newLimit > this.capacityField || newLimit < 0) throw this.createLimitException(newLimit);

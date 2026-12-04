@@ -8,6 +8,7 @@ export type CharSequence = string | {
     charAt(index: number): number;
 };
 
+// java.lang.CharSequence methods for Java strings and other implementations.
 export const CharSequence = {
     // java.lang.CharSequence.length()I
     length(value: CharSequence | null): number {

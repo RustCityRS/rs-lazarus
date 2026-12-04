@@ -2,12 +2,23 @@ import { expect, test } from 'bun:test';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { ArrayStoreException } from '../src/java/lang/ArrayStoreException';
 import { System } from '../src/java/lang/System';
+import { Arrays } from '../src/java/util/Arrays';
 import { ConcurrentModificationException } from '../src/java/util/ConcurrentModificationException';
 import { HashMap } from '../src/java/util/HashMap';
 import { HashSet } from '../src/java/util/HashSet';
 import { Hashtable } from '../src/java/util/Hashtable';
 import { Vector } from '../src/java/util/Vector';
 import { ConcurrentLinkedQueue } from '../src/java/util/concurrent/ConcurrentLinkedQueue';
+
+test('java.util.Arrays.hashCode(float[]) matches Java 8 for signed zero and noncanonical NaNs', () => {
+    const bits = Uint32Array.of(
+        0x7fc00000, 0xffa13371, 0x80000000, 0, 0xff800000, 0x7f800000,
+        1, 0x00800000, 0x7f812345, 0x12345678, 0x13572468, 0x3fc00000,
+    );
+    expect(Arrays.hashCode(new Float32Array(bits.buffer))).toBe(-289546192);
+    expect(Arrays.hashCode(null)).toBe(0);
+    expect(Arrays.hashCode(new Float32Array())).toBe(1);
+});
 
 test('System.arraycopy preserves raw float bits across overlapping primitive arrays', () => {
     const initial = [0x7f800123, 0x80000000, 0xffc54321, 0x3f800000, 0];

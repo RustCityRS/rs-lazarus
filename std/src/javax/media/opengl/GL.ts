@@ -71,6 +71,7 @@ export type GLclampd = number;
 export type GLubyte = number; // Java byte (-128..127, sign-extended); GL reads the low 8 bits unsigned
 export type GLboolean = boolean;
 
+// javax.media.opengl.GL from the 530 jogl.jar, with the additional backend methods identified below.
 export interface GL {
     // Driver entry points beyond the shipped JOGL class, which the jaggl/jagdx natives (the 647 toolkits)
     // reach through the same driver: WebGpuGL implements them, the 530 jar never calls them.
@@ -79,113 +80,218 @@ export interface GL {
     releaseBloom?(): void;
     supersampleRenderTarget?(texture: number): void;
     finish?(): Promise<void>;
-    glColorMask(red: boolean, green: boolean, blue: boolean, alpha: boolean): void; // jaggl.OpenGL.glColorMask(ZZZZ)V
-    glMultMatrixf(m: Float32Array | null, m_offset: number): void; // jaggl.OpenGL.glMultMatrixf([FI)V
-    glActiveTexture(texture: GLenum): void; // javax.media.opengl.GL.glActiveTexture(I)V
-    glAlphaFunc(func: GLenum, ref: GLclampf): void; // javax.media.opengl.GL.glAlphaFunc(IF)V
-    glBegin(mode: GLenum): void; // javax.media.opengl.GL.glBegin(I)V
-    glBindBufferARB(target: GLenum, buffer: GLuint): void; // javax.media.opengl.GL.glBindBufferARB(II)V
-    glBindProgramARB(target: GLenum, program: GLuint): void; // javax.media.opengl.GL.glBindProgramARB(II)V
-    glBindTexture(target: GLenum, texture: GLuint): void; // javax.media.opengl.GL.glBindTexture(II)V
-    glBlendFunc(sfactor: GLenum, dfactor: GLenum): void; // javax.media.opengl.GL.glBlendFunc(II)V
-    glBufferDataARB(target: GLenum, size: GLsizeiptrARB, data: Buffer | null, usage: GLenum): void; // javax.media.opengl.GL.glBufferDataARB(IILjava/nio/Buffer;I)V
-    glBufferSubDataARB(target: GLenum, offset: GLintptrARB, size: GLsizeiptrARB, data: Buffer | null): void; // javax.media.opengl.GL.glBufferSubDataARB(IIILjava/nio/Buffer;)V
-    glCallList(list: GLuint): void; // javax.media.opengl.GL.glCallList(I)V
-    glClear(mask: GLbitfield): void; // javax.media.opengl.GL.glClear(I)V
-    glClearColor(red: GLclampf, green: GLclampf, blue: GLclampf, alpha: GLclampf): void; // javax.media.opengl.GL.glClearColor(FFFF)V
-    glClearDepth(depth: GLclampd): void; // javax.media.opengl.GL.glClearDepth(D)V
-    glClientActiveTexture(texture: GLenum): void; // javax.media.opengl.GL.glClientActiveTexture(I)V
-    glColor3ub(red: GLubyte, green: GLubyte, blue: GLubyte): void; // javax.media.opengl.GL.glColor3ub(BBB)V
-    glColor4f(red: GLfloat, green: GLfloat, blue: GLfloat, alpha: GLfloat): void; // javax.media.opengl.GL.glColor4f(FFFF)V
-    glColor4fv(v: Float32Array | null, v_offset: number): void; // javax.media.opengl.GL.glColor4fv([FI)V
-    glColor4ub(red: GLubyte, green: GLubyte, blue: GLubyte, alpha: GLubyte): void; // javax.media.opengl.GL.glColor4ub(BBBB)V
-    glColorMaterial(face: GLenum, mode: GLenum): void; // javax.media.opengl.GL.glColorMaterial(II)V
-    glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void; // javax.media.opengl.GL.glColorPointer(IIILjava/nio/Buffer;)V
-    glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void; // javax.media.opengl.GL.glColorPointer(IIIJ)V
-    glCopyPixels(x: GLint, y: GLint, width: GLsizei, height: GLsizei, type: GLenum): void; // javax.media.opengl.GL.glCopyPixels(IIIII)V
-    glCullFace(mode: GLenum): void; // javax.media.opengl.GL.glCullFace(I)V
-    glDeleteBuffersARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void; // javax.media.opengl.GL.glDeleteBuffersARB(I[II)V
-    glDeleteLists(list: GLuint, range: GLsizei): void; // javax.media.opengl.GL.glDeleteLists(II)V
-    glDeleteTextures(n: GLsizei, textures: Int32Array | null, textures_offset: number): void; // javax.media.opengl.GL.glDeleteTextures(I[II)V
-    glDepthFunc(func: GLenum): void; // javax.media.opengl.GL.glDepthFunc(I)V
-    glDepthMask(flag: GLboolean): void; // javax.media.opengl.GL.glDepthMask(Z)V
-    glDisable(cap: GLenum): void; // javax.media.opengl.GL.glDisable(I)V
-    glDisableClientState(array: GLenum): void; // javax.media.opengl.GL.glDisableClientState(I)V
-    glDrawBuffer(mode: GLenum): void; // javax.media.opengl.GL.glDrawBuffer(I)V
-    glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices: Buffer | null): void; // javax.media.opengl.GL.glDrawElements(IIILjava/nio/Buffer;)V
-    glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices_buffer_offset: bigint): void; // javax.media.opengl.GL.glDrawElements(IIIJ)V
-    glDrawPixels(width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void; // javax.media.opengl.GL.glDrawPixels(IIIILjava/nio/Buffer;)V
-    glEnable(cap: GLenum): void; // javax.media.opengl.GL.glEnable(I)V
-    glEnableClientState(array: GLenum): void; // javax.media.opengl.GL.glEnableClientState(I)V
-    glEnd(): void; // javax.media.opengl.GL.glEnd()V
-    glEndList(): void; // javax.media.opengl.GL.glEndList()V
-    glFogf(pname: GLenum, param: GLfloat): void; // javax.media.opengl.GL.glFogf(IF)V
-    glFogfv(pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glFogfv(I[FI)V
-    glFogi(pname: GLenum, param: GLint): void; // javax.media.opengl.GL.glFogi(II)V
-    glGenBuffersARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void; // javax.media.opengl.GL.glGenBuffersARB(I[II)V
-    glGenLists(range: GLsizei): GLuint; // javax.media.opengl.GL.glGenLists(I)I
-    glGenProgramsARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void; // javax.media.opengl.GL.glGenProgramsARB(I[II)V
-    glGenTextures(n: GLsizei, textures: Int32Array | null, textures_offset: number): void; // javax.media.opengl.GL.glGenTextures(I[II)V
-    glGetFloatv(pname: GLenum, params: FloatBuffer | null): void; // javax.media.opengl.GL.glGetFloatv(ILjava/nio/FloatBuffer;)V
-    glGetFloatv(pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glGetFloatv(I[FI)V
-    glGetIntegerv(pname: GLenum, params: Int32Array | null, params_offset: number): void; // javax.media.opengl.GL.glGetIntegerv(I[II)V
-    glGetString(name: GLenum): string | null; // javax.media.opengl.GL.glGetString(I)Ljava/lang/String;
-    glGetTexLevelParameteriv(target: GLenum, level: GLint, pname: GLenum, params: Int32Array | null, params_offset: number): void; // javax.media.opengl.GL.glGetTexLevelParameteriv(III[II)V
-    glHint(target: GLenum, mode: GLenum): void; // javax.media.opengl.GL.glHint(II)V
-    glInterleavedArrays(format: GLenum, stride: GLsizei, pointer: Buffer | null): void; // javax.media.opengl.GL.glInterleavedArrays(IILjava/nio/Buffer;)V
-    glInterleavedArrays(format: GLenum, stride: GLsizei, pointer_buffer_offset: bigint): void; // javax.media.opengl.GL.glInterleavedArrays(IIJ)V
-    glLightModelfv(pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glLightModelfv(I[FI)V
-    glLightf(light: GLenum, pname: GLenum, param: GLfloat): void; // javax.media.opengl.GL.glLightf(IIF)V
-    glLightfv(light: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glLightfv(II[FI)V
-    glLoadIdentity(): void; // javax.media.opengl.GL.glLoadIdentity()V
-    glLoadMatrixf(m: Float32Array | null, m_offset: number): void; // javax.media.opengl.GL.glLoadMatrixf([FI)V
-    glMatrixMode(mode: GLenum): void; // javax.media.opengl.GL.glMatrixMode(I)V
-    glMultiTexCoord2f(target: GLenum, s: GLfloat, t: GLfloat): void; // javax.media.opengl.GL.glMultiTexCoord2f(IFF)V
-    glNewList(list: GLuint, mode: GLenum): void; // javax.media.opengl.GL.glNewList(II)V
-    glNormalPointer(type: GLenum, stride: GLsizei, ptr: Buffer | null): void; // javax.media.opengl.GL.glNormalPointer(IILjava/nio/Buffer;)V
-    glNormalPointer(type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void; // javax.media.opengl.GL.glNormalPointer(IIJ)V
-    glOrtho(left: GLdouble, right: GLdouble, bottom: GLdouble, top: GLdouble, zNear: GLdouble, zFar: GLdouble): void; // javax.media.opengl.GL.glOrtho(DDDDDD)V
-    glPixelStorei(pname: GLenum, param: GLint): void; // javax.media.opengl.GL.glPixelStorei(II)V
-    glPixelZoom(xfactor: GLfloat, yfactor: GLfloat): void; // javax.media.opengl.GL.glPixelZoom(FF)V
-    glPointParameterfARB(pname: GLenum, param: GLfloat): void; // javax.media.opengl.GL.glPointParameterfARB(IF)V
-    glPointParameterfvARB(pname: GLenum, v: Float32Array | null, v_offset: number): void; // javax.media.opengl.GL.glPointParameterfvARB(I[FI)V
-    glPolygonMode(face: GLenum, mode: GLenum): void; // javax.media.opengl.GL.glPolygonMode(II)V
-    glPopAttrib(): void; // javax.media.opengl.GL.glPopAttrib()V
-    glPopMatrix(): void; // javax.media.opengl.GL.glPopMatrix()V
-    glProgramLocalParameter4fARB(target: GLenum, index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat): void; // javax.media.opengl.GL.glProgramLocalParameter4fARB(IIFFFF)V
-    glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: FloatBuffer | null): void; // javax.media.opengl.GL.glProgramLocalParameter4fvARB(IILjava/nio/FloatBuffer;)V
-    glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glProgramLocalParameter4fvARB(II[FI)V
-    glProgramStringARB(target: GLenum, format: GLenum, len: GLsizei, string: string | null): void; // javax.media.opengl.GL.glProgramStringARB(IIILjava/lang/String;)V
-    glPushAttrib(mask: GLbitfield): void; // javax.media.opengl.GL.glPushAttrib(I)V
-    glPushMatrix(): void; // javax.media.opengl.GL.glPushMatrix()V
-    glRasterPos2i(x: GLint, y: GLint): void; // javax.media.opengl.GL.glRasterPos2i(II)V
-    glReadBuffer(mode: GLenum): void; // javax.media.opengl.GL.glReadBuffer(I)V
-    glRotatef(angle: GLfloat, x: GLfloat, y: GLfloat, z: GLfloat): void; // javax.media.opengl.GL.glRotatef(FFFF)V
-    glScalef(x: GLfloat, y: GLfloat, z: GLfloat): void; // javax.media.opengl.GL.glScalef(FFF)V
-    glScissor(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void; // javax.media.opengl.GL.glScissor(IIII)V
-    glShadeModel(mode: GLenum): void; // javax.media.opengl.GL.glShadeModel(I)V
-    glTexCoord2f(s: GLfloat, t: GLfloat): void; // javax.media.opengl.GL.glTexCoord2f(FF)V
-    glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void; // javax.media.opengl.GL.glTexCoordPointer(IIILjava/nio/Buffer;)V
-    glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void; // javax.media.opengl.GL.glTexCoordPointer(IIIJ)V
-    glTexEnvf(target: GLenum, pname: GLenum, param: GLfloat): void; // javax.media.opengl.GL.glTexEnvf(IIF)V
-    glTexEnvfv(target: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glTexEnvfv(II[FI)V
-    glTexEnvi(target: GLenum, pname: GLenum, param: GLint): void; // javax.media.opengl.GL.glTexEnvi(III)V
-    glTexGenfv(coord: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void; // javax.media.opengl.GL.glTexGenfv(II[FI)V
-    glTexGeni(coord: GLenum, pname: GLenum, param: GLint): void; // javax.media.opengl.GL.glTexGeni(III)V
-    glTexImage1D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void; // javax.media.opengl.GL.glTexImage1D(IIIIIIILjava/nio/Buffer;)V
-    glTexImage2D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void; // javax.media.opengl.GL.glTexImage2D(IIIIIIIILjava/nio/Buffer;)V
-    glTexImage3D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, depth: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void; // javax.media.opengl.GL.glTexImage3D(IIIIIIIIILjava/nio/Buffer;)V
-    glTexParameteri(target: GLenum, pname: GLenum, param: GLint): void; // javax.media.opengl.GL.glTexParameteri(III)V
-    glTranslatef(x: GLfloat, y: GLfloat, z: GLfloat): void; // javax.media.opengl.GL.glTranslatef(FFF)V
-    glVertex2f(x: GLfloat, y: GLfloat): void; // javax.media.opengl.GL.glVertex2f(FF)V
-    glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void; // javax.media.opengl.GL.glVertexPointer(IIILjava/nio/Buffer;)V
-    glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void; // javax.media.opengl.GL.glVertexPointer(IIIJ)V
-    glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void; // javax.media.opengl.GL.glViewport(IIII)V
-    isExtensionAvailable(glExtensionName: string | null): boolean; // javax.media.opengl.GL.isExtensionAvailable(Ljava/lang/String;)Z
-    setSwapInterval(interval: number): void; // javax.media.opengl.GL.setSwapInterval(I)V
+    // jaggl.OpenGL.glColorMask(ZZZZ)V
+    glColorMask(red: boolean, green: boolean, blue: boolean, alpha: boolean): void;
+    // jaggl.OpenGL.glMultMatrixf([FI)V
+    glMultMatrixf(m: Float32Array | null, m_offset: number): void;
+    // javax.media.opengl.GL.glActiveTexture(I)V
+    glActiveTexture(texture: GLenum): void;
+    // javax.media.opengl.GL.glAlphaFunc(IF)V
+    glAlphaFunc(func: GLenum, ref: GLclampf): void;
+    // javax.media.opengl.GL.glBegin(I)V
+    glBegin(mode: GLenum): void;
+    // javax.media.opengl.GL.glBindBufferARB(II)V
+    glBindBufferARB(target: GLenum, buffer: GLuint): void;
+    // javax.media.opengl.GL.glBindProgramARB(II)V
+    glBindProgramARB(target: GLenum, program: GLuint): void;
+    // javax.media.opengl.GL.glBindTexture(II)V
+    glBindTexture(target: GLenum, texture: GLuint): void;
+    // javax.media.opengl.GL.glBlendFunc(II)V
+    glBlendFunc(sfactor: GLenum, dfactor: GLenum): void;
+    // javax.media.opengl.GL.glBufferDataARB(IILjava/nio/Buffer;I)V
+    glBufferDataARB(target: GLenum, size: GLsizeiptrARB, data: Buffer | null, usage: GLenum): void;
+    // javax.media.opengl.GL.glBufferSubDataARB(IIILjava/nio/Buffer;)V
+    glBufferSubDataARB(target: GLenum, offset: GLintptrARB, size: GLsizeiptrARB, data: Buffer | null): void;
+    // javax.media.opengl.GL.glCallList(I)V
+    glCallList(list: GLuint): void;
+    // javax.media.opengl.GL.glClear(I)V
+    glClear(mask: GLbitfield): void;
+    // javax.media.opengl.GL.glClearColor(FFFF)V
+    glClearColor(red: GLclampf, green: GLclampf, blue: GLclampf, alpha: GLclampf): void;
+    // javax.media.opengl.GL.glClearDepth(D)V
+    glClearDepth(depth: GLclampd): void;
+    // javax.media.opengl.GL.glClientActiveTexture(I)V
+    glClientActiveTexture(texture: GLenum): void;
+    // javax.media.opengl.GL.glColor3ub(BBB)V
+    glColor3ub(red: GLubyte, green: GLubyte, blue: GLubyte): void;
+    // javax.media.opengl.GL.glColor4f(FFFF)V
+    glColor4f(red: GLfloat, green: GLfloat, blue: GLfloat, alpha: GLfloat): void;
+    // javax.media.opengl.GL.glColor4fv([FI)V
+    glColor4fv(v: Float32Array | null, v_offset: number): void;
+    // javax.media.opengl.GL.glColor4ub(BBBB)V
+    glColor4ub(red: GLubyte, green: GLubyte, blue: GLubyte, alpha: GLubyte): void;
+    // javax.media.opengl.GL.glColorMaterial(II)V
+    glColorMaterial(face: GLenum, mode: GLenum): void;
+    // javax.media.opengl.GL.glColorPointer(IIILjava/nio/Buffer;)V
+    glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+    // javax.media.opengl.GL.glColorPointer(IIIJ)V
+    glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glCopyPixels(IIIII)V
+    glCopyPixels(x: GLint, y: GLint, width: GLsizei, height: GLsizei, type: GLenum): void;
+    // javax.media.opengl.GL.glCullFace(I)V
+    glCullFace(mode: GLenum): void;
+    // javax.media.opengl.GL.glDeleteBuffersARB(I[II)V
+    glDeleteBuffersARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void;
+    // javax.media.opengl.GL.glDeleteLists(II)V
+    glDeleteLists(list: GLuint, range: GLsizei): void;
+    // javax.media.opengl.GL.glDeleteTextures(I[II)V
+    glDeleteTextures(n: GLsizei, textures: Int32Array | null, textures_offset: number): void;
+    // javax.media.opengl.GL.glDepthFunc(I)V
+    glDepthFunc(func: GLenum): void;
+    // javax.media.opengl.GL.glDepthMask(Z)V
+    glDepthMask(flag: GLboolean): void;
+    // javax.media.opengl.GL.glDisable(I)V
+    glDisable(cap: GLenum): void;
+    // javax.media.opengl.GL.glDisableClientState(I)V
+    glDisableClientState(array: GLenum): void;
+    // javax.media.opengl.GL.glDrawBuffer(I)V
+    glDrawBuffer(mode: GLenum): void;
+    // javax.media.opengl.GL.glDrawElements(IIILjava/nio/Buffer;)V
+    glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices: Buffer | null): void;
+    // javax.media.opengl.GL.glDrawElements(IIIJ)V
+    glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glDrawPixels(IIIILjava/nio/Buffer;)V
+    glDrawPixels(width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void;
+    // javax.media.opengl.GL.glEnable(I)V
+    glEnable(cap: GLenum): void;
+    // javax.media.opengl.GL.glEnableClientState(I)V
+    glEnableClientState(array: GLenum): void;
+    // javax.media.opengl.GL.glEnd()V
+    glEnd(): void;
+    // javax.media.opengl.GL.glEndList()V
+    glEndList(): void;
+    // javax.media.opengl.GL.glFogf(IF)V
+    glFogf(pname: GLenum, param: GLfloat): void;
+    // javax.media.opengl.GL.glFogfv(I[FI)V
+    glFogfv(pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glFogi(II)V
+    glFogi(pname: GLenum, param: GLint): void;
+    // javax.media.opengl.GL.glGenBuffersARB(I[II)V
+    glGenBuffersARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void;
+    // javax.media.opengl.GL.glGenLists(I)I
+    glGenLists(range: GLsizei): GLuint;
+    // javax.media.opengl.GL.glGenProgramsARB(I[II)V
+    glGenProgramsARB(n: GLsizei, ids: Int32Array | null, ids_offset: number): void;
+    // javax.media.opengl.GL.glGenTextures(I[II)V
+    glGenTextures(n: GLsizei, textures: Int32Array | null, textures_offset: number): void;
+    // javax.media.opengl.GL.glGetFloatv(ILjava/nio/FloatBuffer;)V
+    glGetFloatv(pname: GLenum, params: FloatBuffer | null): void;
+    // javax.media.opengl.GL.glGetFloatv(I[FI)V
+    glGetFloatv(pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glGetIntegerv(I[II)V
+    glGetIntegerv(pname: GLenum, params: Int32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glGetString(I)Ljava/lang/String;
+    glGetString(name: GLenum): string | null;
+    // javax.media.opengl.GL.glGetTexLevelParameteriv(III[II)V
+    glGetTexLevelParameteriv(target: GLenum, level: GLint, pname: GLenum, params: Int32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glHint(II)V
+    glHint(target: GLenum, mode: GLenum): void;
+    // javax.media.opengl.GL.glInterleavedArrays(IILjava/nio/Buffer;)V
+    glInterleavedArrays(format: GLenum, stride: GLsizei, pointer: Buffer | null): void;
+    // javax.media.opengl.GL.glInterleavedArrays(IIJ)V
+    glInterleavedArrays(format: GLenum, stride: GLsizei, pointer_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glLightModelfv(I[FI)V
+    glLightModelfv(pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glLightf(IIF)V
+    glLightf(light: GLenum, pname: GLenum, param: GLfloat): void;
+    // javax.media.opengl.GL.glLightfv(II[FI)V
+    glLightfv(light: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glLoadIdentity()V
+    glLoadIdentity(): void;
+    // javax.media.opengl.GL.glLoadMatrixf([FI)V
+    glLoadMatrixf(m: Float32Array | null, m_offset: number): void;
+    // javax.media.opengl.GL.glMatrixMode(I)V
+    glMatrixMode(mode: GLenum): void;
+    // javax.media.opengl.GL.glMultiTexCoord2f(IFF)V
+    glMultiTexCoord2f(target: GLenum, s: GLfloat, t: GLfloat): void;
+    // javax.media.opengl.GL.glNewList(II)V
+    glNewList(list: GLuint, mode: GLenum): void;
+    // javax.media.opengl.GL.glNormalPointer(IILjava/nio/Buffer;)V
+    glNormalPointer(type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+    // javax.media.opengl.GL.glNormalPointer(IIJ)V
+    glNormalPointer(type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glOrtho(DDDDDD)V
+    glOrtho(left: GLdouble, right: GLdouble, bottom: GLdouble, top: GLdouble, zNear: GLdouble, zFar: GLdouble): void;
+    // javax.media.opengl.GL.glPixelStorei(II)V
+    glPixelStorei(pname: GLenum, param: GLint): void;
+    // javax.media.opengl.GL.glPixelZoom(FF)V
+    glPixelZoom(xfactor: GLfloat, yfactor: GLfloat): void;
+    // javax.media.opengl.GL.glPointParameterfARB(IF)V
+    glPointParameterfARB(pname: GLenum, param: GLfloat): void;
+    // javax.media.opengl.GL.glPointParameterfvARB(I[FI)V
+    glPointParameterfvARB(pname: GLenum, v: Float32Array | null, v_offset: number): void;
+    // javax.media.opengl.GL.glPolygonMode(II)V
+    glPolygonMode(face: GLenum, mode: GLenum): void;
+    // javax.media.opengl.GL.glPopAttrib()V
+    glPopAttrib(): void;
+    // javax.media.opengl.GL.glPopMatrix()V
+    glPopMatrix(): void;
+    // javax.media.opengl.GL.glProgramLocalParameter4fARB(IIFFFF)V
+    glProgramLocalParameter4fARB(target: GLenum, index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat): void;
+    // javax.media.opengl.GL.glProgramLocalParameter4fvARB(IILjava/nio/FloatBuffer;)V
+    glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: FloatBuffer | null): void;
+    // javax.media.opengl.GL.glProgramLocalParameter4fvARB(II[FI)V
+    glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glProgramStringARB(IIILjava/lang/String;)V
+    glProgramStringARB(target: GLenum, format: GLenum, len: GLsizei, string: string | null): void;
+    // javax.media.opengl.GL.glPushAttrib(I)V
+    glPushAttrib(mask: GLbitfield): void;
+    // javax.media.opengl.GL.glPushMatrix()V
+    glPushMatrix(): void;
+    // javax.media.opengl.GL.glRasterPos2i(II)V
+    glRasterPos2i(x: GLint, y: GLint): void;
+    // javax.media.opengl.GL.glReadBuffer(I)V
+    glReadBuffer(mode: GLenum): void;
+    // javax.media.opengl.GL.glRotatef(FFFF)V
+    glRotatef(angle: GLfloat, x: GLfloat, y: GLfloat, z: GLfloat): void;
+    // javax.media.opengl.GL.glScalef(FFF)V
+    glScalef(x: GLfloat, y: GLfloat, z: GLfloat): void;
+    // javax.media.opengl.GL.glScissor(IIII)V
+    glScissor(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void;
+    // javax.media.opengl.GL.glShadeModel(I)V
+    glShadeModel(mode: GLenum): void;
+    // javax.media.opengl.GL.glTexCoord2f(FF)V
+    glTexCoord2f(s: GLfloat, t: GLfloat): void;
+    // javax.media.opengl.GL.glTexCoordPointer(IIILjava/nio/Buffer;)V
+    glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+    // javax.media.opengl.GL.glTexCoordPointer(IIIJ)V
+    glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glTexEnvf(IIF)V
+    glTexEnvf(target: GLenum, pname: GLenum, param: GLfloat): void;
+    // javax.media.opengl.GL.glTexEnvfv(II[FI)V
+    glTexEnvfv(target: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glTexEnvi(III)V
+    glTexEnvi(target: GLenum, pname: GLenum, param: GLint): void;
+    // javax.media.opengl.GL.glTexGenfv(II[FI)V
+    glTexGenfv(coord: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glTexGeni(III)V
+    glTexGeni(coord: GLenum, pname: GLenum, param: GLint): void;
+    // javax.media.opengl.GL.glTexImage1D(IIIIIIILjava/nio/Buffer;)V
+    glTexImage1D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void;
+    // javax.media.opengl.GL.glTexImage2D(IIIIIIIILjava/nio/Buffer;)V
+    glTexImage2D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void;
+    // javax.media.opengl.GL.glTexImage3D(IIIIIIIIILjava/nio/Buffer;)V
+    glTexImage3D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, depth: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void;
+    // javax.media.opengl.GL.glTexParameteri(III)V
+    glTexParameteri(target: GLenum, pname: GLenum, param: GLint): void;
+    // javax.media.opengl.GL.glTranslatef(FFF)V
+    glTranslatef(x: GLfloat, y: GLfloat, z: GLfloat): void;
+    // javax.media.opengl.GL.glVertex2f(FF)V
+    glVertex2f(x: GLfloat, y: GLfloat): void;
+    // javax.media.opengl.GL.glVertexPointer(IIILjava/nio/Buffer;)V
+    glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+    // javax.media.opengl.GL.glVertexPointer(IIIJ)V
+    glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+    // javax.media.opengl.GL.glViewport(IIII)V
+    glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void;
+    // javax.media.opengl.GL.isExtensionAvailable(Ljava/lang/String;)Z
+    isExtensionAvailable(glExtensionName: string | null): boolean;
+    // javax.media.opengl.GL.setSwapInterval(I)V
+    setSwapInterval(interval: number): void;
 }
 
 // JOGL 1.1.x javax.media.opengl.GL constant fields, which javac inlined into both jars (see the header).
+// Constants used by javax.media.opengl.GL callers.
 export const GL = Object.freeze({
     // Primitives (glBegin, glDrawElements)
     GL_LINES: 1, // javax.media.opengl.GL.GL_LINES:I

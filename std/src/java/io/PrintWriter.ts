@@ -11,6 +11,7 @@ export class PrintWriter extends Writer {
         this.out = out;
     }
 
+    // java.io.PrintWriter.write(Ljava/lang/String;)V
     override writeText(text: string): void {
         this.out?.writeText(text);
     }

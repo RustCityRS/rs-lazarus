@@ -49,6 +49,7 @@ export class BufferedImage extends Image {
         isRasterPremultiplied?: boolean,
         properties?: Hashtable | null,
     );
+    // Implements the java.awt.image.BufferedImage.<init> overloads above.
     constructor(
         first: ColorModel | number | null,
         second: Raster | number | null,

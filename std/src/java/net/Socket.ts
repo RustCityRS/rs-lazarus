@@ -5,6 +5,7 @@ import { InetAddress } from './InetAddress';
 import { Proxy } from './Proxy';
 import type { SocketAddress } from './SocketAddress';
 
+// Browser implementation of the java.io.InputStream returned by java.net.Socket.getInputStream().
 class WebSocketInputStream extends InputStream {
     private readonly chunks: Uint8Array[] = [];
     private headOffset = 0;
@@ -37,12 +38,18 @@ class WebSocketInputStream extends InputStream {
         });
     }
 
+    // java.io.InputStream.available()I
     override available(): number {
         return this.buffered | 0;
     }
 
+    // java.io.InputStream.read()I
     override read(): Promise<number>;
+    // java.io.InputStream.read([BII)I
     override read(b: Int8Array | null, off: number, len: number): Promise<number>;
+    // java.io.InputStream.read()I
+    // java.io.InputStream.read([B)I
+    // java.io.InputStream.read([BII)I
     override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
         while (this.buffered === 0) {
             if (this.closed) return -1;
@@ -79,16 +86,21 @@ class WebSocketInputStream extends InputStream {
         return written;
     }
 
+    // java.io.InputStream.close()V
     override close(): void {
         this.markClosed();
     }
 }
 
+// Browser implementation of the java.io.OutputStream returned by java.net.Socket.getOutputStream().
 class WebSocketOutputStream extends OutputStream {
     constructor(private readonly ws: WebSocket) {
         super();
     }
 
+    // java.io.OutputStream.write(I)V
+    // java.io.OutputStream.write([B)V
+    // java.io.OutputStream.write([BII)V
     override write(b: Int8Array | number | null, off = 0, len?: number): void {
         if (this.ws.readyState !== WebSocket.OPEN) {
             throw new IOException('Socket closed');
@@ -105,6 +117,7 @@ class WebSocketOutputStream extends OutputStream {
         }
     }
 
+    // java.io.OutputStream.close()V
     override close(): void {
         if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
             this.ws.close();
@@ -129,6 +142,7 @@ export class Socket {
     private readonly input: WebSocketInputStream;
     private readonly output: WebSocketOutputStream;
 
+    // Constructs the java.net.Socket wrapper around an established WebSocket connection.
     constructor(ws: WebSocket, input: WebSocketInputStream) {
         this.ws = ws;
         this.input = input;

@@ -4,5 +4,6 @@ export interface Map_Entry<K = unknown, V = unknown> {
     getKey(): K | null;
     // java.util.Map$Entry.getValue()Ljava/lang/Object;
     getValue(): V | null;
+    // java.util.Map$Entry.setValue(Ljava/lang/Object;)Ljava/lang/Object;
     setValue(value: V | null): V | null;
 }

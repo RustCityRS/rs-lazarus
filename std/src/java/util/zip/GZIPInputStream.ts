@@ -27,6 +27,7 @@ export class GZIPInputStream {
     read(b: Int8Array | null): number;
     // java.util.zip.GZIPInputStream.read([BII)I
     read(b: Int8Array | null, off: number, len: number): number;
+    // Implements the java.util.zip.GZIPInputStream.read overloads above.
     read(b?: Int8Array | null, off = 0, len?: number): number {
         if (b === undefined) {
             if (this.pos >= this.decoded.length) return -1;

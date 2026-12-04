@@ -11,6 +11,8 @@ export class Throwable extends globalThis.Error {
         this.name = new.target.name;
     }
 
+    // java.lang.Throwable.<init>()V
+    // java.lang.Throwable.<init>(Ljava/lang/String;)V
     $jdkInit(message?: string | null): void {
         if (message !== undefined && message !== null) {
             this.message = message;

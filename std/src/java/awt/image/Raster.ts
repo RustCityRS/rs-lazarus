@@ -11,6 +11,7 @@ export class Raster {
     public readonly dataBuffer: DataBuffer | null;
 
     // Retains sample storage for Raster.createWritableRaster and BufferedImage.getRaster.
+    // Constructs a java.awt.image.Raster view over its sample model and data buffer.
     constructor(sampleModel: SampleModel | null, dataBuffer: DataBuffer | null, private readonly bands = 3) {
         this.sampleModel = sampleModel;
         this.dataBuffer = dataBuffer;

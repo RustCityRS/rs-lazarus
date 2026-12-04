@@ -1,28 +1,43 @@
-const MULTIPLIER = 0x5deece66dn;
-const ADDEND = 0xbn;
-const MASK = (1n << 48n) - 1n;
+import { System } from '../lang/System';
+
+const MULTIPLIER = 0x5deece66d;
+const MULTIPLIER_HIGH = Math.floor(MULTIPLIER / 0x10000);
 
 // java.util.Random
 export class Random {
-    // java.util.Random.seed:Ljava/util/concurrent/atomic/AtomicLong;
-    private seed: bigint;
+    // java.util.Random.seedUniquifier:Ljava/util/concurrent/atomic/AtomicLong;
+    private static seedUniquifier = 8682522807148012n;
+
+    // java.util.Random.seed:Ljava/util/concurrent/atomic/AtomicLong; split into its low 16 and high 32 bits.
+    private seedLow = 0;
+    private seedHigh = 0;
 
     // java.util.Random.<init>()V
     // java.util.Random.<init>(J)V
     constructor(seed?: bigint) {
-        const initial = seed ?? BigInt(globalThis.Date.now());
-        this.seed = (initial ^ MULTIPLIER) & MASK;
+        if (seed === undefined) {
+            Random.seedUniquifier = BigInt.asIntN(64, Random.seedUniquifier * 181783497276652981n);
+            seed = Random.seedUniquifier ^ System.nanoTime();
+        }
+        this.setSeed(seed);
     }
 
     // java.util.Random.setSeed(J)V
     setSeed(seed: bigint): void {
-        this.seed = (seed ^ MULTIPLIER) & MASK;
+        const scrambled = Number(BigInt.asUintN(48, seed ^ BigInt(MULTIPLIER)));
+        this.seedLow = scrambled & 0xffff;
+        this.seedHigh = Math.floor(scrambled / 0x10000) | 0;
     }
 
     // java.util.Random.next(I)I
-    private next(bits: number): number {
-        this.seed = (this.seed * MULTIPLIER + ADDEND) & MASK;
-        return Number(this.seed >> BigInt(48 - bits)) | 0;
+    protected next(bits: number): number {
+        // The low product fits in 32 unsigned bits. Carry its upper 16 into the high word.
+        const low = this.seedLow * (MULTIPLIER & 0xffff) + 0xb;
+        this.seedHigh = (Math.imul(this.seedHigh, MULTIPLIER)
+            + Math.imul(this.seedLow, MULTIPLIER_HIGH) + (low >>> 16)) | 0;
+        this.seedLow = low & 0xffff;
+        const seed = (this.seedHigh >>> 0) * 0x10000 + this.seedLow;
+        return Math.floor(seed / 2 ** ((48 - bits) & 63)) | 0;
     }
 
     // java.util.Random.nextInt()I

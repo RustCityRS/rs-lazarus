@@ -39,7 +39,11 @@ export function checkCastString(value: unknown): string | null {
     return value;
 }
 
+// java.lang.Throwable
 export const ThrowableOps = {
+    // java.lang.Throwable.printStackTrace()V
+    // java.lang.Throwable.printStackTrace(Ljava/io/PrintStream;)V
+    // java.lang.Throwable.printStackTrace(Ljava/io/PrintWriter;)V
     printStackTrace(ex: unknown, out?: unknown): void {
         const text =
             ex instanceof Error
@@ -57,12 +61,14 @@ export const ThrowableOps = {
         }
         console.error(ex);
     },
+    // java.lang.Throwable.getMessage()Ljava/lang/String;
     getMessage(ex: unknown): string | null {
         if (ex instanceof Error) {
             return ex.message || null;
         }
         return ex === null || ex === undefined ? null : String(ex);
     },
+    // java.lang.Throwable.toString()Ljava/lang/String;
     toString(ex: unknown): string {
         if (ex instanceof Error) {
             return ex.message ? `${ex.name}: ${ex.message}` : ex.name;

@@ -26,6 +26,7 @@ export class FileInputStream extends InputStream {
     override read(): Promise<number>;
     // java.io.FileInputStream.read([BII)I
     override read(b: Int8Array | null, off: number, len: number): Promise<number>;
+    // Implements the java.io.FileInputStream.read overloads above.
     override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
         if (opfsActive() && !ephemeralFiles.has(this.path)) return this.readNow(b, off, len);
         if (b === undefined) {

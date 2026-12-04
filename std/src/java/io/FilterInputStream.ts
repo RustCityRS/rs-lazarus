@@ -20,6 +20,7 @@ export class FilterInputStream extends InputStream {
     override read(): Promise<number>;
     // java.io.FilterInputStream.read([BII)I
     override read(b: Int8Array | null, off: number, len: number): Promise<number>;
+    // Implements the java.io.FilterInputStream.read overloads above.
     override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
         if (this.input === null) return -1;
         if (b === undefined) return await this.input.read();

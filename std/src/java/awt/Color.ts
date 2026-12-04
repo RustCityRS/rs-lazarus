@@ -17,6 +17,7 @@ export class Color {
     constructor(rgb: number);
     // java.awt.Color.<init>(III)V
     constructor(r: number, g: number, b: number);
+    // Implements the java.awt.Color.<init> overloads above.
     constructor(rOrRgb: number, g?: number, b?: number) {
         if (g === undefined || b === undefined) {
             this.r = (rOrRgb >> 16) & 255;

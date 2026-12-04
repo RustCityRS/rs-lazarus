@@ -15,6 +15,8 @@ export class DataLine_Info extends Line_Info {
         this.maxBufferSize = (bufferSize ?? 0) | 0;
     }
 
+    // javax.sound.sampled.DataLine$Info.<init>(Ljava/lang/Class;Ljavax/sound/sampled/AudioFormat;)V
+    // javax.sound.sampled.DataLine$Info.<init>(Ljava/lang/Class;Ljavax/sound/sampled/AudioFormat;I)V
     override $jdkInit(lineClass?: Class | null, format?: AudioFormat | null, bufferSize?: number): void {
         super.$jdkInit(lineClass);
         if (format !== undefined) this.format = format;

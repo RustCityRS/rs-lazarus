@@ -80,6 +80,7 @@ export class RandomAccessFile {
     read(): number;
     // java.io.RandomAccessFile.read([BII)I
     read(b: Int8Array | null, off: number, len: number): number;
+    // Implements the java.io.RandomAccessFile.read overloads above.
     read(b?: Int8Array | null, off = 0, len = 0): number {
         if (b === undefined) {
             const n = this.readAt(this.singleByte, 0, 1);

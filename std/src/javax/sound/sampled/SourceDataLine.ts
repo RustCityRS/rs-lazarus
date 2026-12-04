@@ -30,6 +30,7 @@ export class SourceDataLine {
     /** the worklet line, when the host plays lines through the worklet */
     private out: PcmOut | null = null;
 
+    // Browser implementation of the javax.sound.sampled.SourceDataLine opened by javax.sound.sampled.AudioSystem.
     constructor(format: AudioFormat | null, bufferBytes: number) {
         this.format = format;
         this.bufferBytes = bufferBytes;

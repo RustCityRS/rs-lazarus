@@ -8,6 +8,7 @@ export class MouseEvent extends InputEvent {
     public readonly y: number;
 
     /** Builds the AWT event from the page's changed button and legacy InputEvent modifiers. */
+    // Adapts browser pointer input to java.awt.event.MouseEvent.
     constructor(x: number = 0, y: number = 0, private readonly button: number = 0, modifiers: number = 0) {
         super();
         this.x = x;

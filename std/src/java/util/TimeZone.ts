@@ -4,6 +4,7 @@ export class TimeZone {
     public readonly id: string;
     public readonly utc: boolean;
 
+    // Constructs a java.util.TimeZone from the host time zone ID and UTC flag.
     constructor(id: string, utc: boolean) {
         this.id = id;
         this.utc = utc;

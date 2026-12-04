@@ -10,6 +10,7 @@ export class Proxy_Type {
     private readonly enumName: string;
     private readonly enumOrdinal: number;
 
+    // java.net.Proxy$Type.<init>(Ljava/lang/String;I)V
     private constructor(name: string, ordinal: number) {
         this.enumName = name;
         this.enumOrdinal = ordinal;

@@ -47,6 +47,7 @@ export abstract class AbstractQueue<T = unknown> implements Queue<T> {
         return true;
     }
 
+    // java.util.AbstractQueue.addAll(Ljava/util/Collection;)Z
     addAll(collection: Collection<T> | null): boolean {
         const source = requireNonNull(collection);
         if (source === this) throw new IllegalArgumentException();

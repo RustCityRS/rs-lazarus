@@ -48,11 +48,13 @@ export class Vector<T = unknown> extends AbstractList<T> {
         this.add(obj);
     }
 
-    // java.util.Vector.get(I)Ljava/lang/Object;
+    // java.util.Vector.elements()Ljava/util/Enumeration;
     elements(): Enumeration<T> {
         let i = 0;
         return {
+            // java.util.Enumeration.hasMoreElements()Z
             hasMoreElements: () => i < this.items.length,
+            // java.util.Enumeration.nextElement()Ljava/lang/Object;
             nextElement: () => {
                 if (i >= this.items.length) throw new NoSuchElementException();
                 return this.items[i++];
@@ -60,6 +62,7 @@ export class Vector<T = unknown> extends AbstractList<T> {
         };
     }
 
+    // java.util.Vector.get(I)Ljava/lang/Object;
     override get(index: number): T | null {
         return this.items[index | 0] ?? null;
     }

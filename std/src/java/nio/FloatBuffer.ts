@@ -50,6 +50,7 @@ export default class FloatBuffer extends Buffer {
     static wrap(array: Float32Array | null): FloatBuffer;
     // java.nio.FloatBuffer.wrap([FII)Ljava/nio/FloatBuffer;
     static wrap(array: Float32Array | null, offset: number, length: number): FloatBuffer;
+    // Implements the java.nio.FloatBuffer.wrap overloads above.
     static wrap(array: Float32Array | null, offset?: number, length?: number): FloatBuffer {
         if (offset === undefined || length === undefined) {
             const whole = requireNonNull(array);
@@ -70,13 +71,14 @@ export default class FloatBuffer extends Buffer {
 
     // java.nio.HeapFloatBuffer.ix(I)I, ByteBufferAsFloatBufferB.byteOffset(J)J
     private ix(i: number): number {
-        return this.address + (i << 2);
+        return this.address + i * 4;
     }
 
     // java.nio.FloatBuffer.get()F
     get(): number;
     // java.nio.FloatBuffer.get(I)F
     get(index: number): number;
+    // Implements the java.nio.FloatBuffer.get overloads above.
     get(index?: number): number {
         if (index === undefined) return this.data.getFloat32(this.ix(this.nextGetIndex()), !this.bigEndian);
         return this.data.getFloat32(this.ix(this.checkIndex(index)), !this.bigEndian);
@@ -94,6 +96,7 @@ export default class FloatBuffer extends Buffer {
     // A null argument dispatches as put([F) (NullPointerException); Java's put((FloatBuffer) null) on a read-only
     // heap buffer throws ReadOnlyBufferException first, which an untyped null cannot select.
     put(src: FloatBuffer): this;
+    // Implements the java.nio.FloatBuffer.put overloads above.
     put(a: number | Float32Array | FloatBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
             if (this.readOnly) throw new ReadOnlyBufferException();
@@ -116,7 +119,7 @@ export default class FloatBuffer extends Buffer {
         checkFromIndexSize(offset, length, array.length);
         const pos = this.position();
         if (length > this.limit() - pos) throw new BufferOverflowException();
-        const elements = new Uint8Array(array.buffer, array.byteOffset + (offset << 2), length << 2).slice();
+        const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 4, length * 4);
         copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 4);
         this.position(pos + length);
         return this;

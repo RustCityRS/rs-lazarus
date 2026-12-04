@@ -91,6 +91,7 @@ function defineBagAccessor(owner: object, key: string): void {
     });
 }
 
+// java.lang.Object
 export const ObjectOps = {
     // java.lang.System.identityHashCode(Ljava/lang/Object;)I
     identityHashCode(value: unknown): number {
@@ -98,6 +99,7 @@ export const ObjectOps = {
         if (typeof value === 'object' || typeof value === 'function') return identityHashCode(value);
         return ObjectOps.hashCode(value);
     },
+    // java.lang.Object.equals(Ljava/lang/Object;)Z
     equals(a: unknown, b: unknown): boolean {
         const nonNull = requireNonNull(a);
         if (typeof nonNull === 'string') return nonNull === b;
@@ -112,6 +114,7 @@ export const ObjectOps = {
         return nonNull === b;
     },
 
+    // java.lang.Object.hashCode()I
     hashCode(a: unknown): number {
         const nonNull = requireNonNull(a);
         if (typeof nonNull === 'string') {
@@ -133,6 +136,7 @@ export const ObjectOps = {
         return 0;
     },
 
+    // java.lang.Object.toString()Ljava/lang/String;
     toString(a: unknown): string {
         const nonNull = requireNonNull(a);
         if (typeof nonNull === 'string') return nonNull;
@@ -147,6 +151,7 @@ export const ObjectOps = {
         return String(nonNull);
     },
 
+    // java.lang.Object.clone()Ljava/lang/Object;
     clone(a: unknown): unknown {
         const nonNull = requireNonNull(a);
         if (nonNull instanceof Int8Array) return new Int8Array(nonNull);
@@ -269,6 +274,8 @@ export const ObjectOps = {
         }
     },
 
+    // java.lang.Object.wait()V
+    // java.lang.Object.wait(J)V
     async wait(a: unknown, timeoutMs?: bigint, fiberId?: number): Promise<void> {
         const target = requireNonNull(a);
         const f = fiberId !== undefined && fiberId !== 0 ? fiberId : ObjectOps.fiber();
@@ -322,11 +329,13 @@ export const ObjectOps = {
      * suspend. It is listed because its wait cannot happen in the browser, so reaching one is a
      * bug in the list, reported here instead of hanging or losing a later `notify`.
      */
+    // java.lang.Object.wait when the calling method has a sync mapping.
     waitInSync(a: unknown): never {
         requireNonNull(a);
         throw new Error('Object.wait() reached in a method marked sync in the mapping; it cannot block there');
     },
 
+    // java.lang.Object.notify()V
     notify(a: unknown): void {
         const target = requireNonNull(a);
         if (typeof target !== 'object' || target === null) return;
@@ -337,6 +346,7 @@ export const ObjectOps = {
         }
     },
 
+    // java.lang.Object.notifyAll()V
     notifyAll(a: unknown): void {
         const target = requireNonNull(a);
         if (typeof target !== 'object' || target === null) return;
@@ -348,11 +358,13 @@ export const ObjectOps = {
         }
     },
 
+    // java.lang.Object.getClass()Ljava/lang/Class;
     getClass(a: unknown): Class {
         const target = requireNonNull(a);
         return typeof target === 'object' && target !== null ? Class.of(target) : Class.forName(typeof target);
     },
 
+    // java.lang.Object.finalize()V
     finalize(_a: unknown): void {},
 
     /**

@@ -73,6 +73,7 @@ export class Component implements ImageObserver {
     /** stops the page's input listeners on the attached canvas */
     private detachInput: (() => void) | null = null;
 
+    // java.awt.Component.<init>()V
     $jdkInit(..._args: unknown[]): void {}
 
     /** The 2D context of the attached canvas, for native code presenting into it (sw3d). */
@@ -257,6 +258,7 @@ export class Component implements ImageObserver {
     createImage(producer: ImageProducer | null): Image;
     // java.awt.Component.createImage(II)Ljava/awt/Image;
     createImage(width: number, height: number): Image;
+    // Implements the java.awt.Component.createImage overloads above.
     createImage(producerOrWidth: ImageProducer | number | null, height?: number): Image {
         if (typeof producerOrWidth === 'number') {
             const img = new Image();

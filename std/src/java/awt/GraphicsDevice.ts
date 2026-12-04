@@ -29,6 +29,7 @@ export class GraphicsDevice {
     private browserFullscreenEntered = false;
     private watchingPage = false;
 
+    // java.awt.GraphicsDevice.<init>()V
     constructor() {
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('fullscreenchange', () => {

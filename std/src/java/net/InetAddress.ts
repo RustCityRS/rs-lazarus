@@ -5,6 +5,7 @@ export class InetAddress {
     private readonly host: string;
 
     // Holds the hostname or address bytes returned by InetAddress.getByName and getByAddress.
+    // Constructs a java.net.InetAddress from its host name and optional address bytes.
     constructor(host: string, private readonly address?: Int8Array) {
         this.host = host;
     }

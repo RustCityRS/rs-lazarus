@@ -34,6 +34,7 @@ export class ByteArrayInputStream extends InputStream {
     override read(): Promise<number>;
     // java.io.ByteArrayInputStream.read([BII)I
     override read(b: Int8Array | null, off: number, len: number): Promise<number>;
+    // Implements the java.io.ByteArrayInputStream.read overloads above.
     override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
         if (b === undefined) {
             if (this.pos >= this.count) return -1;

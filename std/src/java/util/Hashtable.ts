@@ -52,12 +52,15 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
         return this.enumerate(entry => entry.key);
     }
 
+    // java.util.Hashtable.elements()Ljava/util/Enumeration;
     elements(): Enumeration<V> {
         return this.enumerate(entry => entry.value);
     }
 
+    // java.util.Hashtable.size()I
     size(): number { return this.map.size; }
 
+    // java.util.Hashtable.clear()V
     clear(): void {
         this.map.clear();
         this.version++;
@@ -67,18 +70,22 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
         return mapView(this, () => [...this.map.values()], () => this.version, select);
     }
 
+    // java.util.Hashtable.entrySet()Ljava/util/Set;
     entrySet(): JavaSet<Map_Entry<K, V>> {
         return this.view<Map_Entry<K, V>>(entry => entry);
     }
 
+    // java.util.Hashtable.keySet()Ljava/util/Set;
     keySet(): JavaSet<K> {
         return this.view<K>(entry => entry.key);
     }
 
+    // java.util.Hashtable.values()Ljava/util/Collection;
     values(): Collection<V> {
         return this.view<V>(entry => entry.value);
     }
 
+    // java.util.Hashtable.putAll(Ljava/util/Map;)V
     putAll(source: JavaMap<K, V> | null): void {
         putAll(this, source);
     }
@@ -87,7 +94,9 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
         const snapshot = [...this.map.values()].map(select);
         let i = 0;
         return {
+            // java.util.Enumeration.hasMoreElements()Z
             hasMoreElements: () => i < snapshot.length,
+            // java.util.Enumeration.nextElement()Ljava/lang/Object;
             nextElement: () => {
                 if (i >= snapshot.length) throw new RangeError('NoSuchElementException: Hashtable Enumerator');
                 return snapshot[i++];

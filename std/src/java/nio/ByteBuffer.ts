@@ -67,6 +67,7 @@ export default class ByteBuffer extends Buffer {
     static wrap(array: ByteArray | null): ByteBuffer;
     // java.nio.ByteBuffer.wrap([BII)Ljava/nio/ByteBuffer;
     static wrap(array: ByteArray | null, offset: number, length: number): ByteBuffer;
+    // Implements the java.nio.ByteBuffer.wrap overloads above.
     static wrap(array: ByteArray | null, offset?: number, length?: number): ByteBuffer {
         if (offset === undefined || length === undefined) {
             const whole = requireNonNull(array);
@@ -90,6 +91,7 @@ export default class ByteBuffer extends Buffer {
         return this.data.getInt8(this.ix(this.nextGetIndex()));
     }
 
+    // java.nio.ByteBuffer.get()B
     get(): number;
     // java.nio.ByteBuffer.get(I)B
     get(index: number): number;
@@ -97,6 +99,7 @@ export default class ByteBuffer extends Buffer {
     get(dst: ByteArray | null): this;
     // java.nio.ByteBuffer.get([BII)Ljava/nio/ByteBuffer;
     get(dst: ByteArray | null, offset: number, length: number): this;
+    // Implements the java.nio.ByteBuffer.get overloads above.
     get(a?: number | ByteArray | null, offset?: number, length?: number): number | this {
         if (a === undefined) return this.getByte();
         if (typeof a === 'number') return this.data.getInt8(this.ix(this.checkIndex(a)));
@@ -124,6 +127,7 @@ export default class ByteBuffer extends Buffer {
         return this;
     }
 
+    // java.nio.ByteBuffer.put(B)Ljava/nio/ByteBuffer;
     put(b: number): this;
     // java.nio.ByteBuffer.put(IB)Ljava/nio/ByteBuffer;
     put(index: number, b: number): this;
@@ -133,6 +137,7 @@ export default class ByteBuffer extends Buffer {
     put(src: ByteArray | null, offset: number, length: number): this;
     // java.nio.ByteBuffer.put(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;
     put(src: ByteBuffer): this;
+    // Implements the java.nio.ByteBuffer.put overloads above.
     put(a: number | ByteArray | ByteBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
             if (b === undefined) return this.putByte(a);
@@ -180,6 +185,7 @@ export default class ByteBuffer extends Buffer {
     getShort(): number;
     // java.nio.ByteBuffer.getShort(I)S
     getShort(index: number): number;
+    // Implements the java.nio.ByteBuffer.getShort overloads above.
     getShort(index?: number): number {
         if (index === undefined) return this.data.getInt16(this.ix(this.nextGetIndex(2)), !this.bigEndian);
         return this.data.getInt16(this.ix(this.checkIndex(index, 2)), !this.bigEndian);
@@ -189,6 +195,7 @@ export default class ByteBuffer extends Buffer {
     putShort(value: number): this;
     // java.nio.ByteBuffer.putShort(IS)Ljava/nio/ByteBuffer;
     putShort(index: number, value: number): this;
+    // Implements the java.nio.ByteBuffer.putShort overloads above.
     putShort(a: number, b?: number): this {
         if (b === undefined) this.data.setInt16(this.ix(this.nextPutIndex(2)), a, !this.bigEndian);
         else this.data.setInt16(this.ix(this.checkIndex(a, 2)), b, !this.bigEndian);
@@ -199,6 +206,7 @@ export default class ByteBuffer extends Buffer {
     getInt(): number;
     // java.nio.ByteBuffer.getInt(I)I
     getInt(index: number): number;
+    // Implements the java.nio.ByteBuffer.getInt overloads above.
     getInt(index?: number): number {
         if (index === undefined) return this.data.getInt32(this.ix(this.nextGetIndex(4)), !this.bigEndian);
         return this.data.getInt32(this.ix(this.checkIndex(index, 4)), !this.bigEndian);
@@ -208,6 +216,7 @@ export default class ByteBuffer extends Buffer {
     putInt(value: number): this;
     // java.nio.ByteBuffer.putInt(II)Ljava/nio/ByteBuffer;
     putInt(index: number, value: number): this;
+    // Implements the java.nio.ByteBuffer.putInt overloads above.
     putInt(a: number, b?: number): this {
         if (b === undefined) this.data.setInt32(this.ix(this.nextPutIndex(4)), a, !this.bigEndian);
         else this.data.setInt32(this.ix(this.checkIndex(a, 4)), b, !this.bigEndian);
@@ -218,6 +227,7 @@ export default class ByteBuffer extends Buffer {
     getFloat(): number;
     // java.nio.ByteBuffer.getFloat(I)F
     getFloat(index: number): number;
+    // Implements the java.nio.ByteBuffer.getFloat overloads above.
     getFloat(index?: number): number {
         if (index === undefined) return this.data.getFloat32(this.ix(this.nextGetIndex(4)), !this.bigEndian);
         return this.data.getFloat32(this.ix(this.checkIndex(index, 4)), !this.bigEndian);
@@ -227,6 +237,7 @@ export default class ByteBuffer extends Buffer {
     putFloat(value: number): this;
     // java.nio.ByteBuffer.putFloat(IF)Ljava/nio/ByteBuffer;
     putFloat(index: number, value: number): this;
+    // Implements the java.nio.ByteBuffer.putFloat overloads above.
     putFloat(a: number, b?: number): this {
         if (b === undefined) this.data.setFloat32(this.ix(this.nextPutIndex(4)), a, !this.bigEndian);
         else this.data.setFloat32(this.ix(this.checkIndex(a, 4)), b, !this.bigEndian);
@@ -258,6 +269,7 @@ export default class ByteBuffer extends Buffer {
     order(): ByteOrder;
     // java.nio.ByteBuffer.order(Ljava/nio/ByteOrder;)Ljava/nio/ByteBuffer; (null selects LITTLE_ENDIAN, as in Java)
     order(bo: ByteOrder | null): this;
+    // Implements the java.nio.ByteBuffer.order overloads above.
     order(bo?: ByteOrder | null): ByteOrder | this {
         if (bo === undefined) return this.bigEndian ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN;
         this.bigEndian = bo === ByteOrder.BIG_ENDIAN;

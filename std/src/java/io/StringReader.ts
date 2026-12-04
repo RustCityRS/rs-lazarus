@@ -11,6 +11,7 @@ export class StringReader extends Reader {
         this.lines = (str ?? '').split(/\r?\n/);
     }
 
+    // Supplies string-backed lines to java.io.BufferedReader.readLine()Ljava/lang/String;
     override readLineInternal(): string | null {
         if (this.idx >= this.lines.length) return null;
         return this.lines[this.idx++];

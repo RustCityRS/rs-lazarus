@@ -47,7 +47,9 @@ export class Arrays {
     static hashCode(values: Float32Array | null): number {
         if (!values) return 0;
         let hash = 1;
-        for (const value of values) hash = (Math.imul(31, hash) + Float.floatToIntBits(value)) | 0;
+        for (let i = 0; i < values.length; i++) {
+            hash = (Math.imul(31, hash) + Float.floatToIntBits(values[i])) | 0;
+        }
         return hash;
     }
 

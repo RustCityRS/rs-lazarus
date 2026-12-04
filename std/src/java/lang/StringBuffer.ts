@@ -1,4 +1,4 @@
-import { requireNonNull } from '../../jvm';
+import { StringOps } from '../../jvm/string';
 
 // java.lang.StringBuffer
 export class StringBuffer {
@@ -28,10 +28,7 @@ export class StringBuffer {
 
     // java.lang.StringBuffer.append([C)Ljava/lang/StringBuffer;
     appendChars(chars: Uint16Array | null): this {
-        const c = requireNonNull(chars);
-        for (let i = 0; i < c.length; i++) {
-            this.buf += String.fromCharCode(c[i]);
-        }
+        this.buf += StringOps.fromChars(chars);
         return this;
     }
 

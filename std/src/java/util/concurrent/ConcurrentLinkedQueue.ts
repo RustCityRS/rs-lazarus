@@ -4,6 +4,7 @@ import { AbstractQueue } from '../AbstractQueue';
 import type { Iterator } from '../Iterator';
 import { NoSuchElementException } from '../NoSuchElementException';
 
+// Host entry for java.util.concurrent.ConcurrentLinkedQueue.
 interface Entry<T> {
     readonly value: T;
 }

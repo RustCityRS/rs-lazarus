@@ -4,10 +4,12 @@ import type { Queue } from './Queue';
 
 // java.util.LinkedList
 export class LinkedList<T = unknown> extends AbstractList<T> implements Queue<T> {
+    // java.util.LinkedList.offer(Ljava/lang/Object;)Z
     offer(value: T | null): boolean {
         return this.add(value);
     }
 
+    // java.util.LinkedList.peek()Ljava/lang/Object;
     peek(): T | null {
         return this.items[0] ?? null;
     }

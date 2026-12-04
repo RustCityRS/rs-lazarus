@@ -7,6 +7,7 @@ export class KeyEvent extends InputEvent {
     // java.awt.event.KeyEvent.keyChar:C
     public readonly keyChar: number;
 
+    // Adapts browser key input to java.awt.event.KeyEvent.
     constructor(keyCode: number = 0, keyChar: number = 0, modifiers: number = 0) {
         super();
         this.keyCode = keyCode;

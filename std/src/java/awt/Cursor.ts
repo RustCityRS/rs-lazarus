@@ -17,6 +17,7 @@ export class Cursor {
     /** Pixels and hotspot for the browser's native custom cursor. */
     readonly $image: CursorImage | null;
 
+    // Constructs a java.awt.Cursor from its name and browser cursor image.
     constructor(name: string | null = null, css: string | null = null, image: CursorImage | null = null) {
         this.name = name;
         this.$css = css;
