@@ -1422,6 +1422,7 @@ fn polish_structured(stmts: &mut Vec<StructuredStmt>) {
     // (`if (x != C) { if (x == K) { ... } else { ... } }`), and recover `v >= lo && v < hi` ranges.
     fold_loop_else_if_chains(stmts);
     fold_else_exit_chains(stmts, true);
+    chain_guards_at_the_end(stmts);
     flatten_disjoint_ne_guards_in_stmts(stmts);
     normalize_else_if_ranges_in_stmts(stmts);
     merge_duplicated_branch_tails(stmts);
@@ -3407,6 +3408,56 @@ fn chain_exiting_arm(body: &mut Vec<StructuredStmt>, tail: bool) {
     }
 }
 
+/// `if (c) { X; return; } if (d) { Y }` where the method ends -> `if (c) { X } else if (d) { Y }`:
+/// the `return;` only skipped the `if` after it, so the two read as the one chain they were
+/// (`if (encoding == 0) { ... } else if (encoding == 1) { ... }`), and a run of such guards before
+/// a last `if` folds into one `if / else if` chain. Only where that `if` is all that is left: a
+/// guard before other statements stays a guard. The arms keep their `return;` for what reads the
+/// statements (an arm that leaves); the emitter leaves it out where the method ends. "Where the
+/// method ends" follows the emitter: through `if` arms, `try` bodies and catches but `finally`.
+fn chain_guards_at_the_end(stmts: &mut Vec<StructuredStmt>) {
+    // `if (c) { return; }` alone would leave an empty `if (c) {} else if (d)`.
+    fn guard(s: &StructuredStmt) -> bool {
+        matches!(s, StructuredStmt::If { then_body, else_body, .. }
+            if else_body.is_empty()
+                && then_body.len() >= 2
+                && matches!(then_body.last(), Some(StructuredStmt::Return(None))))
+    }
+    let Some(mut end) = stmts
+        .iter()
+        .rposition(|s| !matches!(s, StructuredStmt::Return(None)))
+    else {
+        return;
+    };
+    while end > 0 && matches!(stmts[end], StructuredStmt::If { .. }) && guard(&stmts[end - 1]) {
+        let next = stmts.remove(end);
+        end -= 1;
+        if let StructuredStmt::If { else_body, .. } = &mut stmts[end] {
+            *else_body = vec![next];
+        }
+    }
+    match &mut stmts[end] {
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            chain_guards_at_the_end(then_body);
+            chain_guards_at_the_end(else_body);
+        }
+        StructuredStmt::TryCatch { try_body, catches } => {
+            chain_guards_at_the_end(try_body);
+            for c in catches
+                .iter_mut()
+                .filter(|c| c.catch_type.as_deref() != Some(FINALLY_CATCH))
+            {
+                chain_guards_at_the_end(&mut c.body);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn is_continue_if(s: &StructuredStmt) -> bool {
     matches!(
         s,
@@ -4586,6 +4637,96 @@ mod tests {
         let mut flat = guard.clone();
         fold_else_exit_chains(&mut flat, true);
         assert_eq!(flat, guard);
+    }
+
+    #[test]
+    fn guards_before_a_last_if_join_its_else_if_chain() {
+        let encoding = |k| IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::Local(
+                LocalVar {
+                    slot: 1,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            ),
+            rhs: IrExpr::IntConst(k),
+        };
+        let work = |k| StructuredStmt::Ir(IrStmt::Expr(IrExpr::IntConst(k)));
+        let arm = |k, then_body, else_body| StructuredStmt::If {
+            cond: encoding(k),
+            then_body,
+            else_body,
+        };
+        let ret = || StructuredStmt::Return(None);
+        let guard = |k| arm(k, vec![work(k), ret()], vec![]);
+        let chained = |s: Vec<StructuredStmt>| {
+            let mut s = s;
+            chain_guards_at_the_end(&mut s);
+            s
+        };
+
+        // 225's Pix32: `if (encoding == 0) { ...; return; } if (encoding == 1) { ... }`, before
+        // the method's own final `return;`. A run of guards folds into one chain.
+        assert_eq!(
+            chained(vec![
+                guard(0),
+                guard(1),
+                arm(2, vec![work(2)], vec![]),
+                ret()
+            ]),
+            vec![
+                arm(
+                    0,
+                    vec![work(0), ret()],
+                    vec![arm(
+                        1,
+                        vec![work(1), ret()],
+                        vec![arm(2, vec![work(2)], vec![])]
+                    )]
+                ),
+                ret()
+            ]
+        );
+
+        // The same at the end of a catch and of an `if` arm that ends the method.
+        let catch = |body| StructuredStmt::TryCatch {
+            try_body: vec![work(9)],
+            catches: vec![StructuredCatch {
+                catch_type: None,
+                body,
+            }],
+        };
+        let joined = arm(0, vec![work(0), ret()], vec![arm(1, vec![work(1)], vec![])]);
+        assert_eq!(
+            chained(vec![catch(vec![guard(0), arm(1, vec![work(1)], vec![])])]),
+            vec![catch(vec![joined.clone()])]
+        );
+        assert_eq!(
+            chained(vec![arm(
+                5,
+                vec![guard(0), arm(1, vec![work(1)], vec![])],
+                vec![]
+            )]),
+            vec![arm(5, vec![joined], vec![])]
+        );
+
+        // Left as they are: a guard before other statements, a guard before an `if` with more
+        // after it, a guard that only returns, and anything in a `finally`.
+        for kept in [
+            vec![guard(0), work(1)],
+            vec![guard(0), arm(1, vec![work(1)], vec![]), work(2)],
+            vec![arm(0, vec![ret()], vec![]), arm(1, vec![work(1)], vec![])],
+            vec![StructuredStmt::TryCatch {
+                try_body: vec![work(9)],
+                catches: vec![StructuredCatch {
+                    catch_type: Some(FINALLY_CATCH.into()),
+                    body: vec![guard(0), arm(1, vec![work(1)], vec![])],
+                }],
+            }],
+        ] {
+            assert_eq!(chained(kept.clone()), kept);
+        }
     }
 
     #[test]
