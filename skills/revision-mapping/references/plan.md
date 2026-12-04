@@ -14,7 +14,7 @@ python uncalled.py <T> <S>              # does <T>'s obfuscator keep uncalled or
 ```
 
 If `<T>` already has a mapping, measure what is left:
-`python merge.py <T> --primary file:../../../clients/rs2/<T>/mapping.tsv` (the residue counts are
+`python merge.py <T> --primary file:../../../clients/<group>/<T>/mapping.tsv` (the residue counts are
 printed and written to `residue-<T>.json`).
 
 Then place the job in one of three scenarios:
@@ -104,9 +104,12 @@ not fix it silently.
 
 ## 5. Async and `sync`
 
-Once names exist (`references/async-sync.md`):
+Once names exist (`references/async-sync.md`). Do this for every revision, even when its neighbours
+have no `sync` rows: their having none says nothing about this one.
 1. `check.py ... --async-report`, then `seedblame.py`.
 2. Classify the big seeds, test the candidate rows, and keep only those with a reason that holds.
+3. Report the async count, whether the draw path awaits, and each seed's class (must stay async,
+   or a `sync` row and why), also when no row is needed.
 
 ## 6. Natives
 
@@ -117,7 +120,7 @@ that declare them), `jni` rows need the native port first. Plan it as its own pr
 
 1. `python clinit_deps.py <T> final-<T>.tsv`: review relocated statics whose initialisation
    order can change; for side effects, compare a reference build (`strip_targets.py`).
-2. `python promote.py <T>` (copies `final-<T>.tsv` to `clients/rs2/<T>/mapping.tsv`).
+2. `python promote.py <T>` (copies `final-<T>.tsv` to `clients/<group>/<T>/mapping.tsv`).
 3. Regenerate every client with the repo's CI script.
 4. Record what was done, what is least reliable (invented names, junk numbering), and what is
    open, wherever your environment keeps notes between sessions.

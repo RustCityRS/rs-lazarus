@@ -8,10 +8,10 @@ import subprocess
 import sys
 from collections import Counter
 
-from common import CLIENTS, WORK, lazarus_exe, read_rows
+from common import WORK, client_dir, lazarus_exe, read_rows
 
 for rev in sys.argv[1:]:
     out = WORK / f"skel-{rev}.tsv"
-    subprocess.run([str(lazarus_exe()), "init-mapping", str(CLIENTS / rev / "client.jar"), "-o", str(out)],
+    subprocess.run([str(lazarus_exe()), "init-mapping", str(client_dir(rev) / "client.jar"), "-o", str(out)],
                    check=True, stdout=subprocess.DEVNULL)
     print(rev, dict(Counter(r[0] for r in read_rows(out))))

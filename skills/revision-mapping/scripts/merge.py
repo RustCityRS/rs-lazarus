@@ -18,7 +18,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-from common import CLIENTS, WORK, dead_methods, load_jar, read_tsv, row_key, work_path, write_rows
+from common import WORK, client_dir, dead_methods, load_jar, read_tsv, row_key, work_path, write_rows
 
 JUNK = re.compile(r"^field\d+$")
 args = sys.argv[1:]
@@ -71,8 +71,8 @@ for k, row in Q.items():
                           "primary_source": a, "secondary_source": b})
 
 # applet rows: the parameters this revision reads, worded as the sources word them
-own = CLIENTS / rev / "mapping.tsv"
-srcs = [read_tsv(CLIENTS / s / "mapping.tsv") for s in [p_src, s_src] if s and not s.startswith("file:") and (CLIENTS / s / "mapping.tsv").exists()]
+own = client_dir(rev) / "mapping.tsv"
+srcs = [read_tsv(client_dir(s) / "mapping.tsv") for s in [p_src, s_src] if s and not s.startswith("file:") and (client_dir(s) / "mapping.tsv").exists()]
 if own.exists():
     for k, row in read_tsv(own).items():
         if k[0] == "applet":

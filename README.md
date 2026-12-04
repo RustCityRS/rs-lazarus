@@ -65,7 +65,7 @@ This writes `dist/`, including `jav_config.ws`. If a launcher config sits beside
 
 With just a JAR, Lazarus finds fixed names passed to `Applet.getParameter` and supplies starter values for familiar settings. Other detected names appear as commented `# param=name=` lines. Set your world's values in the generated config before bundling.
 
-For a client included in this repository, run the command in its revision README from that folder. It uses the local JAR and mapping and writes to `out/rs2/<revision>/`. The 530 HD command also includes the loader overlay. [Client folders](clients/) · [530 build command](clients/rs2/530/README.md)
+For a client included in this repository, run the command in its revision README from that folder. It uses the local JAR and mapping and writes to the matching folder under `out/`, such as `out/rs2/225/` or `out/beta/186/`. The 530 HD command also includes the loader overlay. [Client folders](clients/) · [530 build command](clients/rs2/530/README.md)
 
 | Option                   | Meaning                                                                                      |
 |--------------------------|----------------------------------------------------------------------------------------------|
@@ -92,13 +92,13 @@ In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or 
 
 ### Add a revision
 
-Create `clients/rs2/<revision>/` and put the game JAR there as `client.jar`. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
+Create `clients/<group>/<revision>/` and put the game JAR there as `client.jar`. The group is `rs2` for released RuneScape 2 clients and `beta` for the 2003 beta. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
 
 ```sh
 ../../../target/release/lazarus init-mapping client.jar -o mapping.tsv
 ```
 
-Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
+Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, `clients/beta/186` to `beta/186`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
 
 ### Other commands
 

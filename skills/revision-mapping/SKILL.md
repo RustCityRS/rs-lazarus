@@ -1,6 +1,6 @@
 ---
 name: revision-mapping
-description: Build, extend, fix or reorganise rs-lazarus mapping files (clients/rs2/<rev>/mapping.tsv), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, `sync` rows that remove awaits from draw calls, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
+description: Build, extend, fix or reorganise rs-lazarus mapping files (clients/<group>/<rev>/mapping.tsv, e.g. clients/rs2/225, clients/beta/186), the TSVs that give an obfuscated RuneScape client revision readable class/field/method/parameter/local names. Works for any revision. Covers carrying names from already-mapped revisions with a bytecode matcher, naming special machinery from data tables (CS2 command tables, per-id classes), fanning the remaining work out to parallel worker agents, verifying with decompile + type-check, cross-revision consistency, static initialisation order when relocating statics, `sync` rows that remove awaits from draw calls, package layout moves, and real Jagex names from the leaked-client symbol data stored in the skill. Use whenever asked to map or name a client revision, finish or check a mapping, fix mapping-caused TypeScript errors, move classes between packages, or reduce async/awaits in a decompiled client.
 ---
 
 # Revision mapping
@@ -49,6 +49,9 @@ verification and sync analysis.
 - Regenerate `out/` only with a current binary (build lazarus first), and never while another
   regeneration runs.
 - Every change ends with the gate: `check.py` = decompile exit 0 and 0 TypeScript errors.
+- Run every phase for every revision. Never skip one on an assumption, e.g. that a revision needs
+  no `sync` rows because its neighbours have none: measure it, and report what you found even when
+  the answer is "nothing to change".
 
 ## Setup
 
@@ -104,7 +107,12 @@ python tasks.py T --cap 140
 python apply.py T
 python prune.py T final-T.tsv
 python check.py T final-T.tsv
+python consistency.py A T
+    (settle with templates/consistency-prompt.md, then apply, prune and check again)
 python clinit_deps.py T final-T.tsv
+python check.py T final-T.tsv --async-report async-T.txt
+python seedblame.py async-T.txt 25
+    (classify every seed: references/async-sync.md; sync rows only with a reason that holds)
 python promote.py T
 ```
 
@@ -195,7 +203,8 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
 
 ## Files
 
-- `scripts/common.py`: paths (REPO, WORK, optional checkouts), path resolution and TSV helpers.
+- `scripts/common.py`: paths (REPO, WORK, optional checkouts, a revision's client folder in any
+  group via `client_dir`), path resolution and TSV helpers.
 - `scripts/paths.py`: what was found where; run it first.
 - `scripts/dump.py`: jar to JSON via `tools/jardump` (lazarus's own classfile and local-web code).
 - `scripts/skeleton.py`: `lazarus init-mapping` (Fernflower defaults and detected applet params).
@@ -219,7 +228,7 @@ and its per-id classes' constructors) and its own data tables. Details: `data/le
 - `scripts/strip_targets.py`: a no-relocation copy of a mapping, for reference builds.
 - `scripts/seedblame.py`: which blocking seeds make how many methods async.
 - `scripts/consistency.py`: adjacent-revision disagreements to settle.
-- `scripts/promote.py`: install a finished draft as `clients/rs2/REV/mapping.tsv`.
+- `scripts/promote.py`: install a finished draft as the revision's `mapping.tsv` (`clients/<group>/REV/`).
 - `scripts/restructure.py`: package/class path moves, including relocation targets.
 - `scripts/empty_classes.py`: empty generated classes nothing uses (a decompiler bug if any).
 - `scripts/leaks.py`: search the stored leaked-client symbols (names only; their ids are scrambled).

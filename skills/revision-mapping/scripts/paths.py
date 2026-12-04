@@ -10,11 +10,11 @@ import os
 import shutil
 import sys
 
-from common import CLIENTS, REPO, RESOURCES, WORK
+from common import REPO, RESOURCES, WORK, client_revs
 
 print(f"REPO     {REPO}")
 print(f"WORK     {WORK}")
-revs = sorted(p.name for p in CLIENTS.iterdir() if p.is_dir()) if CLIENTS.exists() else []
+revs = client_revs()
 print(f"clients  {', '.join(revs) or '(none)'}")
 exe = REPO / "target" / "release" / ("lazarus.exe" if os.name == "nt" else "lazarus")
 print(f"lazarus  {exe if exe.exists() else 'not built: cargo build --release'}")

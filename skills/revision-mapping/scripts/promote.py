@@ -9,13 +9,13 @@ type-checks every client: python .github/scripts/clients.py decompile).
 import shutil
 import sys
 
-from common import CLIENTS, WORK, read_rows, work_path
+from common import WORK, client_dir, read_rows, work_path
 
 if len(sys.argv) < 2:
     sys.exit(__doc__)
 rev = sys.argv[1]
 src = work_path(sys.argv[2]) if len(sys.argv) > 2 else WORK / f"final-{rev}.tsv"
-dst = CLIENTS / rev / "mapping.tsv"
+dst = client_dir(rev) / "mapping.tsv"
 old = len(read_rows(dst)) if dst.exists() else 0
 shutil.copyfile(src, dst)
 print(f"{dst}: {old} rows -> {len(read_rows(dst))} rows (from {src})")

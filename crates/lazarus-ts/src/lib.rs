@@ -1007,6 +1007,7 @@ pub fn emit_project(
             &src_dir,
             &rc.ts_name,
             delegated_applet(&classes_owned, &resolver, &applet_obf),
+            detect_applet_tunes(&resolver, &applet_obf).as_ref(),
             &init_method_name,
             init_is_native,
             options.revision_label.as_deref(),
@@ -1203,7 +1204,8 @@ fn detect_bzip2_decompress_methods(classes: &[ClassFile]) -> BTreeSet<(String, S
         }
     }
 
-    // 2. Identify static `([BI[BII)I` methods on classes that hold a static field of type `L<BZip2State>;`
+    // 2. Identify static `([BI[BII)I` methods that use a BZip2State: one their class holds in a
+    // static field (225 onwards), or one they create for each call (the 186 beta).
     let mut result = BTreeSet::new();
     for cf in classes {
         let holds_state = cf.fields.iter().any(|f| {
@@ -1213,11 +1215,20 @@ fn detect_bzip2_decompress_methods(classes: &[ClassFile]) -> BTreeSet<(String, S
                     .and_then(|s| s.strip_suffix(';'))
                     .is_some_and(|cls| bzip_state_classes.contains(cls))
         });
-        if !holds_state {
-            continue;
-        }
         for m in &cf.methods {
-            if m.access_flags.is_static() && m.descriptor == "([BI[BII)I" {
+            let creates_state = || {
+                m.code.as_ref().is_some_and(|code| {
+                    code.instructions.iter().any(|ins| {
+                        matches!(ins.op, lazarus_classfile::Instruction::New(idx)
+                            if cf.constant_pool.class_name(idx)
+                                .is_ok_and(|cls| bzip_state_classes.contains(cls)))
+                    })
+                })
+            };
+            if m.access_flags.is_static()
+                && m.descriptor == "([BI[BII)I"
+                && (holds_state || creates_state())
+            {
                 result.insert((cf.this_class.clone(), m.name.clone(), m.descriptor.clone()));
             }
         }
@@ -1342,12 +1353,15 @@ struct SignlinkBridgeRef {
 }
 
 /// Detects old-rev `sign/signlink` lifecycle (`startpriv`) and audio bridge fields
-/// (`midi`, `midivol`, `midifade`, `wave`, `wavevol`) used by RuneScape 225–289 clients.
+/// (`midi`, `midivol`, `midifade`, `wave`, `wavevol`) used by RuneScape 186–289 clients.
 fn detect_signlink_audio(
     classes: &[ClassFile],
     resolver: &NameResolver,
 ) -> Option<SignlinkBridgeRef> {
-    let cf = classes.iter().find(|c| c.this_class == "sign/signlink")?;
+    // 225 onwards keep it in `sign/`; the 186 beta at the jar's root.
+    let cf = classes
+        .iter()
+        .find(|c| c.this_class == "sign/signlink" || c.this_class == "signlink")?;
     let rc = resolver.classes.get(&cf.this_class)?;
     let resolve_f = |name: &str, desc: &str| -> Option<String> {
         resolver
@@ -1379,6 +1393,24 @@ fn detect_signlink_audio(
         midifade_field,
         wave_field,
         wavevol_field,
+    })
+}
+
+/// The calls the RuneScape 2 beta (186) applet answers for its page, which played its music:
+/// `gettune()`, `getjingle()` and `getjinglelen()` (their TypeScript names).
+struct AppletTunes {
+    tune: String,
+    jingle: String,
+    jingle_length: String,
+}
+
+fn detect_applet_tunes(resolver: &NameResolver, owner: &str) -> Option<AppletTunes> {
+    let method =
+        |name: &str, desc: &str| Some(resolver.resolve_method(owner, name, desc)?.ts_name.clone());
+    Some(AppletTunes {
+        tune: method("gettune", "()Ljava/lang/String;")?,
+        jingle: method("getjingle", "()Ljava/lang/String;")?,
+        jingle_length: method("getjinglelen", "()I")?,
     })
 }
 
@@ -3844,6 +3876,7 @@ fn write_boot_files(
     src_dir: &Path,
     applet_ts_name: &str,
     delegate: Option<[String; 5]>,
+    applet_tunes: Option<&AppletTunes>,
     init_method_name: &str,
     init_is_native: bool,
     rev_label: Option<&str>,
@@ -4011,6 +4044,33 @@ fn write_boot_files(
                 cls = sa.ts_name,
             );
         }
+    }
+
+    if let Some(tunes) = applet_tunes {
+        // the methods are the game's own, on the instance the page would have called
+        let game = if delegate.is_some() { "game" } else { "applet" };
+        let _ = writeln!(
+            extra_imports,
+            "import {{ AppletTuneBridge }} from './std/web/audio';"
+        );
+        let _ = write!(
+            extra_cfg,
+            r#",
+    onBoot: () => {{
+        new AppletTuneBridge(
+            {{
+                getTune: () => {game}.{tune},
+                getJingle: () => {game}.{jingle},
+                getJingleLength: () => {game}.{jingle_length},
+                getCodeBase: () => {game}.getCodeBase()?.href ?? null,
+            }},
+            ['/{storage_ns}/SCC1_Florestan.sf2', '/SCC1_Florestan.sf2', '/wasm/SCC1_Florestan.sf2'],
+        ).start();
+    }}"#,
+            tune = format!("{}()", tunes.tune),
+            jingle = format!("{}()", tunes.jingle),
+            jingle_length = format!("{}()", tunes.jingle_length),
+        );
     }
 
     // The generated tables of what reflection and native code know of the client's classes,

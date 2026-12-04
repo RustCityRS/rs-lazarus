@@ -8,7 +8,8 @@ rows), e.g. a name a carried-over draft put on a dead twin that collides with it
 Reports, and drops, malformed rows and rows whose key does not exist in REV's jar (typos: keys
 must be copied from show.py, never computed); reports keys two non-zz fragments name differently,
 duplicate names (fields of a class, params of a method, class names), and what is still unnamed
-(never-called methods excluded: lazarus leaves them out).
+(never-called methods excluded: lazarus leaves them out). Lazarus refuses param and local rows
+without their method's row: a constructor gets its `method` row added, any other method is reported.
 """
 import glob
 import json
@@ -133,9 +134,23 @@ def main():
                 if not w["entry"] and ("local",) + mk + (str(w["slot"]), str(w["start"])) not in base:
                     missing["local"] += 1; miss_ex["local"].append("|".join(mk) + f"|{w['slot']}|{w['start']}")
 
+    # lazarus refuses a param or local row without its method's row. A constructor keeps its own
+    # name, so it gets the row here; any other method needs a name first.
+    orphans = []
+    methods = {k[1:4] for k in base if k[0] == "method"}
+    for k in [k for k in base if k[0] in ("param", "local") and k[1:4] not in methods]:
+        if k[1:4] in methods:
+            continue
+        if k[2] in ("<init>", "<clinit>"):
+            base[("method",) + k[1:4] + ("", "")] = ["method", *k[1:4], "", "", k[2], ""]
+            methods.add(k[1:4])
+        else:
+            orphans.append("|".join(k[1:6]))
+
     write_rows(WORK / f"final-{rev}.tsv", base.values())
     print(f"{rev}: wrote {WORK / f'final-{rev}.tsv'} ({len(base)} rows); fragment rows applied: {len(setter)}")
-    for title, items in (("invalid fragment rows (dropped)", problems), ("keys two fragments name differently", clashes), ("duplicate names", dups)):
+    for title, items in (("invalid fragment rows (dropped)", problems), ("keys two fragments name differently", clashes), ("duplicate names", dups),
+                         ("params/locals of a method with no name (lazarus refuses them)", orphans)):
         print(f"  {title}: {len(items)}")
         for p in items[:60]:
             print("    " + p)

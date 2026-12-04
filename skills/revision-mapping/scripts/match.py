@@ -12,13 +12,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import CLIENTS, WORK, jar_json, work_path
+from common import WORK, client_dir, jar_json, work_path
 
 args = sys.argv[1:]
 if len(args) < 2:
     sys.exit(__doc__)
 src, tgt = args[0], args[1]
-smap = CLIENTS / src / "mapping.tsv"
+smap = client_dir(src) / "mapping.tsv"
 out = WORK / f"d-{tgt}-from-{src}"
 if "--source-mapping" in args:
     smap = work_path(args[args.index("--source-mapping") + 1])

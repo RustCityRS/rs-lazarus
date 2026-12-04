@@ -141,39 +141,10 @@ export class SignlinkAudioBridge {
     ) {}
 
     start(): void {
-        const link = pageLink();
-        if (link !== null) {
-            this.send = (cmd) =>
-                link.post({ t: 'signlink-audio', cmd }, 'bytes' in cmd ? [cmd.bytes.buffer] : []);
-            if (this.soundfontUrls !== undefined) this.send({ kind: 'init', soundfonts: this.soundfontUrls });
-        } else {
-            if (typeof window === 'undefined') return;
-            const AudioCtx =
-                window.AudioContext ??
-                (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-            if (!AudioCtx) return;
-            const player = new SignlinkAudioPlayer(this.soundfontUrls);
-            this.local = player;
-            this.send = (cmd) => player.handle(cmd);
-            let ctx: AudioContext | null = null;
-            const unlock = () => {
-                ctx ??= new AudioCtx({ sampleRate: 22050 });
-                const c = ctx;
-                if (c.state === 'suspended') {
-                    void c.resume().then(() => player.setContext(c)).catch(() => {});
-                } else {
-                    player.setContext(c);
-                }
-            };
-            window.addEventListener('pointerdown', unlock, { passive: true });
-            window.addEventListener('keydown', unlock, { passive: true });
-            window.addEventListener('touchstart', unlock, { passive: true });
-            document.addEventListener('visibilitychange', () => {
-                if (!document.hidden && ctx && ctx.state === 'suspended') {
-                    void ctx.resume().catch(() => {});
-                }
-            });
-        }
+        const sink = openAudioSink(this.soundfontUrls);
+        if (sink === null) return;
+        this.send = sink.send;
+        this.local = sink.local;
         this.pollTimer = setInterval(() => this.poll(), 50);
     }
 
@@ -221,4 +192,164 @@ function toBytes(raw: Int8Array): Uint8Array {
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw[i] & 0xff;
     return bytes;
+}
+
+/** Where polled audio commands go: to the page when the client runs in a worker, else to a player here. */
+function openAudioSink(
+    soundfontUrls?: readonly string[],
+): { send: (cmd: SignlinkAudioCommand) => void; local: SignlinkAudioPlayer | null } | null {
+    const link = pageLink();
+    if (link !== null) {
+        const send = (cmd: SignlinkAudioCommand) =>
+            link.post({ t: 'signlink-audio', cmd }, 'bytes' in cmd ? [cmd.bytes.buffer] : []);
+        if (soundfontUrls !== undefined) send({ kind: 'init', soundfonts: soundfontUrls });
+        return { send, local: null };
+    }
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    const player = new SignlinkAudioPlayer(soundfontUrls);
+    let ctx: AudioContext | null = null;
+    const unlock = () => {
+        ctx ??= new AudioCtx({ sampleRate: 22050 });
+        const c = ctx;
+        if (c.state === 'suspended') {
+            void c.resume().then(() => player.setContext(c)).catch(() => {});
+        } else {
+            player.setContext(c);
+        }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && ctx && ctx.state === 'suspended') {
+            void ctx.resume().catch(() => {});
+        }
+    });
+    return { send: (cmd) => player.handle(cmd), local: player };
+}
+
+/**
+ * The calls the RuneScape 2 beta (186) applet answers for its page, which played its music: the
+ * song to play and a jingle to play over it, each as a gzipped MIDI file name (`scape_main.mid.gz`),
+ * `none` when nothing changed, or `null.mid.gz` to stop.
+ */
+export interface AppletTuneAdapter {
+    getTune(): string;
+    getJingle(): string;
+    /** How long the jingle plays before the song comes back, in milliseconds. */
+    getJingleLength(): number;
+    /** The URL the file names are relative to: the applet's code base. */
+    getCodeBase(): string | null;
+}
+
+const STOP_TUNE = 'null.mid.gz';
+
+/**
+ * Polls a beta applet's tune calls (see {@link AppletTuneAdapter}) as its page did, fetches the
+ * files from the code base and plays them: a jingle pauses the song, which starts again after it.
+ */
+export class AppletTuneBridge {
+    private pollTimer: ReturnType<typeof setInterval> | null = null;
+    private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    private send: (cmd: SignlinkAudioCommand) => void = () => {};
+    private local: SignlinkAudioPlayer | null = null;
+    /** The song playing, to start again after a jingle. */
+    private tune: Uint8Array | null = null;
+    /** Count the requests, so a slow fetch never plays over a later one. */
+    private tuneRequest = 0;
+    private jingleRequest = 0;
+
+    /** `sendTo`: where the commands go, by default the page or a player on this one. */
+    constructor(
+        private readonly adapter: AppletTuneAdapter,
+        private readonly soundfontUrls?: readonly string[],
+        private readonly sendTo?: (cmd: SignlinkAudioCommand) => void,
+    ) {}
+
+    start(): void {
+        if (this.sendTo !== undefined) {
+            this.send = this.sendTo;
+        } else {
+            const sink = openAudioSink(this.soundfontUrls);
+            if (sink === null) return;
+            this.send = sink.send;
+            this.local = sink.local;
+        }
+        this.pollTimer = setInterval(() => this.poll(), 50);
+    }
+
+    stop(): void {
+        if (this.pollTimer !== null) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
+        this.cancelResume();
+        this.local?.stop();
+        if (this.local === null) this.send({ kind: 'midi-stop', fade: false });
+    }
+
+    private poll(): void {
+        const tune = this.adapter.getTune();
+        if (tune === STOP_TUNE) {
+            this.tuneRequest++;
+            this.jingleRequest++;
+            this.tune = null;
+            this.cancelResume();
+            this.send({ kind: 'midi-stop', fade: true });
+        } else if (tune !== 'none') {
+            const request = ++this.tuneRequest;
+            void this.fetchMidi(tune).then((bytes) => {
+                if (bytes === null || request !== this.tuneRequest) return;
+                this.tune = bytes;
+                // during a jingle the song waits for it to end
+                if (this.resumeTimer === null) this.play(bytes);
+            });
+        }
+
+        const jingle = this.adapter.getJingle();
+        if (jingle !== 'none' && jingle !== STOP_TUNE) {
+            const length = this.adapter.getJingleLength();
+            const request = ++this.jingleRequest;
+            void this.fetchMidi(jingle).then((bytes) => {
+                if (bytes === null || request !== this.jingleRequest) return;
+                this.cancelResume();
+                this.play(bytes);
+                this.resumeTimer = setTimeout(() => {
+                    this.resumeTimer = null;
+                    if (this.tune !== null) this.play(this.tune);
+                }, length);
+            });
+        }
+    }
+
+    private play(bytes: Uint8Array): void {
+        // the page link transfers what it sends, and the song is kept to play again
+        this.send({ kind: 'midi', bytes: bytes.slice(), vol: 0, fade: false });
+    }
+
+    private cancelResume(): void {
+        if (this.resumeTimer !== null) {
+            clearTimeout(this.resumeTimer);
+            this.resumeTimer = null;
+        }
+    }
+
+    private async fetchMidi(name: string): Promise<Uint8Array | null> {
+        try {
+            const base = this.adapter.getCodeBase();
+            const url = base === null ? name : new URL(name, base).href;
+            const resp = await fetch(url);
+            if (!resp.ok) return null;
+            const bytes = new Uint8Array(await resp.arrayBuffer());
+            // a server may send the file with `Content-Encoding: gzip`, which fetch already undid
+            if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+            const midi = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+            return new Uint8Array(await new Response(midi).arrayBuffer());
+        } catch {
+            return null;
+        }
+    }
 }

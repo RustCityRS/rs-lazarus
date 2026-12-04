@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import CLIENTS, REPO, WORK, lazarus_exe, work_path
+from common import REPO, WORK, client_dir, lazarus_exe, work_path
 
 args = sys.argv[1:]
 if len(args) < 2:
@@ -25,10 +25,10 @@ env = dict(os.environ)
 if "--async-report" in args:
     env["LAZARUS_ASYNC_REPORT"] = str(work_path(args[args.index("--async-report") + 1]).resolve())
 std_rel = os.path.relpath(REPO / "std", out).replace(os.sep, "/")
-cmd = [str(lazarus_exe()), "decompile", str(CLIENTS / rev / "client.jar"), "-o", str(out), "--rev", rev,
+cmd = [str(lazarus_exe()), "decompile", str(client_dir(rev) / "client.jar"), "-o", str(out), "--rev", rev,
        "-m", str(mapping), "--std-path", std_rel]
-if (CLIENTS / rev / "loader.jar").exists():
-    cmd += ["--overlay", str(CLIENTS / rev / "loader.jar")]
+if (client_dir(rev) / "loader.jar").exists():
+    cmd += ["--overlay", str(client_dir(rev) / "loader.jar")]
 if env.get("ZIG"):
     cmd += ["--zig", env["ZIG"]]
 log = Path(str(out) + ".decompile.log")

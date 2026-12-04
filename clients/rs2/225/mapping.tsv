@@ -6666,10 +6666,10 @@ field	n	c	I			z
 field	n	d	I			w	
 method	n	<init>	()V			<init>	
 class	nb					jagex3/client/ClientLocAnim	
-field	nb	e	I			heightSW	
-field	nb	f	I			heightSE	
-field	nb	g	I			heightNE	
-field	nb	h	I			heightNW	
+field	nb	e	I			level	
+field	nb	f	I			layer	
+field	nb	g	I			x	
+field	nb	h	I			z	
 field	nb	i	I			index	
 field	nb	j	Ljc;			anim	
 field	nb	k	I			animFrame	
@@ -6677,12 +6677,12 @@ field	nb	l	I			animCycle
 method	nb	<init>	(ZIIIILjc;II)V			<init>	
 param	nb	<init>	(ZIIIILjc;II)V	1		randomFrame	
 param	nb	<init>	(ZIIIILjc;II)V	2		index	
-param	nb	<init>	(ZIIIILjc;II)V	3		heightSW	
+param	nb	<init>	(ZIIIILjc;II)V	3		level	
 param	nb	<init>	(ZIIIILjc;II)V	4		dummy	
-param	nb	<init>	(ZIIIILjc;II)V	5		heightSE	
+param	nb	<init>	(ZIIIILjc;II)V	5		layer	
 param	nb	<init>	(ZIIIILjc;II)V	6		seq	
-param	nb	<init>	(ZIIIILjc;II)V	7		heightNW	
-param	nb	<init>	(ZIIIILjc;II)V	8		heightNE	
+param	nb	<init>	(ZIIIILjc;II)V	7		z	
+param	nb	<init>	(ZIIIILjc;II)V	8		x	
 local	nb	<init>	(ZIIIILjc;II)V	9	117	e	
 class	o					jagex3/dash3d/QuickGround	
 field	o	a	I			colourSW	

@@ -85,7 +85,7 @@ Then rerun apply + check for every revision touched.
   user (fix only with consent).
 - `python clinit_deps.py REV final-REV.tsv`: review relocated statics whose initialisation order
   can change (format-and-conventions.md, §static initialisation order).
-- `python promote.py REV` (copies `final-REV.tsv` to `clients/rs2/REV/mapping.tsv`).
+- `python promote.py REV` (copies `final-REV.tsv` to the revision's `mapping.tsv`, `clients/<group>/REV/`).
 - Regenerate with the CI script (`python .github/scripts/clients.py decompile` with ZIG/FFMPEG
   set), which decompiles, installs and type-checks every client.
 - Record what was done and what is least reliable (junk numbering, invented names) for the next

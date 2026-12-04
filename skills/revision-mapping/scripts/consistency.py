@@ -18,7 +18,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from common import CLIENTS, WORK, jar_json, read_tsv, work_path
+from common import WORK, client_dir, jar_json, read_tsv, work_path
 
 args = sys.argv[1:]
 if len(args) < 2:
@@ -29,7 +29,7 @@ cap = int(args[args.index("--cap") + 1]) if "--cap" in args else 45
 
 def default_mapping(rev):
     f = WORK / f"final-{rev}.tsv"
-    return f if f.exists() else CLIENTS / rev / "mapping.tsv"
+    return f if f.exists() else client_dir(rev) / "mapping.tsv"
 
 
 am = work_path(args[args.index("--a-mapping") + 1]) if "--a-mapping" in args else default_mapping(a)

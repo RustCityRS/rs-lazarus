@@ -12,7 +12,7 @@ from pathlib import Path
 
 REPO = Path(os.environ.get("REPO") or Path(__file__).resolve().parents[3])
 WORK = Path(os.environ.get("WORK") or REPO / "target" / "mapping-work")
-CLIENTS = REPO / "clients" / "rs2"  # the RuneScape 2 clients; mappings live in clients/rs2/<rev>/
+CLIENTS = REPO / "clients"  # one folder per client, in a group: clients/rs2/225, clients/beta/186
 HEADER = "kind\tclass\tmember\tdesc\tslot\tstart\tname\tcomment"
 WORK.mkdir(parents=True, exist_ok=True)
 
@@ -22,6 +22,20 @@ RESOURCES = {
     "RS_MAJULA": Path(os.environ.get("RS_MAJULA") or REPO.parent / "rs-majula"),
     "CLIENT_TS": Path(os.environ.get("CLIENT_TS") or REPO.parent / "client-ts"),
 }
+
+
+def client_dir(rev):
+    """The folder of a revision's client.jar and mapping.tsv: clients/<group>/<rev> (rs2, beta, ...),
+    or clients/<rev>. A revision with no folder yet gets clients/rs2/<rev>."""
+    found = [p for p in [CLIENTS / rev, *CLIENTS.glob(f"*/{rev}")] if (p / "client.jar").exists()]
+    if len(found) > 1:
+        sys.exit(f"revision {rev} is in more than one client folder: {', '.join(map(str, found))}")
+    return found[0] if found else CLIENTS / "rs2" / rev
+
+
+def client_revs():
+    """Every revision with a client folder, by name."""
+    return sorted(p.parent.name for p in CLIENTS.rglob("client.jar"))
 
 
 def work_path(p):
@@ -85,9 +99,9 @@ def is_draft(rev):
 
 def mapping(rev):
     """The current mapping of a revision: a draft (WORK/merged-<rev>.tsv with every
-    WORK/frag/<rev>/*.tsv on top, zz* files last) if one exists, else clients/<rev>/mapping.tsv."""
+    WORK/frag/<rev>/*.tsv on top, zz* files last) if one exists, else its client folder's mapping.tsv."""
     if not is_draft(rev):
-        return read_tsv(CLIENTS / rev / "mapping.tsv")
+        return read_tsv(client_dir(rev) / "mapping.tsv")
     rows = read_tsv(WORK / f"merged-{rev}.tsv")
     for f in sorted(glob.glob(str(WORK / "frag" / rev / "*.tsv")),
                     key=lambda p: (os.path.basename(p).startswith("zz"), os.path.basename(p))):

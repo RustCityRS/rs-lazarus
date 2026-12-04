@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import CLIENTS, WORK
+from common import WORK, client_dir
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "jardump"
 EXE = TOOL / "target" / "release" / ("jardump.exe" if os.name == "nt" else "jardump")
@@ -20,7 +20,7 @@ if len(sys.argv) < 2:
 if not EXE.exists():
     subprocess.run(["cargo", "build", "--release"], cwd=TOOL, check=True)
 for rev in sys.argv[1:]:
-    jar = CLIENTS / rev / "client.jar"
+    jar = client_dir(rev) / "client.jar"
     out = WORK / f"jar-{rev}.json"
     with open(out, "w", encoding="utf8") as fh:
         subprocess.run([str(EXE), str(jar)], stdout=fh, check=True)
