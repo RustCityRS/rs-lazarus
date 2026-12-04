@@ -11,13 +11,18 @@ import ShortBuffer from './ShortBuffer';
 // order for heap buffers and native-order views, the byte buffer's order for a view made from one. A Java recorder
 // gets the same bytes by encoding each element of [position, limit) in buf.order() (floats by floatToRawIntBits).
 
-export type BufferKind = 'byte' | 'short' | 'int' | 'float';
+export const enum BufferKind {
+    Byte,
+    Short,
+    Int,
+    Float,
+}
 
 export function bufferKind(buffer: Buffer): BufferKind {
-    if (buffer instanceof ByteBuffer) return 'byte';
-    if (buffer instanceof ShortBuffer) return 'short';
-    if (buffer instanceof IntBuffer) return 'int';
-    if (buffer instanceof FloatBuffer) return 'float';
+    if (buffer instanceof ByteBuffer) return BufferKind.Byte;
+    if (buffer instanceof ShortBuffer) return BufferKind.Short;
+    if (buffer instanceof IntBuffer) return BufferKind.Int;
+    if (buffer instanceof FloatBuffer) return BufferKind.Float;
     throw new TypeError('Unsupported buffer type');
 }
 

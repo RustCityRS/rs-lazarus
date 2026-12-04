@@ -4,7 +4,7 @@ import WebGpuGL from '../WebGpuGL';
 import { GlControl, glOps, type OpenGlDriver } from './render-abi';
 import { GlClientArrays, usesClientArrays } from './client-arrays';
 import { GlCommandWriter } from './render-codec';
-import { connectRenderer, growRenderReply, renderWorkerAvailable, type RenderConnection } from '../worker/connection';
+import { RenderBackend, RenderCommand, connectRenderer, growRenderReply, renderWorkerAvailable, type RenderConnection } from '../worker/connection';
 // The decompiler follows type imports when vendoring the runtime worker's entry point.
 export type { GlReplay } from './render-worker';
 
@@ -96,30 +96,42 @@ class RemoteContext extends GLContext {
     makeCurrent(): number {
         this.drawable.syncSize();
         const old = GLContext.getCurrent();
-        if (old === this) return GLContext.CONTEXT_CURRENT;
+        if (old === this) {
+            return GLContext.CONTEXT_CURRENT;
+        }
         old?.release();
-        if (this.destroyed || !this.drawable.realized) return GLContext.CONTEXT_NOT_CURRENT;
+        if (this.destroyed || !this.drawable.realized) {
+            return GLContext.CONTEXT_NOT_CURRENT;
+        }
         const result = this.drawable.renderer.writer.call(GlControl.MakeCurrent, this.id, [], true) as number;
-        if (result !== GLContext.CONTEXT_NOT_CURRENT) RemoteContext.setCurrent(this);
+        if (result !== GLContext.CONTEXT_NOT_CURRENT) {
+            RemoteContext.setCurrent(this);
+        }
         return result;
     }
 
     /** javax.media.opengl.GLContext.release()V. */
     release(): void {
-        if (!this.destroyed) this.drawable.renderer.writer.call(GlControl.Release, this.id, []);
+        if (!this.destroyed) {
+            this.drawable.renderer.writer.call(GlControl.Release, this.id, []);
+        }
         RemoteContext.setCurrent(null);
     }
 
     /** javax.media.opengl.GLContext.destroy()V, releasing this driver's resources exactly once. */
     destroy(): void {
-        if (this.destroyed) return;
+        if (this.destroyed) {
+            return;
+        }
         this.destroyed = true;
         this.drawable.renderer.writer.call(GlControl.Destroy, this.id, []);
         this.drawable.dropContext();
     }
 
     /** javax.media.opengl.GLContext.getGL()Ljavax/media/opengl/GL;. */
-    getGL(): OpenGlDriver { return this.gl; }
+    getGL(): OpenGlDriver {
+        return this.gl;
+    }
 }
 
 export class RemoteDrawable implements GLDrawable {
@@ -127,41 +139,60 @@ export class RemoteDrawable implements GLDrawable {
     private contexts = 0;
     private id = 0;
     private overlay: BrowserGlCanvas | null = null;
+    /** A same-task AWT canvas resize must enter the FIFO before a new viewport, readback or swap. */
+    readonly syncSize = (): void => {
+        this.overlay?.getWidth();
+    };
 
     /** A page-side GLDrawable owns the DOM overlay while its contexts and targets live in the worker. */
-    constructor(readonly renderer: GlRenderer, private readonly target: object, private readonly caps: GLCapabilities, private readonly overlayFor: OverlayFor) {}
+    constructor(readonly renderer: GlRenderer, private readonly target: object, private readonly caps: GLCapabilities, private readonly overlayFor: OverlayFor) {
+    }
 
     /** Transfers a fresh overlay and verifies the worker can acquire its WebGPU canvas context. */
     attach(): boolean {
-        if (this.id) return true;
+        if (this.id) {
+            return true;
+        }
         const overlay = this.overlayFor(this.target);
-        if (!overlay) return false;
+        if (!overlay) {
+            return false;
+        }
         const id = this.renderer.allocate();
         const sizes = new Int32Array(4);
         try {
             const canvas = overlay.transfer((w, h, bw, bh) => {
-                if (sizes[0] === w && sizes[1] === h && sizes[2] === bw && sizes[3] === bh) return;
+                if (sizes[0] === w && sizes[1] === h && sizes[2] === bw && sizes[3] === bh) {
+                    return;
+                }
                 sizes.set([w, h, bw, bh]);
-                if (this.id === id) this.renderer.writer.resize(id, w, h, bw, bh);
+                if (this.id === id) {
+                    this.renderer.writer.resize(id, w, h, bw, bh);
+                }
             });
             const params = Int32Array.of(this.caps.getSampleBuffers() ? this.caps.getNumSamples() : 0, this.caps.getAlphaBits(), Number(this.caps.getDoubleBuffered()));
             const ack = new Int32Array(new SharedArrayBuffer(4));
-            this.renderer.worker.postMessage({ t: 'attach', canvas, id, sizes, params, ack }, [canvas]);
+            this.renderer.worker.postMessage({ t: RenderCommand.Attach, canvas, id, sizes, params, ack }, [canvas]);
             this.renderer.writer.ring.waitFor(() => Atomics.load(ack, 0) !== 0);
-            if (Atomics.load(ack, 0) !== 1) return false;
-            overlay.identifyWorker('OpenGL', this.renderer.writer.ring);
+            if (Atomics.load(ack, 0) !== 1) {
+                return false;
+            }
+            overlay.identifyWorker(RenderBackend.OpenGL, this.renderer.writer.ring);
             this.overlay = overlay;
             this.id = id;
             overlay.setVisible(this.realized);
             return true;
         } finally {
-            if (!this.id) overlay.dispose();
+            if (!this.id) {
+                overlay.dispose();
+            }
         }
     }
 
     /** javax.media.opengl.GLDrawable.createContext, also used by jaggl's init and prepareSurface. */
     createContext(_share: GLContext | null): GLContext {
-        if (!this.attach()) throw new Error('Unable to create OpenGL worker drawable');
+        if (!this.attach()) {
+            throw new Error('Unable to create OpenGL worker drawable');
+        }
         const context = this.renderer.allocate();
         this.renderer.writer.call(GlControl.CreateContext, this.id, [context]);
         this.contexts++;
@@ -170,26 +201,38 @@ export class RemoteDrawable implements GLDrawable {
 
     /** javax.media.opengl.GLDrawable.setRealized(Z)V. The overlay remains available for a later re-realization. */
     setRealized(value: boolean): void {
-        if (value && !this.attach()) return;
+        if (value && !this.attach()) {
+            return;
+        }
         this.realized = value;
         this.overlay?.setVisible(value);
-        if (this.id) this.renderer.writer.call(GlControl.Realize, this.id, [value]);
+        if (this.id) {
+            this.renderer.writer.call(GlControl.Realize, this.id, [value]);
+        }
         this.dropUnused();
     }
 
     /** GLDrawable.swapBuffers()V, shared by both jaggl swapBuffers JNI descriptors. */
     swapBuffers(): void {
         this.syncSize();
-        if (this.id) this.renderer.writer.call(GlControl.Present, this.id, []);
+        if (this.id) {
+            this.renderer.writer.call(GlControl.Present, this.id, []);
+        }
     }
 
-    /** A same-task AWT canvas resize must enter the FIFO before a new viewport, readback or swap. */
-    readonly syncSize = (): void => { this.overlay?.getWidth(); };
-
     /** GLDrawable world-draw brackets keep the window size fixed while a scene submits its primitives. */
-    beginWorldDraw(): void { if (this.id) this.renderer.writer.call(GlControl.BeginWorld, this.id, []); }
+    beginWorldDraw(): void {
+        if (this.id) {
+            this.renderer.writer.call(GlControl.BeginWorld, this.id, []);
+        }
+    }
+
     /** Ends the bracket opened by beginWorldDraw. */
-    endWorldDraw(): void { if (this.id) this.renderer.writer.call(GlControl.EndWorld, this.id, []); }
+    endWorldDraw(): void {
+        if (this.id) {
+            this.renderer.writer.call(GlControl.EndWorld, this.id, []);
+        }
+    }
 
     /** A destroyed GLContext relinquishes its reference to the transferred drawable. */
     dropContext(): void {
@@ -199,7 +242,9 @@ export class RemoteDrawable implements GLDrawable {
 
     /** Releases both ends of the overlay after the last context leaves an unrealized drawable. */
     private dropUnused(): void {
-        if (this.realized || this.contexts || !this.id) return;
+        if (this.realized || this.contexts || !this.id) {
+            return;
+        }
         this.renderer.writer.call(GlControl.DropDrawable, this.id, []);
         this.renderer.writer.flush();
         this.id = 0;
@@ -220,7 +265,9 @@ class GlRenderer {
     }
 
     /** Allocates unique drawable and context names in this connection's FIFO. */
-    allocate(): number { return this.next++; }
+    allocate(): number {
+        return this.next++;
+    }
 }
 
 let active: GlRenderer | null = null;
@@ -228,8 +275,8 @@ let connecting: Promise<void> | undefined;
 
 /** Acquires the worker WebGPU device at JOGL boot or when Java loads jaggl, before context creation becomes synchronous. */
 export function prepareGlRenderer(): Promise<void> {
-    if (!renderWorkerAvailable('gl')) return Promise.resolve();
-    return connecting ??= connectRenderer('gl').then(connection => { if (connection) active = new GlRenderer(connection); });
+    if (!renderWorkerAvailable(RenderBackend.OpenGL)) return Promise.resolve();
+    return connecting ??= connectRenderer(RenderBackend.OpenGL).then(connection => { if (connection) active = new GlRenderer(connection); });
 }
 
 /** Returns a transferable JOGL/jaggl drawable, or allows the existing local factory to handle the target. */

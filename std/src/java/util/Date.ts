@@ -1,7 +1,9 @@
+import { requireNonNull } from '../../jvm';
+
 // java.util.Date
 export class Date {
     // java.util.Date.fastTime:J
-    private readonly timeMs: number;
+    private readonly timeMs: number | bigint;
 
     // java.util.Date.<init>()V
     // java.util.Date.<init>(J)V
@@ -9,12 +11,22 @@ export class Date {
         if (time === undefined) {
             this.timeMs = globalThis.Date.now();
         } else {
-            this.timeMs = typeof time === 'bigint' ? Number(time) : time;
+            this.timeMs = time;
         }
+    }
+
+    // java.util.Date.before(Ljava/util/Date;)Z
+    before(other: Date | null): boolean {
+        return this.timeMs < requireNonNull(other).timeMs;
+    }
+
+    // java.util.Date.after(Ljava/util/Date;)Z
+    after(other: Date | null): boolean {
+        return this.timeMs > requireNonNull(other).timeMs;
     }
 
     // java.util.Date.getTime()J
     getTime(): bigint {
-        return BigInt(Math.trunc(this.timeMs));
+        return typeof this.timeMs === 'bigint' ? this.timeMs : BigInt(Math.trunc(this.timeMs));
     }
 }

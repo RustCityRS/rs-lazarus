@@ -1,3 +1,4 @@
+import { RenderBackend, RenderCommand } from '../src/gpu/worker/connection';
 import { expect, test } from 'bun:test';
 import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
 import { GLX as E } from '../src/gpu/GlEnums';
@@ -21,13 +22,13 @@ test('render worker status follows the visible acknowledged surface and its comp
     const ring = new RenderRing();
     exposeRenderWorkerStatus(canvas);
     expect(win.lazarusRenderWorker).toBe('off');
-    identifyWorkerSurface(canvas, gl, 'OpenGL', ring);
+    identifyWorkerSurface(canvas, gl, RenderBackend.OpenGL, ring);
     expect(win.lazarusRenderWorker).toBe('off');
     gl.style.display = 'block';
     Atomics.store(ring.control, Control.Presented, 7);
     expect(win.lazarusRenderWorker).toBe('OpenGL worker (7 frames presented)');
     const second = new RenderRing();
-    identifyWorkerSurface(canvas, dx, 'DirectX', second);
+    identifyWorkerSurface(canvas, dx, RenderBackend.DirectX, second);
     expect(win.lazarusRenderWorker).toBe('DirectX worker (0 frames presented)');
     second.fail('worker lost');
     expect(win.lazarusRenderWorker).toBe('DirectX worker failed');
@@ -47,7 +48,7 @@ function renderer() {
         createContext() { return { makeCurrent: () => GLContext.CONTEXT_CURRENT_NEW, release() {}, destroy() { destroyed++; }, getGL: () => workerGl } as GLContext; },
     }));
     const canvas = { width: 40, height: 30, getContext: () => ({ unconfigure() {} }) } as unknown as OffscreenCanvas;
-    expect(replay.attach({ t: 'attach', id: 1, canvas, sizes: Int32Array.of(40, 30, 80, 60),
+    expect(replay.attach({ t: RenderCommand.Attach, id: 1, canvas, sizes: Int32Array.of(40, 30, 80, 60),
         params: Int32Array.of(4, 0, 1), ack: new Int32Array(new SharedArrayBuffer(4)) })).toBe(true);
     ring.waitFor = ready => { while (!ready()) ring.drain(replay.consume); };
     const writer = new GlCommandWriter(ring, () => reply);

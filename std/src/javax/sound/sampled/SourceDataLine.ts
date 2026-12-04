@@ -36,25 +36,32 @@ export class SourceDataLine {
         this.bufferBytes = bufferBytes;
     }
 
+    // Reads the negotiated sample rate of javax.sound.sampled.SourceDataLine.
     private getSampleRate(): number {
         return this.format?.sampleRate || 22050;
     }
 
+    // Reads the negotiated channel count of javax.sound.sampled.SourceDataLine.
     private getChannels(): number {
         return Math.max(1, Math.min(2, this.format?.channels || 1));
     }
 
+    // Computes the PCM frame width for javax.sound.sampled.SourceDataLine.
     private getBytesPerFrame(): number {
         return this.getChannels() * Math.max(1, (this.format?.sampleSizeInBits || 16) >> 3);
     }
 
+    // Computes the buffer capacity for javax.sound.sampled.SourceDataLine.
     private getCapacityBytes(): number {
         const bpf = this.getBytesPerFrame();
         return Math.max(bpf * 1024, this.bufferBytes | 0);
     }
 
+    // Updates the played frame count of javax.sound.sampled.SourceDataLine from the host clock.
     private syncClock(): number {
-        if (this.out !== null) return wallClockSec();
+        if (this.out !== null) {
+            return wallClockSec();
+        }
         const ctxRunning = this.ctx !== null && this.ctx.state === 'running';
         if (ctxRunning !== this.usingCtxClock) {
             const oldNow = this.usingCtxClock && this.ctx ? this.ctx.currentTime : wallClockSec();
@@ -69,15 +76,22 @@ export class SourceDataLine {
         return ctxRunning ? this.ctx!.currentTime : wallClockSec();
     }
 
+    // Acquires the AudioContext backing javax.sound.sampled.SourceDataLine.
     private ensureContext(): AudioContext | null {
-        if (this.ctx !== null) return this.ctx;
-        if (pcmOutEnabled()) return null;
+        if (this.ctx !== null) {
+            return this.ctx;
+        }
+        if (pcmOutEnabled()) {
+            return null;
+        }
         const AudioCtx =
             typeof window !== 'undefined'
                 ? window.AudioContext ??
-                  (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+                (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
                 : undefined;
-        if (!AudioCtx) return null;
+        if (!AudioCtx) {
+            return null;
+        }
         const sr = this.getSampleRate();
         try {
             this.ctx = new AudioCtx({ sampleRate: sr });
@@ -94,12 +108,15 @@ export class SourceDataLine {
         return this.ctx;
     }
 
+    // Resumes the javax.sound.sampled.SourceDataLine audio context after browser user activation.
     private bindUserGestureUnlock(): void {
-        if (this.unlockBound || typeof window === 'undefined') return;
+        if (this.unlockBound || typeof window === 'undefined') {
+            return;
+        }
         this.unlockBound = true;
         const unlock = (): void => {
             if (this.ctx && this.ctx.state === 'suspended') {
-                void this.ctx.resume().catch(() => {});
+                void this.ctx.resume().catch(() => { });
             }
         };
         window.addEventListener('pointerdown', unlock, { passive: true });
@@ -108,8 +125,12 @@ export class SourceDataLine {
 
     // javax.sound.sampled.SourceDataLine.open(Ljavax/sound/sampled/AudioFormat;I)V
     open(format?: AudioFormat | null, bufferSize?: number): void {
-        if (format !== undefined && format !== null) this.format = format;
-        if (bufferSize !== undefined) this.bufferBytes = bufferSize | 0;
+        if (format !== undefined && format !== null) {
+            this.format = format;
+        }
+        if (bufferSize !== undefined) {
+            this.bufferBytes = bufferSize | 0;
+        }
         this.opened = true;
         this.pendingFrames = 0;
         if (pcmOutEnabled()) {
@@ -127,11 +148,15 @@ export class SourceDataLine {
         this.running = true;
         const ctx = this.ensureContext();
         if (ctx && ctx.state === 'suspended') {
-            void ctx.resume().catch(() => {});
+            void ctx.resume().catch(() => { });
         }
         const now = this.syncClock();
-        if (this.playEndSec < now) this.playEndSec = now;
-        if (this.scheduledEndSec < now) this.scheduledEndSec = now;
+        if (this.playEndSec < now) {
+            this.playEndSec = now;
+        }
+        if (this.scheduledEndSec < now) {
+            this.scheduledEndSec = now;
+        }
     }
 
     // javax.sound.sampled.DataLine.stop()V
@@ -165,13 +190,15 @@ export class SourceDataLine {
         if (this.ctx) {
             const c = this.ctx;
             this.ctx = null;
-            void c.close().catch(() => {});
+            void c.close().catch(() => { });
         }
     }
 
     // javax.sound.sampled.DataLine.available()I
     available(): number {
-        if (!this.opened) return 0;
+        if (!this.opened) {
+            return 0;
+        }
         const now = this.syncClock();
         const sampleRate = this.getSampleRate();
         const bytesPerFrame = this.getBytesPerFrame();
@@ -185,8 +212,11 @@ export class SourceDataLine {
         return Math.max(0, cap - queuedBytes) | 0;
     }
 
+    // Grows the pending PCM storage of javax.sound.sampled.SourceDataLine.
     private ensurePendingCapacity(neededFrames: number): void {
-        if (neededFrames <= this.pendingL.length) return;
+        if (neededFrames <= this.pendingL.length) {
+            return;
+        }
         const nextCap = Math.max(neededFrames, this.pendingL.length * 2);
         const nextL = new Float32Array(nextCap);
         const nextR = new Float32Array(nextCap);
@@ -196,13 +226,18 @@ export class SourceDataLine {
         this.pendingR = nextR;
     }
 
+    // Submits the pending javax.sound.sampled.SourceDataLine frames to the audio output.
     private flushPendingToAudio(): void {
         const frames = this.pendingFrames;
-        if (frames <= 0) return;
+        if (frames <= 0) {
+            return;
+        }
         this.pendingFrames = 0;
 
         const ctx = this.ctx;
-        if (!ctx || ctx.state !== 'running') return;
+        if (!ctx || ctx.state !== 'running') {
+            return;
+        }
 
         const sampleRate = this.getSampleRate();
         const channels = this.getChannels();
@@ -230,9 +265,13 @@ export class SourceDataLine {
 
     // javax.sound.sampled.SourceDataLine.write([BII)I
     write(buf: Int8Array | null, off: number, len: number): number {
-        if (!buf || !this.opened || !this.running) return 0;
+        if (!buf || !this.opened || !this.running) {
+            return 0;
+        }
         const count = Math.min(len | 0, buf.length - (off | 0));
-        if (count <= 0) return 0;
+        if (count <= 0) {
+            return 0;
+        }
 
         const now = this.syncClock();
         const sampleRate = this.getSampleRate();
@@ -240,7 +279,9 @@ export class SourceDataLine {
         const bigEndian = this.format?.bigEndian ?? false;
         const bytesPerFrame = channels * 2;
         const frames = Math.floor(count / bytesPerFrame);
-        if (frames <= 0) return 0;
+        if (frames <= 0) {
+            return 0;
+        }
 
         const durationSec = frames / sampleRate;
         if (this.playEndSec < now) {
@@ -249,7 +290,9 @@ export class SourceDataLine {
         this.playEndSec += durationSec;
 
         if (this.out !== null) {
-            if (this.out.playing()) this.out.write(toStereoFloats(buf, off | 0, frames, channels, bigEndian));
+            if (this.out.playing()) {
+                this.out.write(toStereoFloats(buf, off | 0, frames, channels, bigEndian));
+            }
             return (frames * bytesPerFrame) | 0;
         }
 

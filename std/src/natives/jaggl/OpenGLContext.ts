@@ -3,7 +3,7 @@
 // that take native addresses.
 
 import { arrayPutI32, requireNonNull } from '../../jvm';
-import type GraphicsDriver from '../../gpu/GraphicsDriver';
+import type { GraphicsDriver } from '../../gpu';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import FloatBuffer from '../../java/nio/FloatBuffer';
 import IntBuffer from '../../java/nio/IntBuffer';
@@ -170,9 +170,15 @@ export default class OpenGLContext {
         if (this.device !== null && this.getExt().glGetString !== undefined) {
             return requireNonNull(this.getExt().glGetString).call(this.device, name);
         }
-        if (name === 7936) return 'WebGPU';
-        if (name === 7937) return 'WebGPU GLX';
-        if (name === 7938) return '2.1 WebGPU';
+        if (name === 7936) {
+            return 'WebGPU';
+        }
+        if (name === 7937) {
+            return 'WebGPU GLX';
+        }
+        if (name === 7938) {
+            return '2.1 WebGPU';
+        }
         if (name === 7939) {
             return 'GL_ARB_multitexture GL_ARB_texture_env_combine GL_ARB_vertex_buffer_object GL_ARB_multisample GL_ARB_texture_cube_map GL_ARB_texture_non_power_of_two GL_EXT_texture3D GL_ARB_vertex_shader GL_ARB_vertex_program GL_ARB_fragment_shader GL_ARB_fragment_program';
         }
@@ -777,8 +783,11 @@ export default class OpenGLContext {
     glVertex2i(x: number, y: number): void {
         if (this.device !== null) {
             const ext = this.getExt();
-            if (ext.glVertex2i !== undefined) ext.glVertex2i(x, y);
-            else this.device.glVertex2f(x, y);
+            if (ext.glVertex2i !== undefined) {
+                ext.glVertex2i(x, y);
+            } else {
+                this.device.glVertex2f(x, y);
+            }
         }
     }
 
@@ -786,7 +795,9 @@ export default class OpenGLContext {
     glVertex3f(x: number, y: number, z: number): void {
         if (this.device !== null) {
             const ext = this.getExt();
-            if (ext.glVertex3f !== undefined) ext.glVertex3f(x, y, z);
+            if (ext.glVertex3f !== undefined) {
+                ext.glVertex3f(x, y, z);
+            }
         }
     }
 
@@ -1488,7 +1499,9 @@ export default class OpenGLContext {
     glNormal3f(nx: number, ny: number, nz: number): void {
         if (this.device !== null) {
             const ext = this.getExt();
-            if (ext.glNormal3f !== undefined) ext.glNormal3f(nx, ny, nz);
+            if (ext.glNormal3f !== undefined) {
+                ext.glNormal3f(nx, ny, nz);
+            }
         }
     }
 
@@ -1524,7 +1537,9 @@ export default class OpenGLContext {
     // The program's text as bytes (GLX loads the cache's programs this way): the same as glProgramStringARB.
     glProgramRawARB(target: number, format: number, program: Uint8Array | Int8Array): void {
         let source = '';
-        for (let i = 0; i < program.length; i++) source += String.fromCharCode(program[i] & 0xff);
+        for (let i = 0; i < program.length; i++) {
+            source += String.fromCharCode(program[i] & 0xff);
+        }
         this.glProgramStringARB(target, format, source);
     }
 

@@ -6,12 +6,25 @@ import { isFocusLostSuppressed } from './awt-host';
 import { MobileKeyboard } from './mobile-keyboard';
 import { BrowserPointerSurface, type CameraKey, type MouseInputKind } from './touch-surface';
 
+export const enum AwtInputType {
+    Mouse,
+    Key,
+    Wheel,
+    Focus,
+}
+
+export const enum KeyInputKind {
+    Pressed,
+    Released,
+    Typed,
+}
+
 /** One AWT-level input event, as a component's listeners receive it. */
 export type AwtInput =
-    | { k: 'mouse'; kind: MouseInputKind; x: number; y: number; button: number; modifiers: number }
-    | { k: 'key'; kind: 'pressed' | 'released' | 'typed'; keyCode: number; keyChar: number; modifiers: number }
-    | { k: 'wheel'; x: number; y: number; rotation: number }
-    | { k: 'focus'; gained: boolean };
+    | { k: AwtInputType.Mouse; kind: MouseInputKind; x: number; y: number; button: number; modifiers: number }
+    | { k: AwtInputType.Key; kind: KeyInputKind; keyCode: number; keyChar: number; modifiers: number }
+    | { k: AwtInputType.Wheel; x: number; y: number; rotation: number }
+    | { k: AwtInputType.Focus; gained: boolean };
 
 export interface AwtInputSink {
     input(event: AwtInput): void;
@@ -52,8 +65,8 @@ export function attachPageInput(
     canvasSize: () => { width: number; height: number } = () => canvas,
 ): () => void {
     const touchArrows = new Set<CameraKey>();
-    const key = (kind: 'pressed' | 'released' | 'typed', keyCode: number, keyChar: number, modifiers = 0) =>
-        sink.input({ k: 'key', kind, keyCode, keyChar, modifiers });
+    const key = (kind: KeyInputKind, keyCode: number, keyChar: number, modifiers = 0) =>
+        sink.input({ k: AwtInputType.Key, kind, keyCode, keyChar, modifiers });
 
     canvas.tabIndex = 0;
 
@@ -68,23 +81,23 @@ export function attachPageInput(
             }
             return;
         }
-        key('pressed', keyCode, keyChar, modifiers);
+        key(KeyInputKind.Pressed, keyCode, keyChar, modifiers);
         if (keyChar !== 65535 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-            key('typed', 0, keyChar, modifiers);
+            key(KeyInputKind.Typed, 0, keyChar, modifiers);
         }
     };
 
     const dispatchDomKeyUp = (ev: KeyboardEvent): void => {
         const { keyCode, keyChar, modifiers } = mapDomKey(ev);
         if (touchArrows.has(keyCode as CameraKey)) return;
-        key('released', keyCode, keyChar, modifiers);
+        key(KeyInputKind.Released, keyCode, keyChar, modifiers);
     };
 
     const keyboard = new MobileKeyboard(canvas, {
         onTypeKey: (keyCode, keyChar) => {
-            key('pressed', keyCode, keyChar);
-            if (keyChar !== 65535) key('typed', 0, keyChar);
-            key('released', keyCode, keyChar);
+            key(KeyInputKind.Pressed, keyCode, keyChar);
+            if (keyChar !== 65535) key(KeyInputKind.Typed, 0, keyChar);
+            key(KeyInputKind.Released, keyCode, keyChar);
         },
         onKeyDown: dispatchDomKeyDown,
         onKeyUp: dispatchDomKeyUp,
@@ -96,28 +109,28 @@ export function attachPageInput(
 
     const releaseTouchArrows = (): void => {
         if (touchArrows.size === 0) return;
-        for (const k of touchArrows) key('released', k, 65535);
+        for (const k of touchArrows) key(KeyInputKind.Released, k, 65535);
         touchArrows.clear();
     };
 
     const pointer = new BrowserPointerSurface(
         canvas,
         {
-            onMouse: (kind, x, y, button, modifiers) => sink.input({ k: 'mouse', kind, x, y, button, modifiers }),
+            onMouse: (kind, x, y, button, modifiers) => sink.input({ k: AwtInputType.Mouse, kind, x, y, button, modifiers }),
             onCameraKey: (k, down) => {
                 if (touchArrows.has(k) === down) return;
                 if (down) touchArrows.add(k);
                 else touchArrows.delete(k);
-                key(down ? 'pressed' : 'released', k, 65535);
+                key(down ? KeyInputKind.Pressed : KeyInputKind.Released, k, 65535);
             },
-            onFocusGained: () => sink.input({ k: 'focus', gained: true }),
+            onFocusGained: () => sink.input({ k: AwtInputType.Focus, gained: true }),
             onFocusLost: () => {
                 if (isFocusLostSuppressed()) {
                     canvas.focus();
                     return;
                 }
                 releaseTouchArrows();
-                sink.input({ k: 'focus', gained: false });
+                sink.input({ k: AwtInputType.Focus, gained: false });
             },
             onTouchInput: () => {
                 keyboard.showToggleButton();
@@ -150,7 +163,7 @@ export function attachPageInput(
             const sy = rect.height > 0 ? size.height / rect.height : 1;
             const x = Math.round((ev.clientX - rect.left) * sx) | 0;
             const y = Math.round((ev.clientY - rect.top) * sy) | 0;
-            sink.input({ k: 'wheel', x, y, rotation });
+            sink.input({ k: AwtInputType.Wheel, x, y, rotation });
         },
         { signal: abort.signal, passive: false },
     );

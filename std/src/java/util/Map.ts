@@ -5,6 +5,8 @@ import type { Set } from './Set';
 // java.util.Map
 // Java declares the lookup keys of get, containsKey and remove as Object.
 export interface Map<K = unknown, V = unknown> {
+    // java.util.Map.isEmpty()Z
+    isEmpty(): boolean;
     // java.util.Map.clear()V
     clear(): void;
     // java.util.Map.containsKey(Ljava/lang/Object;)Z

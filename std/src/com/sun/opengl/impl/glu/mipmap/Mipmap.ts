@@ -1,5 +1,4 @@
-import { GL } from '../../../../../../javax/media/opengl/GL';
-import GLException from '../../../../../../javax/media/opengl/GLException';
+import { GL, GLException } from '../../../../../../gpu/GlTypes';
 import ByteBuffer from '../../../../../../java/nio/ByteBuffer';
 import { JavaError, arrayAtF32, arrayAtI32, arrayPutI32, requireNonNull } from '../../../../../../jvm';
 import BuildMipmap from './BuildMipmap';
@@ -94,7 +93,8 @@ export default class Mipmap {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.Mipmap.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.Mipmap.computeLog(I)I
     // Compute the log base 2 of a power of two; -1 when the value is not one.
@@ -229,7 +229,9 @@ export default class Mipmap {
 
     // com.sun.opengl.impl.mipmap.Mipmap.isTypePackedPixel(I)Z
     static isTypePackedPixel(type: number): boolean {
-        if (!Mipmap.$assertionsDisabled && !Mipmap.legalType(type)) throw new JavaError('AssertionError');
+        if (!Mipmap.$assertionsDisabled && !Mipmap.legalType(type)) {
+            throw new JavaError('AssertionError');
+        }
 
         if (
             type === GL.GL_UNSIGNED_BYTE_3_3_2 ||
@@ -301,8 +303,12 @@ export default class Mipmap {
                     const widthAtLevelOne = width > 1 ? widthPowerOf2 >> 1 : widthPowerOf2;
                     const heightAtLevelOne = height > 1 ? heightPowerOf2 >> 1 : heightPowerOf2;
                     let proxyTarget: number;
-                    if (!Mipmap.$assertionsDisabled && !(widthAtLevelOne > 0)) throw new JavaError('AssertionError');
-                    if (!Mipmap.$assertionsDisabled && !(heightAtLevelOne > 0)) throw new JavaError('AssertionError');
+                    if (!Mipmap.$assertionsDisabled && !(widthAtLevelOne > 0)) {
+                        throw new JavaError('AssertionError');
+                    }
+                    if (!Mipmap.$assertionsDisabled && !(heightAtLevelOne > 0)) {
+                        throw new JavaError('AssertionError');
+                    }
 
                     // does width x height at level 1 & all their mipmaps fit?
                     if (target === GL.GL_TEXTURE_2D || target === GL.GL_PROXY_TEXTURE_2D) {
@@ -319,7 +325,9 @@ export default class Mipmap {
                         proxyTarget = GL.GL_PROXY_TEXTURE_CUBE_MAP;
                         gl.glTexImage2D(proxyTarget, 1, internalFormat, widthAtLevelOne, heightAtLevelOne, 0, format, type, null);
                     } else {
-                        if (!Mipmap.$assertionsDisabled && !(target === GL.GL_TEXTURE_1D || target === GL.GL_PROXY_TEXTURE_1D)) throw new JavaError('AssertionError');
+                        if (!Mipmap.$assertionsDisabled && !(target === GL.GL_TEXTURE_1D || target === GL.GL_PROXY_TEXTURE_1D)) {
+                            throw new JavaError('AssertionError');
+                        }
                         proxyTarget = GL.GL_PROXY_TEXTURE_1D;
                         gl.glTexImage1D(proxyTarget, 1, internalFormat, widthAtLevelOne, 0, format, type, null);
                     }
@@ -339,7 +347,9 @@ export default class Mipmap {
                     // else it does fit
                 } while (arrayAtI32(proxyWidth, 0) === 0);
             } catch (e) {
-                if (!(e instanceof GLException)) throw e;
+                if (!(e instanceof GLException)) {
+                    throw e;
+                }
                 noProxyTextures = true;
             }
             // loop must terminate
@@ -441,8 +451,12 @@ export default class Mipmap {
     static image_size(width: number, height: number, format: number, type: number): number {
         let bytes_per_row: number;
 
-        if (!Mipmap.$assertionsDisabled && !(width > 0)) throw new JavaError('AssertionError');
-        if (!Mipmap.$assertionsDisabled && !(height > 0)) throw new JavaError('AssertionError');
+        if (!Mipmap.$assertionsDisabled && !(width > 0)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Mipmap.$assertionsDisabled && !(height > 0)) {
+            throw new JavaError('AssertionError');
+        }
         const components = Mipmap.elements_per_group(format, type);
         if (type === GL.GL_BITMAP) {
             bytes_per_row = (((width + 7) | 0) / 8) | 0;

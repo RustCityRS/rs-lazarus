@@ -18,7 +18,9 @@ export class RenderRing {
     constructor(readonly shared = new SharedArrayBuffer(HEADER + (1 << 20))) {
         this.control = new Int32Array(shared, 0, ERROR_OFFSET / 4);
         this.words = new Int32Array(shared, HEADER);
-        if (this.words.length < 64 || (this.words.length & (this.words.length - 1)) !== 0) throw new RangeError('Invalid render ring size');
+        if (this.words.length < 64 || (this.words.length & (this.words.length - 1)) !== 0) {
+            throw new RangeError('Invalid render ring size');
+        }
         this.floats = new Float32Array(shared, HEADER);
         this.bytes = new Uint8Array(shared, HEADER);
         this.mask = this.words.length - 1;
@@ -38,7 +40,9 @@ export class RenderRing {
     /** Propagates an exception from replay instead of leaving a synchronous JNI call waiting. */
     check(): void {
         const size = Atomics.load(this.control, Control.Failed);
-        if (size) throw new Error('[render worker] ' + new TextDecoder().decode(new Uint8Array(this.shared, ERROR_OFFSET, size).slice()));
+        if (size) {
+            throw new Error('[render worker] ' + new TextDecoder().decode(new Uint8Array(this.shared, ERROR_OFFSET, size).slice()));
+        }
     }
 
     /** The browser page cannot Atomics.wait. Only capacity, frame fences and synchronous results use this path. */
@@ -46,7 +50,9 @@ export class RenderRing {
         const deadline = performance.now() + 15000;
         let spins = 0;
         while (!ready()) {
-            if ((++spins & 4095) !== 0) continue;
+            if ((++spins & 4095) !== 0) {
+                continue;
+            }
             this.check();
             if (performance.now() > deadline) {
                 // A late reply must never complete a subsequent readback into a different Java allocation.
@@ -95,11 +101,16 @@ export class RenderRing {
             for (;;) {
                 this.check();
                 if (this.drain(consume)) {
-                    await new Promise<void>(resolve => { next = resolve; turn.port2.postMessage(0); });
+                    await new Promise<void>(resolve => {
+                        next = resolve;
+                        turn.port2.postMessage(0);
+                    });
                 } else {
                     const read = Atomics.load(ctl, Control.Read);
                     const wait = Atomics.waitAsync(ctl, Control.Write, read);
-                    if (wait.async) await wait.value;
+                    if (wait.async) {
+                        await wait.value;
+                    }
                 }
             }
         } catch (error) {
@@ -117,22 +128,31 @@ export class CommandWriter {
     private read = 0;
     private frames = 0;
     private scheduled = false;
-
-    /** The page is the sole producer of graphics commands for this renderer. */
-    constructor(readonly ring: RenderRing) {}
-
     /** Publishes an entire batch with one release-store. A partially copied command is never visible. */
     readonly flush = (): void => {
-        if (this.write === this.published) return;
+        if (this.write === this.published) {
+            return;
+        }
         this.published = this.write;
         Atomics.store(this.ring.control, Control.Write, this.write);
         Atomics.notify(this.ring.control, Control.Write);
     };
+    /** Flushes once when Java returns to the browser, even if earlier batches filled the ring. */
+    private readonly endTask = (): void => {
+        this.scheduled = false;
+        this.flush();
+    };
+
+    /** The page is the sole producer of graphics commands for this renderer. */
+    constructor(readonly ring: RenderRing) {
+    }
 
     /** Publishes completed commands before waiting for the consumer to free their words. */
     private makeRoom(words: number): void {
         const capacity = this.ring.words.length;
-        if (((this.write - this.read) >>> 0) + words <= capacity) return;
+        if (((this.write - this.read) >>> 0) + words <= capacity) {
+            return;
+        }
         this.flush();
         this.ring.waitFor(() => {
             this.read = Atomics.load(this.ring.control, Control.Read) >>> 0;
@@ -159,20 +179,15 @@ export class CommandWriter {
     /** Makes sub-frame batches available during large uploads and flushes quiet tasks that have no Present. */
     protected finish(words: number): void {
         this.write = (this.write + words) >>> 0;
-        if (((this.write - this.published) >>> 0) >= 4096) this.flush();
-        else if (!this.scheduled) {
+        if (((this.write - this.published) >>> 0) >= 4096) {
+            this.flush();
+        } else if (!this.scheduled) {
             this.scheduled = true;
             // The transpiled client awaits between draws within the same browser task.
             // A microtask here would publish each short run of natives as a separate batch.
             setTimeout(this.endTask, 0);
         }
     }
-
-    /** Flushes once when Java returns to the browser, even if earlier batches filled the ring. */
-    private readonly endTask = (): void => {
-        this.scheduled = false;
-        this.flush();
-    };
 
     /** Orders drawable size changes relative to Reset and the draws that used the previous size. */
     resize(handle: number, width: number, height: number, backingWidth: number, backingHeight: number): void {

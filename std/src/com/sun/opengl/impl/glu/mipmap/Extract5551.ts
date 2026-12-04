@@ -15,7 +15,8 @@ export default class Extract5551 implements Extract {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.Extract5551.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.Extract5551.extract(ZLjava/nio/ByteBuffer;[F)V
     extract(isSwap: boolean, packedPixel: ByteBuffer | null, extractComponents: Float32Array | null): void {
@@ -35,10 +36,18 @@ export default class Extract5551 implements Extract {
     // com.sun.opengl.impl.mipmap.Extract5551.shove([FILjava/nio/ByteBuffer;)V
     shove(shoveComponents: Float32Array | null, index: number, packedPixel: ByteBuffer | null): void {
         const f = Math.fround;
-        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 0) && arrayAtF32(shoveComponents, 0) <= 1)) throw new JavaError('AssertionError');
-        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 1) && arrayAtF32(shoveComponents, 1) <= 1)) throw new JavaError('AssertionError');
-        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 2) && arrayAtF32(shoveComponents, 2) <= 1)) throw new JavaError('AssertionError');
-        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 3) && arrayAtF32(shoveComponents, 3) <= 1)) throw new JavaError('AssertionError');
+        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 0) && arrayAtF32(shoveComponents, 0) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 1) && arrayAtF32(shoveComponents, 1) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 2) && arrayAtF32(shoveComponents, 2) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Extract5551.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 3) && arrayAtF32(shoveComponents, 3) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
 
         let ushort = (doubleToInt(f(f(arrayAtF32(shoveComponents, 0) * 31) + 0.5)) << 11) & 0xf800;
         ushort |= (doubleToInt(f(f(arrayAtF32(shoveComponents, 1) * 31) + 0.5)) << 6) & 0x07c0;

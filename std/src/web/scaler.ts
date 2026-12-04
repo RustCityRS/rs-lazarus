@@ -120,7 +120,8 @@ export class SharpUpscaler {
     constructor(
         private readonly target: HTMLCanvasElement | OffscreenCanvas,
         private readonly onMode: (gpu: boolean) => void,
-    ) {}
+    ) {
+    }
 
     get ready(): boolean {
         return this.gpuReady && this.device !== null && this.gpuCtx !== null;
@@ -131,11 +132,15 @@ export class SharpUpscaler {
             typeof navigator !== 'undefined'
                 ? (navigator as unknown as { gpu?: WebGpuNavigatorApi }).gpu
                 : undefined;
-        if (!gpu || typeof gpu.requestAdapter !== 'function') return;
+        if (!gpu || typeof gpu.requestAdapter !== 'function') {
+            return;
+        }
 
         try {
             const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-            if (!adapter || this.destroyed) return;
+            if (!adapter || this.destroyed) {
+                return;
+            }
             const device = await adapter.requestDevice();
             if (!device || this.destroyed) {
                 device?.destroy();
@@ -218,7 +223,9 @@ export class SharpUpscaler {
         this.device = null;
         this.texW = 0;
         this.texH = 0;
-        if (was || !this.destroyed) this.onMode(false);
+        if (was || !this.destroyed) {
+            this.onMode(false);
+        }
     }
 
     private ensureSourceTexture(srcW: number, srcH: number): boolean {
@@ -226,7 +233,9 @@ export class SharpUpscaler {
         const pipeline = this.pipeline;
         const sampler = this.sampler;
         const uniformBuffer = this.uniformBuffer;
-        if (!device || !pipeline || !sampler || !uniformBuffer) return false;
+        if (!device || !pipeline || !sampler || !uniformBuffer) {
+            return false;
+        }
 
         if (this.texture !== null && this.texW === srcW && this.texH === srcH && this.bindGroup !== null) {
             return true;
@@ -262,14 +271,20 @@ export class SharpUpscaler {
         const ctx = this.gpuCtx;
         const pipeline = this.pipeline;
         const uniformBuffer = this.uniformBuffer;
-        if (!device || !ctx || !pipeline || !uniformBuffer || !this.gpuReady) return;
+        if (!device || !ctx || !pipeline || !uniformBuffer || !this.gpuReady) {
+            return;
+        }
 
         const srcW = source.width | 0;
         const srcH = source.height | 0;
-        if (srcW <= 0 || srcH <= 0) return;
+        if (srcW <= 0 || srcH <= 0) {
+            return;
+        }
         const dstW = this.target.width | 0;
         const dstH = this.target.height | 0;
-        if (dstW <= 0 || dstH <= 0) return;
+        if (dstW <= 0 || dstH <= 0) {
+            return;
+        }
 
         try {
             if (!this.ensureSourceTexture(srcW, srcH) || !this.texture || !this.bindGroup) {
@@ -326,6 +341,25 @@ export class ScaledCanvasPresenter {
     private destroyed = false;
     private dstW = 0;
     private dstH = 0;
+    /** A display frame uses the most recent size, including resizes since the paint was queued. */
+    private readonly render = (): void => {
+        this.scheduled = false;
+        if (!this.upscaler.ready) {
+            return;
+        }
+        if (!this.needsScaling()) {
+            this.show(false);
+            return;
+        }
+        if (this.target.width !== this.dstW) {
+            this.target.width = this.dstW;
+        }
+        if (this.target.height !== this.dstH) {
+            this.target.height = this.dstH;
+        }
+        this.upscaler.render(this.source);
+        this.show(this.upscaler.ready);
+    };
 
     constructor(
         private readonly source: HTMLCanvasElement | OffscreenCanvas,
@@ -333,8 +367,11 @@ export class ScaledCanvasPresenter {
         private readonly onMode: (visible: boolean) => void,
     ) {
         this.upscaler = new SharpUpscaler(target, (ready) => {
-            if (ready) this.requestFrame();
-            else this.show(false);
+            if (ready) {
+                this.requestFrame();
+            } else {
+                this.show(false);
+            }
         });
     }
 
@@ -347,7 +384,9 @@ export class ScaledCanvasPresenter {
 
     /** An AWT paint or resize presents the most recent source image on the next display frame. */
     requestFrame(): void {
-        if (this.destroyed) return;
+        if (this.destroyed) {
+            return;
+        }
         if (!this.needsScaling()) {
             this.show(false);
             return;
@@ -357,10 +396,15 @@ export class ScaledCanvasPresenter {
             void this.upscaler.init();
             return;
         }
-        if (!this.upscaler.ready || this.scheduled) return;
+        if (!this.upscaler.ready || this.scheduled) {
+            return;
+        }
         this.scheduled = true;
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(this.render);
-        else setTimeout(this.render, 16);
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(this.render);
+        } else {
+            setTimeout(this.render, 16);
+        }
     }
 
     /** The software canvas already supplies every display pixel at its native backing size. */
@@ -371,24 +415,12 @@ export class ScaledCanvasPresenter {
 
     /** The host shows the Sharp overlay only while it contains the displayed image. */
     private show(visible: boolean): void {
-        if (this.visible === visible) return;
+        if (this.visible === visible) {
+            return;
+        }
         this.visible = visible;
         this.onMode(visible);
     }
-
-    /** A display frame uses the most recent size, including resizes since the paint was queued. */
-    private readonly render = (): void => {
-        this.scheduled = false;
-        if (!this.upscaler.ready) return;
-        if (!this.needsScaling()) {
-            this.show(false);
-            return;
-        }
-        if (this.target.width !== this.dstW) this.target.width = this.dstW;
-        if (this.target.height !== this.dstH) this.target.height = this.dstH;
-        this.upscaler.render(this.source);
-        this.show(this.upscaler.ready);
-    };
 
     /** Releases the software canvas's optional Sharp overlay when the host closes. */
     destroy(): void {
@@ -441,8 +473,11 @@ export class CanvasScaler {
         this.applyAutoSize();
 
         registerCanvasPresenter(this.sourceCanvas, (resized) => {
-            if (resized || this.devicePixelRatio !== (window.devicePixelRatio || 1)) this.applyAutoSize();
-            else this.upscaler.requestFrame();
+            if (resized || this.devicePixelRatio !== (window.devicePixelRatio || 1)) {
+                this.applyAutoSize();
+            } else {
+                this.upscaler.requestFrame();
+            }
         });
 
         this.bindEvents();

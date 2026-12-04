@@ -2,6 +2,16 @@ import { FilterOutputStream } from './FilterOutputStream';
 
 // java.io.DataOutputStream
 export class DataOutputStream extends FilterOutputStream {
+    // java.io.DataOutputStream.writeByte(I)V
+    writeByte(value: number): void {
+        this.write(value);
+    }
+
+    // java.io.DataOutputStream.writeShort(I)V
+    writeShort(value: number): void {
+        this.write(Int8Array.of(value >>> 8, value), 0, 2);
+    }
+
     // java.io.DataOutputStream.writeInt(I)V
     writeInt(v: number): void {
         const buf = new Int8Array([

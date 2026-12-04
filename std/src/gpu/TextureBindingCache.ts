@@ -100,7 +100,9 @@ export default class TextureBindingCache {
                 const e = mru[i];
                 if (e.group !== null && e.layout === layout && e.count === n && (n === 0 || (e.r0 === r0 && e.r1 === r1 && (n <= 2 || (e.r2 === r2 && e.r3 === r3 && (n <= 4 || (e.r4 === r4 && e.r5 === r5))))))) {
                     if (i !== 0) {
-                        for (let j = i; j > 0; j--) mru[j] = mru[j - 1];
+                        for (let j = i; j > 0; j--) {
+                            mru[j] = mru[j - 1];
+                        }
                         mru[0] = e;
                     }
                     return e.group;

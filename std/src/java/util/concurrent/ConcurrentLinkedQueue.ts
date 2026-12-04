@@ -23,7 +23,9 @@ export class ConcurrentLinkedQueue<T = unknown> extends AbstractQueue<T> {
     // java.util.concurrent.ConcurrentLinkedQueue.poll()Ljava/lang/Object;
     override poll(): T | null {
         const first = this.entries.values().next();
-        if (first.done) return null;
+        if (first.done) {
+            return null;
+        }
         this.entries.delete(first.value);
         return first.value.value;
     }
@@ -49,14 +51,18 @@ export class ConcurrentLinkedQueue<T = unknown> extends AbstractQueue<T> {
             hasNext: () => !next.done,
             // java.util.Iterator.next()Ljava/lang/Object;
             next: () => {
-                if (next.done) throw new NoSuchElementException();
+                if (next.done) {
+                    throw new NoSuchElementException();
+                }
                 last = next.value;
                 next = cursor.next();
                 return last.value;
             },
             // java.util.Iterator.remove()V
             remove: () => {
-                if (last === undefined) throw new IllegalStateException();
+                if (last === undefined) {
+                    throw new IllegalStateException();
+                }
                 entries.delete(last);
                 last = undefined;
             },

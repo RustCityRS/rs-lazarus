@@ -58,8 +58,12 @@ export class ProducedImage extends Image implements ImageConsumer {
     }
 
     override prepare(_observer: ImageObserver | null): boolean {
-        if (this.error) return false;
-        if (!this.allBits) this.startProduction();
+        if (this.error) {
+            return false;
+        }
+        if (!this.allBits) {
+            this.startProduction();
+        }
         return this.allBits;
     }
 
@@ -70,7 +74,9 @@ export class ProducedImage extends Image implements ImageConsumer {
         w: number,
         h: number,
     ): ImageData | null {
-        if (this.error) return null;
+        if (this.error) {
+            return null;
+        }
         if (!this.allBits && !this.aborted) {
             this.startProduction();
         }
@@ -140,7 +146,8 @@ export class ProducedImage extends Image implements ImageConsumer {
         this.height = h;
     }
 
-    setProperties(_props: Hashtable | null): void {}
+    setProperties(_props: Hashtable | null): void {
+    }
 
     setColorModel(model: ColorModel | null): void {
         if (this.cmodel === null) {
@@ -150,7 +157,8 @@ export class ProducedImage extends Image implements ImageConsumer {
         }
     }
 
-    setHints(_hintflags: number): void {}
+    setHints(_hintflags: number): void {
+    }
 
     setPixels(
         x: number,
@@ -164,7 +172,9 @@ export class ProducedImage extends Image implements ImageConsumer {
     ): void {
         const src = requireNonNull(pixels);
         if (this.raster === null) {
-            if (this.cmodel === null) this.cmodel = model;
+            if (this.cmodel === null) {
+                this.cmodel = model;
+            }
             if (this.width <= 0 || this.height <= 0) {
                 throw new RangeError(`Width (${this.width}) and height (${this.height}) must be > 0`);
             }

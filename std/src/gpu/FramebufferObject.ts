@@ -1,7 +1,6 @@
 import { GLX as E, GlUnsupported } from './GlEnums';
 import type { AttachmentRegion } from './FramebufferCopy';
-import type GpuDevice from './GpuDevice';
-import { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
+import { type default as GpuDevice, COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
 import SurfaceTargets from './SurfaceTargets';
 import type { TextureObject } from './TextureObject';
 
@@ -32,7 +31,9 @@ export class RenderbufferObject {
     // glRenderbufferStorageEXT / glRenderbufferStorageMultisampleEXT: (re)allocates the storage, contents undefined.
     // `scaleX`/`scaleY` (rs-lazarus supersampling): the storage is that many times the GL size.
     storage(gpu: GpuDevice, internalFormat: number, width: number, height: number, samples = 0, scaleX = 1, scaleY = 1): void {
-        if (!RenderbufferObject.isDepthFormat(internalFormat) && RenderbufferObject.colorFormat(internalFormat) === null) throw new GlUnsupported('renderbuffer internal format ' + internalFormat);
+        if (!RenderbufferObject.isDepthFormat(internalFormat) && RenderbufferObject.colorFormat(internalFormat) === null) {
+            throw new GlUnsupported('renderbuffer internal format ' + internalFormat);
+        }
         this.internalFormat = internalFormat;
         this.width = width;
         this.height = height;
@@ -41,34 +42,44 @@ export class RenderbufferObject {
     }
 
     private static colorFormat(internalFormat: number): GPUTextureFormat | null {
-        if (internalFormat === E.GL_RGBA16F || internalFormat === E.GL_RGBA32F_ARB) return 'rgba16float';
-        if (internalFormat === E.GL_RGBA || internalFormat === E.GL_RGBA8 || internalFormat === E.GL_RGB || internalFormat === E.GL_RGB8) return COLOR_FORMAT;
+        if (internalFormat === E.GL_RGBA16F || internalFormat === E.GL_RGBA32F_ARB) {
+            return 'rgba16float';
+        }
+        if (internalFormat === E.GL_RGBA || internalFormat === E.GL_RGBA8 || internalFormat === E.GL_RGB || internalFormat === E.GL_RGB8) {
+            return COLOR_FORMAT;
+        }
         return null;
     }
 
     /** Reallocates the storage at `width` x `height` texels (a depth buffer following its colour buffer's scale). */
     matchStorage(gpu: GpuDevice, width: number, height: number): void {
-        if (this.gpu !== null && this.gpu.width === width && this.gpu.height === height) return;
+        if (this.gpu !== null && this.gpu.width === width && this.gpu.height === height) {
+            return;
+        }
         this.allocate(gpu, width, height);
     }
 
     private allocate(gpu: GpuDevice, storageWidth: number, storageHeight: number): void {
-        if (this.gpu !== null) gpu.retire(this.gpu);
+        if (this.gpu !== null) {
+            gpu.retire(this.gpu);
+        }
         const format = RenderbufferObject.isDepthFormat(this.internalFormat) ? DEPTH_FORMAT : RenderbufferObject.colorFormat(this.internalFormat)!;
         this.gpu =
             this.width > 0 && this.height > 0
                 ? gpu.device.createTexture({
-                      label: 'gl-renderbuffer-' + this.name,
-                      size: { width: storageWidth, height: storageHeight },
-                      format,
-                      sampleCount: this.samples,
-                      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
-                  })
+                    label: 'gl-renderbuffer-' + this.name,
+                    size: { width: storageWidth, height: storageHeight },
+                    format,
+                    sampleCount: this.samples,
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
+                })
                 : null;
     }
 
     destroy(gpu: GpuDevice | null): void {
-        if (this.gpu !== null) gpu?.retire(this.gpu);
+        if (this.gpu !== null) {
+            gpu?.retire(this.gpu);
+        }
         this.gpu = null;
     }
 }
@@ -122,7 +133,9 @@ export class FramebufferObject {
 
     private view(texture: GPUTexture, level: number, layer: number): GPUTextureView {
         let byLevel = this.views.get(texture);
-        if (!byLevel) this.views.set(texture, (byLevel = new Map()));
+        if (!byLevel) {
+            this.views.set(texture, (byLevel = new Map()));
+        }
         const key = level + ':' + layer;
         let view = byLevel.get(key);
         if (!view) {
@@ -135,12 +148,16 @@ export class FramebufferObject {
     private resolve(gpu: GpuDevice, attachment: Attachment): Resolved | null {
         if ('renderbuffer' in attachment) {
             const rb = attachment.renderbuffer;
-            if (rb.gpu === null) return null;
+            if (rb.gpu === null) {
+                return null;
+            }
             return { texture: rb.gpu, view: this.view(rb.gpu, 0, 0), width: rb.width, height: rb.height, storageWidth: rb.gpu.width, storageHeight: rb.gpu.height };
         }
         const { texture, face, level } = attachment;
         const image = texture.images[face]?.get(level);
-        if (image === undefined || image.width === 0 || image.height === 0) return null;
+        if (image === undefined || image.width === 0 || image.height === 0) {
+            return null;
+        }
         texture.renderAttachment = true;
         const gpuTexture = texture.realize(gpu, true);
         return {
@@ -164,18 +181,28 @@ export class FramebufferObject {
             height = -1,
             any = false;
         for (const attachment of [...this.color, this.depth]) {
-            if (attachment === null) continue;
+            if (attachment === null) {
+                continue;
+            }
             any = true;
             let w: number, h: number;
             if ('renderbuffer' in attachment) {
                 w = attachment.renderbuffer.width;
                 h = attachment.renderbuffer.height;
-                if (w === 0 || h === 0) return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
+                if (w === 0 || h === 0) {
+                    return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
+                }
             } else {
                 const image = attachment.texture.images[attachment.face]?.get(attachment.level);
-                if (image === undefined || image.width === 0 || image.height === 0) return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
-                if (attachment !== this.depth && image.base !== E.GL_RGBA && image.base !== E.GL_RGB) return E.GL_FRAMEBUFFER_UNSUPPORTED_EXT;
-                if (attachment === this.depth) return E.GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+                if (image === undefined || image.width === 0 || image.height === 0) {
+                    return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
+                }
+                if (attachment !== this.depth && image.base !== E.GL_RGBA && image.base !== E.GL_RGB) {
+                    return E.GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+                }
+                if (attachment === this.depth) {
+                    return E.GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+                }
                 w = image.width;
                 h = image.height;
             }
@@ -186,12 +213,22 @@ export class FramebufferObject {
                 return E.GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS_EXT;
             }
         }
-        if (!any) return E.GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT_EXT;
+        if (!any) {
+            return E.GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT_EXT;
+        }
         const samples = new Set([...this.color, this.depth].filter(a => a !== null).map(a => ('renderbuffer' in a ? a.renderbuffer.samples : 1)));
-        if (samples.size > 1) return E.GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_EXT;
-        if (this.depth !== null && 'renderbuffer' in this.depth && !RenderbufferObject.isDepthFormat(this.depth.renderbuffer.internalFormat)) return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
-        if (this.drawBuffer !== E.GL_NONE && this.colorAttachment(this.drawBuffer) === null) return E.GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER_EXT;
-        if (this.readBuffer !== E.GL_NONE && this.colorAttachment(this.readBuffer) === null) return E.GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER_EXT;
+        if (samples.size > 1) {
+            return E.GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE_EXT;
+        }
+        if (this.depth !== null && 'renderbuffer' in this.depth && !RenderbufferObject.isDepthFormat(this.depth.renderbuffer.internalFormat)) {
+            return E.GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
+        }
+        if (this.drawBuffer !== E.GL_NONE && this.colorAttachment(this.drawBuffer) === null) {
+            return E.GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER_EXT;
+        }
+        if (this.readBuffer !== E.GL_NONE && this.colorAttachment(this.readBuffer) === null) {
+            return E.GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER_EXT;
+        }
         return E.GL_FRAMEBUFFER_COMPLETE_EXT;
     }
 
@@ -200,10 +237,14 @@ export class FramebufferObject {
         const colorAttachment = this.colorAttachment(this.drawBuffer);
         // The first draw of each submission still calls TextureObject.realize to record use of its storage.
         if (this.targets?.gpu === gpu && this.drawEpoch === gpu.epoch && colorAttachment === this.lastColor && this.depth === this.lastDepth
-            && sameStorage(colorAttachment, this.colorStorage) && sameStorage(this.depth, this.depthStorage)) return this.targets;
+            && sameStorage(colorAttachment, this.colorStorage) && sameStorage(this.depth, this.depthStorage)) {
+            return this.targets;
+        }
         let color = colorAttachment === null ? null : this.resolve(gpu, colorAttachment);
         // A depth renderbuffer is stored at the colour buffer's (supersampled) size.
-        if (color !== null && this.depth !== null && 'renderbuffer' in this.depth) this.depth.renderbuffer.matchStorage(gpu, color.storageWidth, color.storageHeight);
+        if (color !== null && this.depth !== null && 'renderbuffer' in this.depth) {
+            this.depth.renderbuffer.matchStorage(gpu, color.storageWidth, color.storageHeight);
+        }
         const depth = this.depth === null ? null : this.resolve(gpu, this.depth);
         if (color === null) {
             // Nothing to draw colour into (GL_NONE, or depth only): a scratch colour buffer the size of the depth.
@@ -211,7 +252,9 @@ export class FramebufferObject {
                 height = depth?.storageHeight ?? 1,
                 sampleCount = depth?.texture.sampleCount ?? 1;
             if (this.scratchColor === null || this.scratchColor.width !== width || this.scratchColor.height !== height || this.scratchColor.sampleCount !== sampleCount) {
-                if (this.scratchColor !== null) gpu.retire(this.scratchColor);
+                if (this.scratchColor !== null) {
+                    gpu.retire(this.scratchColor);
+                }
                 this.scratchColor = gpu.device.createTexture({ label: 'gl-fbo-no-color', size: { width, height }, format: COLOR_FORMAT, sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT });
             }
             color = { texture: this.scratchColor, view: this.view(this.scratchColor, 0, 0), width: depth?.width ?? 1, height: depth?.height ?? 1, storageWidth: width, storageHeight: height };
@@ -270,10 +313,14 @@ export class FramebufferObject {
     }
 
     private image(gpu: GpuDevice, attachment: Attachment | null): AttachmentRegion | null {
-        if (attachment === null) return null;
+        if (attachment === null) {
+            return null;
+        }
         this.flushUi();
         const resolved = this.resolve(gpu, attachment);
-        if (resolved === null) return null;
+        if (resolved === null) {
+            return null;
+        }
         const level = 'renderbuffer' in attachment ? 0 : attachment.level;
         const layer = 'renderbuffer' in attachment ? 0 : attachment.face;
         return { texture: resolved.texture, level, layer, width: resolved.width, height: resolved.height };
@@ -284,7 +331,9 @@ export class FramebufferObject {
         this.targets = null;
         this.lastColor = this.lastDepth = null;
         this.colorStorage = this.depthStorage = null;
-        if (this.scratchColor !== null) gpu?.retire(this.scratchColor);
+        if (this.scratchColor !== null) {
+            gpu?.retire(this.scratchColor);
+        }
         this.scratchColor = null;
     }
 }

@@ -17,7 +17,8 @@ const align = (n: number) => Math.ceil(n / 4) * 4;
 
 export class GlStorageRef {
     /** Identifies the worker copy of a Java vertex buffer at the byte position latched by gl*Pointer. */
-    constructor(readonly id: number, readonly capacity: number, readonly position: number) {}
+    constructor(readonly id: number, readonly capacity: number, readonly position: number) {
+    }
 }
 
 interface Block {
@@ -95,32 +96,48 @@ export class GlCommandWriter extends CommandWriter {
         let bytes = 0, output = 0;
         for (let i = 0; i < args.length; i++) {
             const value = args[i];
-            if (typeof value !== 'string' && (typeof value !== 'object' || value === null || value instanceof GlStorageRef)) continue;
+            if (typeof value !== 'string' && (typeof value !== 'object' || value === null || value instanceof GlStorageRef)) {
+                continue;
+            }
             // OpenGL consumes only the requested span of a JOGL buffer or a jaggl native index allocation.
             let span: number | undefined;
             if (value instanceof Buffer) {
                 const name = glOps[code - FIRST_GL]?.name;
-                if (name === 'glDrawElements') span = Number(args[1]) * vertexComponentBytes(Number(args[2]));
-                else if (name === 'glBufferDataARB') span = Number(args[1]);
-                else if (name === 'glBufferSubDataARB') span = Number(args[2]);
+                if (name === 'glDrawElements') {
+                    span = Number(args[1]) * vertexComponentBytes(Number(args[2]));
+                } else if (name === 'glBufferDataARB') {
+                    span = Number(args[1]);
+                } else if (name === 'glBufferSubDataARB') {
+                    span = Number(args[2]);
+                }
             }
             const block = blockFor(value, span);
             (blocks ??= [])[i] = block;
             bytes += align(block.data.byteLength);
-            if (block.type !== Tag.String) output += align(block.data.byteLength);
+            if (block.type !== Tag.String) {
+                output += align(block.data.byteLength);
+            }
         }
         const ring = this.ring;
         const reply = sync ? this.replyArea(REPLY_HEADER + output + 1024) : undefined;
-        if (sync) Atomics.store(ring.control, Control.ReplyDone, 0);
-        if (code === GlControl.Present) this.waitFrame();
+        if (sync) {
+            Atomics.store(ring.control, Control.ReplyDone, 0);
+        }
+        if (code === GlControl.Present) {
+            this.waitFrame();
+        }
         const chunks = bytes > ring.inlineLimit;
         if (chunks) {
             const ranges = blocks!.filter((b): b is Block => b !== undefined);
-            if (ranges.length === 1) this.sendChunks(ranges[0].data);
-            else {
+            if (ranges.length === 1) {
+                this.sendChunks(ranges[0].data);
+            } else {
                 const joined = new Uint8Array(bytes);
                 let offset = 0;
-                for (const { data } of ranges) { joined.set(data, offset); offset += align(data.length); }
+                for (const { data } of ranges) {
+                    joined.set(data, offset);
+                    offset += align(data.length);
+                }
                 this.sendChunks(joined);
             }
         }
@@ -133,49 +150,87 @@ export class GlCommandWriter extends CommandWriter {
         for (let i = 0; i < args.length; i++) {
             const slot = at + 4 + i * 4, value = args[i];
             switch (typeof value) {
-                case 'number': words[slot] = Tag.Number; this.values.setFloat64((slot + 1) * 4, value, true); break;
-                case 'bigint': words[slot] = Tag.Long; this.values.setBigInt64((slot + 1) * 4, value, true); break;
-                case 'boolean': words[slot] = Tag.Boolean; words[slot + 1] = Number(value); break;
-                case 'undefined': words[slot] = Tag.Void; break;
+                case 'number':
+                    words[slot] = Tag.Number;
+                    this.values.setFloat64((slot + 1) * 4, value, true);
+                    break;
+                case 'bigint':
+                    words[slot] = Tag.Long;
+                    this.values.setBigInt64((slot + 1) * 4, value, true);
+                    break;
+                case 'boolean':
+                    words[slot] = Tag.Boolean;
+                    words[slot + 1] = Number(value);
+                    break;
+                case 'undefined':
+                    words[slot] = Tag.Void;
+                    break;
                 default:
-                    if (value === null) { words[slot] = Tag.Null; break; }
+                    if (value === null) {
+                        words[slot] = Tag.Null;
+                        break;
+                    }
                     if (value instanceof GlStorageRef) {
-                        words[slot] = Tag.Storage; words[slot + 1] = value.id; words[slot + 2] = value.capacity; words[slot + 3] = value.position;
+                        words[slot] = Tag.Storage;
+                        words[slot + 1] = value.id;
+                        words[slot + 2] = value.capacity;
+                        words[slot + 3] = value.position;
                         break;
                     }
                     const block = blocks![i]!;
-                    words[slot] = block.type; words[slot + 1] = block.data.length;
-                    words[slot + 2] = block.limit ?? 0; words[slot + 3] = block.flags ?? 0;
-                    if (!chunks) ring.bytes.set(block.data, pos);
+                    words[slot] = block.type;
+                    words[slot + 1] = block.data.length;
+                    words[slot + 2] = block.limit ?? 0;
+                    words[slot + 3] = block.flags ?? 0;
+                    if (!chunks) {
+                        ring.bytes.set(block.data, pos);
+                    }
                     pos += align(block.data.length);
             }
         }
         this.finish(length);
-        if (code === GlControl.Present) this.endFrame();
-        if (!reply) return;
+        if (code === GlControl.Present) {
+            this.endFrame();
+        }
+        if (!reply) {
+            return;
+        }
         this.flush();
         ring.waitFor(() => Atomics.load(ring.control, Control.ReplyDone) !== 0);
         const view = new DataView(reply);
         const tag: Tag = view.getInt32(0, true);
         pos = REPLY_HEADER;
-        if (blocks) for (const block of blocks) {
-            if (!block || block.type === Tag.String) continue;
-            block.data.set(new Uint8Array(reply, pos, block.data.length));
-            pos += align(block.data.length);
+        if (blocks) {
+            for (const block of blocks) {
+                if (!block || block.type === Tag.String) {
+                    continue;
+                }
+                block.data.set(new Uint8Array(reply, pos, block.data.length));
+                pos += align(block.data.length);
+            }
         }
         switch (tag) {
-            case Tag.Number: return view.getFloat64(8, true);
-            case Tag.Boolean: return view.getInt32(4, true) !== 0;
-            case Tag.Long: return view.getBigInt64(8, true);
-            case Tag.String: return readString(new Uint8Array(reply, pos, view.getInt32(4, true)));
-            case Tag.Null: return null;
+            case Tag.Number:
+                return view.getFloat64(8, true);
+            case Tag.Boolean:
+                return view.getInt32(4, true) !== 0;
+            case Tag.Long:
+                return view.getBigInt64(8, true);
+            case Tag.String:
+                return readString(new Uint8Array(reply, pos, view.getInt32(4, true)));
+            case Tag.Null:
+                return null;
             case Tag.Error: {
                 const message = readString(new Uint8Array(reply, pos, view.getInt32(4, true)));
                 switch (view.getInt32(8, true)) {
-                    case ErrorKind.Range: throw new RangeError(message);
-                    case ErrorKind.Type: throw new TypeError(message);
-                    case ErrorKind.Gl: throw new GLException(message);
-                    default: throw new Error(message);
+                    case ErrorKind.Range:
+                        throw new RangeError(message);
+                    case ErrorKind.Type:
+                        throw new TypeError(message);
+                    case ErrorKind.Gl:
+                        throw new GLException(message);
+                    default:
+                        throw new Error(message);
                 }
             }
         }
@@ -193,7 +248,9 @@ export class GlCommandReader {
     }
 
     /** Joins consecutive chunks until the matching GL command is available. */
-    chunk(at: number): void { this.chunks = this.ring.readChunk(at, this.chunks); }
+    chunk(at: number): void {
+        this.chunks = this.ring.readChunk(at, this.chunks);
+    }
 
     /** Returns a reusable argument vector. GL commands that keep input bytes own their decoded storage. */
     arguments(at: number, storage: (id: number, cap: number, pos: number) => ByteBuffer): unknown[] {
@@ -204,12 +261,24 @@ export class GlCommandReader {
         for (let i = 0; i < args.length; i++) {
             const slot = at + 4 + i * 4, type: Tag = words[slot], n = words[slot + 1];
             switch (type) {
-                case Tag.Void: args[i] = undefined; break;
-                case Tag.Null: args[i] = null; break;
-                case Tag.Number: args[i] = this.values.getFloat64((slot + 1) * 4, true); break;
-                case Tag.Long: args[i] = this.values.getBigInt64((slot + 1) * 4, true); break;
-                case Tag.Boolean: args[i] = n !== 0; break;
-                case Tag.Storage: args[i] = storage(n, words[slot + 2], words[slot + 3]); break;
+                case Tag.Void:
+                    args[i] = undefined;
+                    break;
+                case Tag.Null:
+                    args[i] = null;
+                    break;
+                case Tag.Number:
+                    args[i] = this.values.getFloat64((slot + 1) * 4, true);
+                    break;
+                case Tag.Long:
+                    args[i] = this.values.getBigInt64((slot + 1) * 4, true);
+                    break;
+                case Tag.Boolean:
+                    args[i] = n !== 0;
+                    break;
+                case Tag.Storage:
+                    args[i] = storage(n, words[slot + 2], words[slot + 3]);
+                    break;
                 default: {
                     // UpdateStorage copies into the worker's vertex buffer before the FIFO releases this record.
                     const borrow = this.chunks !== null || words[at] === GlControl.UpdateStorage;
@@ -230,7 +299,9 @@ export class GlCommandReader {
         // JNI array stores preceding a bounds failure are visible to the caller.
         for (let i = 0; i < this.args.length; i++) {
             const tag = this.ring.words[at + 4 + i * 4];
-            if (tag < Tag.I8 || tag > Tag.NioFloats) continue;
+            if (tag < Tag.I8 || tag > Tag.NioFloats) {
+                continue;
+            }
             const { data } = blockFor(this.args[i]);
             new Uint8Array(this.reply, offset, data.length).set(data);
             offset += align(data.length);
@@ -241,15 +312,21 @@ export class GlCommandReader {
             new Uint8Array(this.reply, offset, bytes.length).set(bytes);
             view.setInt32(0, failed ? Tag.Error : Tag.String, true);
             view.setInt32(4, bytes.length, true);
-            if (failed) view.setInt32(8, result instanceof GLException ? ErrorKind.Gl : result instanceof RangeError ? ErrorKind.Range :
-                result instanceof TypeError ? ErrorKind.Type : ErrorKind.Other, true);
+            if (failed) {
+                view.setInt32(8, result instanceof GLException ? ErrorKind.Gl : result instanceof RangeError ? ErrorKind.Range :
+                    result instanceof TypeError ? ErrorKind.Type : ErrorKind.Other, true);
+            }
         } else {
             const tag = result === null ? Tag.Null : typeof result === 'number' ? Tag.Number :
                 typeof result === 'bigint' ? Tag.Long : typeof result === 'boolean' ? Tag.Boolean : Tag.Void;
             view.setInt32(0, tag, true);
-            if (typeof result === 'number') view.setFloat64(8, result, true);
-            else if (typeof result === 'bigint') view.setBigInt64(8, result, true);
-            else if (typeof result === 'boolean') view.setInt32(4, Number(result), true);
+            if (typeof result === 'number') {
+                view.setFloat64(8, result, true);
+            } else if (typeof result === 'bigint') {
+                view.setBigInt64(8, result, true);
+            } else if (typeof result === 'boolean') {
+                view.setInt32(4, Number(result), true);
+            }
         }
         Atomics.store(this.ring.control, Control.ReplyDone, 1);
     }

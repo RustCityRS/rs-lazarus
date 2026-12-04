@@ -10,6 +10,10 @@ export type CharSequence = string | {
 
 // java.lang.CharSequence methods for Java strings and other implementations.
 export const CharSequence = {
+    // java.lang.CharSequence.toString()Ljava/lang/String;
+    toString(value: CharSequence | null): string {
+        return requireNonNull(value).toString();
+},
     // java.lang.CharSequence.length()I
     length(value: CharSequence | null): number {
         return typeof value === 'string' ? value.length : requireNonNull(value).length();

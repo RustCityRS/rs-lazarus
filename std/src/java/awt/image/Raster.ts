@@ -31,14 +31,21 @@ export class Raster {
             throw new RangeError('Raster bounds');
         }
         const out = dest ?? new Int32Array(width * height * this.bands);
-        if (out.length < width * height * this.bands) throw new RangeError('Pixel array too small');
+        if (out.length < width * height * this.bands) {
+            throw new RangeError('Pixel array too small');
+        }
         let i = 0;
         for (let row = 0; row < height; row++) {
             for (let col = 0; col < width; col++) {
                 const p = pixels[(y + row) * sample.width + x + col];
                 out[i++] = (p >>> 16) & 255;
-                if (this.bands >= 3) { out[i++] = (p >>> 8) & 255; out[i++] = p & 255; }
-                if (this.bands === 2 || this.bands === 4) out[i++] = p >>> 24;
+                if (this.bands >= 3) {
+                    out[i++] = (p >>> 8) & 255;
+                    out[i++] = p & 255;
+                }
+                if (this.bands === 2 || this.bands === 4) {
+                    out[i++] = p >>> 24;
+                }
             }
         }
         return out;

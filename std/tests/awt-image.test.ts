@@ -1,7 +1,28 @@
 import { expect, mock, test } from 'bun:test';
 import { BufferedImage } from '../src/java/awt/image/BufferedImage';
+import { PixelGrabber } from '../src/java/awt/image/PixelGrabber';
 import { MediaTracker } from '../src/java/awt/MediaTracker';
 import { Toolkit } from '../src/java/awt/Toolkit';
+import { ByteArrayInputStream } from '../src/java/io/ByteArrayInputStream';
+import { ImageIO } from '../src/javax/imageio/ImageIO';
+
+test('PixelGrabber copies an ImageIO raster to the requested offset and row stride', () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAIElEQVR4nGNgYGBgEDIJa9h46PJ/RhCHlZ2bgYOL4z8ASSsFk7NXwxQAAAAASUVORK5CYII=';
+    const image = ImageIO.read(new ByteArrayInputStream(new Int8Array(Buffer.from(png, 'base64'))));
+    const pixels = new Int32Array(8).fill(23);
+    expect(new PixelGrabber(image, 1, 0, 2, 2, pixels, 1, 4).grabPixels()).toBe(true);
+    expect(Array.from(pixels, value => value >>> 0)).toEqual([
+        23, 0x80123456, 0xffb1c2d3, 23, 23, 0x0005070b, 0xff0d1113, 23,
+    ]);
+});
+
+test('PixelGrabber applies the opaque RGB color model to BufferedImage samples', () => {
+    const image = new BufferedImage(2, 1, 1);
+    image.setRGB(0, 0, 2, 1, Int32Array.of(0x00123456, 0x78010203), 0, 2);
+    const pixels = new Int32Array(2);
+    expect(new PixelGrabber(image, 0, 0, 2, 1, pixels, 0, 2).grabPixels()).toBe(true);
+    expect(Array.from(pixels, value => value >>> 0)).toEqual([0xff123456, 0xff010203]);
+});
 
 test('AWT reports the dimensions and decode error for a four-component JPEG', async () => {
     // A 3x2 four-component JPEG without an Adobe marker, as used by the loading-screen capability check.

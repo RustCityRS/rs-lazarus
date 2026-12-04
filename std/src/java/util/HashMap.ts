@@ -15,7 +15,14 @@ export class HashMap<K = unknown, V = unknown> implements JavaMap<K, V> {
     // java.util.HashMap.<init>()V
     // java.util.HashMap.<init>(I)V
     constructor(capacity = 16) {
-        if (capacity < 0) throw new IllegalArgumentException('Negative capacity');
+        if (capacity < 0) {
+            throw new IllegalArgumentException('Negative capacity');
+        }
+    }
+
+    // java.util.HashMap.isEmpty()Z
+    isEmpty(): boolean {
+        return this.count === 0;
     }
 
     // Computes the Java hash of a HashMap key, including its null key.
@@ -24,7 +31,7 @@ export class HashMap<K = unknown, V = unknown> implements JavaMap<K, V> {
     }
 
     // Finds the entry for a Java key using its hashCode and equals methods.
-    private entry(key: unknown): Entry<K, V> | undefined {
+    protected entry(key: unknown): Entry<K, V> | undefined {
         return this.buckets.get(this.hash(key))?.find(e => e.key === key || (key != null && ObjectOps.equals(key, e.key)));
     }
 
@@ -54,21 +61,38 @@ export class HashMap<K = unknown, V = unknown> implements JavaMap<K, V> {
         const hash = this.hash(key);
         const bucket = this.buckets.get(hash);
         const entry = new Entry<K, V>(key, value);
-        if (bucket) bucket.push(entry);
-        else this.buckets.set(hash, [entry]);
+        if (bucket) {
+            bucket.push(entry);
+        } else {
+            this.buckets.set(hash, [entry]);
+        }
+        this.afterInsertion(entry);
         this.count++;
         this.version++;
         return null;
     }
 
+    // Insertion hook for java.util.LinkedHashMap traversal order.
+    protected afterInsertion(_entry: Entry<K, V>): void {
+    }
+
+    // Removal hook for java.util.LinkedHashMap traversal order.
+    protected afterRemoval(_entry: Entry<K, V>): void {
+    }
+
     // java.util.HashMap.remove(Ljava/lang/Object;)Ljava/lang/Object;
     remove(key: unknown): V | null {
         const entry = this.entry(key);
-        if (!entry) return null;
+        if (!entry) {
+            return null;
+        }
         const hash = this.hash(key);
         const bucket = this.buckets.get(hash)!;
         bucket.splice(bucket.indexOf(entry), 1);
-        if (bucket.length === 0) this.buckets.delete(hash);
+        if (bucket.length === 0) {
+            this.buckets.delete(hash);
+        }
+        this.afterRemoval(entry);
         this.count--;
         this.version++;
         return entry.value;
@@ -81,8 +105,14 @@ export class HashMap<K = unknown, V = unknown> implements JavaMap<K, V> {
         this.version++;
     }
 
+    // Supplies the entries traversed by the java.util.HashMap collection views.
+    protected orderedEntries(): Entry<K, V>[] {
+        return [...this.buckets.values()].flat();
+    }
+
+    // Builds the backed java.util.HashMap key, value, or entry collection.
     private view<T>(select: (entry: Entry<K, V>) => T | null): JavaSet<T> {
-        return mapView(this, () => [...this.buckets.values()].flat(), () => this.version, select);
+        return mapView(this, () => this.orderedEntries(), () => this.version, select);
     }
 
     // java.util.HashMap.entrySet()Ljava/util/Set;

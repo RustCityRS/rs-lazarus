@@ -1,7 +1,7 @@
 // Browser task/sleep scheduler using a reusable MessageChannel trampoline to avoid Chromium's 4 ms
 // nested setTimeout clamp and yield cleanly on zero-delay sleeps.
 let timerChannel: MessageChannel | undefined;
-const pendingSleeps: Array<{ delay: number; resolve: () => void }> = [];
+const pendingSleeps: Array<{ delay: number; resolve: () => void; timer?: ReturnType<typeof setTimeout>; cancelled?: boolean }> = [];
 
 /** When each fiber sleeping now is due to wake (performance.now() time). Zero-delay sleeps are due at once. */
 const wakeups: number[] = [];
@@ -11,11 +11,11 @@ function ensureTimerChannel(): MessageChannel {
         timerChannel = new MessageChannel();
         timerChannel.port1.onmessage = () => {
             const next = pendingSleeps.shift();
-            if (!next) return;
+            if (!next || next.cancelled) return;
             if (next.delay <= 0) {
                 next.resolve();
             } else {
-                setTimeout(next.resolve, next.delay);
+                next.timer = setTimeout(next.resolve, next.delay);
             }
         };
     }
@@ -23,27 +23,37 @@ function ensureTimerChannel(): MessageChannel {
 }
 
 /** java.lang.Thread.sleep(J)V and yield()V on the browser event loop. */
-export async function sleepInternal(milliseconds: bigint): Promise<void> {
-    while (milliseconds > 2147483647n) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 2147483647));
-        milliseconds -= 2147483647n;
-    }
-    const delay = globalThis.Number(milliseconds);
-    const due = performance.now() + Math.max(0, delay);
-    wakeups.push(due);
-    try {
-        if (typeof MessageChannel !== 'undefined') {
-            const ch = ensureTimerChannel();
-            await new Promise<void>((resolve) => {
-                pendingSleeps.push({ delay, resolve });
-                ch.port2.postMessage(0);
+export async function sleepInternal(milliseconds: bigint, onWait?: (wake: () => void) => void): Promise<void> {
+    let interrupted = false;
+    do {
+        const chunk = milliseconds > 2147483647n ? 2147483647n : milliseconds;
+        const delay = Math.max(0, Number(chunk));
+        const due = performance.now() + delay;
+        wakeups.push(due);
+        try {
+            await new Promise<void>(resolve => {
+                const pending: (typeof pendingSleeps)[number] = { delay, resolve };
+                onWait?.(() => {
+                    interrupted = true;
+                    pending.cancelled = true;
+                    clearTimeout(pending.timer);
+                    resolve();
+                });
+                if (typeof MessageChannel !== 'undefined') {
+                    pendingSleeps.push(pending);
+                    ensureTimerChannel().port2.postMessage(0);
+                } else {
+                    pending.timer = setTimeout(resolve, delay);
+                }
             });
-        } else {
-            await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, delay)));
+        } finally {
+            const i = wakeups.indexOf(due);
+            if (i >= 0) {
+                wakeups.splice(i, 1);
+            }
         }
-    } finally {
-        wakeups.splice(wakeups.indexOf(due), 1);
-    }
+        milliseconds -= chunk;
+    } while (milliseconds > 0n && !interrupted);
 }
 
 // A JVM background thread can be preempted between jobs. Awaiting an uncontended monitor

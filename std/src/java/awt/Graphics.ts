@@ -26,12 +26,16 @@ export class Graphics {
 
     // java.awt.Graphics.setColor(Ljava/awt/Color;)V
     setColor(c: Color | null): void {
-        if (c) this.color = c.toCss();
+        if (c) {
+            this.color = c.toCss();
+        }
     }
 
     // java.awt.Graphics.setFont(Ljava/awt/Font;)V
     setFont(font: Font | null): void {
-        if (font) this.fontCss = font.toCss();
+        if (font) {
+            this.fontCss = font.toCss();
+        }
     }
 
     // java.awt.Graphics.getClip()Ljava/awt/Shape;
@@ -71,20 +75,34 @@ export class Graphics {
         let ty2 = ty1 + this.clip.height;
         const rx2 = x + width;
         const ry2 = y + height;
-        if (tx1 < x) tx1 = x;
-        if (ty1 < y) ty1 = y;
-        if (tx2 > rx2) tx2 = rx2;
-        if (ty2 > ry2) ty2 = ry2;
+        if (tx1 < x) {
+            tx1 = x;
+        }
+        if (ty1 < y) {
+            ty1 = y;
+        }
+        if (tx2 > rx2) {
+            tx2 = rx2;
+        }
+        if (ty2 > ry2) {
+            ty2 = ry2;
+        }
         tx2 -= tx1;
         ty2 -= ty1;
-        if (tx2 < -2147483648) tx2 = -2147483648;
-        if (ty2 < -2147483648) ty2 = -2147483648;
+        if (tx2 < -2147483648) {
+            tx2 = -2147483648;
+        }
+        if (ty2 < -2147483648) {
+            ty2 = -2147483648;
+        }
         this.clip = new Rectangle(tx1, ty1, tx2, ty2);
     }
 
     // java.awt.Graphics.fillRect(IIII)V
     fillRect(x: number, y: number, w: number, h: number): void {
-        if (!this.ctx) return;
+        if (!this.ctx) {
+            return;
+        }
         const rx = (x | 0) + this.tx;
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
@@ -97,7 +115,9 @@ export class Graphics {
 
     // java.awt.Graphics.clearRect(IIII)V
     clearRect(x: number, y: number, w: number, h: number): void {
-        if (!this.ctx) return;
+        if (!this.ctx) {
+            return;
+        }
         const rx = (x | 0) + this.tx;
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
@@ -109,7 +129,9 @@ export class Graphics {
 
     // java.awt.Graphics.drawRect(IIII)V
     drawRect(x: number, y: number, w: number, h: number): void {
-        if (!this.ctx) return;
+        if (!this.ctx) {
+            return;
+        }
         const rx = (x | 0) + this.tx;
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
@@ -123,7 +145,9 @@ export class Graphics {
 
     // java.awt.Graphics.drawString(Ljava/lang/String;II)V
     drawString(str: string | null, x: number, y: number): void {
-        if (!this.ctx || !str) return;
+        if (!this.ctx || !str) {
+            return;
+        }
         const dx = (x | 0) + this.tx;
         const dy = (y | 0) + this.ty;
         const key = `${this.fontCss}\0${this.color}\0${str}`;
@@ -153,7 +177,9 @@ export class Graphics {
                 list = [];
                 canvasDrawnStrings.set(canvas, list);
             }
-            if (list.length >= 64) list.shift();
+            if (list.length >= 64) {
+                list.shift();
+            }
             list.push({
                 x: dx,
                 y: dy,
@@ -169,15 +195,21 @@ export class Graphics {
 
     // java.awt.Graphics.drawImage(Ljava/awt/Image;IILjava/awt/image/ImageObserver;)Z
     drawImage(img: Image | null, x: number, y: number, observer: ImageObserver | null): boolean {
-        if (!this.ctx) return false;
-        if (img === null) return true;
+        if (!this.ctx) {
+            return false;
+        }
+        if (img === null) {
+            return true;
+        }
         const dx = (x | 0) + this.tx;
         const dy = (y | 0) + this.ty;
         const width = img.getWidth(observer);
         const height = img.getHeight(observer);
         if (width <= 0 || height <= 0) {
             const data = img.readImageData(this.ctx, 0, 0, Math.max(0, width), Math.max(0, height));
-            if (data === null) return false;
+            if (data === null) {
+                return false;
+            }
             this.ctx.putImageData(data, dx, dy);
             invalidateDrawnStrings(this.ctx.canvas, dx, dy, data.width, data.height);
             notifyCanvasPresented(this.ctx);
@@ -201,7 +233,9 @@ export class Graphics {
         const dirtyW = right - left;
         const dirtyH = bottom - top;
         const data = img.readImageData(this.ctx, dirtyX, dirtyY, dirtyW, dirtyH);
-        if (data === null) return false;
+        if (data === null) {
+            return false;
+        }
         if (dirtyX === 0 && dirtyY === 0 && dirtyW === width && dirtyH === height) {
             this.ctx.putImageData(data, dx, dy);
         } else {
@@ -219,5 +253,6 @@ export class Graphics {
     }
 
     // java.awt.Graphics.dispose()V
-    dispose(): void {}
+    dispose(): void {
+    }
 }

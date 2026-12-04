@@ -9,7 +9,9 @@ export class URI {
 
     // java.net.URI.<init>(Ljava/lang/String;)V
     constructor(str: string | null) {
-        if (str === null) throw new TypeError('NullPointerException');
+        if (str === null) {
+            throw new TypeError('NullPointerException');
+        }
         if (/[\s"<>\\^`{|}]/.test(str)) {
             throw new URISyntaxException(str, 'Illegal character in URI');
         }

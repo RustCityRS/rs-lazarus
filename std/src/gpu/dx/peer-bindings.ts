@@ -3,6 +3,7 @@ import * as memory from '../../natives/memory';
 import { attachPeer, nativeOf, type NativeObject } from '../../natives/peers';
 import { jagdxBindings } from '../../natives/jagdx/bindings';
 import {
+    SurfaceKind,
     D3D_OK, D3DERR_INVALIDCALL, SurfaceResource, surfaceRectFits,
     type ElementListStruct, type LightStruct, type LockBufferStruct,
 } from '../../natives/jagdx/resources';
@@ -12,7 +13,8 @@ import type { RenderClient } from './render-client';
 /** jaclib.IUnknownReference owns one worker COM reference for each Java output peer. */
 class WorkerPeer implements NativeObject {
     /** The worker's COM name and its IUnknown.Release binding belong to the device that produced this peer. */
-    constructor(readonly handle: bigint, private readonly release: ScriptNative) {}
+    constructor(readonly handle: bigint, private readonly release: ScriptNative) {
+    }
 
     /** PeerReference.setPeer, explicit release and the peer tracker all release the same COM reference. */
     dispose(): void {
@@ -96,8 +98,8 @@ function stretchPeerSurface(transfer: Readonly<Record<string, ScriptNative>>, st
     const src = nativeOf<SurfaceResource | WorkerPeer>(source), dst = nativeOf<SurfaceResource | WorkerPeer>(dest);
     if (src instanceof WorkerPeer && dst instanceof WorkerPeer) return stretch(null, device, src.handle, sx, sy, sw, sh, dst.handle, dx, dy, dw, dh, 1);
     if (!src || !dst || sw !== dw || sh !== dh) return D3DERR_INVALIDCALL;
-    if (src instanceof SurfaceResource && (src.kind !== 'memory' || !surfaceRectFits(src, sx, sy, sw, sh))) return D3DERR_INVALIDCALL;
-    if (dst instanceof SurfaceResource && (dst.kind !== 'memory' || !surfaceRectFits(dst, dx, dy, dw, dh))) return D3DERR_INVALIDCALL;
+    if (src instanceof SurfaceResource && (src.kind !== SurfaceKind.Memory || !surfaceRectFits(src, sx, sy, sw, sh))) return D3DERR_INVALIDCALL;
+    if (dst instanceof SurfaceResource && (dst.kind !== SurfaceKind.Memory || !surfaceRectFits(dst, dx, dy, dw, dh))) return D3DERR_INVALIDCALL;
     if (src instanceof WorkerPeer && dst instanceof SurfaceResource) {
         const address = dst.address() + BigInt((dy * dst.width + dx) * 4);
         return transfer['Download(JIIIIIIJ)I'](null, src.handle, sx, sy, sw, sh, dst.width * 4, 0, address);

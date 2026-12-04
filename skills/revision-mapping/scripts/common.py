@@ -62,6 +62,15 @@ def load_jar(rev):
     return json.load(open(jar_json(rev), encoding="utf8"))
 
 
+def is_bundled_library(name):
+    """Third-party packages whose original class and member names are present in the jar."""
+    return name.startswith(("org/bouncycastle/", "org/json/"))
+
+
+def view_class_name(obfuscated_name):
+    return "Unknown_" + obfuscated_name.replace("/", "_")
+
+
 def read_rows(path):
     """Rows of a mapping TSV as 8-cell lists (header skipped)."""
     out = []

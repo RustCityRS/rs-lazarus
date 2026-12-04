@@ -1,3 +1,5 @@
+import { IOException } from '../io/IOException';
+import type { Process } from './Process';
 import { Class } from './Class';
 import { Integer } from './Integer';
 import { Long } from './Long';
@@ -103,8 +105,8 @@ export class Runtime {
     }
 
     // java.lang.Runtime.exec(Ljava/lang/String;)Ljava/lang/Process;
-    exec(_command: string | null): unknown {
-        return null;
+    exec(_command: string | null): Process {
+        throw new IOException('The browser cannot launch processes');
     }
 }
 

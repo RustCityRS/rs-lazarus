@@ -62,26 +62,37 @@ export class TinyMidiWasm {
             '/SCC1_Florestan.sf2',
             '/wasm/SCC1_Florestan.sf2',
         ],
-    ) {}
+    ) {
+    }
 
     async init(): Promise<boolean> {
-        if (this.ready) return true;
-        if (this.initPromise !== null) return this.initPromise;
+        if (this.ready) {
+            return true;
+        }
+        if (this.initPromise !== null) {
+            return this.initPromise;
+        }
         this.initPromise = this.initInternal();
         return this.initPromise;
     }
 
     private async initInternal(): Promise<boolean> {
-        if (typeof WebAssembly === 'undefined') return false;
+        if (typeof WebAssembly === 'undefined') {
+            return false;
+        }
         try {
             const wasmBytes = await wasmAsset(this.wasmUrl);
-            if (wasmBytes === null) return false;
+            if (wasmBytes === null) {
+                return false;
+            }
 
             let memory: WebAssembly.Memory | null = null;
             const imports = {
                 wasi_snapshot_preview1: {
                     random_get(buf: number, len: number): number {
-                        if (memory === null) return 0;
+                        if (memory === null) {
+                            return 0;
+                        }
                         const view = new Uint8Array(memory.buffer, buf, len);
                         if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
                             crypto.getRandomValues(view);
@@ -131,7 +142,9 @@ export class TinyMidiWasm {
             this.sf2BufPtr = exp.wasm_malloc(sf2Bytes.length);
             new Uint8Array(exp.memory.buffer, this.sf2BufPtr, sf2Bytes.length).set(sf2Bytes);
             this.tsfPtr = exp.tsf_load_memory(this.sf2BufPtr, sf2Bytes.length);
-            if (this.tsfPtr === 0) return false;
+            if (this.tsfPtr === 0) {
+                return false;
+            }
             // TSF_STEREO_INTERLEAVED = 0
             exp.tsf_set_output(this.tsfPtr, 0, this.sampleRate, 0.0);
             this.ready = true;
@@ -200,7 +213,9 @@ export class TinyMidiWasm {
 
     async play(midiBytes: Uint8Array, ctx: AudioContext, gain: number, fade = false): Promise<void> {
         const ok = await this.init();
-        if (!ok || this.exports === null || this.tsfPtr === 0) return;
+        if (!ok || this.exports === null || this.tsfPtr === 0) {
+            return;
+        }
 
         // the previous song fades out on its own gain while this one starts on a new one
         this.stop(ctx, false);
@@ -234,13 +249,17 @@ export class TinyMidiWasm {
         new Uint8Array(exp.memory.buffer, this.midiBufPtr, midiBytes.length).set(midiBytes);
 
         let msgPtr = exp.tml_load_memory(this.midiBufPtr, midiBytes.length);
-        if (msgPtr === 0) return;
+        if (msgPtr === 0) {
+            return;
+        }
         this.tmlHeadPtr = msgPtr;
 
         this.nextStartTime = startAt;
         const framesPerChunk = this.chunkBytes / (this.channels * 4);
         const scheduleStep = () => {
-            if (this.exports === null || msgPtr === 0) return;
+            if (this.exports === null || msgPtr === 0) {
+                return;
+            }
             // Keep ~1.5 seconds buffered ahead of playback cursor
             while (msgPtr !== 0 && this.nextStartTime - ctx.currentTime < 1.5) {
                 msgPtr = exp.midi_render(
@@ -275,7 +294,9 @@ export class TinyMidiWasm {
                 this.activeSources.push(src);
                 src.onended = () => {
                     const idx = this.activeSources.indexOf(src);
-                    if (idx !== -1) this.activeSources.splice(idx, 1);
+                    if (idx !== -1) {
+                        this.activeSources.splice(idx, 1);
+                    }
                 };
             }
             if (msgPtr !== 0) {

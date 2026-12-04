@@ -1,5 +1,4 @@
-import type GpuDevice from './GpuDevice';
-import { DEPTH_FORMAT } from './GpuDevice';
+import { type default as GpuDevice, DEPTH_FORMAT } from './GpuDevice';
 import shaderSource from '../wgsl/copyTexImage.wgsl' with { type: 'text' };
 import resolveVertex from '../wgsl/resolveVertex.wgsl' with { type: 'text' };
 import resolveColour from '../wgsl/resolveColour.wgsl' with { type: 'text' };

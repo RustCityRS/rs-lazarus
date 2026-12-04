@@ -43,7 +43,8 @@ export default class HalveImage {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.HalveImage.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage(IIILjava/nio/ShortBuffer;Ljava/nio/ShortBuffer;)V
     // The GL_BITMAP path's halving (ScaleInternal.scale_internal), over tightly packed shorts.
@@ -87,7 +88,9 @@ export default class HalveImage {
 
         // Handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_ubyte(components, width, height, datain, dataout, element_size, ysize, group_size);
             return;
         }
@@ -126,12 +129,18 @@ export default class HalveImage {
         let jj: number;
         let temp = 0;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1x1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -153,7 +162,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -173,8 +184,12 @@ export default class HalveImage {
                 src = (src + ysize) | 0;
             }
         }
-        if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_byte(IIILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;III)V
@@ -186,7 +201,9 @@ export default class HalveImage {
 
         // handle case where there is only 1 column
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             HalveImage.halve1Dimage_byte(components, width, height, datain, dataout, element_size, ysize, group_size);
             return;
         }
@@ -226,12 +243,18 @@ export default class HalveImage {
         let jj: number;
         let temp = 0;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -253,7 +276,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -271,9 +296,13 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_ushort(IIILjava/nio/ByteBuffer;Ljava/nio/ShortBuffer;IIIZ)V
@@ -284,7 +313,9 @@ export default class HalveImage {
         let temp = 0;
         // handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_ushort(components, width, height, datain, dataout, element_size, ysize, group_size, myswap_bytes);
             return;
         }
@@ -344,12 +375,18 @@ export default class HalveImage {
         let dest = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -378,7 +415,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -404,9 +443,13 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_short(IIILjava/nio/ByteBuffer;Ljava/nio/ShortBuffer;IIIZ)V
@@ -417,7 +460,9 @@ export default class HalveImage {
         let temp = 0;
         // handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_short(components, width, height, datain, dataout, element_size, ysize, group_size, myswap_bytes);
             return;
         }
@@ -479,12 +524,18 @@ export default class HalveImage {
         let dest = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -512,7 +563,9 @@ export default class HalveImage {
             src = (src + padBytes) | 0; // for assertion only
         } else if (width === 1) {
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -538,9 +591,13 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_uint(IIILjava/nio/ByteBuffer;Ljava/nio/IntBuffer;IIIZ)V
@@ -552,7 +609,9 @@ export default class HalveImage {
         let temp = 0; // double
         // handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_uint(components, width, height, datain, dataout, element_size, ysize, group_size, myswap_bytes);
             return;
         }
@@ -614,12 +673,18 @@ export default class HalveImage {
         let dest = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -648,7 +713,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -674,9 +741,13 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_int(IIILjava/nio/ByteBuffer;Ljava/nio/IntBuffer;IIIZ)V
@@ -688,7 +759,9 @@ export default class HalveImage {
         let temp = 0;
         // handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_int(components, width, height, datain, dataout, element_size, ysize, group_size, myswap_bytes);
             return;
         }
@@ -754,12 +827,18 @@ export default class HalveImage {
         let dest = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -788,7 +867,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -814,9 +895,13 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImage_float(IIILjava/nio/ByteBuffer;Ljava/nio/FloatBuffer;IIIZ)V
@@ -829,7 +914,9 @@ export default class HalveImage {
         let temp = 0;
         // handle case where there is only 1 column/row
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError'); // can't be 1x1
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            } // can't be 1x1
             HalveImage.halve1Dimage_float(components, width, height, datain, dataout, element_size, ysize, group_size, myswap_bytes);
             return;
         }
@@ -888,12 +975,18 @@ export default class HalveImage {
         let dest = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError'); // must be 1D
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError'); // can't be square
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        } // must be 1D
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        } // can't be square
 
         if (height === 1) {
             // 1 row
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError'); // widthxheight can't be 1
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            } // widthxheight can't be 1
             halfHeight = 1;
 
             for (jj = 0; jj < halfWidth; jj++) {
@@ -922,7 +1015,9 @@ export default class HalveImage {
         } else if (width === 1) {
             // 1 column
             const padBytes = (ysize - Math.imul(width, group_size)) | 0;
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -948,16 +1043,22 @@ export default class HalveImage {
                 src = (src + padBytes) | 0; // add pad bytes, if any, to get to end of row
                 src = (src + ysize) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== Math.imul(ysize, height)) {
+                throw new JavaError('AssertionError');
+            }
         }
-        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && dest !== Math.imul(Math.imul(Math.imul(components, element_size), halfWidth), halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halveImagePackedPixel(ILcom/sun/opengl/impl/mipmap/Extract;IILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIZ)V
     static halveImagePackedPixel(components: number, extract: Extract, width: number, height: number, packedPixel: ByteBuffer, outImage: ByteBuffer, pixelSizeInBytes: number, rowSizeInBytes: number, isSwap: boolean): void {
         const f = Math.fround;
         if (width === 1 || height === 1) {
-            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && width === 1 && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             HalveImage.halve1DimagePackedPixel(components, extract, width, height, packedPixel, outImage, pixelSizeInBytes, rowSizeInBytes, isSwap);
             return;
         }
@@ -1002,8 +1103,12 @@ export default class HalveImage {
             src = (src + padBytes) | 0;
             src = (src + rowSizeInBytes) | 0;
         }
-        if (!HalveImage.$assertionsDisabled && src !== Math.imul(rowSizeInBytes, height)) throw new JavaError('AssertionError');
-        if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && src !== Math.imul(rowSizeInBytes, height)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) {
+            throw new JavaError('AssertionError');
+        }
     }
 
     // com.sun.opengl.impl.mipmap.HalveImage.halve1DimagePackedPixel(ILcom/sun/opengl/impl/mipmap/Extract;IILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIZ)V
@@ -1014,13 +1119,19 @@ export default class HalveImage {
         let src = 0;
         let jj: number;
 
-        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) throw new JavaError('AssertionError');
-        if (!HalveImage.$assertionsDisabled && width === height) throw new JavaError('AssertionError');
+        if (!HalveImage.$assertionsDisabled && width !== 1 && height !== 1) {
+            throw new JavaError('AssertionError');
+        }
+        if (!HalveImage.$assertionsDisabled && width === height) {
+            throw new JavaError('AssertionError');
+        }
 
         if (height === 1) {
             let outIndex = 0;
 
-            if (!HalveImage.$assertionsDisabled && width === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && width === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfHeight = 1;
 
             // one horizontal row with possible pad bytes
@@ -1051,12 +1162,18 @@ export default class HalveImage {
             const padBytes = (rowSizeInBytes - Math.imul(width, pixelSizeInBytes)) | 0;
             src = (src + padBytes) | 0;
 
-            if (!HalveImage.$assertionsDisabled && src !== rowSizeInBytes) throw new JavaError('AssertionError');
-            if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== rowSizeInBytes) {
+                throw new JavaError('AssertionError');
+            }
+            if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) {
+                throw new JavaError('AssertionError');
+            }
         } else if (width === 1) {
             let outIndex = 0;
 
-            if (!HalveImage.$assertionsDisabled && height === 1) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && height === 1) {
+                throw new JavaError('AssertionError');
+            }
             halfWidth = 1;
             // one vertical column with possible pad bytes per row
             // average two at a time
@@ -1084,8 +1201,12 @@ export default class HalveImage {
                 outIndex = (outIndex + 1) | 0;
                 src = (src + ((rowSizeInBytes + rowSizeInBytes) | 0)) | 0;
             }
-            if (!HalveImage.$assertionsDisabled && src !== rowSizeInBytes) throw new JavaError('AssertionError');
-            if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) throw new JavaError('AssertionError');
+            if (!HalveImage.$assertionsDisabled && src !== rowSizeInBytes) {
+                throw new JavaError('AssertionError');
+            }
+            if (!HalveImage.$assertionsDisabled && outIndex !== Math.imul(halfWidth, halfHeight)) {
+                throw new JavaError('AssertionError');
+            }
         }
     }
 }

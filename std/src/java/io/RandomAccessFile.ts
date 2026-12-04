@@ -17,7 +17,9 @@ import {
     readRangeSync,
     scheduleDirtyFlush,
 } from '../../web/virtual-fs';
-import { opfsActive, opfsClose, opfsOpen, opfsRead, opfsSetLength, opfsWrite, type OpfsFile } from '../../web/opfs-fs';
+import { opfsActive, opfsClose, opfsFlush, opfsOpen, opfsRead, opfsSetLength, opfsWrite, type OpfsFile } from '../../web/opfs-fs';
+import { FileDescriptor } from './FileDescriptor';
+import { SyncFailedException } from './SyncFailedException';
 import { File } from './File';
 import { IOException } from './IOException';
 
@@ -30,6 +32,8 @@ import { IOException } from './IOException';
 // takes as "not cached".
 export class RandomAccessFile {
     private readonly path: string;
+    private descriptor?: FileDescriptor;
+    private closed = false;
     private pos = 0;
     /** the OPFS file, when files are kept there */
     private readonly opfs: OpfsFile | null = null;
@@ -41,11 +45,15 @@ export class RandomAccessFile {
     // java.io.RandomAccessFile.<init>(Ljava/lang/String;Ljava/lang/String;)V
     constructor(fileOrPath: File | string | null, mode?: string | null) {
         const p = fileOrPath instanceof File ? fileOrPath.path : fileOrPath;
-        if (p === null) throw new TypeError('NullPointerException');
+        if (p === null) {
+            throw new TypeError('NullPointerException');
+        }
         this.path = normalizePath(p);
         if (opfsActive()) {
             this.opfs = opfsOpen(this.path, Boolean(mode && mode.includes('w')));
-            if (this.opfs === null) throw new IOException('FileNotFoundException: ' + this.path);
+            if (this.opfs === null) {
+                throw new IOException('FileNotFoundException: ' + this.path);
+            }
             return;
         }
         if (!fileMeta.has(this.path)) {
@@ -64,7 +72,9 @@ export class RandomAccessFile {
 
     // java.io.RandomAccessFile.length()J
     length(): bigint {
-        if (this.opfs !== null) return BigInt(this.opfs.size);
+        if (this.opfs !== null) {
+            return BigInt(this.opfs.size);
+        }
         return BigInt(fileMeta.get(this.path)?.size ?? 0);
     }
 
@@ -72,7 +82,9 @@ export class RandomAccessFile {
     setLength(size: bigint): void {
         if (this.opfs !== null) {
             opfsSetLength(this.path, this.opfs, Number(size));
-            if (this.pos > Number(size)) this.pos = Number(size);
+            if (this.pos > Number(size)) {
+                this.pos = Number(size);
+            }
         }
     }
 
@@ -84,34 +96,51 @@ export class RandomAccessFile {
     read(b?: Int8Array | null, off = 0, len = 0): number {
         if (b === undefined) {
             const n = this.readAt(this.singleByte, 0, 1);
-            if (n <= 0) return -1;
+            if (n <= 0) {
+                return -1;
+            }
             this.pos++;
             return this.singleByte[0] & 0xff;
         }
-        if (b === null) throw new TypeError('NullPointerException');
+        if (b === null) {
+            throw new TypeError('NullPointerException');
+        }
         const reqLen = len | 0;
-        if (reqLen <= 0) return 0;
+        if (reqLen <= 0) {
+            return 0;
+        }
         const n = this.readAt(b, off | 0, reqLen);
-        if (n > 0) this.pos += n;
+        if (n > 0) {
+            this.pos += n;
+        }
         return n;
     }
 
+    // Reads from the file storage backing java.io.RandomAccessFile at the current position.
     private readAt(out: Int8Array, off: number, len: number): number {
-        if (this.opfs !== null) return opfsRead(this.opfs, this.pos, out, off, len);
+        if (this.opfs !== null) {
+            return opfsRead(this.opfs, this.pos, out, off, len);
+        }
         const n = this.pendingAsyncWrites > 0 ? null : readRangeSync(this.path, this.pos, out, off, len);
-        if (n === null) throw new IOException(`${this.path}: bytes ${this.pos}..${this.pos + len} are not in memory yet`);
+        if (n === null) {
+            throw new IOException(`${this.path}: bytes ${this.pos}..${this.pos + len} are not in memory yet`);
+        }
         return n;
     }
 
     // java.io.RandomAccessFile.readFully([B)V
     // java.io.RandomAccessFile.readFully([BII)V
     readFully(b: Int8Array | null, off = 0, len?: number): void {
-        if (b === null) throw new TypeError('NullPointerException');
+        if (b === null) {
+            throw new TypeError('NullPointerException');
+        }
         const target = len ?? b.length - off;
         let readTotal = 0;
         while (readTotal < target) {
             const n = this.read(b, off + readTotal, target - readTotal);
-            if (n < 0) throw new IOException('EOF');
+            if (n < 0) {
+                throw new IOException('EOF');
+            }
             readTotal += n;
         }
     }
@@ -127,7 +156,9 @@ export class RandomAccessFile {
             } else if (b instanceof Int8Array) {
                 const start = off | 0;
                 const count = (len ?? b.length - start) | 0;
-                if (count <= 0) return;
+                if (count <= 0) {
+                    return;
+                }
                 opfsWrite(this.path, this.opfs, this.pos, b, start, count);
                 this.pos += count;
             }
@@ -139,9 +170,13 @@ export class RandomAccessFile {
         } else if (b instanceof Int8Array) {
             const start = off | 0;
             const count = (len ?? b.length - start) | 0;
-            if (count <= 0) return;
+            if (count <= 0) {
+                return;
+            }
             payload = new Uint8Array(count);
-            for (let i = 0; i < count; i++) payload[i] = b[start + i] & 0xff;
+            for (let i = 0; i < count; i++) {
+                payload[i] = b[start + i] & 0xff;
+            }
         } else {
             return;
         }
@@ -240,8 +275,24 @@ export class RandomAccessFile {
         });
     }
 
+    // java.io.RandomAccessFile.getFD()Ljava/io/FileDescriptor;
+    getFD(): FileDescriptor {
+        return this.descriptor ??= new FileDescriptor(async () => {
+            if (this.closed) {
+                throw new SyncFailedException('sync failed');
+            }
+            if (this.opfs) {
+                opfsFlush();
+            } else {
+                await this.writeQueue;
+                await flushDirtySync();
+            }
+        });
+    }
+
     // java.io.RandomAccessFile.close()V
     close(): void {
+        this.closed = true;
         if (this.opfs !== null) {
             opfsClose(this.opfs);
             return;

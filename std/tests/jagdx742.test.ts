@@ -3,13 +3,12 @@ import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
 import { FramebufferObject, RenderbufferObject } from '../src/gpu/FramebufferObject';
 import { DIRECT3D_VERTEX_CONSTANT_BASE, direct3DProgram, translateDirect3DShader } from '../src/gpu/dx/Direct3DShader';
 import { GLX as GL } from '../src/gpu/GlEnums';
-import GpuDevice from '../src/gpu/GpuDevice';
+import { GpuDevice, WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory } from '../src/gpu';
 import IndexedRenderer from '../src/gpu/IndexedRenderer';
 import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
 import SurfaceTargets from '../src/gpu/SurfaceTargets';
-import { PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
+import { SamplerDimension, PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
 import WebGpuGL from '../src/gpu/WebGpuGL';
-import { WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory } from '../src/gpu/WebGpuDrawableFactory';
 import ByteBuffer from '../src/java/nio/ByteBuffer';
 import { JniMethod, jniLoadFile } from '../src/jvm/jni';
 import { JaclibLibrary } from '../src/natives/jaclib';
@@ -238,7 +237,7 @@ test('shader samplers only conflict when active targets share a texture unit', (
     expect(program.uniformLocation('unused')).toBe(-1);
     expect(program.indexedProgram()).toBeNull();
     program.setUniform(program.uniformLocation('sky'), 1);
-    expect([...program.indexedProgram()!.fragment!.samplers]).toEqual([[0, '2d'], [1, 'cube']]);
+    expect([...program.indexedProgram()!.fragment!.samplers]).toEqual([[0, SamplerDimension.TwoD], [1, SamplerDimension.Cube]]);
 });
 
 test('742 light uniforms only read the remaining elements of a GLSL array', () => {
@@ -280,7 +279,7 @@ test('jagdx uploads and downloads emissive A32B32G32R32F material rows at the ca
         const d3d = new Direct3DDevice(drawable, context, gl);
         const address = memory.allocate(48);
         try {
-            const texture = d3d.createTexture('2d', 1, 2, 1, 1, 0, 116);
+            const texture = d3d.createTexture(SamplerDimension.TwoD, 1, 2, 1, 1, 0, 116);
             expect(texture).not.toBeNull();
             const bytes = memory.view(address, 48);
             const floats = new Float32Array(bytes.buffer, bytes.byteOffset, 12);
@@ -338,7 +337,7 @@ test('DirectX preserves the display pixel grid only for a full same-size MSAA te
     gl.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR);
     gl.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA, 8, 6, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, null);
     gl.glFramebufferTexture2DEXT(GL.GL_DRAW_FRAMEBUFFER_EXT, GL.GL_COLOR_ATTACHMENT0_EXT, GL.GL_TEXTURE_2D, 1, 0);
-    const texture = gl.samplerTexture(0, '2d')!;
+    const texture = gl.samplerTexture(0, SamplerDimension.TwoD)!;
     const version = texture.version;
     const image = (width: number, height: number, sampleCount: number) => ({
         width: 8, height: 6, layer: 0, level: 0,

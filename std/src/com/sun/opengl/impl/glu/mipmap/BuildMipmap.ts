@@ -1,4 +1,4 @@
-import { GL } from '../../../../../../javax/media/opengl/GL';
+import { GL } from '../../../../../../gpu/GlTypes';
 import ByteBuffer from '../../../../../../java/nio/ByteBuffer';
 import ByteOrder from '../../../../../../java/nio/ByteOrder';
 import type ShortBuffer from '../../../../../../java/nio/ShortBuffer';
@@ -44,7 +44,8 @@ export default class BuildMipmap {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.BuildMipmap.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.BuildMipmap.bitmapBuild2DMipmaps(Ljavax/media/opengl/GL;IIIIIILjava/nio/ByteBuffer;)I
     // The GL_BITMAP path: Image.fill_image expands the bits to one short per component, and each level is uploaded
@@ -79,7 +80,9 @@ export default class BuildMipmap {
                 .order(ByteOrder.nativeOrder())
                 .asShortBuffer();
         } catch (e) {
-            if (!isOutOfMemoryError(e)) throw e;
+            if (!isOutOfMemoryError(e)) {
+                throw e;
+            }
             return 100902; // GLU.GLU_OUT_OF_MEMORY
         }
         newImage_width = width;
@@ -105,7 +108,9 @@ export default class BuildMipmap {
                     try {
                         otherImage = ByteBuffer.allocateDirect(memReq).order(ByteOrder.nativeOrder()).asShortBuffer();
                     } catch (e) {
-                        if (!isOutOfMemoryError(e)) throw e;
+                        if (!isOutOfMemoryError(e)) {
+                            throw e;
+                        }
                         gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                         gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());
                         gl.glPixelStorei(GL.GL_UNPACK_SKIP_PIXELS, psm.getUnpackSkipPixels());
@@ -172,8 +177,12 @@ export default class BuildMipmap {
 
         const psm = new PixelStorageModes();
 
-        if (!BuildMipmap.$assertionsDisabled && Mipmap.checkMipmapArgs(internalFormat, format, type) !== 0) throw new JavaError('AssertionError');
-        if (!BuildMipmap.$assertionsDisabled && !(width >= 1 && height >= 1)) throw new JavaError('AssertionError');
+        if (!BuildMipmap.$assertionsDisabled && Mipmap.checkMipmapArgs(internalFormat, format, type) !== 0) {
+            throw new JavaError('AssertionError');
+        }
+        if (!BuildMipmap.$assertionsDisabled && !(width >= 1 && height >= 1)) {
+            throw new JavaError('AssertionError');
+        }
 
         if (type === GL.GL_BITMAP) {
             return BuildMipmap.bitmapBuild2DMipmaps(gl, target, internalFormat, width, height, format, type, data);
@@ -275,7 +284,9 @@ export default class BuildMipmap {
                         return 100900; // GLU.GLU_INVALID_ENUM
                 }
             } catch (e) {
-                if (!isOutOfMemoryError(e)) throw e;
+                if (!isOutOfMemoryError(e)) {
+                    throw e;
+                }
                 gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_PIXELS, psm.getUnpackSkipPixels());
@@ -307,11 +318,15 @@ export default class BuildMipmap {
                         HalveImage.halveImage_float(cmpts, width, height, userImage, dstImage.asFloatBuffer(), element_size, rowsize, group_size, myswap_bytes);
                         break;
                     case GL.GL_UNSIGNED_BYTE_3_3_2:
-                        if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) throw new JavaError('AssertionError');
+                        if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) {
+                            throw new JavaError('AssertionError');
+                        }
                         HalveImage.halveImagePackedPixel(3, new Extract332(), width, height, userImage, dstImage, element_size, rowsize, myswap_bytes);
                         break;
                     case GL.GL_UNSIGNED_BYTE_2_3_3_REV:
-                        if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) throw new JavaError('AssertionError');
+                        if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) {
+                            throw new JavaError('AssertionError');
+                        }
                         HalveImage.halveImagePackedPixel(3, new Extract233rev(), width, height, userImage, dstImage, element_size, rowsize, myswap_bytes);
                         break;
                     case GL.GL_UNSIGNED_SHORT_5_6_5:
@@ -345,7 +360,9 @@ export default class BuildMipmap {
                         HalveImage.halveImagePackedPixel(4, new Extract2101010rev(), width, height, userImage, dstImage, element_size, rowsize, myswap_bytes);
                         break;
                     default:
-                        if (!BuildMipmap.$assertionsDisabled) throw new JavaError('AssertionError');
+                        if (!BuildMipmap.$assertionsDisabled) {
+                            throw new JavaError('AssertionError');
+                        }
                         break;
                 }
             }
@@ -393,7 +410,9 @@ export default class BuildMipmap {
                         return 100900; // GLU.GLU_INVALID_ENUM
                 }
             } catch (e) {
-                if (!isOutOfMemoryError(e)) throw e;
+                if (!isOutOfMemoryError(e)) {
+                    throw e;
+                }
                 gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_PIXELS, psm.getUnpackSkipPixels());
@@ -433,7 +452,9 @@ export default class BuildMipmap {
                         return 100900; // GLU.GLU_INVALID_ENUM
                 }
             } catch (e) {
-                if (!isOutOfMemoryError(e)) throw e;
+                if (!isOutOfMemoryError(e)) {
+                    throw e;
+                }
                 gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());
                 gl.glPixelStorei(GL.GL_UNPACK_SKIP_PIXELS, psm.getUnpackSkipPixels());
@@ -503,7 +524,9 @@ export default class BuildMipmap {
                     ScaleInternal.scaleInternalPackedPixel(4, new Extract2101010rev(), width, height, userImage, newwidth, newheight, dstImage, element_size, rowsize, myswap_bytes);
                     break;
                 default:
-                    if (!BuildMipmap.$assertionsDisabled) throw new JavaError('AssertionError');
+                    if (!BuildMipmap.$assertionsDisabled) {
+                        throw new JavaError('AssertionError');
+                    }
                     break;
             }
             myswap_bytes = false;
@@ -552,7 +575,9 @@ export default class BuildMipmap {
                             return 100900; // GLU.GLU_INVALID_ENUM
                     }
                 } catch (e) {
-                    if (!isOutOfMemoryError(e)) throw e;
+                    if (!isOutOfMemoryError(e)) {
+                        throw e;
+                    }
                     gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                     gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());
                     gl.glPixelStorei(GL.GL_UNPACK_SKIP_PIXELS, psm.getUnpackSkipPixels());
@@ -600,11 +625,15 @@ export default class BuildMipmap {
                     HalveImage.halveImage_float(cmpts, newwidth, newheight, src, dst.asFloatBuffer(), element_size, rowsize, group_size, myswap_bytes);
                     break;
                 case GL.GL_UNSIGNED_BYTE_3_3_2:
-                    if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) throw new JavaError('AssertionError');
+                    if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) {
+                        throw new JavaError('AssertionError');
+                    }
                     HalveImage.halveImagePackedPixel(3, new Extract332(), newwidth, newheight, src, dst, element_size, rowsize, myswap_bytes);
                     break;
                 case GL.GL_UNSIGNED_BYTE_2_3_3_REV:
-                    if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) throw new JavaError('AssertionError');
+                    if (!BuildMipmap.$assertionsDisabled && format !== GL.GL_RGB) {
+                        throw new JavaError('AssertionError');
+                    }
                     HalveImage.halveImagePackedPixel(3, new Extract233rev(), newwidth, newheight, src, dst, element_size, rowsize, myswap_bytes);
                     break;
                 case GL.GL_UNSIGNED_SHORT_5_6_5:
@@ -638,7 +667,9 @@ export default class BuildMipmap {
                     HalveImage.halveImagePackedPixel(4, new Extract2101010rev(), newwidth, newheight, src, dst, element_size, rowsize, myswap_bytes);
                     break;
                 default:
-                    if (!BuildMipmap.$assertionsDisabled) throw new JavaError('AssertionError');
+                    if (!BuildMipmap.$assertionsDisabled) {
+                        throw new JavaError('AssertionError');
+                    }
                     break;
             }
 
@@ -674,7 +705,9 @@ export default class BuildMipmap {
                     try {
                         newMipmapImage = ByteBuffer.allocateDirect(Math.imul(newRowLength, newheight));
                     } catch (e) {
-                        if (!isOutOfMemoryError(e)) throw e;
+                        if (!isOutOfMemoryError(e)) {
+                            throw e;
+                        }
                         // out of memory so return
                         gl.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, psm.getUnpackAlignment());
                         gl.glPixelStorei(GL.GL_UNPACK_SKIP_ROWS, psm.getUnpackSkipRows());

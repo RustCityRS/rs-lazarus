@@ -1,3 +1,5 @@
+import { IllegalArgumentException } from '../lang/IllegalArgumentException';
+import { NullPointerException } from '../lang/NullPointerException';
 import { System } from '../lang/System';
 
 const MULTIPLIER = 0x5deece66d;
@@ -7,7 +9,6 @@ const MULTIPLIER_HIGH = Math.floor(MULTIPLIER / 0x10000);
 export class Random {
     // java.util.Random.seedUniquifier:Ljava/util/concurrent/atomic/AtomicLong;
     private static seedUniquifier = 8682522807148012n;
-
     // java.util.Random.seed:Ljava/util/concurrent/atomic/AtomicLong; split into its low 16 and high 32 bits.
     private seedLow = 0;
     private seedHigh = 0;
@@ -41,7 +42,41 @@ export class Random {
     }
 
     // java.util.Random.nextInt()I
-    nextInt(): number {
-        return this.next(32);
+    // java.util.Random.nextInt(I)I
+    nextInt(bound?: number): number {
+        if (bound === undefined) {
+            return this.next(32);
+        }
+        if (bound <= 0) {
+            throw new IllegalArgumentException('bound must be positive');
+        }
+        if ((bound & (bound - 1)) === 0) {
+            return Math.floor(this.next(31) / (0x80000000 / bound));
+        }
+        let bits: number, value: number;
+        do {
+            bits = this.next(31);
+            value = bits % bound;
+        } while (((bits - value + bound - 1) | 0) < 0);
+        return value;
+    }
+
+    // java.util.Random.nextLong()J
+    nextLong(): bigint {
+        return BigInt.asIntN(64, (BigInt(this.next(32)) << 32n) + BigInt(this.next(32)));
+    }
+
+    // java.util.Random.nextBytes([B)V
+    nextBytes(bytes: Int8Array | null): void {
+        if (bytes === null) {
+            throw new NullPointerException();
+        }
+        for (let i = 0; i < bytes.length;) {
+            let word = this.nextInt();
+            for (let n = Math.min(4, bytes.length - i); n > 0; n--) {
+                bytes[i++] = word;
+                word >>= 8;
+            }
+        }
     }
 }

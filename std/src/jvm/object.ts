@@ -1,3 +1,4 @@
+import { StringOps } from './string';
 import { requireNonNull } from './arrays';
 import { Class } from '../java/lang/Class';
 import { backgroundCheckpoint, resetTimeSlice } from './thread-scheduler';
@@ -117,13 +118,7 @@ export const ObjectOps = {
     // java.lang.Object.hashCode()I
     hashCode(a: unknown): number {
         const nonNull = requireNonNull(a);
-        if (typeof nonNull === 'string') {
-            let h = 0;
-            for (let i = 0; i < nonNull.length; i++) {
-                h = (Math.imul(31, h) + nonNull.charCodeAt(i)) | 0;
-            }
-            return h;
-        }
+        if (typeof nonNull === 'string') return StringOps.hashCode(nonNull);
         if (typeof nonNull === 'object' && nonNull !== null) {
             if (
                 'hashCode' in nonNull &&
@@ -361,7 +356,7 @@ export const ObjectOps = {
     // java.lang.Object.getClass()Ljava/lang/Class;
     getClass(a: unknown): Class {
         const target = requireNonNull(a);
-        return typeof target === 'object' && target !== null ? Class.of(target) : Class.forName(typeof target);
+        return typeof target === 'object' && target !== null ? Class.of(target) : Class.literal(typeof target);
     },
 
     // java.lang.Object.finalize()V

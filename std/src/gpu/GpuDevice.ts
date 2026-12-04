@@ -49,7 +49,6 @@ export const CLEAR_UNIFORM_BYTES = 32;
 
 export default class GpuDevice {
     private static active: GpuDevice | null = null;
-
     readonly device: GPUDevice;
     readonly canvasFormat: GPUTextureFormat;
     lost = false;
@@ -80,10 +79,6 @@ export default class GpuDevice {
     private readonly samplers = new Map<string, GPUSampler>();
     private uniformAlignment?: number;
     private clearLayout: GPUBindGroupLayout | null = null;
-
-    get uniformOffsetAlignment(): number {
-        return (this.uniformAlignment ??= this.device.limits.minUniformBufferOffsetAlignment);
-    }
     private readonly clearBindGroups = new Map<GPUBuffer, GPUBindGroup>();
 
     constructor(device: GPUDevice, canvasFormat: GPUTextureFormat) {
@@ -95,8 +90,12 @@ export default class GpuDevice {
                 this.lostMessage = info.message;
                 this.releaseResources(true);
             },
-            () => {}
+            () => { }
         );
+    }
+
+    get uniformOffsetAlignment(): number {
+        return (this.uniformAlignment ??= this.device.limits.minUniformBufferOffsetAlignment);
     }
 
     private releaseResources(destroyed: boolean): void {
@@ -108,21 +107,35 @@ export default class GpuDevice {
             this.pendingStreams.clear();
             this.releaseUploadPages();
             this.destroyRetired();
-            for (const buf of this.pendingRecycle) buf.destroy();
+            for (const buf of this.pendingRecycle) {
+                buf.destroy();
+            }
             this.pendingRecycle.length = 0;
             this.destroyBufferPool();
-            for (const chunk of this.uniformChunks) chunk.destroy();
-            for (const chunk of this.streamChunks) chunk.destroy();
+            for (const chunk of this.uniformChunks) {
+                chunk.destroy();
+            }
+            for (const chunk of this.streamChunks) {
+                chunk.destroy();
+            }
         } else {
-            for (const chunk of this.uniformChunks) this.retire(chunk);
-            for (const chunk of this.streamChunks) this.retire(chunk);
-            for (const buf of this.pendingRecycle) this.retire(buf);
+            for (const chunk of this.uniformChunks) {
+                this.retire(chunk);
+            }
+            for (const chunk of this.streamChunks) {
+                this.retire(chunk);
+            }
+            for (const buf of this.pendingRecycle) {
+                this.retire(buf);
+            }
             this.pendingRecycle.length = 0;
             this.releaseUploadPages();
             this.flushRetired();
             this.destroyBufferPool();
         }
-        for (const fn of this.submitListeners) fn();
+        for (const fn of this.submitListeners) {
+            fn();
+        }
         this.submitListeners.clear();
         this.uniformChunks.length = 0;
         this.uniformChunk = 0;
@@ -139,7 +152,9 @@ export default class GpuDevice {
 
     private destroyBufferPool(): void {
         for (const bucket of this.bufferPool.values()) {
-            for (const buf of bucket) buf.destroy();
+            for (const buf of bucket) {
+                buf.destroy();
+            }
         }
         this.bufferPool.clear();
         this.poolBytes = 0;
@@ -155,9 +170,13 @@ export default class GpuDevice {
 
     // Boot-time acquisition. Returns null (and installs nothing) when WebGPU or an adapter is unavailable.
     static async acquire(gpu: GPU | null | undefined = (globalThis as { navigator?: { gpu?: GPU } }).navigator?.gpu, options: GPURequestAdapterOptions = { powerPreference: 'high-performance' }): Promise<GpuDevice | null> {
-        if (gpu === null || gpu === undefined) return null;
+        if (gpu === null || gpu === undefined) {
+            return null;
+        }
         const adapter = await gpu.requestAdapter(options);
-        if (adapter === null) return null;
+        if (adapter === null) {
+            return null;
+        }
         // GL float textures can be filtered and attached to a framebuffer with blending enabled.
         const floatFeatures: GPUFeatureName[] = ['float32-filterable', 'float32-blendable'];
         const device = await adapter.requestDevice({ requiredFeatures: floatFeatures.every(f => adapter.features.has(f)) ? floatFeatures : [] });
@@ -190,7 +209,9 @@ export default class GpuDevice {
     // ----- encoder, passes, submission ----------------------------------------------------------------------------
 
     getEncoder(): GPUCommandEncoder {
-        if (this.encoder === null) this.encoder = this.device.createCommandEncoder({ label: 'gl-frame-' + this.epoch });
+        if (this.encoder === null) {
+            this.encoder = this.device.createCommandEncoder({ label: 'gl-frame-' + this.epoch });
+        }
         return this.encoder;
     }
 
@@ -198,18 +219,24 @@ export default class GpuDevice {
     endPass(): void {
         const owner = this.passOwner;
         this.passOwner = null;
-        if (owner !== null) owner.endPass();
+        if (owner !== null) {
+            owner.endPass();
+        }
     }
 
     // Makes `owner` the pass owner, ending another owner's pass first. The owner calls this before beginRenderPass.
     claimPass(owner: PassOwner): GPUCommandEncoder {
-        if (this.passOwner !== owner) this.endPass();
+        if (this.passOwner !== owner) {
+            this.endPass();
+        }
         this.passOwner = owner;
         return this.getEncoder();
     }
 
     releasePass(owner: PassOwner): void {
-        if (this.passOwner === owner) this.passOwner = null;
+        if (this.passOwner === owner) {
+            this.passOwner = null;
+        }
     }
 
     // Submits everything encoded so far. Retired resources are destroyed after the submit; uniform slots are reused,
@@ -229,10 +256,14 @@ export default class GpuDevice {
         // The frame is already encoded. Submit all mapped copies ahead of its first vertex/index/uniform read.
         if (copies) {
             const commands = [copies.finish()];
-            if (this.encoder !== null) commands.push(this.encoder.finish());
+            if (this.encoder !== null) {
+                commands.push(this.encoder.finish());
+            }
             this.device.queue.submit(commands);
             for (const upload of this.pendingStreams.values()) {
-                if (upload.page !== null) this.remapUpload(upload, upload.page);
+                if (upload.page !== null) {
+                    this.remapUpload(upload, upload.page);
+                }
             }
         } else if (this.encoder !== null) {
             this.device.queue.submit([this.encoder.finish()]);
@@ -244,7 +275,9 @@ export default class GpuDevice {
         this.epoch++;
         this.destroyRetired();
         this.returnRecycledBuffers();
-        for (const fn of this.submitListeners) fn();
+        for (const fn of this.submitListeners) {
+            fn();
+        }
         this.uniformChunk = 0;
         this.uniformOffset = 0;
         this.streamChunk = 0;
@@ -252,8 +285,11 @@ export default class GpuDevice {
     }
 
     retire(resource: GPUTexture | GPUBuffer): void {
-        if (this.lost) resource.destroy();
-        else this.retired.push(resource);
+        if (this.lost) {
+            resource.destroy();
+        } else {
+            this.retired.push(resource);
+        }
     }
 
     // Acquire a dedicated vertex/index GPU buffer from power-of-2 buckets when within pool range.
@@ -321,11 +357,15 @@ export default class GpuDevice {
     // IndexedRenderer can fold the byte offset into baseVertex and skip redundant setVertexBuffer calls.
     stageBufferData(bytes: Uint8Array, out?: BufferSlice, align = 4): BufferSlice | null {
         const size = Math.max(4, (bytes.length + 3) & ~3);
-        if (size > UPLOAD_PAGE_SIZE) return null;
+        if (size > UPLOAD_PAGE_SIZE) {
+            return null;
+        }
         let at = this.streamOffset;
         if (align > 4) {
             const rem = at % align;
-            if (rem !== 0) at += align - rem;
+            if (rem !== 0) {
+                at += align - rem;
+            }
         }
         if (at + size > UPLOAD_PAGE_SIZE) {
             this.streamChunk++;
@@ -361,11 +401,15 @@ export default class GpuDevice {
     // On leaving HD there may never be another swap. Submit any last users before
     // destroying their resources, including commands still encoded by another drawable.
     flushRetired(): void {
-        if (this.retired.length > 0 || this.pendingRecycle.length > 0) this.submit();
+        if (this.retired.length > 0 || this.pendingRecycle.length > 0) {
+            this.submit();
+        }
     }
 
     private destroyRetired(): void {
-        for (const resource of this.retired) resource.destroy();
+        for (const resource of this.retired) {
+            resource.destroy();
+        }
         this.retired.length = 0;
     }
 
@@ -376,7 +420,9 @@ export default class GpuDevice {
             const previous = bytes;
             const capacity = Math.min(buffer.size, Math.max(required, previous ? previous.length * 2 : 4096));
             bytes = new Uint8Array(capacity);
-            if (previous) bytes.set(previous);
+            if (previous) {
+                bytes.set(previous);
+            }
             this.streamBytes.set(buffer, bytes);
         }
         return bytes;
@@ -384,8 +430,12 @@ export default class GpuDevice {
 
     private mappedUpload(): DrawUpload | undefined {
         const ready = this.readyUploads.pop();
-        if (ready) return ready;
-        if (this.uploadPages.size >= MAX_UPLOAD_PAGES || this.lost) return;
+        if (ready) {
+            return ready;
+        }
+        if (this.uploadPages.size >= MAX_UPLOAD_PAGES || this.lost) {
+            return;
+        }
         let page: GPUBuffer | undefined;
         try {
             page = this.device.createBuffer({ label: 'gl-draw-upload', size: UPLOAD_PAGE_SIZE, usage: GPUBufferUsage.MAP_WRITE | GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
@@ -400,13 +450,17 @@ export default class GpuDevice {
 
     private remapUpload(upload: DrawUpload, page: GPUBuffer): void {
         const discard = () => {
-            if (this.uploadPages.delete(page)) page.destroy();
+            if (this.uploadPages.delete(page)) {
+                page.destroy();
+            }
         };
         // mapAsync resolves after all copies reading this page complete. A lost or uninstalled device can
         // release it while the promise is pending.
         page.mapAsync(GPUMapMode.WRITE)
             .then(() => {
-                if (!this.uploadPages.has(page)) return;
+                if (!this.uploadPages.has(page)) {
+                    return;
+                }
                 upload.bytes = new Uint8Array(page.getMappedRange());
                 upload.length = 0;
                 this.readyUploads.push(upload);
@@ -420,12 +474,16 @@ export default class GpuDevice {
         this.lastStreamBuffer = null;
         this.lastStreamUpload = null;
         for (const [buffer, upload] of this.pendingStreams) {
-            if (upload.page === null) continue;
+            if (upload.page === null) {
+                continue;
+            }
             const queued = { page: null, bytes: this.queuedBytes(buffer, upload.length), length: upload.length };
             queued.bytes.set(upload.bytes.subarray(0, upload.length));
             this.pendingStreams.set(buffer, queued);
         }
-        for (const page of this.uploadPages) page.destroy();
+        for (const page of this.uploadPages) {
+            page.destroy();
+        }
         this.uploadPages.clear();
         this.readyUploads.length = 0;
     }
@@ -443,7 +501,9 @@ export default class GpuDevice {
         const totalLength = paddedLength !== undefined && paddedLength > byteLength ? paddedLength : byteLength;
         const end = offset + totalLength;
         if (upload === undefined) {
-            if (preferMapped && buffer.size === UPLOAD_PAGE_SIZE) upload = this.mappedUpload();
+            if (preferMapped && buffer.size === UPLOAD_PAGE_SIZE) {
+                upload = this.mappedUpload();
+            }
             upload ??= { page: null, bytes: this.queuedBytes(buffer, end), length: 0 };
             this.pendingStreams.set(buffer, upload);
         } else if (end > upload.bytes.length && upload.page === null) {
@@ -455,18 +515,28 @@ export default class GpuDevice {
         upload.bytes.set(view, offset);
         if (totalLength > byteLength) {
             const dst = upload.bytes;
-            for (let i = offset + byteLength; i < end; i++) dst[i] = 0;
+            for (let i = offset + byteLength; i < end; i++) {
+                dst[i] = 0;
+            }
         }
-        if (end > upload.length) upload.length = end;
+        if (end > upload.length) {
+            upload.length = end;
+        }
     }
 
     // Client-side JOGL buffers are mutable between draws. Staged bytes are the
     // exact snapshot the earlier draw will consume, even on a mapped upload page.
     matchesDrawBytes(buffer: GPUBuffer, offset: number, source: Uint8Array, start: number, end: number): boolean {
         const upload = buffer === this.lastStreamBuffer && this.lastStreamUpload !== null ? this.lastStreamUpload : this.pendingStreams.get(buffer);
-        if (!upload || offset + end - start > upload.length) return false;
+        if (!upload || offset + end - start > upload.length) {
+            return false;
+        }
         const bytes = upload.bytes;
-        for (let i = start; i < end; i++) if (source[i] !== bytes[offset++]) return false;
+        for (let i = start; i < end; i++) {
+            if (source[i] !== bytes[offset++]) {
+                return false;
+            }
+        }
         return true;
     }
 

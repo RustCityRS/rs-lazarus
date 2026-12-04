@@ -16,7 +16,8 @@ export default class PixelStorageModes {
     private unpackSwapBytes: boolean = false; // com.sun.opengl.impl.mipmap.PixelStorageModes.unpackSwapBytes:Z
 
     // com.sun.opengl.impl.mipmap.PixelStorageModes.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.PixelStorageModes.setPackAlignment(I)V
     setPackAlignment(packAlignment: number): void {

@@ -6,10 +6,12 @@ import { Insets } from './Insets';
 export class Container extends Component {
     private readonly children: Component[] = [];
     // java.awt.Container.setFocusCycleRoot(Z)V
-    setFocusCycleRoot(_enabled: boolean): void {}
+    setFocusCycleRoot(_enabled: boolean): void {
+    }
 
     // java.awt.Container.setLayout(Ljava/awt/LayoutManager;)V
-    setLayout(_mgr: unknown): void {}
+    setLayout(_mgr: unknown): void {
+    }
 
     // java.awt.Component.getGraphics()Ljava/awt/Graphics;
     override getGraphics(): Graphics | null {
@@ -26,6 +28,7 @@ export class Container extends Component {
         this.$canvas = canvas;
     }
 
+    // Forwards focus loss from a java.awt.Container to its child components.
     $notifyChildrenFocusLost(): void {
         for (const child of this.children) {
             child.$dispatchFocusLost();
@@ -34,7 +37,9 @@ export class Container extends Component {
 
     // java.awt.Container.add(Ljava/awt/Component;)Ljava/awt/Component;
     add(comp: Component | null): Component | null {
-        if (comp === null) return null;
+        if (comp === null) {
+            return null;
+        }
         if (!this.children.includes(comp)) {
             this.children.push(comp);
         }
@@ -47,10 +52,16 @@ export class Container extends Component {
 
     // java.awt.Container.remove(Ljava/awt/Component;)V
     remove(comp: Component | null): void {
-        if (comp === null) return;
+        if (comp === null) {
+            return;
+        }
         const idx = this.children.indexOf(comp);
-        if (idx !== -1) this.children.splice(idx, 1);
-        if (comp.parent === this) comp.parent = null;
+        if (idx !== -1) {
+            this.children.splice(idx, 1);
+        }
+        if (comp.parent === this) {
+            comp.parent = null;
+        }
         comp.detachCanvas(this);
     }
 

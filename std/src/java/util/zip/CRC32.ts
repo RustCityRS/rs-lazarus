@@ -31,7 +31,9 @@ export class CRC32 {
         let c = ~this.crc;
         const start = off | 0;
         const end = start + (len ?? b.length - start);
-        if (start < 0 || end < start || end > b.length) throw new ArrayIndexOutOfBoundsException();
+        if (start < 0 || end < start || end > b.length) {
+            throw new ArrayIndexOutOfBoundsException();
+        }
         let i = start;
         for (; i + 8 <= end; i += 8) {
             c = CRC32_TABLE[1792 + ((c ^ b[i]) & 255)] ^ CRC32_TABLE[1536 + (((c >>> 8) ^ b[i + 1]) & 255)]

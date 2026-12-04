@@ -31,7 +31,9 @@ export class SoftReference extends Reference {
     // java.lang.ref.SoftReference.<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V
     constructor(referent: unknown = null, _queue?: ReferenceQueue | null) {
         super();
-        if (referent === null || referent === undefined) return;
+        if (referent === null || referent === undefined) {
+            return;
+        }
         if (HAS_WEAK_REF && isWeakRefTarget(referent)) {
             this.weakRef = new WeakRef(referent);
             pinSoftRef(this, referent);
@@ -66,13 +68,18 @@ export class SoftReference extends Reference {
         this.fallbackRef = null;
     }
 
+    // Releases strong host references retained for java.lang.ref.SoftReference.
     static trimPinned(fraction = 0.5): void {
         const toDrop = Math.floor(softRefPins.size * Math.max(0, Math.min(1, fraction)));
-        if (toDrop <= 0) return;
+        if (toDrop <= 0) {
+            return;
+        }
         let dropped = 0;
         for (const key of softRefPins.keys()) {
             softRefPins.delete(key);
-            if (++dropped >= toDrop) break;
+            if (++dropped >= toDrop) {
+                break;
+            }
         }
     }
 }

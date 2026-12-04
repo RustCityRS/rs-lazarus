@@ -32,7 +32,8 @@ export default class ScaleInternal {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.ScaleInternal.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.ScaleInternal.scale_internal(IIILjava/nio/ShortBuffer;IILjava/nio/ShortBuffer;)V
     // The GL_BITMAP path's resampler (BuildMipmap.bitmapBuild2DMipmaps), over tightly packed shorts: a box filter
@@ -1989,7 +1990,9 @@ export default class ScaleInternal {
                 highy_int = (highy_int + 1) | 0;
             }
         }
-        if (!ScaleInternal.$assertionsDisabled && outIndex !== ((Math.imul(widthOut, heightOut) - 1) | 0)) throw new JavaError('AssertionError');
+        if (!ScaleInternal.$assertionsDisabled && outIndex !== ((Math.imul(widthOut, heightOut) - 1) | 0)) {
+            throw new JavaError('AssertionError');
+        }
     }
 }
 

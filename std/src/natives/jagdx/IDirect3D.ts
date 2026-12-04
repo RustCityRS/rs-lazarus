@@ -2,7 +2,7 @@
 
 import { createCanvasGlContext, GpuDevice, webGpuCapsProfile } from '../../gpu';
 import { GLX as E } from '../../gpu/GlEnums';
-import GLContext from '../../javax/media/opengl/GLContext';
+import { GLContext } from '../../gpu/GlTypes';
 import { jniGetField, jniSetField, type ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import Direct3DDevice from './Direct3DDevice';

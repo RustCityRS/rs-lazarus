@@ -30,10 +30,13 @@ export default class DrawPass {
     private immediateCount = 0;
     private immediateEnd = 0;
 
-    constructor(private readonly encoder: GPURenderPassEncoder) {}
+    constructor(private readonly encoder: GPURenderPassEncoder) {
+    }
 
     setPipeline(pipeline: GPURenderPipeline): void {
-        if (this.pipeline === pipeline) return;
+        if (this.pipeline === pipeline) {
+            return;
+        }
         this.flushImmediate();
         this.encoder.setPipeline(pipeline);
         this.pipeline = pipeline;
@@ -41,10 +44,13 @@ export default class DrawPass {
 
     setBindGroup(slot: number, group: GPUBindGroup, offset?: number): void {
         const dynamicOffset = offset ?? NO_VALUE;
-        if (this.groups[slot] === group && this.dynamicOffsets[slot] === dynamicOffset) return;
+        if (this.groups[slot] === group && this.dynamicOffsets[slot] === dynamicOffset) {
+            return;
+        }
         this.flushImmediate();
-        if (offset === undefined) this.encoder.setBindGroup(slot, group);
-        else {
+        if (offset === undefined) {
+            this.encoder.setBindGroup(slot, group);
+        } else {
             this.oneOffset[0] = offset;
             this.encoder.setBindGroup(slot, group, this.oneOffset, 0, 1);
         }
@@ -55,7 +61,9 @@ export default class DrawPass {
 
     /** A bind group with two dynamic offsets (its first and second dynamic bindings). */
     setBindGroupOffsets(slot: number, group: GPUBindGroup, first: number, second: number): void {
-        if (this.groups[slot] === group && this.dynamicOffsets[slot] === first && this.secondOffsets[slot] === second) return;
+        if (this.groups[slot] === group && this.dynamicOffsets[slot] === first && this.secondOffsets[slot] === second) {
+            return;
+        }
         this.flushImmediate();
         this.twoOffsets[0] = first;
         this.twoOffsets[1] = second;
@@ -67,12 +75,17 @@ export default class DrawPass {
 
     setVertexBuffer(slot: number, buffer: GPUBuffer, offset: number, size?: number): void {
         const sizeValue = size ?? NO_VALUE;
-        if (this.vertices[slot] === buffer && this.vertexOffsets[slot] === offset && this.vertexSizes[slot] === sizeValue) return;
+        if (this.vertices[slot] === buffer && this.vertexOffsets[slot] === offset && this.vertexSizes[slot] === sizeValue) {
+            return;
+        }
         this.flushImmediate();
         // Leaving `size` out rather than passing `undefined` keeps the engine's fast call into
         // WebGPU, which takes only numbers and otherwise throws the caller's optimized code away.
-        if (size === undefined) this.encoder.setVertexBuffer(slot, buffer, offset);
-        else this.encoder.setVertexBuffer(slot, buffer, offset, size);
+        if (size === undefined) {
+            this.encoder.setVertexBuffer(slot, buffer, offset);
+        } else {
+            this.encoder.setVertexBuffer(slot, buffer, offset, size);
+        }
         this.vertices[slot] = buffer;
         this.vertexOffsets[slot] = offset;
         this.vertexSizes[slot] = sizeValue;
@@ -80,10 +93,15 @@ export default class DrawPass {
 
     setIndexBuffer(buffer: GPUBuffer, format: GPUIndexFormat, offset = 0, size?: number): void {
         const sizeValue = size ?? NO_VALUE;
-        if (this.index === buffer && this.indexFormat === format && this.indexOffset === offset && this.indexSize === sizeValue) return;
+        if (this.index === buffer && this.indexFormat === format && this.indexOffset === offset && this.indexSize === sizeValue) {
+            return;
+        }
         this.flushImmediate();
-        if (size === undefined) this.encoder.setIndexBuffer(buffer, format, offset);
-        else this.encoder.setIndexBuffer(buffer, format, offset, size);
+        if (size === undefined) {
+            this.encoder.setIndexBuffer(buffer, format, offset);
+        } else {
+            this.encoder.setIndexBuffer(buffer, format, offset, size);
+        }
         this.index = buffer;
         this.indexFormat = format;
         this.indexOffset = offset;
@@ -93,11 +111,15 @@ export default class DrawPass {
     // OpenGL glBlendColor / WebGPU GPURenderPassEncoder.setBlendConstant.
     setBlendConstant(state: GlState): void {
         const { blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendColor } = state;
-        if (Math.max(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha) < E.GL_CONSTANT_COLOR) return;
+        if (Math.max(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha) < E.GL_CONSTANT_COLOR) {
+            return;
+        }
         const alphaRgb = blendSrc >= E.GL_CONSTANT_ALPHA || blendDst >= E.GL_CONSTANT_ALPHA;
         const a = blendColor[3], r = alphaRgb ? a : blendColor[0], g = alphaRgb ? a : blendColor[1], b = alphaRgb ? a : blendColor[2];
         const last = this.blendConstant;
-        if (last[0] === r && last[1] === g && last[2] === b && last[3] === a) return;
+        if (last[0] === r && last[1] === g && last[2] === b && last[3] === a) {
+            return;
+        }
         this.flushImmediate();
         this.encoder.setBlendConstant({ r, g, b, a });
         last.set([r, g, b, a]);
@@ -105,7 +127,9 @@ export default class DrawPass {
 
     setViewport(x: number, y: number, w: number, h: number, min: number, max: number): void {
         const v = this.viewport;
-        if (v[0] === x && v[1] === y && v[2] === w && v[3] === h && v[4] === min && v[5] === max) return;
+        if (v[0] === x && v[1] === y && v[2] === w && v[3] === h && v[4] === min && v[5] === max) {
+            return;
+        }
         this.flushImmediate();
         this.encoder.setViewport(x, y, w, h, min, max);
         v[0] = x;
@@ -118,7 +142,9 @@ export default class DrawPass {
 
     setScissorRect(x: number, y: number, w: number, h: number): void {
         const r = this.scissor;
-        if (r[0] === x && r[1] === y && r[2] === w && r[3] === h) return;
+        if (r[0] === x && r[1] === y && r[2] === w && r[3] === h) {
+            return;
+        }
         this.flushImmediate();
         this.encoder.setScissorRect(x, y, w, h);
         r[0] = x;

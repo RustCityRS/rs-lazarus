@@ -20,7 +20,7 @@ import sys
 from collections import Counter, defaultdict
 
 from deadcode import is_obfuscated_name
-from common import WORK, dead_methods, load_jar, read_rows, row_key, unused_statics, write_rows
+from common import WORK, dead_methods, is_bundled_library, load_jar, read_rows, row_key, unused_statics, write_rows
 
 KINDS = ("class", "field", "method", "param", "local", "applet", "jni", "sync", "maybe_async")
 IDENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
@@ -137,6 +137,8 @@ def main():
     unused = unused_statics(jar, dead)   # lazarus does not emit them
     missing, miss_ex = Counter(), defaultdict(list)
     for cn, cl in classes.items():
+        if is_bundled_library(cn):
+            continue
         if ("class", cn, "", "", "", "") not in base:
             missing["class"] += 1; miss_ex["class"].append(cn)
         for f in cl["fields"]:

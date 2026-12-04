@@ -14,10 +14,14 @@ export class FontMetrics {
 
     // java.awt.FontMetrics.stringWidth(Ljava/lang/String;)I
     stringWidth(str: string | null): number {
-        if (!str) return 0;
+        if (!str) {
+            return 0;
+        }
         if (this.ctx !== null) {
             const prev = this.ctx.font;
-            if (this.font) this.ctx.font = this.font.toCss();
+            if (this.font) {
+                this.ctx.font = this.font.toCss();
+            }
             const w = Math.round(this.ctx.measureText(str).width) | 0;
             this.ctx.font = prev;
             return w;

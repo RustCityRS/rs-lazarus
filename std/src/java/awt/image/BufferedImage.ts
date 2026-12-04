@@ -1,3 +1,4 @@
+import { ArrayIndexOutOfBoundsException } from '../../lang/ArrayIndexOutOfBoundsException';
 import type { Hashtable } from '../../util/Hashtable';
 import { Image } from '../Image';
 import { ColorModel } from './ColorModel';
@@ -93,11 +94,33 @@ export class BufferedImage extends Image {
 
     // java.awt.image.BufferedImage.getRGB(IIII[III)[I
     getRGB(x: number, y: number, width: number, height: number, dest: Int32Array | null, offset: number, stride: number): Int32Array {
-        const out = dest ?? new Int32Array(offset + (height - 1) * stride + width);
-        const pixels = this.$argbPixels()!;
+        const out = dest ?? new Int32Array(offset + height * stride);
+        if (width <= 0 || height <= 0) {
+            return out;
+        }
+        const pixels = this.rasterData;
+        if (pixels === null || x < 0 || y < 0 || x + width > this.width || y + height > this.height) {
+            throw new ArrayIndexOutOfBoundsException();
+        }
+        const argb = this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE;
+        const opaqueRgb = isStandardOpaqueRgbModel(this.cmodel);
         for (let row = 0; row < height; row++) {
             const at = (y + row) * this.width + x;
-            out.set(pixels.subarray(at, at + width), offset + row * stride);
+            const dst = offset + row * stride;
+            if (dst < 0 || dst + width > out.length) {
+                throw new ArrayIndexOutOfBoundsException();
+            }
+            if (argb) {
+                out.set(pixels.subarray(at, at + width), dst);
+            } else if (opaqueRgb) {
+                for (let col = 0; col < width; col++) {
+                    out[dst + col] = pixels[at + col] | 0xff000000;
+                }
+            } else {
+                for (let col = 0; col < width; col++) {
+                    out[dst + col] = this.cmodel!.getRGB(pixels[at + col]);
+                }
+            }
         }
         return out;
     }
@@ -112,7 +135,9 @@ export class BufferedImage extends Image {
         offset: number,
         scansize: number,
     ): void {
-        if (!rgbArray || !this.rasterData) return;
+        if (!rgbArray || !this.rasterData) {
+            return;
+        }
         for (let row = 0; row < (h | 0); row++) {
             const dstRow = ((startY | 0) + row) * this.width + (startX | 0);
             const srcRow = (offset | 0) + row * (scansize | 0);
@@ -122,20 +147,19 @@ export class BufferedImage extends Image {
         }
     }
 
-    /**
-     * The pixels as ARGB words, for consumers that need alpha (custom cursors). Only
-     * TYPE_INT_ARGB and TYPE_INT_ARGB_PRE carry it; every other image is opaque.
-     */
+    /** The full raster as ARGB words for AWT cursor images. */
     $argbPixels(): Int32Array | null {
         const raster = this.rasterData;
-        if (raster === null) return null;
-        if (this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE) return raster;
-        const model = this.cmodel ?? new ColorModel();
-        const out = new Int32Array(raster.length);
-        for (let i = 0; i < raster.length; i++) out[i] = model.getRGB(raster[i]) | 0xff000000;
-        return out;
+        if (raster === null) {
+            return null;
+        }
+        if (this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE) {
+            return raster;
+        }
+        return this.getRGB(0, 0, this.width, this.height, null, 0, this.width);
     }
 
+    // Exposes the java.awt.image.BufferedImage raster as browser ImageData.
     override readImageData(
         ctx: CanvasRenderingContext2D,
         x: number,
@@ -144,7 +168,9 @@ export class BufferedImage extends Image {
         h: number,
     ): ImageData | null {
         const raster = this.rasterData;
-        if (raster === null || this.width <= 0 || this.height <= 0) return null;
+        if (raster === null || this.width <= 0 || this.height <= 0) {
+            return null;
+        }
         if (this.imageData === null) {
             this.imageData =
                 typeof ctx.createImageData === 'function'

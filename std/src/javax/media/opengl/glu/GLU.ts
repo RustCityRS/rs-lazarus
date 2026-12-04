@@ -17,7 +17,8 @@ import ShortBuffer from '../../../../java/nio/ShortBuffer';
 // filters itself. The mipmap code (glu/mipmap/) issues its own nested GL calls on the current context's GL.
 export default class GLU {
     // javax.media.opengl.glu.GLU.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // javax.media.opengl.glu.GLU.getCurrentGL()Ljavax/media/opengl/GL;
     static getCurrentGL(): GL {

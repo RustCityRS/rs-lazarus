@@ -29,8 +29,8 @@ export class Image {
                 typeof document !== 'undefined'
                     ? document.createElement('canvas')
                     : typeof OffscreenCanvas !== 'undefined'
-                      ? new OffscreenCanvas(this.width, this.height)
-                      : null;
+                        ? new OffscreenCanvas(this.width, this.height)
+                        : null;
             if (c !== null) {
                 c.width = this.width;
                 c.height = this.height;
@@ -41,12 +41,15 @@ export class Image {
         return new Graphics(this.offscreenCtx);
     }
 
-    syncRgbaFromOffscreen(): void {
+    // Reads browser canvas pixels into the java.awt.Image backing raster.
+    syncRgbaFromOffscreen(): boolean {
         if (this.offscreenCtx !== null && this.width > 0 && this.height > 0) {
             const idata = this.offscreenCtx.getImageData(0, 0, this.width, this.height);
             this.imageData = idata;
             this.rgbaBytes = idata.data;
+            return true;
         }
+        return false;
     }
 
     // java.awt.Image.flush()V
@@ -54,10 +57,12 @@ export class Image {
         this.offscreenCtx = null;
     }
 
+    // Makes the java.awt.Image raster available to the browser drawing context.
     prepare(_observer: ImageObserver | null): boolean {
         return !this.decodeFailed && this.width >= 0 && this.height >= 0;
     }
 
+    // Reads the java.awt.Image pixels as browser ImageData.
     readImageData(
         _ctx: CanvasRenderingContext2D,
         _x: number,

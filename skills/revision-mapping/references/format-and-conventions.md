@@ -107,8 +107,15 @@ than oldscape:
   `jagex3/graphics2/hw`) keep their names.
 
 **Later revisions:** the same as 647 (runetek5). New classes go where runetek5 keeps the concept
-(osclient-nxt, `leaks.py ... --files osrs-paths`). Unnamed classes keep their `class_N` defaults
-until named.
+(osclient-nxt, `leaks.py ... --files osrs-paths`). Packaged JVM classes such as BouncyCastle retain
+their original paths and member names unless a mapping supplies a name. Unnamed obfuscated
+classes in the default package use `class_N`.
+
+**OSRS 235**, root `jagex3/`. Use the names and folders in `osclient-nxt`'s
+`libs/game/runetek5/` for shared classes, relative to `jagex3/game/`. For example,
+`Component` is in `config/iftype/`, `NPCEntity` is in `scene/entities/`, and
+`ServerProt` is in `network/protocol/`. Use those folders for related Java helpers as
+well. Keep each helper's name when it represents a separate part of the subsystem.
 
 **A revision outside these eras:** follow the nearest era's layout, and agree any new layout with
 the user before moving classes (`restructure.py` dry-runs first).

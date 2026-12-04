@@ -14,6 +14,7 @@ export class Font {
         this.size = size;
     }
 
+    // Builds the canvas font string for java.awt.Font.
     toCss(): string {
         const bold = (this.style & 1) !== 0 ? 'bold ' : '';
         const italic = (this.style & 2) !== 0 ? 'italic ' : '';

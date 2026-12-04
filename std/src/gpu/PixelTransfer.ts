@@ -1,6 +1,5 @@
 import { GlUnsupported } from './GlEnums';
-import type GlState from './GlState';
-import { ServerFlag } from './GlState';
+import { type default as GlState, ServerFlag } from './GlState';
 import GpuDevice, { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
 import SurfaceTargets, { type Rect, glLogicalBoxToRect } from './SurfaceTargets';
 import pixelTransferWgsl from '../wgsl/pixelTransfer.wgsl' with { type: 'text' };

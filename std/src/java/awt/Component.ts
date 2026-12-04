@@ -1,7 +1,8 @@
+import { MouseInputKind } from '../../web/touch-surface';
 import { notifyCanvasResized } from '../../web/awt-host';
 import { applyCanvasCursor } from '../../web/canvas-cursor';
-import { pageLink, setInputTarget } from '../../web/page-link';
-import { attachPageInput, type AwtInput } from '../../web/page-input';
+import { PageMessage, pageLink, setInputTarget } from '../../web/page-link';
+import { KeyInputKind, AwtInputType, attachPageInput, type AwtInput } from '../../web/page-input';
 import { ProducedImage } from '../../web/produced-image';
 import type { Color } from './Color';
 import type { Container } from './Container';
@@ -38,7 +39,7 @@ function presentCursor(canvas: HTMLCanvasElement, cursor: Cursor | null): void {
     if (isPageCanvas(canvas)) applyCanvasCursor(canvas, cursor);
     else
         pageLink()?.post({
-            t: 'cursor',
+            t: PageMessage.Cursor,
             cursor: cursor === null ? null : { name: cursor.name, css: cursor.$css, image: cursor.$image },
         });
 }
@@ -74,7 +75,8 @@ export class Component implements ImageObserver {
     private detachInput: (() => void) | null = null;
 
     // java.awt.Component.<init>()V
-    $jdkInit(..._args: unknown[]): void {}
+    $jdkInit(..._args: unknown[]): void {
+    }
 
     /** The 2D context of the attached canvas, for native code presenting into it (sw3d). */
     $context2d(): CanvasRenderingContext2D | null {
@@ -92,7 +94,9 @@ export class Component implements ImageObserver {
 
         this.$canvas = canvas;
         // Components share the page's canvas: only a component with a cursor of its own sets it.
-        if (this.cursor !== null) this.showCursor(this.cursor);
+        if (this.cursor !== null) {
+            this.showCursor(this.cursor);
+        }
         this.compWidth = canvas.width | 0;
         this.compHeight = canvas.height | 0;
         this.$ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
@@ -117,55 +121,78 @@ export class Component implements ImageObserver {
     /** Hands one input event to this component's listeners. */
     $input(event: AwtInput): void {
         switch (event.k) {
-            case 'mouse': {
+            case AwtInputType.Mouse: {
                 const me = new MouseEvent(event.x, event.y, event.button, event.modifiers);
                 switch (event.kind) {
-                    case 'pressed':
-                        for (const l of this.mouseListeners) l.mousePressed(me);
+                    case MouseInputKind.Pressed:
+                        for (const l of this.mouseListeners) {
+                            l.mousePressed(me);
+                        }
                         break;
-                    case 'released':
-                        for (const l of this.mouseListeners) l.mouseReleased(me);
+                    case MouseInputKind.Released:
+                        for (const l of this.mouseListeners) {
+                            l.mouseReleased(me);
+                        }
                         break;
-                    case 'moved':
-                        for (const l of this.mouseMotionListeners) l.mouseMoved(me);
+                    case MouseInputKind.Moved:
+                        for (const l of this.mouseMotionListeners) {
+                            l.mouseMoved(me);
+                        }
                         break;
-                    case 'dragged':
-                        for (const l of this.mouseMotionListeners) l.mouseDragged(me);
+                    case MouseInputKind.Dragged:
+                        for (const l of this.mouseMotionListeners) {
+                            l.mouseDragged(me);
+                        }
                         break;
-                    case 'entered':
-                        for (const l of this.mouseListeners) l.mouseEntered(me);
+                    case MouseInputKind.Entered:
+                        for (const l of this.mouseListeners) {
+                            l.mouseEntered(me);
+                        }
                         break;
-                    case 'exited':
-                        for (const l of this.mouseListeners) l.mouseExited(me);
+                    case MouseInputKind.Exited:
+                        for (const l of this.mouseListeners) {
+                            l.mouseExited(me);
+                        }
                         break;
                 }
                 return;
             }
-            case 'key': {
+            case AwtInputType.Key: {
                 const ke = new KeyEvent(event.keyCode, event.keyChar, event.modifiers);
                 switch (event.kind) {
-                    case 'pressed':
-                        for (const l of this.keyListeners) l.keyPressed(ke);
+                    case KeyInputKind.Pressed:
+                        for (const l of this.keyListeners) {
+                            l.keyPressed(ke);
+                        }
                         break;
-                    case 'released':
-                        for (const l of this.keyListeners) l.keyReleased(ke);
+                    case KeyInputKind.Released:
+                        for (const l of this.keyListeners) {
+                            l.keyReleased(ke);
+                        }
                         break;
-                    case 'typed':
-                        for (const l of this.keyListeners) l.keyTyped(ke);
+                    case KeyInputKind.Typed:
+                        for (const l of this.keyListeners) {
+                            l.keyTyped(ke);
+                        }
                         break;
                 }
                 return;
             }
-            case 'wheel': {
+            case AwtInputType.Wheel: {
                 const mwe = new MouseWheelEvent(event.x, event.y, event.rotation);
-                for (const l of this.mouseWheelListeners) l.mouseWheelMoved(mwe);
+                for (const l of this.mouseWheelListeners) {
+                    l.mouseWheelMoved(mwe);
+                }
                 return;
             }
-            case 'focus': {
+            case AwtInputType.Focus: {
                 const fe = new FocusEvent();
                 for (const l of this.focusListeners) {
-                    if (event.gained) l.focusGained(fe);
-                    else l.focusLost(fe);
+                    if (event.gained) {
+                        l.focusGained(fe);
+                    } else {
+                        l.focusLost(fe);
+                    }
                 }
                 return;
             }
@@ -183,8 +210,11 @@ export class Component implements ImageObserver {
         this.detachInput = null;
         const canvas = this.$canvas;
         if (canvas !== null && cursorShownBy.get(canvas) === this) {
-            if (revealed !== null) cursorShownBy.set(canvas, revealed);
-            else cursorShownBy.delete(canvas);
+            if (revealed !== null) {
+                cursorShownBy.set(canvas, revealed);
+            } else {
+                cursorShownBy.delete(canvas);
+            }
             presentCursor(canvas, revealed?.$effectiveCursor() ?? null);
         }
         this.$canvas = null;
@@ -196,9 +226,12 @@ export class Component implements ImageObserver {
         return this.cursor ?? this.parent?.$effectiveCursor() ?? null;
     }
 
+    // Applies the current java.awt.Component cursor to the page drawable.
     private showCursor(cursor: Cursor | null): void {
         const canvas = this.$canvas;
-        if (canvas === null) return;
+        if (canvas === null) {
+            return;
+        }
         cursorShownBy.set(canvas, this);
         presentCursor(canvas, cursor);
     }
@@ -216,15 +249,22 @@ export class Component implements ImageObserver {
     // java.awt.Component.requestFocus()V
     requestFocus(): void {
         const canvas = this.$canvas;
-        if (canvas === null) return;
-        if (isPageCanvas(canvas)) canvas.focus();
-        else pageLink()?.post({ t: 'focus' });
+        if (canvas === null) {
+            return;
+        }
+        if (isPageCanvas(canvas)) {
+            canvas.focus();
+        } else {
+            pageLink()?.post({ t: PageMessage.Focus });
+        }
     }
 
     /** Internal helper used when browser fullscreen exits (e.g. Escape) so clients revert cleanly. */
     $dispatchFocusLost(): void {
         const fe = new FocusEvent();
-        for (const l of this.focusListeners) l.focusLost(fe);
+        for (const l of this.focusListeners) {
+            l.focusLost(fe);
+        }
     }
 
     /** Internal helper to update component logical bounds without resizing the backing DOM canvas. */
@@ -276,7 +316,9 @@ export class Component implements ImageObserver {
 
     // java.awt.Component.prepareImage(Ljava/awt/Image;Ljava/awt/image/ImageObserver;)Z
     prepareImage(img: Image | null, observer: ImageObserver | null): boolean {
-        if (img === null) return true;
+        if (img === null) {
+            return true;
+        }
         return img.prepare(observer);
     }
 
@@ -293,7 +335,8 @@ export class Component implements ImageObserver {
     }
 
     // java.awt.Component.paint(Ljava/awt/Graphics;)V
-    paint(_g: Graphics | null): void | Promise<void> {}
+    paint(_g: Graphics | null): void | Promise<void> {
+    }
     // java.awt.Component.update(Ljava/awt/Graphics;)V
     update(g: Graphics | null): void | Promise<void> {
         return this.paint(g);
@@ -310,7 +353,7 @@ export class Component implements ImageObserver {
             this.$canvas.width = this.compWidth;
             this.$canvas.height = this.compHeight;
             if (!isPageCanvas(this.$canvas)) {
-                pageLink()?.post({ t: 'canvas-size', width: this.compWidth, height: this.compHeight });
+                pageLink()?.post({ t: PageMessage.CanvasSize, width: this.compWidth, height: this.compHeight });
             }
             notifyCanvasResized(this.$canvas);
         }
@@ -326,7 +369,8 @@ export class Component implements ImageObserver {
 
     // java.awt.Component.setLocation(II)V
     setLocation(x: number, y: number): void {
-        this.x = x; this.y = y;
+        this.x = x;
+        this.y = y;
     }
 
     // java.awt.Component.getX()I
@@ -351,14 +395,16 @@ export class Component implements ImageObserver {
 
     // The host routes the canvas's key events directly to its AWT listeners.
     // java.awt.Component.setFocusTraversalKeysEnabled(Z)V
-    setFocusTraversalKeysEnabled(_enabled: boolean): void {}
+    setFocusTraversalKeysEnabled(_enabled: boolean): void {
+    }
     // java.awt.Component.setBounds(IIII)V
     setBounds(x: number, y: number, width: number, height: number): void {
         this.setLocation(x, y);
         this.setSize(width, height);
     }
     // java.awt.Component.setBackground(Ljava/awt/Color;)V
-    setBackground(_c: Color | null): void {}
+    setBackground(_c: Color | null): void {
+    }
     // java.awt.Component.getTreeLock()Ljava/lang/Object;
     getTreeLock(): object {
         return Component.TREE_LOCK;
@@ -371,9 +417,14 @@ export class Component implements ImageObserver {
     // java.awt.Component.setVisible(Z)V
     setVisible(visible: boolean): void {
         this.showing = visible;
-        if (this.$canvas === null) return;
-        if (isPageCanvas(this.$canvas)) this.$canvas.hidden = !visible;
-        else pageLink()?.post({ t: 'visible', on: visible });
+        if (this.$canvas === null) {
+            return;
+        }
+        if (isPageCanvas(this.$canvas)) {
+            this.$canvas.hidden = !visible;
+        } else {
+            pageLink()?.post({ t: PageMessage.Visible, on: visible });
+        }
     }
     // java.awt.Component.isShowing()Z
     isShowing(): boolean {
@@ -381,7 +432,9 @@ export class Component implements ImageObserver {
     }
     // java.awt.Component.isDisplayable()Z
     isDisplayable(): boolean {
-        if (this.$canvas === null) return this.showing;
+        if (this.$canvas === null) {
+            return this.showing;
+        }
         return isPageCanvas(this.$canvas) ? this.$canvas.isConnected : this.showing;
     }
     // java.awt.Component.setIgnoreRepaint(Z)V
@@ -391,47 +444,67 @@ export class Component implements ImageObserver {
 
     // java.awt.Component.addFocusListener(Ljava/awt/event/FocusListener;)V
     addFocusListener(l: FocusListener | null): void {
-        if (l) this.focusListeners.push(l);
+        if (l) {
+            this.focusListeners.push(l);
+        }
     }
     // java.awt.Component.removeFocusListener(Ljava/awt/event/FocusListener;)V
     removeFocusListener(l: FocusListener | null): void {
         const idx = l ? this.focusListeners.indexOf(l) : -1;
-        if (idx !== -1) this.focusListeners.splice(idx, 1);
+        if (idx !== -1) {
+            this.focusListeners.splice(idx, 1);
+        }
     }
     // java.awt.Component.addKeyListener(Ljava/awt/event/KeyListener;)V
     addKeyListener(l: KeyListener | null): void {
-        if (l) this.keyListeners.push(l);
+        if (l) {
+            this.keyListeners.push(l);
+        }
     }
     // java.awt.Component.removeKeyListener(Ljava/awt/event/KeyListener;)V
     removeKeyListener(l: KeyListener | null): void {
         const idx = l ? this.keyListeners.indexOf(l) : -1;
-        if (idx !== -1) this.keyListeners.splice(idx, 1);
+        if (idx !== -1) {
+            this.keyListeners.splice(idx, 1);
+        }
     }
     // java.awt.Component.addMouseListener(Ljava/awt/event/MouseListener;)V
     addMouseListener(l: MouseListener | null): void {
-        if (l) this.mouseListeners.push(l);
+        if (l) {
+            this.mouseListeners.push(l);
+        }
     }
     // java.awt.Component.removeMouseListener(Ljava/awt/event/MouseListener;)V
     removeMouseListener(l: MouseListener | null): void {
         const idx = l ? this.mouseListeners.indexOf(l) : -1;
-        if (idx !== -1) this.mouseListeners.splice(idx, 1);
+        if (idx !== -1) {
+            this.mouseListeners.splice(idx, 1);
+        }
     }
     // java.awt.Component.addMouseMotionListener(Ljava/awt/event/MouseMotionListener;)V
     addMouseMotionListener(l: MouseMotionListener | null): void {
-        if (l) this.mouseMotionListeners.push(l);
+        if (l) {
+            this.mouseMotionListeners.push(l);
+        }
     }
     // java.awt.Component.removeMouseMotionListener(Ljava/awt/event/MouseMotionListener;)V
     removeMouseMotionListener(l: MouseMotionListener | null): void {
         const idx = l ? this.mouseMotionListeners.indexOf(l) : -1;
-        if (idx !== -1) this.mouseMotionListeners.splice(idx, 1);
+        if (idx !== -1) {
+            this.mouseMotionListeners.splice(idx, 1);
+        }
     }
     // java.awt.Component.addMouseWheelListener(Ljava/awt/event/MouseWheelListener;)V
     addMouseWheelListener(l: MouseWheelListener | null): void {
-        if (l) this.mouseWheelListeners.push(l);
+        if (l) {
+            this.mouseWheelListeners.push(l);
+        }
     }
     // java.awt.Component.removeMouseWheelListener(Ljava/awt/event/MouseWheelListener;)V
     removeMouseWheelListener(l: MouseWheelListener | null): void {
         const idx = l ? this.mouseWheelListeners.indexOf(l) : -1;
-        if (idx !== -1) this.mouseWheelListeners.splice(idx, 1);
+        if (idx !== -1) {
+            this.mouseWheelListeners.splice(idx, 1);
+        }
     }
 }

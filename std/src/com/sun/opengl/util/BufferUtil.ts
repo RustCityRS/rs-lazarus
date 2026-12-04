@@ -10,7 +10,8 @@ import type ShortBuffer from '../../../../java/nio/ShortBuffer';
 // The client passes ByteBuffer.wrap(byte[]) at position 0, so it never gets here; the port is complete anyway.
 export default class BufferUtil {
     // com.sun.opengl.util.BufferUtil.<init>() was removed by ProGuard; the class is static-only.
-    private constructor() {}
+    private constructor() {
+    }
 
     // com.sun.opengl.util.BufferUtil.newByteBuffer(I)Ljava/nio/ByteBuffer;
     static newByteBuffer(numElements: number): ByteBuffer {

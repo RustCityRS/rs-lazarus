@@ -23,7 +23,9 @@ export class ClientVertexRanges {
 
     get(source: Buffer): DrawRange | undefined {
         for (let i = 0; i < this.size; i++) {
-            if (this.entries[i].source === source) return this.entries[i];
+            if (this.entries[i].source === source) {
+                return this.entries[i];
+            }
         }
         return undefined;
     }

@@ -41,7 +41,9 @@ export default class FloatBuffer extends Buffer {
 
     // java.nio.FloatBuffer.allocate(I)Ljava/nio/FloatBuffer;
     static allocate(capacity: number): FloatBuffer {
-        if (capacity < 0) throw createCapacityException(capacity);
+        if (capacity < 0) {
+            throw createCapacityException(capacity);
+        }
         const hb = new Float32Array(capacity);
         return new FloatBuffer(-1, 0, capacity, capacity, hb, 0, new DataView(hb.buffer, hb.byteOffset, hb.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false, false);
     }
@@ -60,7 +62,9 @@ export default class FloatBuffer extends Buffer {
         // new HeapFloatBuffer(buf, off, len) is Buffer(-1, off, off + len, buf.length); wrap rethrows the
         // IllegalArgumentException of its limit/position checks as IndexOutOfBoundsException.
         const lim = (offset + length) | 0;
-        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) throw indexOutOfBounds();
+        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) {
+            throw indexOutOfBounds();
+        }
         return new FloatBuffer(-1, offset, lim, buf.length, buf, 0, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false, false);
     }
 
@@ -80,7 +84,9 @@ export default class FloatBuffer extends Buffer {
     get(index: number): number;
     // Implements the java.nio.FloatBuffer.get overloads above.
     get(index?: number): number {
-        if (index === undefined) return this.data.getFloat32(this.ix(this.nextGetIndex()), !this.bigEndian);
+        if (index === undefined) {
+            return this.data.getFloat32(this.ix(this.nextGetIndex()), !this.bigEndian);
+        }
         return this.data.getFloat32(this.ix(this.checkIndex(index)), !this.bigEndian);
     }
 
@@ -99,12 +105,19 @@ export default class FloatBuffer extends Buffer {
     // Implements the java.nio.FloatBuffer.put overloads above.
     put(a: number | Float32Array | FloatBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
-            if (this.readOnly) throw new ReadOnlyBufferException();
-            if (b === undefined) this.data.setFloat32(this.ix(this.nextPutIndex()), a, !this.bigEndian);
-            else this.data.setFloat32(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            if (this.readOnly) {
+                throw new ReadOnlyBufferException();
+            }
+            if (b === undefined) {
+                this.data.setFloat32(this.ix(this.nextPutIndex()), a, !this.bigEndian);
+            } else {
+                this.data.setFloat32(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            }
             return this;
         }
-        if (a instanceof FloatBuffer) return this.putBuffer(a);
+        if (a instanceof FloatBuffer) {
+            return this.putBuffer(a);
+        }
         if (b === undefined || c === undefined) {
             const src = requireNonNull(a);
             return this.putArray(src, 0, src.length);
@@ -114,11 +127,15 @@ export default class FloatBuffer extends Buffer {
 
     // java.nio.FloatBuffer.put([FII)Ljava/nio/FloatBuffer;
     private putArray(src: Float32Array | null, offset: number, length: number): this {
-        if (this.readOnly) throw new ReadOnlyBufferException();
+        if (this.readOnly) {
+            throw new ReadOnlyBufferException();
+        }
         const array = requireNonNull(src);
         checkFromIndexSize(offset, length, array.length);
         const pos = this.position();
-        if (length > this.limit() - pos) throw new BufferOverflowException();
+        if (length > this.limit() - pos) {
+            throw new BufferOverflowException();
+        }
         const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 4, length * 4);
         copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 4);
         this.position(pos + length);
@@ -129,16 +146,24 @@ export default class FloatBuffer extends Buffer {
     private putBuffer(src: FloatBuffer): this {
         // java.nio.HeapFloatBufferR.put(Ljava/nio/FloatBuffer;)Ljava/nio/FloatBuffer; throws before the same-buffer
         // check; the read-only views inherit FloatBuffer.put and check src == this first.
-        if (this.readOnly && this.hb !== null) throw new ReadOnlyBufferException();
-        if (src === this) throw createSameBufferException();
-        if (this.readOnly) throw new ReadOnlyBufferException();
+        if (this.readOnly && this.hb !== null) {
+            throw new ReadOnlyBufferException();
+        }
+        if (src === this) {
+            throw createSameBufferException();
+        }
+        if (this.readOnly) {
+            throw new ReadOnlyBufferException();
+        }
         const srcPos = src.position();
         const srcLim = src.limit();
         const srcRem = srcPos <= srcLim ? srcLim - srcPos : 0;
         const pos = this.position();
         const lim = this.limit();
         const rem = pos <= lim ? lim - pos : 0;
-        if (srcRem > rem) throw new BufferOverflowException();
+        if (srcRem > rem) {
+            throw new BufferOverflowException();
+        }
         // java.nio.FloatBuffer.putBuffer(ILjava/nio/FloatBuffer;II)V: copyMemory, or copySwapMemory when the orders differ
         const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 2).slice();
         copyElements(elements, !src.bigEndian, this.data, this.ix(pos), !this.bigEndian, 4);
@@ -169,15 +194,23 @@ export default class FloatBuffer extends Buffer {
 
     // java.nio.FloatBuffer.array()[F
     array(): Float32Array {
-        if (this.hb === null) throw unsupportedOperation();
-        if (this.readOnly) throw new ReadOnlyBufferException();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
+        if (this.readOnly) {
+            throw new ReadOnlyBufferException();
+        }
         return this.hb;
     }
 
     // java.nio.FloatBuffer.arrayOffset()I
     arrayOffset(): number {
-        if (this.hb === null) throw unsupportedOperation();
-        if (this.readOnly) throw new ReadOnlyBufferException();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
+        if (this.readOnly) {
+            throw new ReadOnlyBufferException();
+        }
         return this.offset;
     }
 

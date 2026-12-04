@@ -6,8 +6,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use lazarus_cfg::{StructuredStmt, structure_method};
-use lazarus_classfile::ClassFile;
-use lazarus_ir::{InvokeKind, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator};
+use lazarus_classfile::{ClassFile, MemberRef};
+use lazarus_ir::{InvokeKind, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator};
+
+mod fresh;
+#[cfg(test)]
+mod tests;
 
 /// declaring class, name, descriptor
 pub type FieldKey = (String, String, String);
@@ -176,8 +180,35 @@ pub fn find_field_facts(
         }
     }
 
+    // A finalizer may receive an instance whose constructor threw. Its inherited
+    // fields must also have their JVM defaults on that path.
+    let finalizers: HashSet<_> = classes
+        .iter()
+        .filter(|cf| {
+            cf.methods
+                .iter()
+                .any(|m| m.name == "finalize" && m.descriptor == "()V")
+        })
+        .map(|cf| &cf.this_class)
+        .collect();
+    let mut may_finalize = HashSet::new();
+    if !finalizers.is_empty() {
+        for cf in classes {
+            let hierarchy =
+                std::iter::successors(Some(&cf.this_class), |cls| declared.supers.get(*cls))
+                    .take(classes.len() + 1);
+            if hierarchy.clone().any(|cls| finalizers.contains(cls)) {
+                may_finalize.extend(hierarchy);
+            }
+        }
+    }
+    let constructors = fresh::FreshConstructors::new(classes, lifted_by_class);
     for (cf, irs) in classes.iter().zip(lifted_by_class) {
-        if cf.access_flags.is_interface() || optional_ctor.contains(&cf.this_class) {
+        if cf.access_flags.is_interface()
+            || jni.contains(&cf.this_class)
+            || optional_ctor.contains(&cf.this_class)
+            || may_finalize.contains(&cf.this_class)
+        {
             continue;
         }
         let Some(desc) = native_ctor.get(&cf.this_class) else {
@@ -200,109 +231,138 @@ pub fn find_field_facts(
         }
         facts
             .ctor_assigned
-            .extend(assigned_first(ir, &own, &declared));
+            .extend(assigned_first(ir, &own, &declared, &constructors));
     }
     facts
 }
 
-/// The fields of `own` the constructor `ir` assigns, straight from its entry, before reading
-/// them or letting `this` out where other code could read them.
+/// Take declaration candidates from unconditional statements in the emitted constructor.
 fn assigned_first(
     ir: &IrMethod,
     own: &HashSet<FieldKey>,
     declared: &Declared,
+    constructors: &fresh::FreshConstructors<'_>,
 ) -> HashSet<FieldKey> {
+    let structured = structure_method(ir);
+    let blocks: HashMap<_, _> = ir.blocks.iter().map(|b| (b.id, b)).collect();
     let mut assigned = HashSet::new();
-    let Some(entry) = ir.blocks.first() else {
-        return assigned;
-    };
-    // The entry runs once, unguarded, at the top of the emitted body.
-    let reentered = ir.blocks.iter().any(|b| {
-        b.terminator.successors().contains(&entry.id)
-            || b.exception_edges
-                .iter()
-                .any(|e| e.handler_block == entry.id)
-    });
-    if reentered
-        || !entry.exception_edges.is_empty()
-        || matches!(
-            structure_method(ir).as_slice(),
-            [StructuredStmt::Dispatch { .. }]
-        )
-    {
-        return assigned;
-    }
-    let mut scan = Scan {
-        own,
-        declared,
-        assigned: HashSet::new(),
-        early: HashSet::new(),
-        escapes: false,
-    };
-    for s in &entry.stmts {
-        let target = match s {
-            IrStmt::PutField {
-                receiver: IrExpr::This(_),
-                field,
-                value,
-            } => {
-                scan.expr(value);
-                declared
-                    .resolve(&field.owner, &field.name, &field.descriptor)
-                    .filter(|k| own.contains(k))
-            }
-            other => {
-                for e in stmt_exprs(other) {
-                    scan.expr(e);
-                }
-                None
-            }
+    for stmt in &structured {
+        let StructuredStmt::Ir(IrStmt::PutField {
+            receiver: IrExpr::This(_),
+            field,
+            ..
+        }) = stmt
+        else {
+            continue;
         };
-        if scan.escapes {
-            break;
-        }
-        if let Some(k) = target
-            && !scan.early.contains(&k)
-        {
-            scan.assigned.insert(k);
+        let Some(target) = declared.resolve(&field.owner, &field.name, &field.descriptor) else {
+            continue;
+        };
+        let before = BeforeAssignment {
+            target: &target,
+            declared,
+            constructors,
+        };
+        if own.contains(&target) && !assigned.contains(&target) && before.check(ir, &blocks) {
+            assigned.insert(target);
         }
     }
-    assigned = scan.assigned;
     assigned
 }
 
-struct Scan<'a> {
-    own: &'a HashSet<FieldKey>,
+/// Explore only paths where the field still holds its JVM default. Once a store
+/// succeeds, that path is finished. A handler can run even if the RHS threw.
+struct BeforeAssignment<'a, 'm> {
+    target: &'a FieldKey,
     declared: &'a Declared,
-    assigned: HashSet<FieldKey>,
-    /// read before being assigned
-    early: HashSet<FieldKey>,
-    /// `this` reached code that could read any field
-    escapes: bool,
+    constructors: &'a fresh::FreshConstructors<'m>,
 }
 
-impl Scan<'_> {
-    fn read(&mut self, field: &lazarus_classfile::MemberRef) {
-        if let Some(k) = self
-            .declared
-            .resolve(&field.owner, &field.name, &field.descriptor)
-            && self.own.contains(&k)
-            && !self.assigned.contains(&k)
-        {
-            self.early.insert(k);
+impl BeforeAssignment<'_, '_> {
+    fn check(&self, ir: &IrMethod, blocks: &HashMap<u32, &IrBlock>) -> bool {
+        let mut pending = vec![ir.blocks[0].id];
+        let mut seen = HashSet::new();
+        let mut found = false;
+        'path: while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(block) = blocks.get(&id) else {
+                return false;
+            };
+            pending.extend(block.exception_edges.iter().map(|edge| edge.handler_block));
+            for stmt in &block.stmts {
+                if let IrStmt::PutField {
+                    receiver: IrExpr::This(_),
+                    field,
+                    value,
+                } = stmt
+                {
+                    if self.is_target(field) {
+                        if !self.safe_rhs(value) {
+                            return false;
+                        }
+                        found = true;
+                        continue 'path;
+                    }
+                    if !self.safe_expr(value) {
+                        return false;
+                    }
+                } else if !stmt_exprs(stmt).into_iter().all(|e| self.safe_expr(e)) {
+                    return false;
+                }
+            }
+            if matches!(block.terminator, IrTerminator::Return(_))
+                || !term_exprs(&block.terminator)
+                    .into_iter()
+                    .all(|e| self.safe_expr(e))
+            {
+                return false;
+            }
+            pending.extend(block.terminator.successors());
         }
+        found
     }
 
-    fn expr(&mut self, e: &IrExpr) {
-        match e {
-            IrExpr::This(_) => self.escapes = true,
+    fn is_target(&self, field: &MemberRef) -> bool {
+        field.name == self.target.1
+            && field.descriptor == self.target.2
+            && self
+                .declared
+                .resolve(&field.owner, &field.name, &field.descriptor)
+                .as_ref()
+                == Some(self.target)
+    }
+
+    fn safe_rhs(&self, value: &IrExpr) -> bool {
+        if let IrExpr::NewObject {
+            class,
+            ctor_desc,
+            args,
+        } = value
+            && args.iter().any(|a| matches!(a, IrExpr::This(_)))
+        {
+            return args
+                .iter()
+                .all(|a| matches!(a, IrExpr::This(_)) || self.safe_expr(a))
+                && self.constructors.can_capture(class, ctor_desc, self.target);
+        }
+        self.safe_expr(value)
+    }
+
+    fn safe_expr(&self, expr: &IrExpr) -> bool {
+        match expr {
+            // An alias or an unknown call can observe the JVM default.
+            IrExpr::This(_) => false,
             IrExpr::GetField {
                 receiver, field, ..
             }
             | IrExpr::PostIncField {
                 receiver, field, ..
-            } if matches!(receiver.as_ref(), IrExpr::This(_)) => self.read(field),
-            // the superclass constructor runs before this class's fields exist
+            } => {
+                !self.is_target(field)
+                    && (matches!(receiver.as_ref(), IrExpr::This(_)) || self.safe_expr(receiver))
+            }
             IrExpr::Invoke {
                 kind: InvokeKind::Special,
                 method,
@@ -310,15 +370,17 @@ impl Scan<'_> {
                 args,
                 ..
             } if method.name == "<init>" && matches!(r.as_ref(), IrExpr::This(_)) => {
-                for a in args {
-                    self.expr(a);
-                }
+                args.iter().all(|a| self.safe_expr(a))
+                    && ((method.owner == "java/lang/Object" && method.descriptor == "()V")
+                        || self.constructors.can_run_super(
+                            &method.owner,
+                            &method.descriptor,
+                            self.target,
+                        ))
             }
-            _ => {
-                for c in children(e) {
-                    self.expr(c);
-                }
-            }
+            _ => children(expr)
+                .into_iter()
+                .all(|child| self.safe_expr(child)),
         }
     }
 }

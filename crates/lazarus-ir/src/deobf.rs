@@ -21,6 +21,7 @@ use crate::types::{
     IrTerminator, IrType, LocalVar, StackReg,
 };
 
+mod comparisons;
 mod dead_stores;
 mod discarded_reads;
 mod field_multipliers;
@@ -9905,6 +9906,98 @@ pub fn find_non_null_signatures(
     hoisted_field_inits: HashMap<StaticFieldKey, IrExpr>,
     single_native_ctors: &HashSet<String>,
 ) -> NonNullSigs {
+    // Without an emitter's control-flow proof, use the constructor entry prefix.
+    let mut declared_instance_ref_fields: HashMap<String, HashSet<StaticFieldKey>> = HashMap::new();
+    for cf in classes {
+        for f in &cf.fields {
+            if f.access_flags.is_static() {
+                continue;
+            }
+            let is_ref = f.descriptor.starts_with('[')
+                || (f.descriptor.starts_with('L') && f.descriptor != "Ljava/lang/Object;");
+            if !is_ref {
+                continue;
+            }
+            let fkey = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+            if !hoisted_field_inits.contains_key(&fkey) {
+                declared_instance_ref_fields
+                    .entry(cf.this_class.clone())
+                    .or_default()
+                    .insert(fkey);
+            }
+        }
+    }
+
+    let mut assigned = HashSet::new();
+    for m in methods {
+        if m.method_name != "<init>"
+            || !single_native_ctors.contains(&m.class_name)
+            || m.blocks.is_empty()
+        {
+            continue;
+        }
+        let Some(class_fields) = declared_instance_ref_fields.get(&m.class_name) else {
+            continue;
+        };
+        let entry = &m.blocks[0];
+        if !entry.exception_edges.is_empty() {
+            continue;
+        }
+        let entry_has_pred = m.blocks.iter().any(|b| {
+            b.terminator.successors().contains(&entry.id)
+                || b.exception_edges
+                    .iter()
+                    .any(|e| e.handler_block == entry.id)
+        });
+        if entry_has_pred {
+            continue;
+        }
+
+        let mut seen_this_call = false;
+        let mut read_before_write = HashSet::new();
+        for s in &entry.stmts {
+            collect_all_field_reads_stmt(s, class_fields, hierarchy, &mut read_before_write);
+            if let IrStmt::PutField {
+                receiver: IrExpr::This(_),
+                field,
+                ..
+            } = s
+                && field.owner == m.class_name
+                && !seen_this_call
+            {
+                let fkey = (
+                    field.owner.clone(),
+                    field.name.clone(),
+                    field.descriptor.clone(),
+                );
+                if class_fields.contains(&fkey) && !read_before_write.contains(&fkey) {
+                    assigned.insert(fkey);
+                }
+            }
+            if stmt_calls_method_on_this(s) {
+                seen_this_call = true;
+            }
+        }
+    }
+
+    find_non_null_signatures_with_ctor_fields(
+        classes,
+        methods,
+        hierarchy,
+        hoisted_field_inits,
+        &assigned,
+    )
+}
+
+/// Infers reference nullability when the caller has already identified the instance fields
+/// assigned before their JVM default can be observed. Every write still participates in inference.
+pub fn find_non_null_signatures_with_ctor_fields<'a>(
+    classes: &[ClassFile],
+    methods: &[IrMethod],
+    hierarchy: &ClassHierarchy,
+    hoisted_field_inits: HashMap<StaticFieldKey, IrExpr>,
+    ctor_assigned: impl IntoIterator<Item = &'a StaticFieldKey>,
+) -> NonNullSigs {
     let closed_methods = find_closed_internal_methods(classes, hierarchy);
 
     // Track which closed methods actually have >= 1 call site in the JAR
@@ -9919,6 +10012,7 @@ pub fn find_non_null_signatures(
                 collect_called_methods_stmt(s, &mut called_methods);
                 collect_field_null_facts_stmt(
                     s,
+                    hierarchy,
                     &mut field_write_counts,
                     &mut null_checked_fields,
                     &mut array_field_has_non_null_store,
@@ -9975,93 +10069,42 @@ pub fn find_non_null_signatures(
         .map(|(k, _)| k.clone())
         .collect();
 
-    // Also discover instance ref/array fields unconditionally initialized in the entry block of a
-    // `SingleNative` constructor (Category A: proven non-null writes like `this.shell = shell`,
-    // Category B: write-once fields loaded from a dense non-null lookup array like `SpotType.list`
-    // and never null-checked anywhere).
-    let mut declared_instance_ref_fields: HashMap<String, HashSet<StaticFieldKey>> = HashMap::new();
-    for cf in classes {
-        for f in &cf.fields {
-            if f.access_flags.is_static() {
-                continue;
-            }
-            let is_ref = f.descriptor.starts_with('[')
-                || (f.descriptor.starts_with('L') && f.descriptor != "Ljava/lang/Object;");
-            if !is_ref {
-                continue;
-            }
-            let fkey = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
-            if !hoisted_field_inits.contains_key(&fkey) {
-                declared_instance_ref_fields
-                    .entry(cf.this_class.clone())
-                    .or_default()
-                    .insert(fkey);
-            }
-        }
-    }
+    non_null_fields.extend(
+        ctor_assigned
+            .into_iter()
+            .filter(|key| {
+                let desc = key.2.as_str();
+                (desc.starts_with('[') || (desc.starts_with('L') && desc != "Ljava/lang/Object;"))
+                    && !hoisted_field_inits.contains_key(*key)
+            })
+            .cloned(),
+    );
 
-    let mut dense_array_ctor_fields: HashSet<StaticFieldKey> = HashSet::new();
-    for m in methods {
-        if m.method_name != "<init>"
-            || !single_native_ctors.contains(&m.class_name)
-            || m.blocks.is_empty()
-        {
-            continue;
-        }
-        let Some(class_fields) = declared_instance_ref_fields.get(&m.class_name) else {
-            continue;
-        };
-        let entry = &m.blocks[0];
-        if !entry.exception_edges.is_empty() {
-            continue;
-        }
-        let entry_has_pred = m.blocks.iter().any(|b| {
-            b.terminator.successors().contains(&entry.id)
-                || b.exception_edges
-                    .iter()
-                    .any(|e| e.handler_block == entry.id)
-        });
-        if entry_has_pred {
-            continue;
-        }
-
-        let mut seen_this_call = false;
-        let mut assigned_here: HashMap<StaticFieldKey, IrExpr> = HashMap::new();
-        let mut read_before_write = HashSet::new();
-        for s in &entry.stmts {
-            collect_all_field_reads_stmt(s, class_fields, hierarchy, &mut read_before_write);
+    // A write-once constructor field can also take a value from a dense lookup array.
+    let mut dense_array_ctor_fields = HashSet::new();
+    for entry in methods
+        .iter()
+        .filter(|m| m.method_name == "<init>")
+        .filter_map(|m| m.blocks.first())
+    {
+        for stmt in &entry.stmts {
             if let IrStmt::PutField {
                 receiver: IrExpr::This(_),
                 field,
-                value,
-            } = s
-                && field.owner == m.class_name
-                && !seen_this_call
+                value: IrExpr::ArrayLoad { array, .. },
+            } = stmt
             {
-                let fkey = (
-                    field.owner.clone(),
-                    field.name.clone(),
-                    field.descriptor.clone(),
-                );
-                if class_fields.contains(&fkey) && !read_before_write.contains(&fkey) {
-                    assigned_here.entry(fkey).or_insert_with(|| value.clone());
+                let fkey = discarded_reads::field_key(hierarchy, field);
+                if non_null_fields.contains(&fkey)
+                    && !hoisted_field_inits.contains_key(&fkey)
+                    && field_write_counts.get(&fkey) == Some(&1)
+                    && !null_checked_fields.contains(&fkey)
+                    && let Some(arr_key) = array_field_key(array)
+                    && array_field_has_non_null_store.contains(&arr_key)
+                    && !array_field_has_null_store.contains(&arr_key)
+                {
+                    dense_array_ctor_fields.insert(fkey);
                 }
-            }
-            if stmt_calls_method_on_this(s) {
-                seen_this_call = true;
-            }
-        }
-
-        for (fkey, init_val) in assigned_here {
-            non_null_fields.insert(fkey.clone());
-            if field_write_counts.get(&fkey).copied().unwrap_or(0) == 1
-                && !null_checked_fields.contains(&fkey)
-                && let IrExpr::ArrayLoad { array, .. } = &init_val
-                && let Some(arr_key) = array_field_key(array)
-                && array_field_has_non_null_store.contains(&arr_key)
-                && !array_field_has_null_store.contains(&arr_key)
-            {
-                dense_array_ctor_fields.insert(fkey);
             }
         }
     }
@@ -10091,11 +10134,7 @@ pub fn find_non_null_signatures(
                     match s {
                         IrStmt::PutField { field, value, .. }
                         | IrStmt::PutStatic { field, value } => {
-                            let fkey = (
-                                field.owner.clone(),
-                                field.name.clone(),
-                                field.descriptor.clone(),
-                            );
+                            let fkey = discarded_reads::field_key(hierarchy, field);
                             if non_null_fields.contains(&fkey)
                                 && !dense_array_ctor_fields.contains(&fkey)
                                 && !expr_is_definitely_non_null(
@@ -10423,6 +10462,7 @@ fn collect_field_null_facts_expr(e: &IrExpr, null_checked: &mut HashSet<StaticFi
 
 fn collect_field_null_facts_stmt(
     s: &IrStmt,
+    hierarchy: &ClassHierarchy,
     write_counts: &mut HashMap<StaticFieldKey, usize>,
     null_checked: &mut HashSet<StaticFieldKey>,
     arr_nn_stores: &mut HashSet<StaticFieldKey>,
@@ -10435,22 +10475,14 @@ fn collect_field_null_facts_stmt(
             value,
         } => {
             *write_counts
-                .entry((
-                    field.owner.clone(),
-                    field.name.clone(),
-                    field.descriptor.clone(),
-                ))
+                .entry(discarded_reads::field_key(hierarchy, field))
                 .or_default() += 1;
             collect_field_null_facts_expr(receiver, null_checked);
             collect_field_null_facts_expr(value, null_checked);
         }
         IrStmt::PutStatic { field, value } => {
             *write_counts
-                .entry((
-                    field.owner.clone(),
-                    field.name.clone(),
-                    field.descriptor.clone(),
-                ))
+                .entry(discarded_reads::field_key(hierarchy, field))
                 .or_default() += 1;
             collect_field_null_facts_expr(value, null_checked);
         }
@@ -10573,7 +10605,6 @@ pub fn is_known_non_null_jdk_method(owner: &str, name: &str) -> bool {
         | "java/lang/RuntimeException" => matches!(name, "toString" | "getClass"),
         "java/math/BigInteger" => matches!(name, "modPow" | "toByteArray" | "toString"),
         "java/net/InetAddress" => matches!(name, "getByName" | "getLocalHost" | "getHostName"),
-        "java/net/Socket" => matches!(name, "getInputStream" | "getOutputStream"),
         "java/net/URL" => matches!(name, "getHost" | "toString"),
         "java/io/File" => matches!(name, "getPath" | "getAbsolutePath"),
         "java/awt/Toolkit" => matches!(name, "getDefaultToolkit" | "createImage"),
@@ -11411,6 +11442,7 @@ fn inline_wrappers_term(
 /// - Collapses `~(~x)` -> `x`, `-(-x)` -> `x`, `x - (-C)` -> `x + C`, `x + (-C)` -> `x - C`,
 ///   `x - (-y)` -> `x + y`, `x + (-y)` -> `x - y`, `(-x) + y` -> `y - x` (when pure)
 /// - Folds pure integer/long constant arithmetic and associative constant offsets
+/// - Puts reference and numeric literals on the right of comparisons
 pub fn simplify_int_obfuscations(method: &mut IrMethod) -> bool {
     let mut changed = false;
     for b in &mut method.blocks {
@@ -12202,27 +12234,6 @@ fn simplify_int_cond(c: &mut IrCondition) -> bool {
                 }
                 changed = true;
             }
-
-            // 3. Canonicalize `Const op non_const` -> `non_const flip(op) Const` (pure constant on lhs has no side effects)
-            if matches!(lhs, IrExpr::IntConst(_)) && !matches!(rhs, IrExpr::IntConst(_)) {
-                std::mem::swap(lhs, rhs);
-                *op = flip_cmp(*op);
-                changed = true;
-            }
-            if matches!(rhs, IrExpr::IntConst(0))
-                && let IrExpr::BinOp {
-                    op: BinOp::LCmp,
-                    lhs: la,
-                    rhs: lb,
-                    ..
-                } = lhs
-                && matches!(la.as_ref(), IrExpr::LongConst(_))
-                && !matches!(lb.as_ref(), IrExpr::LongConst(_))
-            {
-                std::mem::swap(la, lb);
-                *op = flip_cmp(*op);
-                changed = true;
-            }
         }
         IrCondition::RefCmp { lhs, rhs, .. } => {
             changed |= simplify_int_expr(lhs);
@@ -12236,6 +12247,7 @@ fn simplify_int_cond(c: &mut IrCondition) -> bool {
             changed |= simplify_int_cond(b);
         }
     }
+    changed |= comparisons::put_literal_on_right(c);
     changed
 }
 

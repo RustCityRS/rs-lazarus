@@ -44,7 +44,8 @@ test('native code reads and writes the original JVM bits of decoded fields', () 
         cycle = 0n;
         name = 'ground';
     }
-    class NativeGround extends Ground {}
+    class NativeGround extends Ground {
+    }
     registerJniClass(Ground, 'test/Ground', {
         fields: {
             'd:I': ['tileSize', 3, -1431655765],

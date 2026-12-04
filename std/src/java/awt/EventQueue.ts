@@ -43,5 +43,6 @@ export class EventQueue {
     }
 
     // java.awt.EventQueue.postEvent(Ljava/awt/AWTEvent;)V
-    postEvent(_event: AWTEvent | null): void {}
+    postEvent(_event: AWTEvent | null): void {
+    }
 }

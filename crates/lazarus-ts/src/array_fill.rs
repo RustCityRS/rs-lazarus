@@ -257,7 +257,7 @@ impl MethodEmitCtx<'_> {
         }
         for store in &fill.stores {
             let target = self.emit_raw_array(store.array, &store.array.ty())?;
-            let val = self.emit_expr_as_ir_type(store.value, &store.elem.to_ir_type())?;
+            let val = self.emit_array_element(store.value, store.elem, false)?;
             let value = match (store.elem, store.value) {
                 (ArrayElemType::Boolean, IrExpr::IntConst(n)) => (n & 1).to_string(),
                 (ArrayElemType::Boolean, _) => format!("({val}) & 1"),

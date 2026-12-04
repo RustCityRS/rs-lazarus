@@ -1,4 +1,4 @@
-import { StringOps } from '../../jvm/string';
+import { requireNonNull, StringOps } from '../../jvm';
 
 // java.lang.StringBuffer
 export class StringBuffer {
@@ -8,6 +8,34 @@ export class StringBuffer {
     // java.lang.StringBuffer.<init>(I)V
     constructor(initial?: string | number | null) {
         this.buf = typeof initial === 'string' ? initial : '';
+    }
+
+    // java.lang.StringBuffer.insert(IC)Ljava/lang/StringBuffer;
+    // java.lang.StringBuffer.insert(ILjava/lang/String;)Ljava/lang/StringBuffer;
+    insert(index: number, value: string | number | null): this {
+        if (index < 0 || index > this.buf.length) {
+            throw new RangeError('StringIndexOutOfBoundsException');
+        }
+        this.buf = this.buf.slice(0, index) + (typeof value === 'number' ? String.fromCharCode(value) : String(value)) + this.buf.slice(index);
+        return this;
+    }
+
+    // java.lang.StringBuffer.indexOf(Ljava/lang/String;)I
+    indexOf(text: string | null): number {
+        return this.buf.indexOf(requireNonNull(text));
+    }
+
+    // java.lang.StringBuffer.substring(I)Ljava/lang/String;
+    // java.lang.StringBuffer.substring(II)Ljava/lang/String;
+    substring(start: number, end = this.buf.length): string {
+        return StringOps.substringRange(this.buf, start, end);
+    }
+
+    // java.lang.StringBuffer.deleteCharAt(I)Ljava/lang/StringBuilder;
+    deleteCharAt(index: number): this {
+        this.charAt(index);
+        this.buf = this.buf.slice(0, index) + this.buf.slice(index + 1);
+        return this;
     }
 
     // java.lang.StringBuffer.append(Ljava/lang/Object;)Ljava/lang/StringBuffer;
@@ -55,7 +83,9 @@ export class StringBuffer {
 
     // java.lang.StringBuffer.setLength(I)V
     setLength(length: number): void {
-        if (length < 0) throw new RangeError('StringIndexOutOfBoundsException');
+        if (length < 0) {
+            throw new RangeError('StringIndexOutOfBoundsException');
+        }
         this.buf = length <= this.buf.length ? this.buf.slice(0, length) : this.buf.padEnd(length, '\0');
     }
 

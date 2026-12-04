@@ -58,9 +58,13 @@ export default class ClassicBloom {
         const groups = this.bindGroups;
         for (let i = 0; i < groups.length; i++) {
             const entry = groups[i];
-            if (entry.buffer === buffer && entry.source === source && entry.glow === glow) return entry.group;
+            if (entry.buffer === buffer && entry.source === source && entry.glow === glow) {
+                return entry.group;
+            }
         }
-        if (groups.length >= 32) groups.length = 0;
+        if (groups.length >= 32) {
+            groups.length = 0;
+        }
         const group = this.gpu.device.createBindGroup({
             layout: this.layout,
             entries: [
@@ -76,7 +80,9 @@ export default class ClassicBloom {
 
     private texture(index: number, width: number, height: number): GPUTexture {
         const old = this.scratch[index];
-        if (old?.width === width && old.height === height) return old;
+        if (old?.width === width && old.height === height) {
+            return old;
+        }
         if (old) {
             this.gpu.retire(old);
             this.bindGroups.length = 0;
@@ -153,8 +159,12 @@ export default class ClassicBloom {
             const next = this.texture(index++, width, height);
             this.draw('downsample', source, source, next);
             source = next;
-            if (width > 256) width >>= 1;
-            if (height > 256) height >>= 1;
+            if (width > 256) {
+                width >>= 1;
+            }
+            if (height > 256) {
+                height >>= 1;
+            }
         }
         while (this.scratch.length > index) {
             const old = this.scratch.pop();
@@ -173,7 +183,9 @@ export default class ClassicBloom {
 
     dispose(): void {
         this.capture.dispose();
-        for (const target of this.scratch) this.gpu.retire(target);
+        for (const target of this.scratch) {
+            this.gpu.retire(target);
+        }
         this.scratch.length = 0;
         this.bindGroups.length = 0;
         this.uniformSlot = undefined;

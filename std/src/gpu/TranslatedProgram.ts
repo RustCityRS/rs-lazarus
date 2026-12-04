@@ -14,7 +14,16 @@ import type GlState from './GlState';
 export const PROGRAM_REGISTERS = 289;
 export const PROGRAM_REGISTER_FLOATS = PROGRAM_REGISTERS * 4;
 
-export type SamplerDimension = '2d' | 'cube' | '3d';
+export const enum ShaderStage {
+    Vertex,
+    Fragment,
+}
+
+export const enum SamplerDimension {
+    TwoD,
+    Cube,
+    ThreeD,
+}
 
 /** A vertex shader input: `let <name> = a<slot>` when the draw supplies that array, else the fallback. */
 export interface ProgramInput {

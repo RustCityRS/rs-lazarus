@@ -31,7 +31,12 @@ if (fs.existsSync(wasmDir)) {
     }
 }
 
-type WorkerEntry = { module: string; start: string; backend?: 'gl' | 'jagdx' };
+const enum WorkerBackend {
+    OpenGL,
+    DirectX,
+}
+
+type WorkerEntry = { module: string; start: string; backend?: WorkerBackend };
 
 /** Bakes a vendored runtime worker into client.js so the deployed applet needs no additional script URL. */
 async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> {
@@ -39,9 +44,9 @@ async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> 
     const first = entries[0];
     const entry = resolve(clientDir, 'src', '.' + first.start + '.' + process.pid + '.ts');
     const code = entries.map(({ module, start }) => `import { ${start} } from './${module}';`);
-    if (first.backend) {
-        code.push("import { listenForRenderer } from './std/gpu/worker/connection';");
-        const backends = entries.map(({ backend, start }) => `${backend}: ${start}`).join(', ');
+    if (first.backend !== undefined) {
+        code.push("import { RenderBackend, listenForRenderer } from './std/gpu/worker/connection';");
+        const backends = entries.map(({ backend, start }) => `[RenderBackend.${backend === WorkerBackend.OpenGL ? 'OpenGL' : 'DirectX'}]: ${start}`).join(', ');
         code.push(`listenForRenderer({ ${backends} });`);
     } else {
         code.push(`${first.start}();`);
@@ -67,8 +72,8 @@ async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> 
 const boot = fs.readFileSync(entrypoint, 'utf8');
 const hasGl = boot.includes('initJoglWebGpu') || boot.includes('JagglLibrary');
 const hasDx = boot.includes('JagdxLibrary');
-const dx: WorkerEntry = { module: 'std/gpu/dx/render-worker', start: 'runRenderWorker', backend: 'jagdx' };
-const gl: WorkerEntry = { module: 'std/gpu/gl/render-worker', start: 'runGlWorker', backend: 'gl' };
+const dx: WorkerEntry = { module: 'std/gpu/dx/render-worker', start: 'runRenderWorker', backend: WorkerBackend.DirectX };
+const gl: WorkerEntry = { module: 'std/gpu/gl/render-worker', start: 'runGlWorker', backend: WorkerBackend.OpenGL };
 const disk: WorkerEntry = { module: 'std/web/disk-worker', start: 'runDiskWorker' };
 const bakeGl = hasGl && fs.existsSync(resolve(clientDir, 'src', gl.module + '.ts'));
 const bakeDx = hasDx && fs.existsSync(resolve(clientDir, 'src', dx.module + '.ts'));

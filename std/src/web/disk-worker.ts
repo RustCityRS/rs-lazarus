@@ -7,6 +7,7 @@
 // loop free for OPFS file creation, deletion and periodic flushes.
 
 import {
+    DiskWorkerStatus,
     DONE,
     F64_OFFSET,
     F_POS,
@@ -67,10 +68,10 @@ export type DiskWorkerProgram = typeof runDiskWorker;
 
 async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> {
     if (!(await initOpfs(start.namespace, start.migrateFrom))) {
-        scope.postMessage({ t: 'failed' } satisfies DiskWorkerReply);
+        scope.postMessage({ t: DiskWorkerStatus.Failed } satisfies DiskWorkerReply);
         return;
     }
-    scope.postMessage({ t: 'ready', files: opfsListing() } satisfies DiskWorkerReply);
+    scope.postMessage({ t: DiskWorkerStatus.Ready, files: opfsListing() } satisfies DiskWorkerReply);
 
     const ctl = new Int32Array(start.ctl, 0, F64_OFFSET / 4);
     const f64 = new Float64Array(start.ctl, F64_OFFSET, 2);
@@ -178,7 +179,7 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                 ctl[FAILED] = 1;
             }
             Atomics.store(ctl, STATE, DONE);
-            if (batch) scope.postMessage({ t: 'wrote' });
+            if (batch) scope.postMessage({ t: DiskWorkerStatus.Wrote });
             served++;
         }
         await turn();

@@ -1,4 +1,4 @@
-import { pageLink } from '../../../web/page-link';
+import { PageMessage, pageLink } from '../../../web/page-link';
 import { DataFlavor } from './DataFlavor';
 import type { Transferable } from './Transferable';
 
@@ -37,9 +37,14 @@ export class Clipboard {
         } catch {
             return;
         }
-        if (typeof text !== 'string') return;
+        if (typeof text !== 'string') {
+            return;
+        }
         // a worker has no clipboard API: the page writes it
-        if (link !== null) link.post({ t: 'clipboard-write', text });
-        else navigator.clipboard.writeText(text).catch(() => {});
+        if (link !== null) {
+            link.post({ t: PageMessage.ClipboardWrite, text });
+        } else {
+            navigator.clipboard.writeText(text).catch(() => { });
+        }
     }
 }

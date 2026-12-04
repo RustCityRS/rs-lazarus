@@ -42,6 +42,7 @@ export class Field extends AccessibleObject {
         prop?: string,
         descriptor?: string,
         private readonly encoding?: FieldEncoding,
+        private readonly modifiers = 0,
     ) {
         super();
         this.declaringClass = declaringClass;
@@ -49,6 +50,11 @@ export class Field extends AccessibleObject {
         this.getter = getter;
         this.prop = prop;
         this.descriptor = descriptor;
+    }
+
+    // java.lang.reflect.Field.getName()Ljava/lang/String;
+    getName(): string {
+        return this.name;
     }
 
     // java.lang.reflect.Field.get(Ljava/lang/Object;)Ljava/lang/Object;
@@ -64,8 +70,12 @@ export class Field extends AccessibleObject {
 
     // java.lang.reflect.Field.set(Ljava/lang/Object;Ljava/lang/Object;)V
     set(obj: unknown, val: unknown): void {
-        if (this.prop === undefined || obj === null || typeof obj !== 'object') return;
-        if (this.descriptor !== 'I' && this.descriptor !== 'J') return;
+        if (this.prop === undefined || obj === null || typeof obj !== 'object') {
+            return;
+        }
+        if (this.descriptor !== 'I' && this.descriptor !== 'J') {
+            return;
+        }
         const raw = unboxReflectArg(val);
         const target = obj as Record<string, unknown>;
         if (this.descriptor === 'I' && typeof raw === 'number') {
@@ -94,7 +104,9 @@ export class Field extends AccessibleObject {
 
     // java.lang.reflect.Field.getLong(Ljava/lang/Object;)J
     getLong(obj: unknown): bigint {
-        if (this.descriptor === 'I') return BigInt(this.getInt(obj));
+        if (this.descriptor === 'I') {
+            return BigInt(this.getInt(obj));
+        }
         const value = this.descriptor === 'J' ? this.get(obj) : null;
         return typeof value === 'bigint' ? value : 0n;
     }
@@ -107,14 +119,20 @@ export class Field extends AccessibleObject {
     // java.lang.reflect.Field.getType()Ljava/lang/Class;
     getType(): Class {
         const d = this.descriptor;
-        if (d === undefined) return Class.forName('java.lang.Object');
-        if (d.startsWith('L')) return Class.forName(d.slice(1, -1).split('/').join('.'));
-        if (d.startsWith('[')) return Class.forName(d.split('/').join('.'));
-        return Class.forName(PRIMITIVE_TYPES[d] ?? 'java.lang.Object');
+        if (d === undefined) {
+            return Class.literal('java.lang.Object');
+        }
+        if (d.startsWith('L')) {
+            return Class.literal(d.slice(1, -1).split('/').join('.'));
+        }
+        if (d.startsWith('[')) {
+            return Class.literal(d.split('/').join('.'));
+        }
+        return Class.literal(PRIMITIVE_TYPES[d] ?? 'java.lang.Object');
     }
 
     // java.lang.reflect.Field.getModifiers()I
     getModifiers(): number {
-        return 0;
+        return this.modifiers;
     }
 }

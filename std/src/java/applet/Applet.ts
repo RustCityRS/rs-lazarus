@@ -1,4 +1,4 @@
-import { pageLink } from '../../web/page-link';
+import { PageMessage, pageLink } from '../../web/page-link';
 import { browserViewportSize, setPrimaryHostCanvas } from '../../web/awt-host';
 import { Container } from '../awt/Container';
 import type { Dimension } from '../awt/Dimension';
@@ -11,6 +11,7 @@ export class Applet extends Container {
     private codeBaseUrl: URL | null = null;
     private docBaseUrl: URL | null = null;
 
+    // Binds java.applet.Applet to the browser applet context and its parameter table.
     configureHost(
         canvas: HTMLCanvasElement,
         params: Record<string, string>,
@@ -33,24 +34,34 @@ export class Applet extends Container {
     }
 
     // java.applet.Applet.init()V
-    init(): void | Promise<void> {}
+    init(): void | Promise<void> {
+    }
     // java.applet.Applet.start()V
-    start(): void | Promise<void> {}
+    start(): void | Promise<void> {
+    }
     // java.applet.Applet.stop()V
-    stop(): void | Promise<void> {}
+    stop(): void | Promise<void> {
+    }
     // java.applet.Applet.destroy()V
-    destroy(): void | Promise<void> {}
+    destroy(): void | Promise<void> {
+    }
 
     // java.applet.Applet.getParameter(Ljava/lang/String;)Ljava/lang/String;
     getParameter(name: string | null): string | null {
-        if (name === null) return null;
+        if (name === null) {
+            return null;
+        }
         return this.appletParams.get(name) ?? null;
     }
 
     // java.applet.Applet.getCodeBase()Ljava/net/URL;
     getCodeBase(): URL | null {
-        if (this.codeBaseUrl !== null) return this.codeBaseUrl;
-        if (typeof location !== 'undefined') return new URL(location.href);
+        if (this.codeBaseUrl !== null) {
+            return this.codeBaseUrl;
+        }
+        if (typeof location !== 'undefined') {
+            return new URL(location.href);
+        }
         return new URL('http://localhost:8080/');
     }
 
@@ -63,9 +74,14 @@ export class Applet extends Container {
     getAppletContext(): AppletContext | null {
         return {
             showDocument: (url, target) => {
-                if (!url) return;
-                if (typeof window !== 'undefined') window.open(url.href, target ?? '_self');
-                else pageLink()?.post({ t: 'open', url: url.href, target: target ?? '_self' });
+                if (!url) {
+                    return;
+                }
+                if (typeof window !== 'undefined') {
+                    window.open(url.href, target ?? '_self');
+                } else {
+                    pageLink()?.post({ t: PageMessage.Open, url: url.href, target: target ?? '_self' });
+                }
             },
         };
     }

@@ -24,12 +24,18 @@ export interface WasmImage {
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
 /** PNG section 5.2: the file starts with the PNG signature. */
+export const enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
 export function isPng(bytes: Uint8Array): boolean {
     return bytes.length >= 8 && PNG_SIGNATURE.every((value, i) => bytes[i] === value);
 }
 
 /** An image the decoder rejects; ImageIO reports it as an IOException. */
-export class ImageDecodeError extends Error {}
+export class ImageDecodeError extends Error {
+}
 
 const ERRORS: Readonly<Record<number, string>> = {
     [-1]: 'Not enough memory for the image',
@@ -58,11 +64,17 @@ export class ImageWasm {
     }
 
     static async load(url = '/wasm/image-decode.wasm'): Promise<boolean> {
-        if (this.kernel !== null) return true;
-        if (typeof WebAssembly === 'undefined') return false;
+        if (this.kernel !== null) {
+            return true;
+        }
+        if (typeof WebAssembly === 'undefined') {
+            return false;
+        }
         try {
             const bytes = await wasmBytes(url);
-            if (bytes === null) return false;
+            if (bytes === null) {
+                return false;
+            }
             this.installModule(await WebAssembly.compile(bytes));
             return true;
         } catch {
@@ -76,23 +88,31 @@ export class ImageWasm {
     }
 
     /** Decodes a whole PNG (signature already checked) or JPEG file. Throws ImageDecodeError. */
-    static decode(bytes: Uint8Array, format: 'png' | 'jpeg', rgba: boolean): WasmImage {
+    static decode(bytes: Uint8Array, format: ImageFormat, rgba: boolean): WasmImage {
         const kernel = this.kernel;
-        if (kernel === null) throw new ImageDecodeError('image-decode.wasm is not loaded');
+        if (kernel === null) {
+            throw new ImageDecodeError('image-decode.wasm is not loaded');
+        }
         const at = kernel.input(bytes.length);
-        if (at === 0) throw new ImageDecodeError(ERRORS[-1]);
+        if (at === 0) {
+            throw new ImageDecodeError(ERRORS[-1]);
+        }
         new Uint8Array(kernel.memory.buffer, at, bytes.length).set(bytes);
         let status: number;
         try {
-            status = format === 'png' ? kernel.decode_png(bytes.length, rgba ? 1 : 0) : kernel.decode_jpeg(bytes.length, rgba ? 1 : 0);
+            status = format === ImageFormat.Png ? kernel.decode_png(bytes.length, rgba ? 1 : 0) : kernel.decode_jpeg(bytes.length, rgba ? 1 : 0);
         } catch (error) {
-            if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+            if (!(error instanceof WebAssembly.RuntimeError)) {
+                throw error;
+            }
             // libjpeg's errors trap, which leaves the shadow stack pointer where the trap was.
             const code = kernel.jpeg_error();
             this.installModule(this.module!);
             throw new ImageDecodeError(`Corrupt or unsupported JPEG data (libjpeg error ${code})`);
         }
-        if (status < 0) throw new ImageDecodeError(ERRORS[status] ?? `Image decoding failed (${status})`);
+        if (status < 0) {
+            throw new ImageDecodeError(ERRORS[status] ?? `Image decoding failed (${status})`);
+        }
         const width = kernel.width();
         const height = kernel.height();
         const data = new Uint8Array(kernel.memory.buffer, kernel.output(), width * height * 4).slice();

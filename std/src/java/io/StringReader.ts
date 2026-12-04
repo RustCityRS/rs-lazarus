@@ -1,19 +1,55 @@
 import { Reader } from './Reader';
+import { IOException } from './IOException';
+import { IllegalArgumentException } from '../lang/IllegalArgumentException';
+import { NullPointerException } from '../lang/NullPointerException';
 
 // java.io.StringReader
 export class StringReader extends Reader {
-    private readonly lines: string[];
-    private idx = 0;
+    private pos = 0;
+    private marked = 0;
 
     // java.io.StringReader.<init>(Ljava/lang/String;)V
-    constructor(str: string | null) {
+    constructor(private text: string | null) {
         super();
-        this.lines = (str ?? '').split(/\r?\n/);
+        if (text === null) {
+            throw new NullPointerException();
+        }
     }
 
-    // Supplies string-backed lines to java.io.BufferedReader.readLine()Ljava/lang/String;
-    override readLineInternal(): string | null {
-        if (this.idx >= this.lines.length) return null;
-        return this.lines[this.idx++];
+    // java.io.StringReader.read()I
+    protected override readUnit(): number {
+        if (this.text === null) {
+            throw new IOException('Stream closed');
+        }
+        return this.pos === this.text.length ? -1 : this.text.charCodeAt(this.pos++);
+    }
+
+    // java.io.StringReader.markSupported()Z
+    override markSupported(): boolean {
+        return true;
+    }
+
+    // java.io.StringReader.mark(I)V
+    override mark(limit: number): void {
+        if (limit < 0) {
+            throw new IllegalArgumentException();
+        }
+        if (this.text === null) {
+            throw new IOException('Stream closed');
+        }
+        this.marked = this.pos;
+    }
+
+    // java.io.StringReader.reset()V
+    override reset(): void {
+        if (this.text === null) {
+            throw new IOException('Stream closed');
+        }
+        this.pos = this.marked;
+    }
+
+    // java.io.StringReader.close()V
+    override close(): void {
+        this.text = null;
     }
 }

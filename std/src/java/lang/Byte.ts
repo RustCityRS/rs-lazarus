@@ -1,10 +1,16 @@
+import { checkCast, markInterfaces, requireNonNull } from '../../jvm';
+import type { Comparable } from './Comparable';
 import { Class } from './Class';
 import { Number as LangNumber } from './Number';
 
 // java.lang.Byte
-export class Byte extends LangNumber {
+export class Byte extends LangNumber implements Comparable<Byte> {
+    // java.lang.Byte.MIN_VALUE:B
+    static readonly MIN_VALUE: number = -128;
+    // java.lang.Byte.MAX_VALUE:B
+    static readonly MAX_VALUE: number = 127;
     // java.lang.Byte.TYPE:Ljava/lang/Class;
-    static readonly TYPE: Class = Class.forName('byte');
+    static readonly TYPE: Class = Class.literal('byte');
     // java.lang.Byte.value:B
     private readonly value: number;
 
@@ -12,6 +18,13 @@ export class Byte extends LangNumber {
     constructor(value: number = 0) {
         super();
         this.value = (value << 24) >> 24;
+    }
+
+    // java.lang.Byte.compareTo(Ljava/lang/Byte;)I
+    // java.lang.Byte.compareTo(Ljava/lang/Object;)I
+    compareTo(other: Byte | null): number {
+        const value = requireNonNull(checkCast(other, Byte)).value;
+        return this.value - value;
     }
 
     // java.lang.Byte.intValue()I
@@ -31,3 +44,5 @@ export class Byte extends LangNumber {
         return this.value;
     }
 }
+
+markInterfaces(Byte, 'java/lang/Comparable');

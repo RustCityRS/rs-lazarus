@@ -1,3 +1,6 @@
+import { URLConnection } from './URLConnection';
+import { HttpURLConnection } from './HttpURLConnection';
+import { HttpsURLConnection } from '../../javax/net/ssl/HttpsURLConnection';
 import { ByteArrayInputStream } from '../io/ByteArrayInputStream';
 import type { InputStream } from '../io/InputStream';
 import { IOException } from '../io/IOException';
@@ -18,6 +21,28 @@ export class URL {
         } else {
             this.href = baseOrSpec ?? '';
         }
+    }
+
+    // java.net.URL.getProtocol()Ljava/lang/String;
+    getProtocol(): string {
+        return this.href.split(':', 1)[0].toLowerCase();
+    }
+
+    // java.net.URL.openConnection()Ljava/net/URLConnection;
+    openConnection(): URLConnection {
+        switch (this.getProtocol()) {
+            case 'https':
+                return new HttpsURLConnection(this);
+            case 'http':
+                return new HttpURLConnection(this);
+            default:
+                return new URLConnection(this);
+        }
+    }
+
+    // java.net.URL.toString()Ljava/lang/String;
+    toString(): string {
+        return this.href;
     }
 
     // java.net.URL.getHost()Ljava/lang/String;

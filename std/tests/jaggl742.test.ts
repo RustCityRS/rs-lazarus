@@ -12,7 +12,7 @@ import { System } from '../src/java/lang/System';
 import { ByteArrayInputStream } from '../src/java/io/ByteArrayInputStream';
 import { ImageIO } from '../src/javax/imageio/ImageIO';
 import ByteBuffer from '../src/java/nio/ByteBuffer';
-import type GpuDevice from '../src/gpu/GpuDevice';
+import type { GpuDevice } from '../src/gpu';
 import SurfaceTargets from '../src/gpu/SurfaceTargets';
 import DrawPass from '../src/gpu/DrawPass';
 import { FramebufferObject } from '../src/gpu/FramebufferObject';
@@ -197,7 +197,9 @@ test('a fragment program reuses its shader when glUniform changes draw values', 
     const originalKey = program.key();
     const originalShader = program.fragmentShader('');
     const tint = program.uniformLocation('tint');
-    program.setUniform(tint, 1, 0.25, 0.5, 1);
+    const color = Float32Array.of(1, 0.25, 0.5, 1);
+    expect(program.setUniformVectors(tint, 3, 1, color, 0)).toBe(false);
+    expect(program.setUniformVectors(tint, 4, 1, color, 0)).toBe(true);
     expect(program.key()).toBe(originalKey);
     expect(program.fragmentShader('')).toEqual(originalShader);
     expect(Array.from(new Float32Array(program.fragmentUniforms!.buffer, tint * 16, 4))).toEqual([1, 0.25, 0.5, 1]);
@@ -205,6 +207,7 @@ test('a fragment program reuses its shader when glUniform changes draw values', 
     program.setUniform(tint, -0);
     expect(new Float32Array(program.fragmentUniforms!.buffer)[tint * 4]).toBe(-0);
     const tex = program.uniformLocation('tex');
+    expect(program.setUniformVectors(tex, 1, 1, color, 0)).toBe(false);
     program.setUniform(tex, 1);
     expect(program.key()).not.toBe(originalKey);
     program.setUniform(tex, 0);

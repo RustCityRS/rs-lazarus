@@ -1,6 +1,6 @@
 import { readVirtualFile as readIdbFile } from './virtual-fs';
 import { opfsActive, opfsReadWhole } from './opfs-fs';
-import { pageLink, type SignlinkAudioCommand } from './page-link';
+import { AudioCommand, PageMessage, pageLink, type SignlinkAudioCommand } from './page-link';
 import { TinyMidiWasm } from '../natives/midi';
 
 function readVirtualFile(path: string): Int8Array | undefined {
@@ -75,18 +75,20 @@ export class SignlinkAudioPlayer {
 
     handle(cmd: SignlinkAudioCommand): void {
         switch (cmd.kind) {
-            case 'init':
+            case AudioCommand.Init:
                 this.useSoundfonts(cmd.soundfonts);
                 return;
-            case 'midi-stop':
+            case AudioCommand.MidiStop:
                 this.pendingMidi = null;
                 this.midiPlayer.stop(this.ctx, cmd.fade);
                 return;
-            case 'midi-volume':
-                if (this.pendingMidi) this.pendingMidi.vol = cmd.vol;
+            case AudioCommand.MidiVolume:
+                if (this.pendingMidi) {
+                    this.pendingMidi.vol = cmd.vol;
+                }
                 this.midiPlayer.setVolume(centibelToGain(cmd.vol), this.ctx);
                 return;
-            case 'midi': {
+            case AudioCommand.Midi: {
                 const ctx = this.running();
                 if (ctx !== null) {
                     this.pendingMidi = null;
@@ -97,11 +99,13 @@ export class SignlinkAudioPlayer {
                 }
                 return;
             }
-            case 'wave-volume':
+            case AudioCommand.WaveVolume:
                 return;
-            case 'wave': {
+            case AudioCommand.Wave: {
                 const ctx = this.running();
-                if (ctx === null) return;
+                if (ctx === null) {
+                    return;
+                }
                 const gain = this.waveGain;
                 gain?.gain.setValueAtTime(centibelToGain(cmd.vol), ctx.currentTime);
                 void ctx
@@ -132,17 +136,20 @@ export class SignlinkAudioPlayer {
  */
 export class SignlinkAudioBridge {
     private pollTimer: ReturnType<typeof setInterval> | null = null;
-    private send: (cmd: SignlinkAudioCommand) => void = () => {};
+    private send: (cmd: SignlinkAudioCommand) => void = () => { };
     private local: SignlinkAudioPlayer | null = null;
 
     constructor(
         private readonly adapter: SignlinkAudioAdapter,
         private readonly soundfontUrls?: readonly string[],
-    ) {}
+    ) {
+    }
 
     start(): void {
         const sink = openAudioSink(this.soundfontUrls);
-        if (sink === null) return;
+        if (sink === null) {
+            return;
+        }
         this.send = sink.send;
         this.local = sink.local;
         this.pollTimer = setInterval(() => this.poll(), 50);
@@ -154,7 +161,9 @@ export class SignlinkAudioBridge {
             this.pollTimer = null;
         }
         this.local?.stop();
-        if (this.local === null) this.send({ kind: 'midi-stop', fade: false });
+        if (this.local === null) {
+            this.send({ kind: AudioCommand.MidiStop, fade: false });
+        }
     }
 
     private poll(): void {
@@ -165,13 +174,13 @@ export class SignlinkAudioBridge {
             const vol = this.adapter.getMidiVol();
             const fade = this.adapter.getMidiFade() !== 0;
             if (midi === 'stop') {
-                this.send({ kind: 'midi-stop', fade });
+                this.send({ kind: AudioCommand.MidiStop, fade });
             } else if (midi === 'voladjust') {
-                this.send({ kind: 'midi-volume', vol });
+                this.send({ kind: AudioCommand.MidiVolume, vol });
             } else {
                 const raw = readVirtualFile(midi);
                 if (raw && raw.length > 0) {
-                    this.send({ kind: 'midi', bytes: toBytes(raw), vol, fade });
+                    this.send({ kind: AudioCommand.Midi, bytes: toBytes(raw), vol, fade });
                 }
             }
         }
@@ -182,7 +191,7 @@ export class SignlinkAudioBridge {
             this.adapter.clearWave();
             const raw = readVirtualFile(wave);
             if (raw && raw.length > 0) {
-                this.send({ kind: 'wave', bytes: toBytes(raw), vol: this.adapter.getWaveVol() });
+                this.send({ kind: AudioCommand.Wave, bytes: toBytes(raw), vol: this.adapter.getWaveVol() });
             }
         }
     }
@@ -201,8 +210,8 @@ function openAudioSink(
     const link = pageLink();
     if (link !== null) {
         const send = (cmd: SignlinkAudioCommand) =>
-            link.post({ t: 'signlink-audio', cmd }, 'bytes' in cmd ? [cmd.bytes.buffer] : []);
-        if (soundfontUrls !== undefined) send({ kind: 'init', soundfonts: soundfontUrls });
+            link.post({ t: PageMessage.SignlinkAudio, cmd }, 'bytes' in cmd ? [cmd.bytes.buffer] : []);
+        if (soundfontUrls !== undefined) send({ kind: AudioCommand.Init, soundfonts: soundfontUrls });
         return { send, local: null };
     }
     if (typeof window === 'undefined') return null;
@@ -254,7 +263,7 @@ const STOP_TUNE = 'null.mid.gz';
 export class AppletTuneBridge {
     private pollTimer: ReturnType<typeof setInterval> | null = null;
     private resumeTimer: ReturnType<typeof setTimeout> | null = null;
-    private send: (cmd: SignlinkAudioCommand) => void = () => {};
+    private send: (cmd: SignlinkAudioCommand) => void = () => { };
     private local: SignlinkAudioPlayer | null = null;
     /** The song playing, to start again after a jingle. */
     private tune: Uint8Array | null = null;
@@ -267,14 +276,17 @@ export class AppletTuneBridge {
         private readonly adapter: AppletTuneAdapter,
         private readonly soundfontUrls?: readonly string[],
         private readonly sendTo?: (cmd: SignlinkAudioCommand) => void,
-    ) {}
+    ) {
+    }
 
     start(): void {
         if (this.sendTo !== undefined) {
             this.send = this.sendTo;
         } else {
             const sink = openAudioSink(this.soundfontUrls);
-            if (sink === null) return;
+            if (sink === null) {
+                return;
+            }
             this.send = sink.send;
             this.local = sink.local;
         }
@@ -288,7 +300,9 @@ export class AppletTuneBridge {
         }
         this.cancelResume();
         this.local?.stop();
-        if (this.local === null) this.send({ kind: 'midi-stop', fade: false });
+        if (this.local === null) {
+            this.send({ kind: AudioCommand.MidiStop, fade: false });
+        }
     }
 
     private poll(): void {
@@ -298,14 +312,18 @@ export class AppletTuneBridge {
             this.jingleRequest++;
             this.tune = null;
             this.cancelResume();
-            this.send({ kind: 'midi-stop', fade: true });
+            this.send({ kind: AudioCommand.MidiStop, fade: true });
         } else if (tune !== 'none') {
             const request = ++this.tuneRequest;
             void this.fetchMidi(tune).then((bytes) => {
-                if (bytes === null || request !== this.tuneRequest) return;
+                if (bytes === null || request !== this.tuneRequest) {
+                    return;
+                }
                 this.tune = bytes;
                 // during a jingle the song waits for it to end
-                if (this.resumeTimer === null) this.play(bytes);
+                if (this.resumeTimer === null) {
+                    this.play(bytes);
+                }
             });
         }
 
@@ -314,12 +332,16 @@ export class AppletTuneBridge {
             const length = this.adapter.getJingleLength();
             const request = ++this.jingleRequest;
             void this.fetchMidi(jingle).then((bytes) => {
-                if (bytes === null || request !== this.jingleRequest) return;
+                if (bytes === null || request !== this.jingleRequest) {
+                    return;
+                }
                 this.cancelResume();
                 this.play(bytes);
                 this.resumeTimer = setTimeout(() => {
                     this.resumeTimer = null;
-                    if (this.tune !== null) this.play(this.tune);
+                    if (this.tune !== null) {
+                        this.play(this.tune);
+                    }
                 }, length);
             });
         }
@@ -327,7 +349,7 @@ export class AppletTuneBridge {
 
     private play(bytes: Uint8Array): void {
         // the page link transfers what it sends, and the song is kept to play again
-        this.send({ kind: 'midi', bytes: bytes.slice(), vol: 0, fade: false });
+        this.send({ kind: AudioCommand.Midi, bytes: bytes.slice(), vol: 0, fade: false });
     }
 
     private cancelResume(): void {
@@ -342,10 +364,14 @@ export class AppletTuneBridge {
             const base = this.adapter.getCodeBase();
             const url = base === null ? name : new URL(name, base).href;
             const resp = await fetch(url);
-            if (!resp.ok) return null;
+            if (!resp.ok) {
+                return null;
+            }
             const bytes = new Uint8Array(await resp.arrayBuffer());
             // a server may send the file with `Content-Encoding: gzip`, which fetch already undid
-            if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+            if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+                return bytes;
+            }
             const midi = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
             return new Uint8Array(await new Response(midi).arrayBuffer());
         } catch {

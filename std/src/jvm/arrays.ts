@@ -129,7 +129,7 @@ export function arrayPutObj<T>(array: { readonly length: number; [index: number]
     array![index] = value;
 }
 
-export enum MultiArrayLeafKind {
+export const enum MultiArrayLeafKind {
     Bool = 0,
     I8 = 1,
     I16 = 2,

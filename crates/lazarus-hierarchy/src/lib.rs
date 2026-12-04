@@ -111,9 +111,15 @@ pub fn is_blocking_jdk_call(owner: &str, name: &str, _desc: &str) -> bool {
             // (A method called reflectively may be `async`, e.g. 647's D3D toolkit constructor
             // `cka.createToolkit` behind `naa.a`; its caller must await what `invoke` returns.)
             | ("java/lang/reflect/Method", "invoke")
-            | ("java/net/Socket", "<init>")
-            | ("java/net/URL", "openStream" | "openConnection")
-            | ("java/net/URLConnection", "getInputStream" | "connect")
+            | ("java/net/Socket", "<init>" | "connect")
+            | ("java/net/URL", "openStream")
+            | ("java/net/URLConnection", "getInputStream" | "getContentLength" | "connect")
+            | ("java/io/FileDescriptor", "sync")
+            | ("java/net/HttpURLConnection" | "javax/net/ssl/HttpsURLConnection",
+                "connect" | "getResponseCode" | "getResponseMessage" | "getHeaderFields" | "getInputStream")
+            | ("java/util/concurrent/Future", "get")
+            | ("java/util/concurrent/locks/ReentrantLock", "lock")
+            | ("java/security/cert/CertificateFactory", "generateCertificate")
             | ("java/awt/MediaTracker", "waitForAll" | "waitForID") // Not `javax/imageio/ImageIO.read`: std decodes PNG and JPEG synchronously. Awaiting it made
                                                                     // every 742 texture, sprite, font and model draw async.
     )
@@ -125,6 +131,8 @@ pub fn is_fire_and_forget_method(owner: &str, name: &str, desc: &str) -> bool {
     matches!(
         (owner, name, desc),
         ("sign/signlink", "reporterror", "(Ljava/lang/String;)V")
+            // OSRS 235 ClientError.reportClientError sends diagnostics after logging locally.
+            | ("pq", "av", "(Ljava/lang/String;Ljava/lang/Throwable;I)V")
     )
 }
 

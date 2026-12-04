@@ -35,7 +35,9 @@ export default class IntBuffer extends Buffer {
 
     // java.nio.IntBuffer.allocate(I)Ljava/nio/IntBuffer;
     static allocate(capacity: number): IntBuffer {
-        if (capacity < 0) throw createCapacityException(capacity);
+        if (capacity < 0) {
+            throw createCapacityException(capacity);
+        }
         const hb = new Int32Array(capacity);
         return new IntBuffer(-1, 0, capacity, capacity, hb, 0, new DataView(hb.buffer, hb.byteOffset, hb.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false);
     }
@@ -54,7 +56,9 @@ export default class IntBuffer extends Buffer {
         // new HeapIntBuffer(buf, off, len) is Buffer(-1, off, off + len, buf.length); wrap rethrows the
         // IllegalArgumentException of its limit/position checks as IndexOutOfBoundsException.
         const lim = (offset + length) | 0;
-        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) throw indexOutOfBounds();
+        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) {
+            throw indexOutOfBounds();
+        }
         return new IntBuffer(-1, offset, lim, buf.length, buf, 0, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false);
     }
 
@@ -72,12 +76,18 @@ export default class IntBuffer extends Buffer {
     get(dst: Int32Array | null, offset?: number, length?: number): this;
     // Implements the java.nio.IntBuffer.get overloads above.
     get(arg?: number | Int32Array | null, offset = 0, length?: number): number | this {
-        if (arg === undefined) return this.data.getInt32(this.ix(this.nextGetIndex()), !this.bigEndian);
-        if (typeof arg === 'number') return this.data.getInt32(this.ix(this.checkIndex(arg)), !this.bigEndian);
+        if (arg === undefined) {
+            return this.data.getInt32(this.ix(this.nextGetIndex()), !this.bigEndian);
+        }
+        if (typeof arg === 'number') {
+            return this.data.getInt32(this.ix(this.checkIndex(arg)), !this.bigEndian);
+        }
         const dst = requireNonNull(arg);
         const count = length ?? dst.length;
         checkFromIndexSize(offset, count, dst.length);
-        if (count > this.remaining()) throw new BufferUnderflowException();
+        if (count > this.remaining()) {
+            throw new BufferUnderflowException();
+        }
         const pos = this.position();
         const bytes = new Uint8Array(this.data.buffer, this.data.byteOffset + this.ix(pos), count * 4);
         copyElements(bytes, !this.bigEndian, new DataView(dst.buffer, dst.byteOffset, dst.byteLength), offset * 4, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, 4);
@@ -98,11 +108,16 @@ export default class IntBuffer extends Buffer {
     // Implements the java.nio.IntBuffer.put overloads above.
     put(a: number | Int32Array | IntBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
-            if (b === undefined) this.data.setInt32(this.ix(this.nextPutIndex()), a, !this.bigEndian);
-            else this.data.setInt32(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            if (b === undefined) {
+                this.data.setInt32(this.ix(this.nextPutIndex()), a, !this.bigEndian);
+            } else {
+                this.data.setInt32(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            }
             return this;
         }
-        if (a instanceof IntBuffer) return this.putBuffer(a);
+        if (a instanceof IntBuffer) {
+            return this.putBuffer(a);
+        }
         if (b === undefined || c === undefined) {
             const src = requireNonNull(a);
             return this.putArray(src, 0, src.length);
@@ -115,7 +130,9 @@ export default class IntBuffer extends Buffer {
         const array = requireNonNull(src);
         checkFromIndexSize(offset, length, array.length);
         const pos = this.position();
-        if (length > this.limit() - pos) throw new BufferOverflowException();
+        if (length > this.limit() - pos) {
+            throw new BufferOverflowException();
+        }
         const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 4, length * 4);
         copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 4);
         this.position(pos + length);
@@ -124,14 +141,18 @@ export default class IntBuffer extends Buffer {
 
     // java.nio.IntBuffer.put(Ljava/nio/IntBuffer;)Ljava/nio/IntBuffer;
     private putBuffer(src: IntBuffer): this {
-        if (src === this) throw createSameBufferException();
+        if (src === this) {
+            throw createSameBufferException();
+        }
         const srcPos = src.position();
         const srcLim = src.limit();
         const srcRem = srcPos <= srcLim ? srcLim - srcPos : 0;
         const pos = this.position();
         const lim = this.limit();
         const rem = pos <= lim ? lim - pos : 0;
-        if (srcRem > rem) throw new BufferOverflowException();
+        if (srcRem > rem) {
+            throw new BufferOverflowException();
+        }
         // java.nio.IntBuffer.putBuffer(ILjava/nio/IntBuffer;II)V: copyMemory, or copySwapMemory when the orders differ
         const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 2).slice();
         copyElements(elements, !src.bigEndian, this.data, this.ix(pos), !this.bigEndian, 4);
@@ -162,13 +183,17 @@ export default class IntBuffer extends Buffer {
 
     // java.nio.IntBuffer.array()[I
     array(): Int32Array {
-        if (this.hb === null) throw unsupportedOperation();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
         return this.hb;
     }
 
     // java.nio.IntBuffer.arrayOffset()I
     arrayOffset(): number {
-        if (this.hb === null) throw unsupportedOperation();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
         return this.offset;
     }
 

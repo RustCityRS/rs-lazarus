@@ -1,4 +1,4 @@
-import { GL } from '../../../../../../javax/media/opengl/GL';
+import { GL } from '../../../../../../gpu/GlTypes';
 import type ByteBuffer from '../../../../../../java/nio/ByteBuffer';
 import type ShortBuffer from '../../../../../../java/nio/ShortBuffer';
 import { JavaError, arrayAtF32, doubleToInt, intRemainder, requireNonNull } from '../../../../../../jvm';
@@ -35,7 +35,8 @@ export default class Image {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.Image.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.Image.fill_image(Lcom/sun/opengl/impl/mipmap/PixelStorageModes;IIIIZLjava/nio/ByteBuffer;Ljava/nio/ShortBuffer;)V
     static fill_image(psm: PixelStorageModes, width: number, height: number, format: number, type: number, index_format: boolean, userdata: ByteBuffer | null, newimage: ShortBuffer): void {
@@ -320,11 +321,17 @@ export default class Image {
 
             // iterators should be one byte past end
             if (!Mipmap.isTypePackedPixel(type)) {
-                if (!Image.$assertionsDisabled && iter2 !== Math.imul(Math.imul(width, height), components)) throw new JavaError('AssertionError');
+                if (!Image.$assertionsDisabled && iter2 !== Math.imul(Math.imul(width, height), components)) {
+                    throw new JavaError('AssertionError');
+                }
             } else {
-                if (!Image.$assertionsDisabled && iter2 !== Math.imul(Math.imul(width, height), Mipmap.elements_per_group(format, 0))) throw new JavaError('AssertionError');
+                if (!Image.$assertionsDisabled && iter2 !== Math.imul(Math.imul(width, height), Mipmap.elements_per_group(format, 0))) {
+                    throw new JavaError('AssertionError');
+                }
             }
-            if (!Image.$assertionsDisabled && iter !== ((Math.imul(rowsize, height) + Math.imul(psm.getUnpackSkipRows(), rowsize) + Math.imul(psm.getUnpackSkipPixels(), group_size)) | 0)) throw new JavaError('AssertionError');
+            if (!Image.$assertionsDisabled && iter !== ((Math.imul(rowsize, height) + Math.imul(psm.getUnpackSkipRows(), rowsize) + Math.imul(psm.getUnpackSkipPixels(), group_size)) | 0)) {
+                throw new JavaError('AssertionError');
+            }
         }
     }
 }

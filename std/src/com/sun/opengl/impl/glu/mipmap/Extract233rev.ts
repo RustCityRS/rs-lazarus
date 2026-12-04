@@ -12,7 +12,8 @@ export default class Extract233rev implements Extract {
     static readonly $assertionsDisabled: boolean = true;
 
     // com.sun.opengl.impl.mipmap.Extract233rev.<init>()V
-    constructor() {}
+    constructor() {
+    }
 
     // com.sun.opengl.impl.mipmap.Extract233rev.extract(ZLjava/nio/ByteBuffer;[F)V
     extract(_isSwap: boolean, packedPixel: ByteBuffer | null, extractComponents: Float32Array | null): void {
@@ -30,9 +31,15 @@ export default class Extract233rev implements Extract {
     shove(shoveComponents: Float32Array | null, index: number, packedPixel: ByteBuffer | null): void {
         const f = Math.fround;
         // 0x07 0x38 0xc0
-        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 0) && arrayAtF32(shoveComponents, 0) <= 1)) throw new JavaError('AssertionError');
-        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 1) && arrayAtF32(shoveComponents, 1) <= 1)) throw new JavaError('AssertionError');
-        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 2) && arrayAtF32(shoveComponents, 2) <= 1)) throw new JavaError('AssertionError');
+        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 0) && arrayAtF32(shoveComponents, 0) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 1) && arrayAtF32(shoveComponents, 1) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
+        if (!Extract233rev.$assertionsDisabled && !(0 <= arrayAtF32(shoveComponents, 2) && arrayAtF32(shoveComponents, 2) <= 1)) {
+            throw new JavaError('AssertionError');
+        }
 
         let b = ((doubleToInt(f(f(arrayAtF32(shoveComponents, 0) * 7) + 0.5)) & 0x00000007) << 24) >> 24;
         b = ((b | ((((doubleToInt(f(f(arrayAtF32(shoveComponents, 1) * 7) + 0.5)) << 3) & 0x00000038) << 24) >> 24)) << 24) >> 24;

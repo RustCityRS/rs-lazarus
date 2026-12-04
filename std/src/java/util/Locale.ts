@@ -7,7 +7,9 @@ export class Locale {
     // java.util.Locale.<init>(Ljava/lang/String;)V
     // java.util.Locale.<init>(Ljava/lang/String;Ljava/lang/String;)V
     constructor(language: string | null, country?: string | null) {
-        if (language === null || country === null) throw new TypeError('NullPointerException');
+        if (language === null || country === null) {
+            throw new TypeError('NullPointerException');
+        }
         this.tag = country ? language + '-' + country.toUpperCase() : language;
     }
 }

@@ -1,4 +1,5 @@
 import type { Image } from '../Image';
+import { BufferedImage } from './BufferedImage';
 
 // java.awt.image.PixelGrabber
 export class PixelGrabber {
@@ -34,20 +35,37 @@ export class PixelGrabber {
 
     // java.awt.image.PixelGrabber.grabPixels()Z
     grabPixels(): boolean {
-        if (!this.img || !this.pix) return false;
-        this.img.syncRgbaFromOffscreen();
-        if (!this.img.rgbaBytes) return false;
-        const src = this.img.rgbaBytes;
-        const imgW = this.img.width;
-        for (let row = 0; row < this.h; row++) {
-            let dstIdx = this.off + row * this.scansize;
-            let srcIdx = ((this.y + row) * imgW + this.x) * 4;
-            for (let col = 0; col < this.w; col++) {
+        const img = this.img;
+        const pixels = this.pix;
+        if (!img || !pixels || img.decodeFailed) {
+            return false;
+        }
+        const fromCanvas = img.syncRgbaFromOffscreen();
+        const src = img.rgbaBytes;
+        const x = Math.max(0, this.x);
+        const y = Math.max(0, this.y);
+        const width = (this.w < 0 ? img.width : Math.min(img.width, this.x + this.w)) - x;
+        const height = (this.h < 0 ? img.height : Math.min(img.height, this.y + this.h)) - y;
+        if (width <= 0 || height <= 0) {
+            return src !== null || img instanceof BufferedImage;
+        }
+        const offset = this.off + (y - this.y) * this.scansize + (x - this.x);
+        if (!fromCanvas && img instanceof BufferedImage) {
+            img.getRGB(x, y, width, height, pixels, offset, this.scansize);
+            return true;
+        }
+        if (src === null) {
+            return false;
+        }
+        for (let row = 0; row < height; row++) {
+            let dstIdx = offset + row * this.scansize;
+            let srcIdx = ((y + row) * img.width + x) * 4;
+            for (let col = 0; col < width; col++) {
                 const r = src[srcIdx++];
                 const g = src[srcIdx++];
                 const b = src[srcIdx++];
                 const a = src[srcIdx++];
-                this.pix[dstIdx++] = ((a << 24) | (r << 16) | (g << 8) | b) | 0;
+                pixels[dstIdx++] = ((a << 24) | (r << 16) | (g << 8) | b) | 0;
             }
         }
         return true;

@@ -1,11 +1,10 @@
 // jagdx.IDirect3DCubeTexture: a GL cube map, written a face and level at a time. Direct3D and GL
 // order and orient the faces alike.
 
-import type { TextureResource } from './resources';
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import { texture } from './IDirect3DTexture';
-import { D3DERR_INVALIDCALL, type LockBufferStruct } from './resources';
+import { D3DERR_INVALIDCALL, type LockBufferStruct, type TextureResource } from './resources';
 
 export const IDirect3DCubeTexture: ScriptClass = {
     natives: {

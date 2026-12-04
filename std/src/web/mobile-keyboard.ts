@@ -1,6 +1,6 @@
 import { canvasContentBounds } from './canvas-bounds';
 
-export enum MobileKeyboardMode {
+export const enum MobileKeyboardMode {
     Auto = 0,
     Native = 1,
     Canvas = 2,
@@ -127,10 +127,13 @@ export class MobileKeyboard {
     constructor(
         private readonly gameCanvas: HTMLCanvasElement,
         private readonly callbacks: MobileKeyboardCallbacks,
-    ) {}
+    ) {
+    }
 
     get displayed(): boolean {
-        if (this.element === null) return false;
+        if (this.element === null) {
+            return false;
+        }
         if (typeof HTMLInputElement !== 'undefined' && this.element instanceof HTMLInputElement) {
             return typeof document !== 'undefined' && this.element === document.activeElement;
         }
@@ -143,8 +146,12 @@ export class MobileKeyboard {
 
     /** Shows an unobtrusive floating keyboard toggle button for touch users. */
     showToggleButton(): void {
-        if (typeof document === 'undefined' || typeof window === 'undefined') return;
-        if (this.toggleBtn !== null) return;
+        if (typeof document === 'undefined' || typeof window === 'undefined') {
+            return;
+        }
+        if (this.toggleBtn !== null) {
+            return;
+        }
 
         const btn = document.createElement('button');
         this.toggleBtn = btn;
@@ -195,7 +202,9 @@ export class MobileKeyboard {
     }
 
     hideToggleButton(): void {
-        if (this.toggleBtn === null) return;
+        if (this.toggleBtn === null) {
+            return;
+        }
         this.toggleListeners?.abort();
         this.toggleListeners = null;
         this.toggleBtn.remove();
@@ -211,7 +220,9 @@ export class MobileKeyboard {
     }
 
     show(clientX?: number, clientY?: number, password = false): void {
-        if (typeof document === 'undefined' || typeof window === 'undefined') return;
+        if (typeof document === 'undefined' || typeof window === 'undefined') {
+            return;
+        }
         const mode = this.modeOverride !== MobileKeyboardMode.Auto ? this.modeOverride : readStoredMode();
         const useCanvas =
             mode === MobileKeyboardMode.Canvas ||
@@ -237,7 +248,9 @@ export class MobileKeyboard {
     }
 
     hide(): void {
-        if (this.element === null) return;
+        if (this.element === null) {
+            return;
+        }
         this.listeners?.abort();
         this.listeners = null;
         const focused = typeof document !== 'undefined' && this.element === document.activeElement;
@@ -309,8 +322,12 @@ export class MobileKeyboard {
                 ) {
                     return;
                 }
-                if (ev.keyCode === 229 && ev.key !== 'Enter' && ev.key !== 'Backspace') return;
-                if (!ev.code && ev.key.length === 1) return;
+                if (ev.keyCode === 229 && ev.key !== 'Enter' && ev.key !== 'Backspace') {
+                    return;
+                }
+                if (!ev.code && ev.key.length === 1) {
+                    return;
+                }
                 held.add(ev.code || ev.key);
                 this.callbacks.onKeyDown(ev);
             },
@@ -348,7 +365,9 @@ export class MobileKeyboard {
         input.addEventListener(
             'input',
             (ev) => {
-                if (composing || (ev as InputEvent).isComposing) return;
+                if (composing || (ev as InputEvent).isComposing) {
+                    return;
+                }
                 const inputType = (ev as InputEvent).inputType;
                 if (inputType === 'deleteContentBackward' || inputType === 'deleteContentForward') {
                     this.emitStringKey(inputType === 'deleteContentBackward' ? 'Backspace' : 'Delete');
@@ -365,7 +384,9 @@ export class MobileKeyboard {
         input.addEventListener(
             'blur',
             () => {
-                if (!signal.aborted) this.hide();
+                if (!signal.aborted) {
+                    this.hide();
+                }
             },
             { signal },
         );
@@ -441,7 +462,9 @@ export class MobileKeyboard {
             const py = ((ev.clientY - rect.top) * overlay.height) / (rect.height || overlay.height);
             for (let i = 0; i < KEY_BOXES.length; i++) {
                 const b = KEY_BOXES[i];
-                if (px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + 30) return i;
+                if (px >= b.x && px < b.x + b.width && py >= b.y && py < b.y + 30) {
+                    return i;
+                }
             }
             return -1;
         };
@@ -458,7 +481,9 @@ export class MobileKeyboard {
             (ev) => {
                 ev.preventDefault();
                 ev.stopPropagation();
-                if (pointerId !== null) return;
+                if (pointerId !== null) {
+                    return;
+                }
                 pointerId = ev.pointerId;
                 overlay.setPointerCapture(pointerId);
                 startX = ev.clientX;
@@ -474,10 +499,14 @@ export class MobileKeyboard {
         overlay.addEventListener(
             'pointermove',
             (ev) => {
-                if (ev.pointerId !== pointerId) return;
+                if (ev.pointerId !== pointerId) {
+                    return;
+                }
                 const dx = ev.clientX - startX;
                 const dy = ev.clientY - startY;
-                if (!dragged && Math.max(Math.abs(dx), Math.abs(dy)) <= 5) return;
+                if (!dragged && Math.max(Math.abs(dx), Math.abs(dy)) <= 5) {
+                    return;
+                }
                 dragged = true;
                 highlight = -1;
                 posX = dragOriginX + dx;
@@ -491,7 +520,9 @@ export class MobileKeyboard {
             'pointerup',
             (ev) => {
                 ev.stopPropagation();
-                if (ev.pointerId !== pointerId) return;
+                if (ev.pointerId !== pointerId) {
+                    return;
+                }
                 const index = keyAt(ev);
                 if (!dragged && index >= 0 && index === highlight) {
                     const keyDef = KEYBOARD_PAGES[page][index];
@@ -530,7 +561,9 @@ export class MobileKeyboard {
         overlay.addEventListener(
             'lostpointercapture',
             (ev) => {
-                if (ev.pointerId !== pointerId) return;
+                if (ev.pointerId !== pointerId) {
+                    return;
+                }
                 pointerId = null;
                 highlight = -1;
                 draw();

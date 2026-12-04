@@ -5,6 +5,8 @@
 // class that implements it marks its prototype with `markInterfaces`. Subclasses inherit the mark
 // through the prototype chain, which matches Java's rule that implementing is inherited.
 
+import { ClassCastException } from '../java/lang/ClassCastException';
+
 const KEY_PREFIX = 'lazarus.iface:';
 
 function interfaceKey(name: string): symbol {
@@ -42,7 +44,7 @@ export function markInterfaces(ctor: { readonly prototype: object }, ...names: s
 export function checkCastInterface<T>(value: unknown, token: InterfaceToken<T>): T | null {
     if (value === null || value === undefined) return null;
     if (!token[Symbol.hasInstance](value)) {
-        throw new TypeError(`ClassCastException: cannot cast to ${token.interfaceName}`);
+        throw new ClassCastException(`cannot cast to ${token.interfaceName}`);
     }
     return value;
 }

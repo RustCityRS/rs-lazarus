@@ -1,6 +1,6 @@
 import { GLX as E } from './GlEnums';
-import { GlslError, GlslLinked, parseGlsl, type GlslShader as ParsedShader } from './gl/GlslTranslator';
-import { PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from './TranslatedProgram';
+import { GlslError, GlslLinked, parseGlsl, UniformKind, uniformKind, type GlslShader as ParsedShader } from './gl/GlslTranslator';
+import { ShaderStage, PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from './TranslatedProgram';
 
 // GL_ARB_shader_objects / GL_ARB_fragment_shader: GLSL shader and program objects. Host code, not a Java port.
 //
@@ -13,21 +13,22 @@ import { PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from './TranslatedPro
 // vertex shader gl_TexCoord[n] is the fixed-function coordinate after that matrix. A shader neither path takes
 // fails to compile, with a log, which the client takes as "no shader support" and falls back from.
 
-type UniformType = 'float' | 'vec2' | 'vec3' | 'vec4';
-type SamplerType = 'sampler2D' | 'sampler3D' | 'samplerCube';
+type SamplerKind = UniformKind.Sampler2D | UniformKind.Sampler3D | UniformKind.SamplerCube;
 
 interface Uniform {
     readonly name: string;
-    readonly type: UniformType | SamplerType;
+    readonly kind: UniformKind;
 }
 
-const isSampler = (type: Uniform['type']): type is SamplerType => type.startsWith('sampler');
+function isSampler(kind: UniformKind): kind is SamplerKind {
+    return kind >= UniformKind.Sampler2D && kind <= UniformKind.SamplerCube;
+}
 
 // A sampler's texture target, WGSL texture type and GLSL lookup function. Rectangle textures are 2D textures here.
-const SAMPLERS: Record<SamplerType, { target: number; wgsl: string; lookup: RegExp }> = {
-    sampler2D: { target: E.GL_TEXTURE_2D, wgsl: 'texture_2d<f32>', lookup: /^texture2D(?:Rect)?$/ },
-    sampler3D: { target: E.GL_TEXTURE_3D, wgsl: 'texture_3d<f32>', lookup: /^texture3D$/ },
-    samplerCube: { target: E.GL_TEXTURE_CUBE_MAP, wgsl: 'texture_cube<f32>', lookup: /^textureCube$/ }
+const SAMPLERS: Record<SamplerKind, { target: number; wgsl: string; lookup: RegExp }> = {
+    [UniformKind.Sampler2D]: { target: E.GL_TEXTURE_2D, wgsl: 'texture_2d<f32>', lookup: /^texture2D(?:Rect)?$/ },
+    [UniformKind.Sampler3D]: { target: E.GL_TEXTURE_3D, wgsl: 'texture_3d<f32>', lookup: /^texture3D$/ },
+    [UniformKind.SamplerCube]: { target: E.GL_TEXTURE_CUBE_MAP, wgsl: 'texture_cube<f32>', lookup: /^textureCube$/ },
 };
 
 /** A fragment shader translated to the pieces of a WGSL fragment function. */
@@ -39,7 +40,8 @@ interface Translation {
 
 const WGSL_TYPE: Record<string, string> = { float: 'f32', vec2: 'vec2f', vec3: 'vec3f', vec4: 'vec4f' };
 
-class CompileError extends Error {}
+class CompileError extends Error {
+}
 
 function translate(source: string): Translation {
     const uniforms: Uniform[] = [];
@@ -57,7 +59,7 @@ function translate(source: string): Translation {
         if (statement === '') continue;
         let m = /^uniform\s+(float|vec2|vec3|vec4|sampler2D|sampler2DRect|sampler3D|samplerCube)\s+(\w+)$/.exec(statement);
         if (m !== null) {
-            uniforms.push({ name: m[2], type: m[1] === 'sampler2DRect' ? 'sampler2D' : (m[1] as UniformType | SamplerType) });
+            uniforms.push({ name: m[2], kind: uniformKind(m[1]) });
             continue;
         }
         m = /^const\s+(float|vec2|vec3|vec4)\s+(\w+)\s*=\s*([\s\S]+)$/.exec(statement);
@@ -95,14 +97,16 @@ function expression(glsl: string, uniforms: readonly Uniform[]): string {
     }
     let out = glsl.replace(/\b(texture2D(?:Rect)?|texture3D|textureCube)\s*\(\s*(\w+)\s*,/g, (_all, lookup: string, sampler: string) => {
         const uniform = uniforms.find(u => u.name === sampler);
-        if (uniform === undefined || !isSampler(uniform.type) || !SAMPLERS[uniform.type].lookup.test(lookup)) throw new CompileError(lookup + ' of ' + sampler);
+        if (uniform === undefined || !isSampler(uniform.kind) || !SAMPLERS[uniform.kind].lookup.test(lookup)) {
+            throw new CompileError(lookup + ' of ' + sampler);
+        }
         return 'textureSample(t_' + sampler + ', s_' + sampler + ',';
     });
     out = out.replace(/\bgl_TexCoord\s*\[\s*([01])\s*\]/g, 'tc$1');
     if (/\bgl_TexCoord\b/.test(out)) throw new CompileError('texture coordinate set beyond 1');
     out = out.replace(/\bvec([234])\s*\(/g, 'vec$1f(');
     out = out.replace(/\bfloat\s*\(/g, 'f32(');
-    out = out.replace(/(?<![.\w])(\w+)(?!\w)/g, (word: string) => (uniforms.some(u => u.name === word && !isSampler(u.type)) ? 'u_' + word : word));
+    out = out.replace(/(?<![.\w])(\w+)(?!\w)/g, (word: string) => (uniforms.some(u => u.name === word && !isSampler(u.kind)) ? 'u_' + word : word));
     return out;
 }
 
@@ -119,7 +123,8 @@ export class GlslShader {
     constructor(
         readonly handle: bigint,
         readonly type: number
-    ) {}
+    ) {
+    }
 
     compile(): void {
         this.translation = null;
@@ -132,16 +137,20 @@ export class GlslShader {
         }
         const errors: string[] = [];
         try {
-            this.parsed = parseGlsl(this.source, vertex ? 'vertex' : 'fragment');
+            this.parsed = parseGlsl(this.source, vertex ? ShaderStage.Vertex : ShaderStage.Fragment);
         } catch (error) {
-            if (!(error instanceof GlslError)) throw error;
+            if (!(error instanceof GlslError)) {
+                throw error;
+            }
             errors.push(error.message);
         }
         if (!vertex) {
             try {
                 this.translation = translate(this.source);
             } catch (error) {
-                if (!(error instanceof CompileError)) throw error;
+                if (!(error instanceof CompileError)) {
+                    throw error;
+                }
                 errors.push(error.message);
             }
         }
@@ -169,7 +178,8 @@ export class GlslProgram {
     private readonly samplerUnits = new Map<string, number>();
     private indexed: TranslatedProgram | null | undefined;
 
-    constructor(readonly handle: bigint) {}
+    constructor(readonly handle: bigint) {
+    }
 
     /** Whether the program has a vertex shader (it then runs on indexed draws). */
     hasVertexShader(): boolean {
@@ -178,8 +188,12 @@ export class GlslProgram {
 
     /** The program for indexed draws, for the sampler units its uniforms hold now. */
     indexedProgram(): TranslatedProgram | null {
-        if (this.whole === null) throw new Error('WebGpuGL: indexed draw with a fragment-only GLSL program');
-        if (this.indexed === undefined) this.indexed = this.whole.program(this.samplerUnits, this.registers);
+        if (this.whole === null) {
+            throw new Error('WebGpuGL: indexed draw with a fragment-only GLSL program');
+        }
+        if (this.indexed === undefined) {
+            this.indexed = this.whole.program(this.samplerUnits, this.registers);
+        }
         return this.indexed;
     }
 
@@ -196,28 +210,36 @@ export class GlslProgram {
         const vertices = shaders.filter(s => s.type === E.GL_VERTEX_SHADER_ARB);
         if (vertices.length > 0) {
             const fragments = shaders.filter(s => s.type === E.GL_FRAGMENT_SHADER_ARB);
-            if (vertices.length !== 1 || fragments.length > 1) this.log = 'WebGpuGL: a program is at most one vertex and one fragment shader';
-            else if (shaders.some(s => s.parsed === null)) this.log = 'WebGpuGL: a shader did not compile';
-            else {
+            if (vertices.length !== 1 || fragments.length > 1) {
+                this.log = 'WebGpuGL: a program is at most one vertex and one fragment shader';
+            } else if (shaders.some(s => s.parsed === null)) {
+                this.log = 'WebGpuGL: a shader did not compile';
+            } else {
                 try {
                     this.whole = new GlslLinked(vertices[0].parsed!, fragments.length === 0 ? null : fragments[0].parsed, this.attributeBindings);
                     this.linked = true;
                     this.log = '';
                     this.revision++;
                 } catch (error) {
-                    if (!(error instanceof GlslError)) throw error;
+                    if (!(error instanceof GlslError)) {
+                        throw error;
+                    }
                     this.log = 'WebGpuGL: ' + error.message;
                 }
             }
             return;
         }
         const fragments = shaders.filter(s => s.type === E.GL_FRAGMENT_SHADER_ARB);
-        if ([...this.shaders].some(s => s.translation === null)) this.log = 'WebGpuGL: a shader did not compile';
-        else if (fragments.length !== 1 || this.shaders.size !== 1) this.log = 'WebGpuGL: a program is one fragment shader';
-        else {
+        if ([...this.shaders].some(s => s.translation === null)) {
+            this.log = 'WebGpuGL: a shader did not compile';
+        } else if (fragments.length !== 1 || this.shaders.size !== 1) {
+            this.log = 'WebGpuGL: a program is one fragment shader';
+        } else {
             this.fragment = fragments[0].translation;
             this.values = new Float32Array(4 * (this.fragment?.uniforms.length ?? 0));
-            if (this.fragment?.uniforms.some(u => !isSampler(u.type))) this.fragmentUniforms = new Uint8Array(this.values.buffer);
+            if (this.fragment?.uniforms.some(u => !isSampler(u.kind))) {
+                this.fragmentUniforms = new Uint8Array(this.values.buffer);
+            }
             this.linked = this.fragment !== null;
             this.log = '';
             this.revision++;
@@ -228,13 +250,19 @@ export class GlslProgram {
     activeParameter(pname: number): number {
         if (pname === E.GL_ACTIVE_ATTRIBUTES || pname === E.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH) {
             const names = this.whole?.attributeLocations;
-            if (pname === E.GL_ACTIVE_ATTRIBUTES) return names?.size ?? 0;
+            if (pname === E.GL_ACTIVE_ATTRIBUTES) {
+                return names?.size ?? 0;
+            }
             let max = 0;
-            for (const name of names?.keys() ?? []) max = Math.max(max, name.length + 1);
+            for (const name of names?.keys() ?? []) {
+                max = Math.max(max, name.length + 1);
+            }
             return max;
         }
         const uniforms = this.whole?.uniforms ?? this.fragment?.uniforms ?? [];
-        if (pname === E.GL_ACTIVE_UNIFORMS) return uniforms.length;
+        if (pname === E.GL_ACTIVE_UNIFORMS) {
+            return uniforms.length;
+        }
         return uniforms.reduce((max, u) => Math.max(max, u.name.length + 1 + ('array' in u && u.array ? 3 : 0)), 0);
     }
 
@@ -244,15 +272,19 @@ export class GlslProgram {
     }
 
     uniformLocation(name: string): number {
-        if (this.whole !== null) return this.whole.uniformLocation(name);
+        if (this.whole !== null) {
+            return this.whole.uniformLocation(name);
+        }
         return this.fragment === null ? -1 : this.fragment.uniforms.findIndex(u => u.name === name);
     }
 
     setUniform(location: number, x: number, y = 0, z = 0, w = 0): void {
         if (this.whole !== null) {
             const uniform = this.whole.uniform(location);
-            if (uniform === undefined) return;
-            if (uniform.type.startsWith('sampler')) {
+            if (uniform === undefined) {
+                return;
+            }
+            if (isSampler(uniform.kind)) {
                 if (this.samplerUnits.get(uniform.name) !== (x | 0)) {
                     this.samplerUnits.set(uniform.name, x | 0);
                     this.indexed = undefined;
@@ -262,10 +294,14 @@ export class GlslProgram {
             this.registers.set([x, y, z, w], uniform.register * 4);
             return;
         }
-        if (this.fragment === null || location < 0 || location >= this.fragment.uniforms.length) return;
+        if (this.fragment === null || location < 0 || location >= this.fragment.uniforms.length) {
+            return;
+        }
         const v = this.values,
             at = location * 4;
-        if (isSampler(this.fragment.uniforms[location].type) && v[at] !== x) this.fragmentKey = undefined;
+        if (isSampler(this.fragment.uniforms[location].kind) && v[at] !== x) {
+            this.fragmentKey = undefined;
+        }
         v[at] = x;
         v[at + 1] = y;
         v[at + 2] = z;
@@ -275,12 +311,21 @@ export class GlslProgram {
     // OpenGL 2.0 glUniform{1,2,3,4}fv ignores elements beyond the end of an array. The 742 lighting
     // shaders supply four vec4s even when the native call requests eight or more.
     setUniformVectors(location: number, width: number, count: number, values: Float32Array, offset: number): boolean {
-        if (count < 0 || offset < 0) return false;
-        const uniform = this.whole?.uniform(location) ?? this.fragment?.uniforms[location];
-        if (!uniform || uniform.type !== (width === 1 ? 'float' : 'vec' + width)) return false;
-        if (count > 1 && !('array' in uniform && uniform.array)) return false;
-        const elements = Math.min(count, 'size' in uniform ? uniform.size : 1);
-        if (elements * width > values.length - offset) return false;
+        if (count < 0 || offset < 0) {
+            return false;
+        }
+        const linkedUniform = this.whole?.uniform(location);
+        const uniform = linkedUniform ?? this.fragment?.uniforms[location];
+        if (!uniform || width < 1 || width > 4 || uniform.kind !== width) {
+            return false;
+        }
+        if (count > 1 && !linkedUniform?.array) {
+            return false;
+        }
+        const elements = Math.min(count, linkedUniform?.size ?? 1);
+        if (elements * width > values.length - offset) {
+            return false;
+        }
         for (let i = 0; i < elements; i++, offset += width) {
             this.setUniform(location + i, values[offset], width > 1 ? values[offset + 1] : 0,
                 width > 2 ? values[offset + 2] : 0, width > 3 ? values[offset + 3] : 0);
@@ -294,12 +339,16 @@ export class GlslProgram {
      */
     setUniformMatrix(location: number, columns: number, count: number, transpose: boolean, value: Float32Array, offset: number): boolean {
         const uniform = this.whole?.uniform(location);
-        if (uniform === undefined || uniform.type !== 'mat' + columns) return false;
+        if (uniform === undefined || uniform.type !== 'mat' + columns) {
+            return false;
+        }
         const n = Math.min(count, uniform.size);
         for (let m = 0; m < n; m++) {
             for (let c = 0; c < columns; c++) {
                 const column = new Float32Array(4);
-                for (let r = 0; r < columns; r++) column[r] = value[offset + m * columns * columns + (transpose ? r * columns + c : c * columns + r)];
+                for (let r = 0; r < columns; r++) {
+                    column[r] = value[offset + m * columns * columns + (transpose ? r * columns + c : c * columns + r)];
+                }
                 this.registers.set(column, (uniform.register + m * columns + c) * 4);
             }
         }
@@ -310,7 +359,9 @@ export class GlslProgram {
     samplers(): { unit: number; target: number }[] {
         const samplers: { unit: number; target: number }[] = [];
         this.fragment?.uniforms.forEach((u, i) => {
-            if (isSampler(u.type)) samplers.push({ unit: this.values[i * 4] | 0, target: SAMPLERS[u.type].target });
+            if (isSampler(u.kind)) {
+                samplers.push({ unit: this.values[i * 4] | 0, target: SAMPLERS[u.kind].target });
+            }
         });
         return samplers;
     }
@@ -326,29 +377,34 @@ export class GlslProgram {
      */
     fragmentShader(alphaTest: string): { bindings: string; body: string } {
         const fragment = this.fragment;
-        if (fragment === null) throw new Error('WebGpuGL: draw with an unlinked GLSL program');
+        if (fragment === null) {
+            throw new Error('WebGpuGL: draw with an unlinked GLSL program');
+        }
         let bindings = fragment.globals;
-        if (this.fragmentUniforms !== null) bindings += '@group(1) @binding(0) var<uniform> glUniforms: array<vec4f, ' + fragment.uniforms.length + '>;\n';
+        if (this.fragmentUniforms !== null) {
+            bindings += '@group(1) @binding(0) var<uniform> glUniforms: array<vec4f, ' + fragment.uniforms.length + '>;\n';
+        }
         let prelude = 'let tc0 = vec4f(v.uv0, v.uvR.x, 1.0);\nlet tc1 = vec4f(v.uv1, v.uvR.y, 1.0);\n';
         const bound = new Set<number>();
         fragment.uniforms.forEach((u, i) => {
             const at = i * 4;
-            if (isSampler(u.type)) {
+            if (isSampler(u.kind)) {
                 const unit = this.values[at] | 0;
                 if (!bound.has(unit)) {
                     bound.add(unit);
-                    bindings += '@group(0) @binding(' + 2 * unit + ') var texture' + unit + ': ' + SAMPLERS[u.type].wgsl + ';\n';
+                    bindings += '@group(0) @binding(' + 2 * unit + ') var texture' + unit + ': ' + SAMPLERS[u.kind].wgsl + ';\n';
                     bindings += '@group(0) @binding(' + (2 * unit + 1) + ') var sampler' + unit + ': sampler;\n';
                 }
                 return;
             }
-            const n = u.type === 'float' ? 1 : Number(u.type[3]);
-            prelude += 'let u_' + u.name + ' = glUniforms[' + i + '].' + 'xyzw'.slice(0, n) + ';\n';
+            prelude += 'let u_' + u.name + ' = glUniforms[' + i + '].' + 'xyzw'.slice(0, u.kind) + ';\n';
         });
         // Sampler names resolve to their unit's texture and sampler.
         let body = fragment.body;
         for (const [i, u] of fragment.uniforms.entries()) {
-            if (!isSampler(u.type)) continue;
+            if (!isSampler(u.kind)) {
+                continue;
+            }
             const unit = this.values[i * 4] | 0;
             body = body.split('t_' + u.name + ',').join('texture' + unit + ',').split('s_' + u.name + ',').join('sampler' + unit + ',');
         }

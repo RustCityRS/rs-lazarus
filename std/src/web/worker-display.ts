@@ -2,8 +2,8 @@
 // composites by itself): the 2D canvas upscaled on the GPU into the surface the page laid over it,
 // and the WebGPU surface GL renders into (`gpu/index.ts` takes it from here).
 
+import { type PageInit, type PageLink, PageMessage } from './page-link';
 import { registerCanvasPresenter } from './awt-host';
-import type { PageInit, PageLink } from './page-link';
 import { ScaledCanvasPresenter } from './scaler';
 
 let glSurface: OffscreenCanvas | null = null;
@@ -25,12 +25,12 @@ export function startWorkerDisplay(init: PageInit, link: PageLink, upscale: bool
     // rejects a canvas with no context yet. The client's getContext('2d') (no options) gets this same one.
     source.getContext('2d');
     const upscaler = new ScaledCanvasPresenter(source, target, (gpu) => {
-        link.post({ t: 'scaler', gpu });
+        link.post({ t: PageMessage.Scaler, gpu });
     });
     const resize = (): void => {
         upscaler.resize(link.state.scalerBackingWidth, link.state.scalerBackingHeight);
     };
     registerCanvasPresenter(source as unknown as HTMLCanvasElement, () => upscaler.requestFrame());
-    link.on('state', resize);
+    link.on(PageMessage.State, resize);
     resize();
 }

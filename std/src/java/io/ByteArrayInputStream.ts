@@ -1,3 +1,5 @@
+import { IndexOutOfBoundsException } from '../lang/IndexOutOfBoundsException';
+import { NullPointerException } from '../lang/NullPointerException';
 import { InputStream } from './InputStream';
 
 // java.io.ByteArrayInputStream
@@ -6,6 +8,8 @@ export class ByteArrayInputStream extends InputStream {
     private readonly buf: Int8Array;
     // java.io.ByteArrayInputStream.pos:I
     private pos: number;
+    // java.io.ByteArrayInputStream.mark:I
+    private marked: number;
     // java.io.ByteArrayInputStream.count:I
     private readonly count: number;
 
@@ -13,13 +17,16 @@ export class ByteArrayInputStream extends InputStream {
     // java.io.ByteArrayInputStream.<init>([BII)V
     constructor(data: Int8Array | null, offset = 0, length?: number) {
         super();
-        if (data === null) throw new TypeError('NullPointerException');
+        if (data === null) {
+            throw new NullPointerException();
+        }
         this.buf = data;
-        this.pos = Math.max(0, offset | 0);
+        this.pos = offset | 0;
+        this.marked = this.pos;
         this.count =
             length === undefined
                 ? data.length
-                : Math.min(data.length, (this.pos + Math.max(0, length | 0)) | 0);
+                : Math.min(data.length, (this.pos + length) | 0);
     }
 
     /** Returns a zero-copy unsigned view of the remaining bytes and advances position to EOF. */
@@ -31,28 +38,57 @@ export class ByteArrayInputStream extends InputStream {
     }
 
     // java.io.ByteArrayInputStream.read()I
-    override read(): Promise<number>;
+    // java.io.InputStream.read([B)I
     // java.io.ByteArrayInputStream.read([BII)I
-    override read(b: Int8Array | null, off: number, len: number): Promise<number>;
-    // Implements the java.io.ByteArrayInputStream.read overloads above.
-    override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
+    override read(b?: Int8Array | null, off = 0, len?: number): number {
         if (b === undefined) {
-            if (this.pos >= this.count) return -1;
-            return this.buf[this.pos++] & 0xff;
+            return this.readByteValue();
         }
-        if (b === null) throw new TypeError('NullPointerException');
-        if (len <= 0) return 0;
-        if (this.pos >= this.count) return -1;
-        const avail = this.count - this.pos;
-        const count = Math.min(len | 0, avail);
-        for (let i = 0; i < count; i++) {
-            b[(off | 0) + i] = this.buf[this.pos++];
+        if (b === null) {
+            throw new NullPointerException();
         }
+        return this.readRange(b, off, len ?? b.length);
+    }
+
+    // java.io.ByteArrayInputStream.read()I
+    override readByteValue(): number {
+        return this.pos < this.count ? this.buf[this.pos++] & 255 : -1;
+    }
+
+    // java.io.ByteArrayInputStream.read([BII)I
+    override readRange(b: Int8Array | null, off: number, len: number): number {
+        if (b === null) {
+            throw new NullPointerException();
+        }
+        if (off < 0 || len < 0 || off > b.length - len) {
+            throw new IndexOutOfBoundsException();
+        }
+        if (this.pos >= this.count) {
+            return -1;
+        }
+        const count = Math.min(len, this.count - this.pos);
+        b.set(this.buf.subarray(this.pos, this.pos + count), off);
+        this.pos += count;
         return count;
+    }
+
+    // java.io.ByteArrayInputStream.markSupported()Z
+    markSupported(): boolean {
+        return true;
+    }
+
+    // java.io.ByteArrayInputStream.mark(I)V
+    mark(_readAheadLimit: number): void {
+        this.marked = this.pos;
+    }
+
+    // java.io.ByteArrayInputStream.reset()V
+    reset(): void {
+        this.pos = this.marked;
     }
 
     // java.io.ByteArrayInputStream.available()I
     override available(): number {
-        return Math.max(0, this.count - this.pos);
+        return this.count - this.pos;
     }
 }

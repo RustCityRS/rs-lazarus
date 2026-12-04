@@ -2,7 +2,7 @@
 
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
-import { D3D_OK, D3DERR_INVALIDCALL, SurfaceResource, type SwapChainResource } from './resources';
+import { SurfaceKind, D3D_OK, D3DERR_INVALIDCALL, SurfaceResource, type SwapChainResource } from './resources';
 
 export const IDirect3DSwapChain: ScriptClass = {
     natives: {
@@ -17,7 +17,7 @@ export const IDirect3DSwapChain: ScriptClass = {
             const chain = peers.nativeOf<SwapChainResource>(self);
             if (chain === null) return D3DERR_INVALIDCALL;
             const [width, height] = chain.device.windowSize();
-            peers.attachPeer(out, new SurfaceResource('window', width, height));
+            peers.attachPeer(out, new SurfaceResource(SurfaceKind.Window, width, height));
             return D3D_OK;
         },
     },

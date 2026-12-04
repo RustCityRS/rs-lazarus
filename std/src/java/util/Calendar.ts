@@ -20,7 +20,9 @@ export class Calendar {
 
     // java.util.Calendar.setTime(Ljava/util/Date;)V
     setTime(date: UtilDate | null): void {
-        if (date === null) throw new TypeError('NullPointerException');
+        if (date === null) {
+            throw new TypeError('NullPointerException');
+        }
         this.date = new globalThis.Date(Number(date.getTime()));
     }
 
@@ -67,32 +69,53 @@ export class Calendar {
         const value = valueOrMonth | 0;
         switch (field) {
             case 1:
-                if (this.utc) this.date.setUTCFullYear(value);
-                else this.date.setFullYear(value);
+                if (this.utc) {
+                    this.date.setUTCFullYear(value);
+                } else {
+                    this.date.setFullYear(value);
+                }
                 break;
             case 2:
-                if (this.utc) this.date.setUTCMonth(value);
-                else this.date.setMonth(value);
+                if (this.utc) {
+                    this.date.setUTCMonth(value);
+                } else {
+                    this.date.setMonth(value);
+                }
                 break;
             case 5:
-                if (this.utc) this.date.setUTCDate(value);
-                else this.date.setDate(value);
+                if (this.utc) {
+                    this.date.setUTCDate(value);
+                } else {
+                    this.date.setDate(value);
+                }
                 break;
             case 11:
-                if (this.utc) this.date.setUTCHours(value);
-                else this.date.setHours(value);
+                if (this.utc) {
+                    this.date.setUTCHours(value);
+                } else {
+                    this.date.setHours(value);
+                }
                 break;
             case 12:
-                if (this.utc) this.date.setUTCMinutes(value);
-                else this.date.setMinutes(value);
+                if (this.utc) {
+                    this.date.setUTCMinutes(value);
+                } else {
+                    this.date.setMinutes(value);
+                }
                 break;
             case 13:
-                if (this.utc) this.date.setUTCSeconds(value);
-                else this.date.setSeconds(value);
+                if (this.utc) {
+                    this.date.setUTCSeconds(value);
+                } else {
+                    this.date.setSeconds(value);
+                }
                 break;
             case 14:
-                if (this.utc) this.date.setUTCMilliseconds(value);
-                else this.date.setMilliseconds(value);
+                if (this.utc) {
+                    this.date.setUTCMilliseconds(value);
+                } else {
+                    this.date.setMilliseconds(value);
+                }
                 break;
         }
     }

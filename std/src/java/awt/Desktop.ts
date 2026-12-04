@@ -1,7 +1,7 @@
 import type { URI } from '../net/URI';
 import { Desktop_Action } from './Desktop_Action';
 import { requireNonNull } from '../../jvm';
-import { pageLink } from '../../web/page-link';
+import { PageMessage, pageLink } from '../../web/page-link';
 
 // java.awt.Desktop
 export class Desktop {
@@ -23,7 +23,10 @@ export class Desktop {
     // java.awt.Desktop.browse(Ljava/net/URI;)V
     browse(uri: URI | null): void {
         const url = requireNonNull(uri).toString();
-        if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
-        else pageLink()?.post({ t: 'open', url, target: '_blank' });
+        if (typeof window !== 'undefined') {
+            window.open(url, '_blank', 'noopener');
+        } else {
+            pageLink()?.post({ t: PageMessage.Open, url, target: '_blank' });
+        }
     }
 }

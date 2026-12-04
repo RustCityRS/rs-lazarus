@@ -34,7 +34,9 @@ export default class ShortBuffer extends Buffer {
 
     // java.nio.ShortBuffer.allocate(I)Ljava/nio/ShortBuffer;
     static allocate(capacity: number): ShortBuffer {
-        if (capacity < 0) throw createCapacityException(capacity);
+        if (capacity < 0) {
+            throw createCapacityException(capacity);
+        }
         const hb = new Int16Array(capacity);
         return new ShortBuffer(-1, 0, capacity, capacity, hb, 0, new DataView(hb.buffer, hb.byteOffset, hb.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false);
     }
@@ -53,7 +55,9 @@ export default class ShortBuffer extends Buffer {
         // new HeapShortBuffer(buf, off, len) is Buffer(-1, off, off + len, buf.length); wrap rethrows the
         // IllegalArgumentException of its limit/position checks as IndexOutOfBoundsException.
         const lim = (offset + length) | 0;
-        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) throw indexOutOfBounds();
+        if (lim > buf.length || lim < 0 || offset > lim || offset < 0) {
+            throw indexOutOfBounds();
+        }
         return new ShortBuffer(-1, offset, lim, buf.length, buf, 0, new DataView(buf.buffer, buf.byteOffset, buf.byteLength), 0, ByteOrder.nativeOrder() === ByteOrder.BIG_ENDIAN, false);
     }
 
@@ -68,7 +72,9 @@ export default class ShortBuffer extends Buffer {
     get(index: number): number;
     // Implements the java.nio.ShortBuffer.get overloads above.
     get(index?: number): number {
-        if (index === undefined) return this.data.getInt16(this.ix(this.nextGetIndex()), !this.bigEndian);
+        if (index === undefined) {
+            return this.data.getInt16(this.ix(this.nextGetIndex()), !this.bigEndian);
+        }
         return this.data.getInt16(this.ix(this.checkIndex(index)), !this.bigEndian);
     }
 
@@ -85,11 +91,16 @@ export default class ShortBuffer extends Buffer {
     // Implements the java.nio.ShortBuffer.put overloads above.
     put(a: number | Int16Array | ShortBuffer | null, b?: number, c?: number): this {
         if (typeof a === 'number') {
-            if (b === undefined) this.data.setInt16(this.ix(this.nextPutIndex()), a, !this.bigEndian);
-            else this.data.setInt16(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            if (b === undefined) {
+                this.data.setInt16(this.ix(this.nextPutIndex()), a, !this.bigEndian);
+            } else {
+                this.data.setInt16(this.ix(this.checkIndex(a)), b, !this.bigEndian);
+            }
             return this;
         }
-        if (a instanceof ShortBuffer) return this.putBuffer(a);
+        if (a instanceof ShortBuffer) {
+            return this.putBuffer(a);
+        }
         if (b === undefined || c === undefined) {
             const src = requireNonNull(a);
             return this.putArray(src, 0, src.length);
@@ -102,7 +113,9 @@ export default class ShortBuffer extends Buffer {
         const array = requireNonNull(src);
         checkFromIndexSize(offset, length, array.length);
         const pos = this.position();
-        if (length > this.limit() - pos) throw new BufferOverflowException();
+        if (length > this.limit() - pos) {
+            throw new BufferOverflowException();
+        }
         const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 2, length * 2);
         copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 2);
         this.position(pos + length);
@@ -111,14 +124,18 @@ export default class ShortBuffer extends Buffer {
 
     // java.nio.ShortBuffer.put(Ljava/nio/ShortBuffer;)Ljava/nio/ShortBuffer;
     private putBuffer(src: ShortBuffer): this {
-        if (src === this) throw createSameBufferException();
+        if (src === this) {
+            throw createSameBufferException();
+        }
         const srcPos = src.position();
         const srcLim = src.limit();
         const srcRem = srcPos <= srcLim ? srcLim - srcPos : 0;
         const pos = this.position();
         const lim = this.limit();
         const rem = pos <= lim ? lim - pos : 0;
-        if (srcRem > rem) throw new BufferOverflowException();
+        if (srcRem > rem) {
+            throw new BufferOverflowException();
+        }
         // java.nio.ShortBuffer.putBuffer(ILjava/nio/ShortBuffer;II)V: copyMemory, or copySwapMemory when the orders differ
         const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 1).slice();
         copyElements(elements, !src.bigEndian, this.data, this.ix(pos), !this.bigEndian, 2);
@@ -149,13 +166,17 @@ export default class ShortBuffer extends Buffer {
 
     // java.nio.ShortBuffer.array()[S
     array(): Int16Array {
-        if (this.hb === null) throw unsupportedOperation();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
         return this.hb;
     }
 
     // java.nio.ShortBuffer.arrayOffset()I
     arrayOffset(): number {
-        if (this.hb === null) throw unsupportedOperation();
+        if (this.hb === null) {
+            throw unsupportedOperation();
+        }
         return this.offset;
     }
 

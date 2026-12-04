@@ -3,7 +3,7 @@
 // connects the port once it has created the AudioContext (`pcm-context.ts`): on the same thread for
 // a client on the page's main thread, or handed to a client's worker.
 
-import type { FromPcmWorklet, ToPcmWorklet } from './pcm-worklet';
+import { type FromPcmWorklet, PcmMessage, type ToPcmWorklet } from './pcm-worklet';
 
 /** Whether the host plays `SourceDataLine`s through the worklet (`enablePcmOut`). */
 let enabled = false;
@@ -47,7 +47,7 @@ export function attachPcmPort(p: MessagePort): void {
         const at = now();
         for (const l of e.data.lines) reports.set(l.id, { played: l.played, at });
     };
-    for (const line of lines) send({ t: 'open', id: line.id, rate: line.rate });
+    for (const line of lines) send({ t: PcmMessage.Open, id: line.id, rate: line.rate });
 }
 
 export class PcmOut {
@@ -62,7 +62,7 @@ export class PcmOut {
             start();
         }
         lines.add(this);
-        send({ t: 'open', id: this.id, rate });
+        send({ t: PcmMessage.Open, id: this.id, rate });
     }
 
     /** Whether the audio is actually playing (the page's context runs and the worklet reports). */
@@ -74,7 +74,9 @@ export class PcmOut {
     /** Frames sent but not yet played, or null while not playing. */
     queuedFrames(): number | null {
         const r = reports.get(this.id);
-        if (!this.playing() || r === undefined) return null;
+        if (!this.playing() || r === undefined) {
+            return null;
+        }
         const played = Math.min(this.sent, r.played + ((now() - r.at) / 1000) * this.rate);
         return Math.max(0, this.sent - played);
     }
@@ -82,18 +84,20 @@ export class PcmOut {
     /** Sends interleaved stereo frames (taking ownership of the array). */
     write(frames: Float32Array): void {
         this.sent += frames.length >> 1;
-        send({ t: 'pcm', id: this.id, frames }, [frames.buffer]);
+        send({ t: PcmMessage.Pcm, id: this.id, frames }, [frames.buffer]);
     }
 
     flush(): void {
-        send({ t: 'flush', id: this.id });
+        send({ t: PcmMessage.Flush, id: this.id });
         const r = reports.get(this.id);
-        if (r !== undefined) r.played = this.sent;
+        if (r !== undefined) {
+            r.played = this.sent;
+        }
     }
 
     close(): void {
         lines.delete(this);
         reports.delete(this.id);
-        send({ t: 'close', id: this.id });
+        send({ t: PcmMessage.Close, id: this.id });
     }
 }

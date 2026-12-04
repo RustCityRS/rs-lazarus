@@ -14,10 +14,11 @@ import { DIRECT3D_PIXEL_CONSTANT_BASE, DIRECT3D_PIXEL_CONSTANTS, DIRECT3D_VERTEX
 import { PROGRAM_REGISTER_FLOATS, type TranslatedProgram } from '../../gpu/TranslatedProgram';
 import { GLX as E } from '../../gpu/GlEnums';
 import ByteBuffer from '../../java/nio/ByteBuffer';
-import GLContext from '../../javax/media/opengl/GLContext';
+import { GLContext } from '../../gpu/GlTypes';
 import * as memory from '../memory';
 import { addRef, createPeer, peerObject, release, type NativeObject } from '../peers';
 import {
+    SurfaceKind,
     D3D_OK,
     D3DERR_INVALIDCALL,
     D3DLOCK_DISCARD,
@@ -30,7 +31,7 @@ import {
     type ShaderResource,
     SurfaceResource,
     TextureResource,
-    type TextureKind,
+    TextureKind,
     lockTextureRegion,
     renderTargetFormat,
     surfaceRectFits,
@@ -201,7 +202,7 @@ function multiply(a: Float32Array | Float64Array, b: Float64Array, out: Float64A
 }
 
 function glTarget(kind: TextureKind): number {
-    return kind === 'cube' ? GL_TEXTURE_CUBE_MAP : kind === '3d' ? GL_TEXTURE_3D : E.GL_TEXTURE_2D;
+    return kind === TextureKind.Cube ? GL_TEXTURE_CUBE_MAP : kind === TextureKind.ThreeD ? GL_TEXTURE_3D : E.GL_TEXTURE_2D;
 }
 
 /** The components of a vertex element type the GL arrays can take, or 0. */
@@ -364,10 +365,14 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     dispose(): void {
-        if (this.disposed) return;
+        if (this.disposed) {
+            return;
+        }
         this.releaseTargets();
         this.disposed = true;
-        if (GLContext.getCurrent() === this.context) this.context.release();
+        if (GLContext.getCurrent() === this.context) {
+            this.context.release();
+        }
         this.context.destroy();
         this.drawable.setRealized(false);
     }
@@ -380,8 +385,12 @@ export default class Direct3DDevice implements NativeObject {
 
     /** Makes the device's context current; false while its canvas has no size. */
     ensureCurrent(): boolean {
-        if (this.disposed) return false;
-        if (GLContext.getCurrent() === this.context) return true;
+        if (this.disposed) {
+            return false;
+        }
+        if (GLContext.getCurrent() === this.context) {
+            return true;
+        }
         try {
             return this.context.makeCurrent() !== GLContext.CONTEXT_NOT_CURRENT;
         } catch {
@@ -397,7 +406,9 @@ export default class Direct3DDevice implements NativeObject {
         gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         gl.glPixelStorei(GL_PACK_ALIGNMENT, 1);
         gl.glLightModelfv(E.GL_LIGHT_MODEL_AMBIENT, new Float32Array(4), 0);
-        for (const [state, value] of RENDER_STATE_DEFAULTS) this.setRenderState(state, value);
+        for (const [state, value] of RENDER_STATE_DEFAULTS) {
+            this.setRenderState(state, value);
+        }
         for (let s = 0; s < 8; s++) {
             const st = this.stageStates[s];
             st.fill(0);
@@ -414,14 +425,18 @@ export default class Direct3DDevice implements NativeObject {
             ss[SAMP_MAGFILTER] = ss[SAMP_MINFILTER] = 1;
         }
         this.textures.fill(null);
-        for (const m of [this.world, this.view, this.projection, ...this.textureMatrices]) m.set(identity());
+        for (const m of [this.world, this.view, this.projection, ...this.textureMatrices]) {
+            m.set(identity());
+        }
         this.textureMatrixVersions.fill(0);
         this.lights.clear();
         this.lightEnabled.fill(0);
         const [width, height] = this.windowSize();
         Object.assign(this.viewport, { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) });
         Object.assign(this.scissor, { left: 0, top: 0, right: width, bottom: height });
-        for (const stream of this.streams) Object.assign(stream, { buffer: null, offset: 0, stride: 0 });
+        for (const stream of this.streams) {
+            Object.assign(stream, { buffer: null, offset: 0, stride: 0 });
+        }
         this.indices = null;
         this.declaration = this.fvfDeclaration = null;
         this.vertexShader = this.pixelShader = null;
@@ -440,15 +455,22 @@ export default class Direct3DDevice implements NativeObject {
     // ---- render, stage and sampler states -------------------------------------------------------
 
     private enable(cap: number, on: boolean): void {
-        if (on) this.gl.glEnable(cap);
-        else this.gl.glDisable(cap);
+        if (on) {
+            this.gl.glEnable(cap);
+        } else {
+            this.gl.glDisable(cap);
+        }
     }
 
     setRenderState(state: number, value: number): number {
-        if (state < 0 || state > 255) return D3DERR_INVALIDCALL;
+        if (state < 0 || state > 255) {
+            return D3DERR_INVALIDCALL;
+        }
         // The client sets some states for every draw (D3DRS_TEXTUREFACTOR on each unit, for one); an unchanged
         // one is already in the driver. A float state comes back with its unchanged integer to apply its float.
-        if (this.renderStateApplied[state] === 1 && this.renderStates[state] === value && !FLOAT_STATES.has(state)) return D3D_OK;
+        if (this.renderStateApplied[state] === 1 && this.renderStates[state] === value && !FLOAT_STATES.has(state)) {
+            return D3D_OK;
+        }
         this.renderStates[state] = value;
         this.renderStateApplied[state] = 1;
         const gl = this.gl;
@@ -470,26 +492,39 @@ export default class Direct3DDevice implements NativeObject {
             case RS_DESTBLEND: {
                 let src = rs[RS_SRCBLEND];
                 let dst = rs[RS_DESTBLEND];
-                if (src === 12) [src, dst] = [5, 6]; // BOTHSRCALPHA
-                else if (src === 13) [src, dst] = [6, 5]; // BOTHINVSRCALPHA
+                if (src === 12) {
+                    [src, dst] = [5, 6];
+                } // BOTHSRCALPHA
+                else if (src === 13) {
+                    [src, dst] = [6, 5];
+                } // BOTHINVSRCALPHA
                 const s = BLEND_FACTORS[src] ?? -1;
                 const d = BLEND_FACTORS[dst] ?? -1;
-                if (s >= 0 && d >= 0) gl.glBlendFunc(s, d);
+                if (s >= 0 && d >= 0) {
+                    gl.glBlendFunc(s, d);
+                }
                 break;
             }
             case RS_CULLMODE:
                 // Direct3D culls by winding on screen, as GL does with its default front face (CCW).
                 this.enable(E.GL_CULL_FACE, value === 2 || value === 3);
-                if (value === 2) gl.glCullFace(E.GL_BACK);
-                else if (value === 3) gl.glCullFace(E.GL_FRONT);
+                if (value === 2) {
+                    gl.glCullFace(E.GL_BACK);
+                } else if (value === 3) {
+                    gl.glCullFace(E.GL_FRONT);
+                }
                 break;
             case RS_ZFUNC:
-                if (value >= 1 && value <= 8) gl.glDepthFunc(E.GL_NEVER + value - 1);
+                if (value >= 1 && value <= 8) {
+                    gl.glDepthFunc(E.GL_NEVER + value - 1);
+                }
                 break;
             case RS_ALPHAREF:
             case RS_ALPHAFUNC: {
                 const func = rs[RS_ALPHAFUNC];
-                if (func >= 1 && func <= 8) gl.glAlphaFunc(E.GL_NEVER + func - 1, (rs[RS_ALPHAREF] & 0xff) / 255);
+                if (func >= 1 && func <= 8) {
+                    gl.glAlphaFunc(E.GL_NEVER + func - 1, (rs[RS_ALPHAREF] & 0xff) / 255);
+                }
                 break;
             }
             case RS_ALPHABLENDENABLE:
@@ -539,14 +574,20 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     setRenderStateFloat(state: number, value: number): number {
-        if (state < 0 || state > 255) return D3DERR_INVALIDCALL;
-        if (!FLOAT_STATES.has(state)) return this.setRenderState(state, Math.trunc(value));
+        if (state < 0 || state > 255) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (!FLOAT_STATES.has(state)) {
+            return this.setRenderState(state, Math.trunc(value));
+        }
         this.renderFloats[state] = value;
         return this.setRenderState(state, this.renderStates[state]);
     }
 
     setTextureStageState(stage: number, type: number, value: number): number {
-        if (stage < 0 || stage >= 8 || type < 0 || type >= STAGE_STATES) return D3DERR_INVALIDCALL;
+        if (stage < 0 || stage >= 8 || type < 0 || type >= STAGE_STATES) {
+            return D3DERR_INVALIDCALL;
+        }
         if (this.stageStates[stage][type] !== value) {
             this.stageStates[stage][type] = value;
             this.stagesDirty = true;
@@ -555,7 +596,9 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     setSamplerState(sampler: number, type: number, value: number): number {
-        if (sampler < 0 || sampler >= 16 || type < 0 || type >= SAMPLER_STATES) return D3D_OK; // vertex texture samplers
+        if (sampler < 0 || sampler >= 16 || type < 0 || type >= SAMPLER_STATES) {
+            return D3D_OK;
+        } // vertex texture samplers
         if (this.samplerStates[sampler][type] !== value) {
             this.samplerStates[sampler][type] = value;
             this.stagesDirty = true;
@@ -564,7 +607,9 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     setTexture(stage: number, texture: TextureResource | null): number {
-        if (stage < 0 || stage >= 16) return D3D_OK;
+        if (stage < 0 || stage >= 16) {
+            return D3D_OK;
+        }
         if (this.textures[stage] !== texture) {
             this.textures[stage] = texture;
             this.stagesDirty = true;
@@ -575,7 +620,9 @@ export default class Direct3DDevice implements NativeObject {
     // ---- transforms, lights, viewport ----------------------------------------------------------
 
     setTransform(state: number, matrix: Float32Array): number {
-        if (matrix.length < 16) return D3DERR_INVALIDCALL;
+        if (matrix.length < 16) {
+            return D3DERR_INVALIDCALL;
+        }
         // The client passes exactly 16 floats; a longer array is read through a view (one allocation).
         const values = matrix.length === 16 ? matrix : matrix.subarray(0, 16);
         if (state === 256) {
@@ -596,8 +643,12 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     setLight(index: number, light: LightStruct): number {
-        if (index < 0) return D3DERR_INVALIDCALL;
-        if (index >= 8) return D3D_OK;
+        if (index < 0) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (index >= 8) {
+            return D3D_OK;
+        }
         const copy = new LightStruct();
         copy.type = light.type;
         copy.diffuse.set(light.diffuse);
@@ -616,7 +667,9 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     lightEnable(index: number, enabled: boolean): boolean {
-        if (index < 0 || index >= 8) return false;
+        if (index < 0 || index >= 8) {
+            return false;
+        }
         this.lightEnabled[index] = enabled ? 1 : 0;
         this.lightsDirty = true;
         return true;
@@ -638,10 +691,14 @@ export default class Direct3DDevice implements NativeObject {
     // ---- geometry and shaders ------------------------------------------------------------------
 
     setStreamSource(stream: number, buffer: GeometryResource | null, offset: number, stride: number): number {
-        if (stream < 0 || stream >= 16) return D3DERR_INVALIDCALL;
+        if (stream < 0 || stream >= 16) {
+            return D3DERR_INVALIDCALL;
+        }
         const s = this.streams[stream];
         // The client binds the same quad and line buffers before every 2D draw.
-        if (s.buffer === buffer && s.offset === offset && s.stride === stride) return D3D_OK;
+        if (s.buffer === buffer && s.offset === offset && s.stride === stride) {
+            return D3D_OK;
+        }
         s.buffer = buffer;
         s.offset = offset;
         s.stride = stride;
@@ -656,7 +713,9 @@ export default class Direct3DDevice implements NativeObject {
 
     setVertexDeclaration(declaration: DeclarationResource | null): number {
         // Arrays and texture coordinate sizes depend only on which declaration (its elements never change).
-        if (this.declaration === declaration && this.fvfDeclaration === null) return D3D_OK;
+        if (this.declaration === declaration && this.fvfDeclaration === null) {
+            return D3D_OK;
+        }
         this.declaration = declaration;
         this.fvfDeclaration = null;
         this.arraysDirty = this.stagesDirty = true;
@@ -671,12 +730,23 @@ export default class Direct3DDevice implements NativeObject {
             elements.push({ stream: 0, offset, type, method: 0, usage, usageIndex });
             offset += bytes;
         };
-        if ((fvf & 0xe) === 0x2) add(2, USAGE_POSITION, 0, 12);
-        else if ((fvf & 0xe) !== 0) return D3DERR_INVALIDCALL; // pre-transformed and blended positions
-        if (fvf & 0x10) add(2, USAGE_NORMAL, 0, 12);
-        if (fvf & 0x20) offset += 4; // point size
-        if (fvf & 0x40) add(DECLTYPE_D3DCOLOR, USAGE_COLOR, 0, 4);
-        if (fvf & 0x80) add(DECLTYPE_D3DCOLOR, USAGE_COLOR, 1, 4);
+        if ((fvf & 0xe) === 0x2) {
+            add(2, USAGE_POSITION, 0, 12);
+        } else if ((fvf & 0xe) !== 0) {
+            return D3DERR_INVALIDCALL;
+        } // pre-transformed and blended positions
+        if (fvf & 0x10) {
+            add(2, USAGE_NORMAL, 0, 12);
+        }
+        if (fvf & 0x20) {
+            offset += 4;
+        } // point size
+        if (fvf & 0x40) {
+            add(DECLTYPE_D3DCOLOR, USAGE_COLOR, 0, 4);
+        }
+        if (fvf & 0x80) {
+            add(DECLTYPE_D3DCOLOR, USAGE_COLOR, 1, 4);
+        }
         const count = (fvf >>> 8) & 0xf;
         for (let i = 0; i < count; i++) {
             const size = [2, 3, 4, 1][(fvf >>> (16 + 2 * i)) & 3];
@@ -709,7 +779,9 @@ export default class Direct3DDevice implements NativeObject {
 
     setShaderConstants(pixel: boolean, start: number, values: Float32Array, count: number): number {
         const limit = pixel ? DIRECT3D_PIXEL_CONSTANTS : DIRECT3D_VERTEX_CONSTANTS;
-        if (start < 0 || count < 0 || start + count > limit) return D3DERR_INVALIDCALL;
+        if (start < 0 || count < 0 || start + count > limit) {
+            return D3DERR_INVALIDCALL;
+        }
         const floats = Math.min(count * 4, values.length);
         const base = pixel ? DIRECT3D_PIXEL_CONSTANT_BASE : DIRECT3D_VERTEX_CONSTANT_BASE;
         this.registers.set(values.subarray(0, floats), (base + start) * 4);
@@ -728,7 +800,9 @@ export default class Direct3DDevice implements NativeObject {
 
     private applyViewport(): void {
         const height = peerObject<SurfaceResource>(this.colorTarget)?.height ?? this.windowSize()[1];
-        if (!this.viewportDirty && height === this.appliedHeight) return;
+        if (!this.viewportDirty && height === this.appliedHeight) {
+            return;
+        }
         const gl = this.gl;
         const v = this.viewport;
         gl.glViewport(v.x, height - v.y - v.height, v.width, v.height);
@@ -765,7 +839,9 @@ export default class Direct3DDevice implements NativeObject {
         const gl = this.gl;
         gl.glMatrixMode(E.GL_MODELVIEW);
         gl.glLoadMatrixf(this.view, 0);
-        if (this.lightsDirty) this.applyLights();
+        if (this.lightsDirty) {
+            this.applyLights();
+        }
         gl.glMultMatrixf(this.world, 0);
         this.modelviewDirty = false;
     }
@@ -806,7 +882,9 @@ export default class Direct3DDevice implements NativeObject {
         const mode = rs[RS_FOGTABLEMODE] !== 0 ? rs[RS_FOGTABLEMODE] : rs[RS_FOGVERTEXMODE];
         const on = rs[RS_FOGENABLE] !== 0 && (this.vertexShader !== null || mode !== 0);
         this.enable(E.GL_FOG, on);
-        if (on && mode !== 0) this.gl.glFogi(E.GL_FOG_MODE, mode === 1 ? E.GL_EXP : mode === 2 ? E.GL_EXP2 : E.GL_LINEAR);
+        if (on && mode !== 0) {
+            this.gl.glFogi(E.GL_FOG_MODE, mode === 1 ? E.GL_EXP : mode === 2 ? E.GL_EXP2 : E.GL_LINEAR);
+        }
         this.fogDirty = false;
     }
 
@@ -815,7 +893,9 @@ export default class Direct3DDevice implements NativeObject {
         this.enable(E.GL_LIGHTING, rs[RS_LIGHTING] !== 0);
         // The client takes ambient and diffuse from the vertex colour; GL tracks both together.
         const tracked = rs[RS_COLORVERTEX] !== 0 && (rs[RS_DIFFUSEMATERIALSOURCE] === 1 || rs[RS_AMBIENTMATERIALSOURCE] === 1);
-        if (tracked) this.gl.glColorMaterial(E.GL_FRONT_AND_BACK, E.GL_AMBIENT_AND_DIFFUSE);
+        if (tracked) {
+            this.gl.glColorMaterial(E.GL_FRONT_AND_BACK, E.GL_AMBIENT_AND_DIFFUSE);
+        }
         this.enable(E.GL_COLOR_MATERIAL, tracked);
         this.lightingDirty = false;
     }
@@ -832,7 +912,9 @@ export default class Direct3DDevice implements NativeObject {
         for (const e of declaration?.elements ?? []) {
             const stream = this.streams[e.stream];
             const components = elementComponents(e.type);
-            if (stream === undefined || stream.buffer === null || components === 0) continue;
+            if (stream === undefined || stream.buffer === null || components === 0) {
+                continue;
+            }
             const float = e.type <= DECLTYPE_FLOAT4;
             gl.glBindBufferARB(E.GL_ARRAY_BUFFER, stream.buffer.name);
             const offset = BigInt(stream.offset + e.offset);
@@ -844,10 +926,15 @@ export default class Direct3DDevice implements NativeObject {
                 gl.glNormalPointer(E.GL_FLOAT, stride, offset);
                 normal = true;
             } else if (e.usage === USAGE_COLOR && e.usageIndex === 0) {
-                if (e.type === DECLTYPE_D3DCOLOR) gl.glColorPointer(GL_BGRA, E.GL_UNSIGNED_BYTE, stride, offset);
-                else if (e.type === DECLTYPE_UBYTE4N) gl.glColorPointer(4, E.GL_UNSIGNED_BYTE, stride, offset);
-                else if (float && components >= 3) gl.glColorPointer(components, E.GL_FLOAT, stride, offset);
-                else continue;
+                if (e.type === DECLTYPE_D3DCOLOR) {
+                    gl.glColorPointer(GL_BGRA, E.GL_UNSIGNED_BYTE, stride, offset);
+                } else if (e.type === DECLTYPE_UBYTE4N) {
+                    gl.glColorPointer(4, E.GL_UNSIGNED_BYTE, stride, offset);
+                } else if (float && components >= 3) {
+                    gl.glColorPointer(components, E.GL_FLOAT, stride, offset);
+                } else {
+                    continue;
+                }
                 color = true;
             } else if (e.usage === USAGE_TEXCOORD && e.usageIndex < this.units && float) {
                 gl.glClientActiveTexture(E.GL_TEXTURE0 + e.usageIndex);
@@ -864,13 +951,18 @@ export default class Direct3DDevice implements NativeObject {
             this.clientState(E.GL_TEXTURE_COORD_ARRAY, texcoords[n] === 1);
         }
         // Without a diffuse component Direct3D's vertices are white.
-        if (!color) gl.glColor4f(1, 1, 1, 1);
+        if (!color) {
+            gl.glColor4f(1, 1, 1, 1);
+        }
         this.arraysDirty = false;
     }
 
     private clientState(array: number, on: boolean): void {
-        if (on) this.gl.glEnableClientState(array);
-        else this.gl.glDisableClientState(array);
+        if (on) {
+            this.gl.glEnableClientState(array);
+        } else {
+            this.gl.glDisableClientState(array);
+        }
     }
 
     /** A 1x1 white texture of a kind, for stages that sample without one. */
@@ -878,14 +970,22 @@ export default class Direct3DDevice implements NativeObject {
         let texture = this.dummies.get(kind);
         if (texture === undefined) {
             const created = this.createTexture(kind, 1, 1, 1, 1, 0, 21);
-            if (created === null) throw new Error('jagdx: no placeholder texture');
+            if (created === null) {
+                throw new Error('jagdx: no placeholder texture');
+            }
             texture = created;
             const white = ByteBuffer.wrap(new Int8Array([-1, -1, -1, -1]));
             const target = glTarget(kind);
             this.bindForUpdate(texture);
-            if (kind === '3d') this.gl.glTexSubImage3D(target, 0, 0, 0, 0, 1, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, white);
-            else if (kind === 'cube') for (let f = 0; f < 6; f++) this.gl.glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, 0, 0, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, ByteBuffer.wrap(new Int8Array([-1, -1, -1, -1])));
-            else this.gl.glTexSubImage2D(target, 0, 0, 0, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, white);
+            if (kind === TextureKind.ThreeD) {
+                this.gl.glTexSubImage3D(target, 0, 0, 0, 0, 1, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, white);
+            } else if (kind === TextureKind.Cube) {
+                for (let f = 0; f < 6; f++) {
+                    this.gl.glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, 0, 0, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, ByteBuffer.wrap(new Int8Array([-1, -1, -1, -1])));
+                }
+            } else {
+                this.gl.glTexSubImage2D(target, 0, 0, 0, 1, 1, GL_BGRA, E.GL_UNSIGNED_BYTE, white);
+            }
             this.dummies.set(kind, texture);
         }
         return texture;
@@ -896,7 +996,9 @@ export default class Direct3DDevice implements NativeObject {
         const gl = this.gl;
         const target = texture === null ? 0 : glTarget(texture.kind);
         if (this.unitTarget[unit] !== target) {
-            for (const t of [E.GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_CUBE_MAP]) this.enable(t, t === target);
+            for (const t of [E.GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_CUBE_MAP]) {
+                this.enable(t, t === target);
+            }
             this.unitTarget[unit] = target;
             this.unitTexture[unit] = -1;
         }
@@ -921,18 +1023,28 @@ export default class Direct3DDevice implements NativeObject {
         const s = wrap(ss[SAMP_ADDRESSU]);
         const t = wrap(ss[SAMP_ADDRESSV]);
         const r = wrap(ss[SAMP_ADDRESSW]);
-        if (texture.wrapS !== s) gl.glTexParameteri(target, E.GL_TEXTURE_WRAP_S, (texture.wrapS = s));
-        if (texture.wrapT !== t) gl.glTexParameteri(target, E.GL_TEXTURE_WRAP_T, (texture.wrapT = t));
-        if (texture.kind !== '2d' && texture.wrapR !== r) gl.glTexParameteri(target, GL_TEXTURE_WRAP_R, (texture.wrapR = r));
+        if (texture.wrapS !== s) {
+            gl.glTexParameteri(target, E.GL_TEXTURE_WRAP_S, (texture.wrapS = s));
+        }
+        if (texture.wrapT !== t) {
+            gl.glTexParameteri(target, E.GL_TEXTURE_WRAP_T, (texture.wrapT = t));
+        }
+        if (texture.kind !== TextureKind.TwoD && texture.wrapR !== r) {
+            gl.glTexParameteri(target, GL_TEXTURE_WRAP_R, (texture.wrapR = r));
+        }
         const mag = ss[SAMP_MAGFILTER] === 1 ? E.GL_NEAREST : E.GL_LINEAR;
         const nearest = ss[SAMP_MINFILTER] === 1;
         const mip = texture.mipmapped ? ss[SAMP_MIPFILTER] : 0;
         const min =
             mip === 0 ? (nearest ? E.GL_NEAREST : E.GL_LINEAR)
-            : mip === 1 ? (nearest ? E.GL_NEAREST_MIPMAP_NEAREST : E.GL_LINEAR_MIPMAP_NEAREST)
-            : nearest ? E.GL_NEAREST_MIPMAP_LINEAR : E.GL_LINEAR_MIPMAP_LINEAR;
-        if (texture.magFilter !== mag) gl.glTexParameteri(target, E.GL_TEXTURE_MAG_FILTER, (texture.magFilter = mag));
-        if (texture.minFilter !== min) gl.glTexParameteri(target, E.GL_TEXTURE_MIN_FILTER, (texture.minFilter = min));
+                : mip === 1 ? (nearest ? E.GL_NEAREST_MIPMAP_NEAREST : E.GL_LINEAR_MIPMAP_NEAREST)
+                    : nearest ? E.GL_NEAREST_MIPMAP_LINEAR : E.GL_LINEAR_MIPMAP_LINEAR;
+        if (texture.magFilter !== mag) {
+            gl.glTexParameteri(target, E.GL_TEXTURE_MAG_FILTER, (texture.magFilter = mag));
+        }
+        if (texture.minFilter !== min) {
+            gl.glTexParameteri(target, E.GL_TEXTURE_MIN_FILTER, (texture.minFilter = min));
+        }
     }
 
     private applyCombiner(unit: number, st: Int32Array): void {
@@ -974,7 +1086,9 @@ export default class Direct3DDevice implements NativeObject {
 
     /** D3DTSS_TCI_CAMERASPACE* texture coordinate generation on the active unit. */
     private applyTexgen(unit: number, mode: number): void {
-        if (this.unitGen[unit] === mode) return;
+        if (this.unitGen[unit] === mode) {
+            return;
+        }
         this.unitGen[unit] = mode;
         const gl = this.gl;
         if (mode === 2) {
@@ -988,9 +1102,13 @@ export default class Direct3DDevice implements NativeObject {
             }
             gl.glPopMatrix();
         } else if (mode === 1 || mode === 3) {
-            for (let c = 0; c < 3; c++) gl.glTexGeni(GEN_COORDS[c], E.GL_TEXTURE_GEN_MODE, mode === 1 ? GL_NORMAL_MAP : GL_REFLECTION_MAP);
+            for (let c = 0; c < 3; c++) {
+                gl.glTexGeni(GEN_COORDS[c], E.GL_TEXTURE_GEN_MODE, mode === 1 ? GL_NORMAL_MAP : GL_REFLECTION_MAP);
+            }
         }
-        for (let c = 0; c < 3; c++) this.enable(GEN_CAPS[c], mode >= 1 && mode <= 3);
+        for (let c = 0; c < 3; c++) {
+            this.enable(GEN_CAPS[c], mode >= 1 && mode <= 3);
+        }
     }
 
     /**
@@ -1005,7 +1123,9 @@ export default class Direct3DDevice implements NativeObject {
         const version = this.textureMatrixVersions[unit];
         const applied = this.unitMatrix;
         const at = unit * 3;
-        if (this.unitMatrixValid[unit] === 1 && applied[at] === flags && applied[at + 1] === inputs && applied[at + 2] === version) return;
+        if (this.unitMatrixValid[unit] === 1 && applied[at] === flags && applied[at + 1] === inputs && applied[at + 2] === version) {
+            return;
+        }
         applied[at] = flags;
         applied[at + 1] = inputs;
         applied[at + 2] = version;
@@ -1029,7 +1149,9 @@ export default class Direct3DDevice implements NativeObject {
                 m[3] = m[7] = m[11] = 0;
                 m[15] = 1;
             } else if (count >= 1 && count <= 3) {
-                for (let r = 0; r < 16; r += 4) m[r + 3] = m[r + count - 1];
+                for (let r = 0; r < 16; r += 4) {
+                    m[r + 3] = m[r + count - 1];
+                }
             }
             gl.glLoadMatrixf(m, 0);
         }
@@ -1049,18 +1171,24 @@ export default class Direct3DDevice implements NativeObject {
                 if (dimension !== undefined) {
                     const kind: TextureKind = dimension;
                     texture = this.textures[unit];
-                    if (texture === null || texture.kind !== kind) texture = this.dummy(kind);
+                    if (texture === null || texture.kind !== kind) {
+                        texture = this.dummy(kind);
+                    }
                 }
             } else if (!disabled && st[TSS_COLOROP] !== TOP_DISABLE) {
-                texture = this.textures[unit] ?? this.dummy('2d');
+                texture = this.textures[unit] ?? this.dummy(TextureKind.TwoD);
             } else {
                 disabled = true;
             }
             this.activeTexture(unit);
             this.bindUnit(unit, texture);
-            if (texture === null) continue;
+            if (texture === null) {
+                continue;
+            }
             this.applySampler(unit, texture);
-            if (ps === null) this.applyCombiner(unit, st);
+            if (ps === null) {
+                this.applyCombiner(unit, st);
+            }
             const tci = st[TSS_TEXCOORDINDEX];
             this.gl.setTextureCoordinateIndex(unit, Math.min(tci & 0xffff, vs !== null ? 7 : this.units - 1));
             if (vs === null) {
@@ -1083,24 +1211,38 @@ export default class Direct3DDevice implements NativeObject {
 
     /** Brings the driver up to the device's state; false when nothing can draw now. */
     private prepareDraw(): boolean {
-        if (!this.ensureCurrent()) return false;
+        if (!this.ensureCurrent()) {
+            return false;
+        }
         this.applyViewport();
         const vs = this.vertexShader;
         if (vs !== null) {
             this.gl.setDirect3DProgram(this.program(vs.shader, this.pixelShader?.shader ?? null));
         } else {
             this.gl.setDirect3DProgram(null);
-            if (this.projectionDirty) this.applyProjection();
-            if (this.modelviewDirty || this.lightsDirty) this.applyModelview();
+            if (this.projectionDirty) {
+                this.applyProjection();
+            }
+            if (this.modelviewDirty || this.lightsDirty) {
+                this.applyModelview();
+            }
         }
-        if (this.fogDirty) this.applyFog();
-        if (this.lightingDirty) this.applyLighting();
+        if (this.fogDirty) {
+            this.applyFog();
+        }
+        if (this.lightingDirty) {
+            this.applyLighting();
+        }
         if (this.arraysDirty) {
             this.applyArrays();
             this.stagesDirty = true;
         }
-        if (this.factorDirty) this.applyTextureFactor();
-        if (this.stagesDirty) this.applyStages();
+        if (this.factorDirty) {
+            this.applyTextureFactor();
+        }
+        if (this.stagesDirty) {
+            this.applyStages();
+        }
         return true;
     }
 
@@ -1125,17 +1267,25 @@ export default class Direct3DDevice implements NativeObject {
      * for any other stage setup. Fog and the vertex stage must not apply either: no vertex shader, fog off.
      */
     private solidStages(): boolean {
-        if (this.vertexShader !== null) return false;
+        if (this.vertexShader !== null) {
+            return false;
+        }
         const rs = this.renderStates;
         const fogMode = rs[RS_FOGTABLEMODE] !== 0 ? rs[RS_FOGTABLEMODE] : rs[RS_FOGVERTEXMODE];
-        if (rs[RS_FOGENABLE] !== 0 && fogMode !== 0) return false;
+        if (rs[RS_FOGENABLE] !== 0 && fogMode !== 0) {
+            return false;
+        }
         const st = this.stageStates[0];
-        if (st[TSS_RESULTARG] !== TA_CURRENT || this.stageStates[1][TSS_COLOROP] !== TOP_DISABLE) return false;
+        if (st[TSS_RESULTARG] !== TA_CURRENT || this.stageStates[1][TSS_COLOROP] !== TOP_DISABLE) {
+            return false;
+        }
         const colorOp = st[TSS_COLOROP];
         const alphaOp = st[TSS_ALPHAOP];
         const color = colorOp === TOP_SELECTARG1 ? st[TSS_COLORARG1] : colorOp === TOP_SELECTARG2 ? st[TSS_COLORARG2] : -1;
         const alpha = alphaOp === TOP_SELECTARG1 ? st[TSS_ALPHAARG1] : alphaOp === TOP_SELECTARG2 ? st[TSS_ALPHAARG2] : -1;
-        if (color < 0 || alpha < 0 || (color & TA_SELECTMASK) !== TA_TFACTOR || (alpha & TA_SELECTMASK) !== TA_TFACTOR) return false;
+        if (color < 0 || alpha < 0 || (color & TA_SELECTMASK) !== TA_TFACTOR || (alpha & TA_SELECTMASK) !== TA_TFACTOR) {
+            return false;
+        }
         // As GL's combiner reads the constant: the operand's alpha replicate and complement (an alpha argument is alpha).
         const factor = rs[RS_TEXTUREFACTOR];
         const a = (factor >>> 24) / 255;
@@ -1182,12 +1332,18 @@ export default class Direct3DDevice implements NativeObject {
      */
     private drawSolid(type: number, first: number, primitives: number): boolean {
         const mode = type === PT_TRIANGLEFAN ? E.GL_TRIANGLE_FAN : type === PT_TRIANGLELIST ? E.GL_TRIANGLES : type === PT_LINELIST ? E.GL_LINES : -1;
-        if (mode < 0) return false;
+        if (mode < 0) {
+            return false;
+        }
         const count = type === PT_TRIANGLEFAN ? primitives + 2 : type === PT_TRIANGLELIST ? primitives * 3 : primitives * 2;
-        if (count > SOLID_MAX_VERTICES || !this.solidStages()) return false;
+        if (count > SOLID_MAX_VERTICES || !this.solidStages()) {
+            return false;
+        }
         // The positions: a float element of stream data the CPU holds, at 4-byte alignment.
         const declaration = this.declaration ?? this.fvfDeclaration;
-        if (declaration === null) return false;
+        if (declaration === null) {
+            return false;
+        }
         let position: VertexElement | null = null;
         for (const e of declaration.elements) {
             if (e.usage === USAGE_POSITION && e.usageIndex === 0) {
@@ -1195,11 +1351,17 @@ export default class Direct3DDevice implements NativeObject {
                 break;
             }
         }
-        if (position === null || position.type < DECLTYPE_FLOAT2 || position.type > DECLTYPE_FLOAT4) return false;
+        if (position === null || position.type < DECLTYPE_FLOAT2 || position.type > DECLTYPE_FLOAT4) {
+            return false;
+        }
         const stream = this.streams[position.stream];
-        if (stream === undefined || stream.buffer === null) return false;
+        if (stream === undefined || stream.buffer === null) {
+            return false;
+        }
         const bytes = this.gl.bufferBytes(stream.buffer.name);
-        if (bytes === null) return false;
+        if (bytes === null) {
+            return false;
+        }
         if (bytes !== this.solidBytes) {
             this.solidBytes = bytes;
             this.solidFloats = (bytes.byteOffset & 3) === 0 ? new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2) : null;
@@ -1207,10 +1369,16 @@ export default class Direct3DDevice implements NativeObject {
         const floats = this.solidFloats;
         const components = position.type - DECLTYPE_FLOAT1 + 1;
         const base = stream.offset + position.offset + first * stream.stride;
-        if (floats === null || first < 0 || (base & 3) !== 0 || (stream.stride & 3) !== 0 || base + (count - 1) * stream.stride + components * 4 > bytes.byteLength) return false;
-        if (!this.ensureCurrent()) return true;
+        if (floats === null || first < 0 || (base & 3) !== 0 || (stream.stride & 3) !== 0 || base + (count - 1) * stream.stride + components * 4 > bytes.byteLength) {
+            return false;
+        }
+        if (!this.ensureCurrent()) {
+            return true;
+        }
         this.applyViewport();
-        if (this.solidViewProjectionDirty) this.updateSolidViewProjection();
+        if (this.solidViewProjectionDirty) {
+            this.updateSolidViewProjection();
+        }
         const m = this.solidMatrix;
         multiply(this.world, this.solidViewProjection, m);
         const clip = this.solidClip;
@@ -1236,7 +1404,9 @@ export default class Direct3DDevice implements NativeObject {
 
     private draw(what: string, run: () => void): number {
         try {
-            if (this.prepareDraw()) run();
+            if (this.prepareDraw()) {
+                run();
+            }
         } catch (e) {
             warnOnce(what + ': ' + (e instanceof Error ? e.message : String(e)));
         }
@@ -1244,8 +1414,12 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     drawPrimitive(type: number, first: number, primitives: number): number {
-        if (type < 1 || type > 6 || first < 0 || primitives < 0) return D3DERR_INVALIDCALL;
-        if (primitives > 0 && this.drawSolid(type, first, primitives)) return D3D_OK;
+        if (type < 1 || type > 6 || first < 0 || primitives < 0) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (primitives > 0 && this.drawSolid(type, first, primitives)) {
+            return D3D_OK;
+        }
         const mode = [0, E.GL_POINTS, E.GL_LINES, E.GL_LINE_STRIP, E.GL_TRIANGLES, E.GL_TRIANGLE_STRIP, E.GL_TRIANGLE_FAN][type];
         const count = type === 1 ? primitives : type === 2 ? primitives * 2 : type === 3 ? primitives + 1 : type === 4 ? primitives * 3 : primitives + 2;
         return this.draw('DrawPrimitive', () => this.gl.glDrawArrays(mode, first, count));
@@ -1253,7 +1427,9 @@ export default class Direct3DDevice implements NativeObject {
 
     /** IDirect3DDevice9::DrawIndexedPrimitive and 742 jagdx.IDirect3DDevice.DrawIndexedPrimitiveIB. */
     drawIndexedPrimitive(type: number, baseVertex: number, firstIndex: number, primitives: number, indices = this.indices): number {
-        if (type < 1 || type > 6 || firstIndex < 0 || primitives < 0 || indices === null) return D3DERR_INVALIDCALL;
+        if (type < 1 || type > 6 || firstIndex < 0 || primitives < 0 || indices === null) {
+            return D3DERR_INVALIDCALL;
+        }
         return this.draw('DrawIndexedPrimitive', () => {
             this.gl.glBindBufferARB(E.GL_ELEMENT_ARRAY_BUFFER, indices.name);
             this.gl.drawDirect3DIndices(type, baseVertex, firstIndex, primitives, indices.indexBytes);
@@ -1262,7 +1438,9 @@ export default class Direct3DDevice implements NativeObject {
 
     /** Clears the viewport (within the scissor rectangle when that test is on). */
     clear(flags: number, color: number, z: number): number {
-        if (!this.ensureCurrent()) return D3D_OK;
+        if (!this.ensureCurrent()) {
+            return D3D_OK;
+        }
         this.applyViewport();
         const gl = this.gl;
         const height = peerObject<SurfaceResource>(this.colorTarget)?.height ?? this.windowSize()[1];
@@ -1279,7 +1457,9 @@ export default class Direct3DDevice implements NativeObject {
             right = Math.min(right, sc.right);
             bottom = Math.min(bottom, sc.bottom);
         }
-        if (right <= left || bottom <= top) return D3D_OK;
+        if (right <= left || bottom <= top) {
+            return D3D_OK;
+        }
         let mask = 0;
         if (flags & 1) {
             const c = argb(color);
@@ -1291,7 +1471,9 @@ export default class Direct3DDevice implements NativeObject {
             gl.glDepthMask(true);
             mask |= E.GL_DEPTH_BUFFER_BIT;
         }
-        if (mask === 0) return D3D_OK;
+        if (mask === 0) {
+            return D3D_OK;
+        }
         gl.glEnable(E.GL_SCISSOR_TEST);
         gl.glScissor(left, height - bottom, right - left, bottom - top);
         try {
@@ -1306,7 +1488,9 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     present(): number {
-        if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
+        if (!this.ensureCurrent()) {
+            return D3DERR_INVALIDCALL;
+        }
         this.drawable.swapBuffers();
         return D3D_OK;
     }
@@ -1314,7 +1498,9 @@ export default class Direct3DDevice implements NativeObject {
     // ---- resources -------------------------------------------------------------------------------
 
     createBuffer(length: number, usage: number, indexBytes: number): GeometryResource | null {
-        if (length <= 0) return null;
+        if (length <= 0) {
+            return null;
+        }
         const gl = this.gl;
         const ids = new Int32Array(1);
         gl.glGenBuffersARB(1, ids, 0);
@@ -1327,18 +1513,32 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     deleteBuffer(buffer: GeometryResource): void {
-        if (this.disposed) return;
-        for (const stream of this.streams) if (stream.buffer === buffer) stream.buffer = null;
-        if (this.indices === buffer) this.indices = null;
+        if (this.disposed) {
+            return;
+        }
+        for (const stream of this.streams) {
+            if (stream.buffer === buffer) {
+                stream.buffer = null;
+            }
+        }
+        if (this.indices === buffer) {
+            this.indices = null;
+        }
         this.gl.glDeleteBuffersARB(1, new Int32Array([buffer.name]), 0);
         this.arraysDirty = true;
     }
 
     /** IDirect3D{Vertex,Index}Buffer::Lock: native memory holding the range, uploaded by unlockBuffer. */
     lockBuffer(buffer: GeometryResource, offset: number, length: number, flags: number, out: LockBufferStruct): number {
-        if (buffer.lock !== null) return D3DERR_INVALIDCALL;
-        if (length === 0 && offset === 0) length = buffer.size;
-        if (offset < 0 || length <= 0 || offset + length > buffer.size) return D3DERR_INVALIDCALL;
+        if (buffer.lock !== null) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (length === 0 && offset === 0) {
+            length = buffer.size;
+        }
+        if (offset < 0 || length <= 0 || offset + length > buffer.size) {
+            return D3DERR_INVALIDCALL;
+        }
         let address: bigint;
         if (buffer.dynamic) {
             buffer.lockBlock ??= memory.allocate(buffer.size);
@@ -1348,7 +1548,9 @@ export default class Direct3DDevice implements NativeObject {
         }
         if ((flags & D3DLOCK_DISCARD) === 0) {
             const bytes = this.gl.bufferBytes(buffer.name);
-            if (bytes !== null && offset < bytes.length) memory.write(address, 0, bytes, offset, Math.min(length, bytes.length - offset));
+            if (bytes !== null && offset < bytes.length) {
+                memory.write(address, 0, bytes, offset, Math.min(length, bytes.length - offset));
+            }
         }
         buffer.lock = { address, offset, length, readOnly: (flags & D3DLOCK_READONLY) !== 0 };
         out.set(address, length);
@@ -1357,17 +1559,27 @@ export default class Direct3DDevice implements NativeObject {
 
     unlockBuffer(buffer: GeometryResource): number {
         const lock = buffer.lock;
-        if (lock === null) return D3DERR_INVALIDCALL;
+        if (lock === null) {
+            return D3DERR_INVALIDCALL;
+        }
         buffer.lock = null;
-        if (!lock.readOnly) this.updateBuffer(buffer, lock.offset, lock.address, lock.length);
-        if (!buffer.dynamic) memory.free(lock.address);
+        if (!lock.readOnly) {
+            this.updateBuffer(buffer, lock.offset, lock.address, lock.length);
+        }
+        if (!buffer.dynamic) {
+            memory.free(lock.address);
+        }
         return D3D_OK;
     }
 
     /** Copies `length` bytes of native memory at `address` into the buffer at `offset`. */
     updateBuffer(buffer: GeometryResource, offset: number, address: bigint, length: number): boolean {
-        if (offset < 0 || length < 0 || offset + length > buffer.size) return false;
-        if (length > 0) this.updateBufferBytes(buffer, offset, memory.view(address, length));
+        if (offset < 0 || length < 0 || offset + length > buffer.size) {
+            return false;
+        }
+        if (length > 0) {
+            this.updateBufferBytes(buffer, offset, memory.view(address, length));
+        }
         return true;
     }
 
@@ -1381,7 +1593,9 @@ export default class Direct3DDevice implements NativeObject {
     /** IDirect3DDevice9::CreateTexture, CreateCubeTexture and CreateVolumeTexture. */
     createTexture(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number, pool = 0): TextureResource | null {
         const description = textureDescription(kind, width, height, depth, levels, usage, d3dFormat, pool);
-        if (!description) return null;
+        if (!description) {
+            return null;
+        }
         const { format, autoMipmap, levels: count } = description;
         const gl = this.gl;
         const ids = new Int32Array(1);
@@ -1392,18 +1606,34 @@ export default class Direct3DDevice implements NativeObject {
             const w = Math.max(1, width >> level);
             const h = Math.max(1, height >> level);
             const d = Math.max(1, depth >> level);
-            if (kind === '3d') gl.glTexImage3D(GL_TEXTURE_3D, level, format.internal, w, h, d, 0, format.format, E.GL_UNSIGNED_BYTE, null);
-            else if (kind === 'cube') for (let f = 0; f < 6; f++) gl.glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, level, format.internal, w, h, 0, format.format, E.GL_UNSIGNED_BYTE, null);
-            else gl.glTexImage2D(E.GL_TEXTURE_2D, level, format.internal, w, h, 0, format.format, E.GL_UNSIGNED_BYTE, null);
+            if (kind === TextureKind.ThreeD) {
+                gl.glTexImage3D(GL_TEXTURE_3D, level, format.internal, w, h, d, 0, format.format, E.GL_UNSIGNED_BYTE, null);
+            } else if (kind === TextureKind.Cube) {
+                for (let f = 0; f < 6; f++) {
+                    gl.glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, level, format.internal, w, h, 0, format.format, E.GL_UNSIGNED_BYTE, null);
+                }
+            } else {
+                gl.glTexImage2D(E.GL_TEXTURE_2D, level, format.internal, w, h, 0, format.format, E.GL_UNSIGNED_BYTE, null);
+            }
         }
         return texture;
     }
 
     deleteTexture(texture: TextureResource): void {
-        if (this.disposed) return;
-        for (let i = 0; i < this.textures.length; i++) if (this.textures[i] === texture) this.textures[i] = null;
+        if (this.disposed) {
+            return;
+        }
+        for (let i = 0; i < this.textures.length; i++) {
+            if (this.textures[i] === texture) {
+                this.textures[i] = null;
+            }
+        }
         this.gl.glDeleteTextures(1, new Int32Array([texture.name]), 0);
-        for (let u = 0; u < this.unitTexture.length; u++) if (this.unitTexture[u] === texture.name) this.unitTexture[u] = -1;
+        for (let u = 0; u < this.unitTexture.length; u++) {
+            if (this.unitTexture[u] === texture.name) {
+                this.unitTexture[u] = -1;
+            }
+        }
         this.stagesDirty = true;
     }
 
@@ -1411,24 +1641,33 @@ export default class Direct3DDevice implements NativeObject {
     transferTexture(texture: TextureResource, upload: boolean, face: number, level: number, x: number, y: number, z: number,
         width: number, height: number, depth: number, pitch: number, address: bigint): number {
         const size = textureTransferBytes(texture, face, level, x, y, z, width, height, depth, pitch);
-        if (size < 0 || !memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
+        if (size < 0 || !memory.owns(Number(address), size)) {
+            return D3DERR_INVALIDCALL;
+        }
         const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
         const bpp = texture.format.bytes, row = width * bpp;
-        if (!pitch) pitch = row;
+        if (!pitch) {
+            pitch = row;
+        }
         const bytes = memory.view(address, size);
         this.bindForUpdate(texture);
-        const target = texture.kind === 'cube' ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : glTarget(texture.kind);
+        const target = texture.kind === TextureKind.Cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face : glTarget(texture.kind);
         const format = texture.format.format;
         const type = texture.format.type ?? E.GL_UNSIGNED_BYTE;
         if (upload) {
             let packed = bytes;
             if (pitch !== row) {
                 packed = new Uint8Array(row * height * depth);
-                for (let i = 0; i < height * depth; i++) packed.set(bytes.subarray(i * pitch, i * pitch + row), i * row);
+                for (let i = 0; i < height * depth; i++) {
+                    packed.set(bytes.subarray(i * pitch, i * pitch + row), i * row);
+                }
             }
             const pixels = ByteBuffer.wrap(packed);
-            if (texture.kind === '3d') this.gl.glTexSubImage3D(target, level, x, y, z, width, height, depth, format, type, pixels);
-            else this.gl.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+            if (texture.kind === TextureKind.ThreeD) {
+                this.gl.glTexSubImage3D(target, level, x, y, z, width, height, depth, format, type, pixels);
+            } else {
+                this.gl.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+            }
             if (texture.autoMipmap && level === 0) {
                 this.gl.glGenerateMipmapEXT(glTarget(texture.kind));
                 texture.mipmapped = true;
@@ -1452,16 +1691,22 @@ export default class Direct3DDevice implements NativeObject {
     /** IDirect3DDevice9::UpdateTexture copies matching mip levels from D3DPOOL_SYSTEMMEM to D3DPOOL_DEFAULT. */
     updateTexture(source: TextureResource, dest: TextureResource): number {
         const first = updateTextureLevel(source, dest);
-        if (source.device !== this || dest.device !== this || first < 0) return D3DERR_INVALIDCALL;
+        if (source.device !== this || dest.device !== this || first < 0) {
+            return D3DERR_INVALIDCALL;
+        }
         const scratch = memory.allocate(dest.width * dest.height * dest.depth * dest.format.bytes);
         try {
-            for (let face = 0; face < (dest.kind === 'cube' ? 6 : 1); face++) {
+            for (let face = 0; face < (dest.kind === TextureKind.Cube ? 6 : 1); face++) {
                 for (let level = 0; level < dest.levels; level++) {
                     const w = Math.max(1, dest.width >> level), h = Math.max(1, dest.height >> level), d = Math.max(1, dest.depth >> level);
                     const read = this.transferTexture(source, false, face, first + level, 0, 0, 0, w, h, d, 0, scratch);
-                    if (read !== D3D_OK) return read;
+                    if (read !== D3D_OK) {
+                        return read;
+                    }
                     const write = this.transferTexture(dest, true, face, level, 0, 0, 0, w, h, d, 0, scratch);
-                    if (write !== D3D_OK) return write;
+                    if (write !== D3D_OK) {
+                        return write;
+                    }
                 }
             }
             return D3D_OK;
@@ -1475,9 +1720,12 @@ export default class Direct3DDevice implements NativeObject {
         let h = depth ? this.windowDepth : this.backBuffer;
         if (!h) {
             const [w, height] = this.windowSize();
-            h = createPeer(new SurfaceResource(depth ? 'depth' : 'window', w, height, this));
-            if (depth) this.windowDepth = h;
-            else this.backBuffer = h;
+            h = createPeer(new SurfaceResource(depth ? SurfaceKind.Depth : SurfaceKind.Window, w, height, this));
+            if (depth) {
+                this.windowDepth = h;
+            } else {
+                this.backBuffer = h;
+            }
         }
         addRef(h);
         return h;
@@ -1486,27 +1734,37 @@ export default class Direct3DDevice implements NativeObject {
     /** IDirect3DDevice9::GetRenderTarget/GetDepthStencilSurface return the surface currently bound. */
     getSurface(depth: boolean): bigint {
         const h = depth ? this.depthTarget : this.colorTarget;
-        if (h) addRef(h);
+        if (h) {
+            addRef(h);
+        }
         return h;
     }
 
     /** IDirect3DDevice9::Reset and Destroy drop device-owned references to the old swap chain and targets. */
     private releaseTargets(): void {
-        for (const h of [this.colorTarget, this.depthTarget, this.backBuffer, this.windowDepth]) if (h) release(h);
+        for (const h of [this.colorTarget, this.depthTarget, this.backBuffer, this.windowDepth]) {
+            if (h) {
+                release(h);
+            }
+        }
         this.colorTarget = this.depthTarget = this.backBuffer = this.windowDepth = 0n;
         this.gl.glBindFramebufferEXT(E.GL_FRAMEBUFFER_EXT, 0);
     }
 
     /** IDirect3DDevice9::CreateRenderTarget/CreateDepthStencilSurface allocate a color or depth renderbuffer. */
     createSurface(depth: boolean, w: number, h: number, format: number, samples: number): bigint {
-        if (w <= 0 || h <= 0 || (!depth && !renderTargetFormat(format))) return 0n;
+        if (w <= 0 || h <= 0 || (!depth && !renderTargetFormat(format))) {
+            return 0n;
+        }
         const internal = depth ? (format === 80 ? E.GL_DEPTH_COMPONENT16 : E.GL_DEPTH_COMPONENT24) : textureFormat(format)?.internal;
-        if (!internal) return 0n;
+        if (!internal) {
+            return 0n;
+        }
         const ids = new Int32Array(1);
         this.gl.glGenRenderbuffersEXT(1, ids, 0);
         this.gl.glBindRenderbufferEXT(E.GL_RENDERBUFFER_EXT, ids[0]);
         this.gl.glRenderbufferStorageMultisampleEXT(E.GL_RENDERBUFFER_EXT, samples, internal, w, h);
-        const surface = new SurfaceResource(depth ? 'depth' : 'target', w, h, this, 0n, 0, format);
+        const surface = new SurfaceResource(depth ? SurfaceKind.Depth : SurfaceKind.Target, w, h, this, 0n, 0, format);
         surface.renderbuffer = ids[0];
         return createPeer(surface);
     }
@@ -1514,24 +1772,32 @@ export default class Direct3DDevice implements NativeObject {
     /** IDirect3DTexture9::GetSurfaceLevel keeps the parent texture alive until the surface is released. */
     surfaceLevel(textureHandle: bigint, level: number): bigint {
         const tex = peerObject<TextureResource>(textureHandle);
-        if (!tex || level < 0 || level >= tex.levels) return 0n;
+        if (!tex || level < 0 || level >= tex.levels) {
+            return 0n;
+        }
         addRef(textureHandle);
-        return createPeer(new SurfaceResource('target', Math.max(1, tex.width >> level), Math.max(1, tex.height >> level), this, textureHandle, level, tex.format.d3d));
+        return createPeer(new SurfaceResource(SurfaceKind.Target, Math.max(1, tex.width >> level), Math.max(1, tex.height >> level), this, textureHandle, level, tex.format.d3d));
     }
 
     /** IDirect3DSurface9::Release tears down the backing framebuffer, renderbuffer and parent reference. */
     deleteSurface(surface: SurfaceResource): void {
         if (!this.disposed) {
-            if (surface.framebuffer) this.gl.glDeleteFramebuffersEXT(1, Int32Array.of(surface.framebuffer), 0);
-            if (surface.renderbuffer) this.gl.glDeleteRenderbuffersEXT(1, Int32Array.of(surface.renderbuffer), 0);
+            if (surface.framebuffer) {
+                this.gl.glDeleteFramebuffersEXT(1, Int32Array.of(surface.framebuffer), 0);
+            }
+            if (surface.renderbuffer) {
+                this.gl.glDeleteRenderbuffersEXT(1, Int32Array.of(surface.renderbuffer), 0);
+            }
         }
-        if (surface.textureHandle) release(surface.textureHandle);
+        if (surface.textureHandle) {
+            release(surface.textureHandle);
+        }
     }
 
     /** Direct3D color targets are top-down, both in the swap chain and in renderable texture levels. */
     private bindSurface(target: number, surface: SurfaceResource | null): void {
         const gl = this.gl;
-        if (!surface || surface.kind === 'window') {
+        if (!surface || surface.kind === SurfaceKind.Window) {
             gl.glBindFramebufferEXT(target, 0);
             return;
         }
@@ -1539,30 +1805,48 @@ export default class Direct3DDevice implements NativeObject {
             surface.framebuffer = gl.createDirect3DFramebuffer();
             gl.glBindFramebufferEXT(target, surface.framebuffer);
             const texture = peerObject<TextureResource>(surface.textureHandle);
-            if (texture) gl.glFramebufferTexture2DEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_TEXTURE_2D, texture.name, surface.level);
-            else gl.glFramebufferRenderbufferEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_RENDERBUFFER_EXT, surface.renderbuffer);
-        } else gl.glBindFramebufferEXT(target, surface.framebuffer);
+            if (texture) {
+                gl.glFramebufferTexture2DEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_TEXTURE_2D, texture.name, surface.level);
+            } else {
+                gl.glFramebufferRenderbufferEXT(target, E.GL_COLOR_ATTACHMENT0_EXT, E.GL_RENDERBUFFER_EXT, surface.renderbuffer);
+            }
+        } else {
+            gl.glBindFramebufferEXT(target, surface.framebuffer);
+        }
     }
 
     /** IDirect3DDevice9::SetRenderTarget/SetDepthStencilSurface take a reference while the target is bound. */
     setSurface(depth: boolean, handle: bigint): number {
         const surface = peerObject<SurfaceResource>(handle);
-        if (surface?.device && surface.device !== this) return D3DERR_INVALIDCALL;
-        if (depth ? handle !== 0n && surface?.kind !== 'depth' : surface?.kind !== 'target' && surface?.kind !== 'window') return D3DERR_INVALIDCALL;
+        if (surface?.device && surface.device !== this) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (depth ? handle !== 0n && surface?.kind !== SurfaceKind.Depth : surface?.kind !== SurfaceKind.Target && surface?.kind !== SurfaceKind.Window) {
+            return D3DERR_INVALIDCALL;
+        }
         const previous = depth ? this.depthTarget : this.colorTarget;
         if (handle !== previous) {
-            if (handle) addRef(handle);
-            if (depth) this.depthTarget = handle;
-            else this.colorTarget = handle;
-            if (previous) release(previous);
+            if (handle) {
+                addRef(handle);
+            }
+            if (depth) {
+                this.depthTarget = handle;
+            } else {
+                this.colorTarget = handle;
+            }
+            if (previous) {
+                release(previous);
+            }
         }
         const color = peerObject<SurfaceResource>(this.colorTarget);
         this.bindSurface(E.GL_FRAMEBUFFER_EXT, color);
-        if (color?.kind === 'target') {
+        if (color?.kind === SurfaceKind.Target) {
             const z = peerObject<SurfaceResource>(this.depthTarget);
             this.gl.glFramebufferRenderbufferEXT(E.GL_FRAMEBUFFER_EXT, E.GL_DEPTH_ATTACHMENT_EXT, E.GL_RENDERBUFFER_EXT, z?.renderbuffer ?? 0);
         }
-        if (!depth && surface) this.setViewport(0, 0, surface.width, surface.height);
+        if (!depth && surface) {
+            this.setViewport(0, 0, surface.width, surface.height);
+        }
         this.viewportDirty = true;
         return D3D_OK;
     }
@@ -1580,27 +1864,42 @@ export default class Direct3DDevice implements NativeObject {
 
     /** 742 IDirect3DSurface.Upload/Download on a lockable render target or D3DPOOL_SYSTEMMEM surface. */
     transferSurface(surface: SurfaceResource, upload: boolean, x: number, y: number, w: number, h: number, pitch: number, address: bigint): number {
-        if (surface.kind === 'depth' || !surfaceRectFits(surface, x, y, w, h)) return D3DERR_INVALIDCALL;
+        if (surface.kind === SurfaceKind.Depth || !surfaceRectFits(surface, x, y, w, h)) {
+            return D3DERR_INVALIDCALL;
+        }
         const tex = peerObject<TextureResource>(surface.textureHandle);
-        if (tex) return this.transferTexture(tex, upload, 0, surface.level, x, y, 0, w, h, 1, pitch, address);
-        if (surface.format !== 21 && surface.format !== 22) return D3DERR_INVALIDCALL;
+        if (tex) {
+            return this.transferTexture(tex, upload, 0, surface.level, x, y, 0, w, h, 1, pitch, address);
+        }
+        if (surface.format !== 21 && surface.format !== 22) {
+            return D3DERR_INVALIDCALL;
+        }
         const row = w * 4;
-        if (!pitch) pitch = row;
+        if (!pitch) {
+            pitch = row;
+        }
         const size = (h - 1) * pitch + row;
-        if (pitch < row || !memory.owns(Number(address), size)) return D3DERR_INVALIDCALL;
-        if (surface.kind === 'memory') {
+        if (pitch < row || !memory.owns(Number(address), size)) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (surface.kind === SurfaceKind.Memory) {
             const base = surface.address();
             const external = memory.view(address, size);
             for (let line = 0; line < h; line++) {
                 const pixels = memory.view(base + BigInt(((y + line) * surface.width + x) * 4), row);
-                if (upload) pixels.set(external.subarray(line * pitch, line * pitch + row));
-                else external.set(pixels, line * pitch);
+                if (upload) {
+                    pixels.set(external.subarray(line * pitch, line * pitch + row));
+                } else {
+                    external.set(pixels, line * pitch);
+                }
             }
             return D3D_OK;
         }
         if (upload) {
-            const staging = this.createTexture('2d', w, h, 1, 1, 0, surface.format);
-            if (!staging) return D3DERR_INVALIDCALL;
+            const staging = this.createTexture(TextureKind.TwoD, w, h, 1, 1, 0, surface.format);
+            if (!staging) {
+                return D3DERR_INVALIDCALL;
+            }
             const handle = createPeer(staging), level = this.surfaceLevel(handle, 0);
             try {
                 const result = this.transferTexture(staging, true, 0, 0, 0, 0, 0, w, h, 1, pitch, address);
@@ -1617,17 +1916,27 @@ export default class Direct3DDevice implements NativeObject {
         } finally {
             this.bindSurface(E.GL_READ_FRAMEBUFFER_EXT, peerObject<SurfaceResource>(this.colorTarget));
         }
-        for (let line = 0; line < h; line++) memory.write(address, line * pitch, pixels, (h - line - 1) * row, row);
+        for (let line = 0; line < h; line++) {
+            memory.write(address, line * pitch, pixels, (h - line - 1) * row, row);
+        }
         return D3D_OK;
     }
 
     /** IDirect3DDevice9::StretchRect and GetRenderTargetData, including MSAA resolves and texture-level destinations. */
     stretchRect(src: SurfaceResource, sx: number, sy: number, sw: number, sh: number, dst: SurfaceResource, dx: number, dy: number, dw: number, dh: number, filter = 1): number {
-        if (!surfaceRectFits(src, sx, sy, sw, sh) || !surfaceRectFits(dst, dx, dy, dw, dh) || src.kind === 'depth' || dst.kind === 'depth') return D3DERR_INVALIDCALL;
-        if (!this.ensureCurrent()) return D3DERR_INVALIDCALL;
-        if (dst.kind === 'memory' || src.kind === 'memory') {
-            if (sw !== dw || sh !== dh) return D3DERR_INVALIDCALL;
-            if (dst.kind === 'memory') return this.transferSurface(src, false, sx, sy, sw, sh, dst.width * 4, dst.address() + BigInt((dy * dst.width + dx) * 4));
+        if (!surfaceRectFits(src, sx, sy, sw, sh) || !surfaceRectFits(dst, dx, dy, dw, dh) || src.kind === SurfaceKind.Depth || dst.kind === SurfaceKind.Depth) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (!this.ensureCurrent()) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (dst.kind === SurfaceKind.Memory || src.kind === SurfaceKind.Memory) {
+            if (sw !== dw || sh !== dh) {
+                return D3DERR_INVALIDCALL;
+            }
+            if (dst.kind === SurfaceKind.Memory) {
+                return this.transferSurface(src, false, sx, sy, sw, sh, dst.width * 4, dst.address() + BigInt((dy * dst.width + dx) * 4));
+            }
             return this.transferSurface(dst, true, dx, dy, dw, dh, src.width * 4, src.address() + BigInt((sy * src.width + sx) * 4));
         }
         this.bindSurface(E.GL_READ_FRAMEBUFFER_EXT, src);

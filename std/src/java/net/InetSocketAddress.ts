@@ -8,8 +8,12 @@ export class InetSocketAddress extends SocketAddress {
     // java.net.InetSocketAddress.<init>(Ljava/lang/String;I)V
     constructor(hostname: string | null, port: number) {
         super();
-        if (hostname === null) throw new TypeError('IllegalArgumentException: hostname can\'t be null');
-        if (port < 0 || port > 0xffff) throw new RangeError('IllegalArgumentException: port out of range:' + port);
+        if (hostname === null) {
+            throw new TypeError('IllegalArgumentException: hostname can\'t be null');
+        }
+        if (port < 0 || port > 0xffff) {
+            throw new RangeError('IllegalArgumentException: port out of range:' + port);
+        }
         this.hostname = hostname;
         this.port = port | 0;
     }

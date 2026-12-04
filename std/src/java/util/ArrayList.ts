@@ -1,3 +1,4 @@
+import type { Collection } from './Collection';
 import { IllegalArgumentException } from '../lang/IllegalArgumentException';
 import { AbstractList } from './AbstractList';
 
@@ -5,8 +6,20 @@ import { AbstractList } from './AbstractList';
 export class ArrayList<T = unknown> extends AbstractList<T> {
     // java.util.ArrayList.<init>()V
     // java.util.ArrayList.<init>(I)V
-    constructor(capacity = 10) {
+    // java.util.ArrayList.<init>(Ljava/util/Collection;)V
+    constructor(capacity: number | Collection<T> | null = 10) {
         super();
-        if (capacity < 0) throw new IllegalArgumentException('Negative capacity');
+        if (typeof capacity !== 'number') {
+            this.addAll(capacity);
+            return;
+        }
+        if (capacity < 0) {
+            throw new IllegalArgumentException('Negative capacity');
+        }
+    }
+
+    // java.util.ArrayList.ensureCapacity(I)V
+    ensureCapacity(_capacity: number): void {
+        /* JS arrays manage their own capacity. */
     }
 }

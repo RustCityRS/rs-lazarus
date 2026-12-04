@@ -333,8 +333,13 @@ impl ClassHierarchy {
     }
 
     pub(crate) fn field_owner<'a>(&'a self, field: &'a MemberRef) -> &'a str {
+        self.declaring_field_owner(field).unwrap_or(&field.owner)
+    }
+
+    /// The class that actually declares a field, including inherited references.
+    pub fn declaring_field_owner(&self, field: &MemberRef) -> Option<&str> {
         self.declaring_field(&field.owner, field, &mut BTreeSet::new())
-            .map_or(field.owner.as_str(), |(owner, _)| owner)
+            .map(|(owner, _)| owner)
     }
 
     /// A read of a volatile or unresolved field must be preserved when its result is unused.

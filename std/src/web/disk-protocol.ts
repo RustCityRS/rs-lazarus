@@ -57,6 +57,12 @@ export interface DiskWorkerStart {
 }
 
 /** The worker's answer with the paths and sizes it opened. */
+export const enum DiskWorkerStatus {
+    Ready,
+    Failed,
+    Wrote,
+}
+
 export type DiskWorkerReply =
-    | { readonly t: 'ready'; readonly files: readonly (readonly [string, number])[] }
-    | { readonly t: 'failed' };
+    | { readonly t: DiskWorkerStatus.Ready; readonly files: readonly (readonly [string, number])[] }
+    | { readonly t: DiskWorkerStatus.Failed };

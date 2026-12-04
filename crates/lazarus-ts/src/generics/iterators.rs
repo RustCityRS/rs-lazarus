@@ -1,13 +1,18 @@
 //! Recover the element type lost by the erased Iterable.iterator and Iterator.next signatures.
 
+mod buckets;
+
 use super::{Arg, Generics, Loc, MethodKey};
 use lazarus_classfile::{ClassFile, MemberRef};
-use lazarus_ir::{CmpOp, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType};
-use std::collections::{HashMap, HashSet};
+use lazarus_ir::{
+    CmpOp, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalVar,
+    TypeBucket,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const ITERATOR: &str = "java/util/Iterator";
 const ITERABLE: &str = "java/lang/Iterable";
-const FACTORY: &str = "()Ljava/util/Iterator;";
+pub(super) const FACTORY: &str = "()Ljava/util/Iterator;";
 const NEXT: &str = "()Ljava/lang/Object;";
 
 impl Generics {
@@ -46,13 +51,14 @@ impl Generics {
     }
 
     pub fn typed_iterator_interface(&self, class: &str, interface: &str) -> bool {
+        self.iterator_interface_arg(class, interface).is_some()
+    }
+
+    pub fn iterator_interface_arg(&self, class: &str, interface: &str) -> Option<&Arg> {
         match interface {
-            ITERATOR => self.iterator_views.contains(class),
-            ITERABLE => {
-                self.parametric_returns
-                    .contains(&(class.into(), "iterator".into(), FACTORY.into()))
-            }
-            _ => false,
+            ITERATOR if self.iterator_views.contains(class) => Some(&Arg::Var),
+            ITERABLE => self.iterator_factories.get(class),
+            _ => None,
         }
     }
 }
@@ -401,11 +407,85 @@ fn typed_next(
     returns(next).next().is_some() && cursor.checked_returns(next, &valid)
 }
 
+/// The concrete view and parameter accepting its owner in `new View(this)`.
+pub(super) fn view_constructor<'a>(owner: &str, value: &'a IrExpr) -> Option<(&'a str, Loc)> {
+    let IrExpr::NewObject {
+        class,
+        ctor_desc,
+        args,
+    } = value
+    else {
+        return None;
+    };
+    if !matches!(args.as_slice(), [IrExpr::This(c)] if c == owner)
+        || ctor_desc != &format!("(L{owner};)V")
+    {
+        return None;
+    }
+    let param = Loc::Local(
+        (class.clone(), "<init>".into(), ctor_desc.clone()),
+        LocalVar {
+            slot: 1,
+            bucket: TypeBucket::Ref,
+        },
+    );
+    Some((class, param))
+}
+
+fn constructs_view(g: &Generics, owner: &str, value: &IrExpr) -> bool {
+    view_constructor(owner, value).is_some_and(|(view, param)| {
+        g.iterator_views.contains(view)
+            && g.bound.get(view) == g.bound.get(owner)
+            && g.args.get(&param) == Some(&Arg::Var)
+    })
+}
+
+/// Returning a field preserves T only when every store initializes that field with
+/// a checked view of the same collection. A caller-supplied cursor can yield anything.
+pub(super) fn owned_view_fields(
+    views: &HashSet<String>,
+    methods: &[Vec<IrMethod>],
+) -> HashSet<MemberRef> {
+    let mut fields = HashMap::new();
+    for m in methods.iter().flatten() {
+        for stmt in m.blocks.iter().flat_map(|b| &b.stmts) {
+            let IrStmt::PutField {
+                field,
+                receiver,
+                value,
+            } = stmt
+            else {
+                continue;
+            };
+            let Some(class) = field
+                .descriptor
+                .strip_prefix('L')
+                .and_then(|s| s.strip_suffix(';'))
+            else {
+                continue;
+            };
+            if !views.contains(class) {
+                continue;
+            }
+            let own = matches!(receiver, IrExpr::This(c) if c == &field.owner)
+                && m.class_name == field.owner
+                && m.method_name == "<init>"
+                && view_constructor(&field.owner, value).is_some_and(|(view, _)| view == class);
+            *fields.entry(field.clone()).or_insert(true) &= own;
+        }
+    }
+    fields
+        .into_iter()
+        .filter_map(|(field, own)| own.then_some(field))
+        .collect()
+}
+
 pub(super) fn infer(
     g: &mut Generics,
     classes: &[ClassFile],
     methods: &[Vec<IrMethod>],
     views: &HashMap<String, String>,
+    async_methods: &BTreeSet<MethodKey>,
 ) {
     let candidates: HashSet<_> = classes
         .iter()
@@ -445,6 +525,8 @@ pub(super) fn infer(
             }
         }
     }
+    let mut resets = HashSet::new();
+    let mut protocol_owners = HashSet::new();
     for (c, ms) in classes.iter().zip(methods) {
         if !candidates.contains(c.this_class.as_str()) {
             continue;
@@ -468,7 +550,49 @@ pub(super) fn infer(
         {
             g.iterator_views.insert(c.this_class.clone());
             g.elem_returns.insert(key(next));
+            if g.owned_iterator_fields.iter().any(|f| {
+                f.descriptor
+                    .strip_prefix('L')
+                    .and_then(|s| s.strip_suffix(';'))
+                    == Some(c.this_class.as_str())
+            }) && let Some(has_next) = ms
+                .iter()
+                .find(|m| !m.is_static && m.method_name == "hasNext" && m.descriptor == "()Z")
+                && buckets::nonblocking(c, has_next, async_methods)
+                && buckets::nonblocking(c, next, async_methods)
+            {
+                for reset in ms.iter().filter(|m| {
+                    !m.is_static && m.descriptor == "()V" && !m.method_name.starts_with('<')
+                }) {
+                    if buckets::nonblocking(c, reset, async_methods)
+                        && buckets::guarded_reset(reset, has_next, next, layout)
+                        && buckets::confined_storage(g, &c.this_class, layout, methods)
+                    {
+                        resets.insert(key(reset));
+                        protocol_owners.insert(c.this_class.as_str());
+                        protocol_owners.extend(layout.heads.iter().map(|f| f.owner.as_str()));
+                        g.iterator_protocol_fields
+                            .extend(layout.links.iter().cloned());
+                    }
+                }
+            }
         }
+    }
+    for cf in classes
+        .iter()
+        .filter(|c| protocol_owners.contains(c.this_class.as_str()))
+    {
+        g.iterator_protocol_fields.extend(
+            cf.fields
+                .iter()
+                .filter(|f| !f.access_flags.is_static())
+                .map(|f| MemberRef {
+                    owner: cf.this_class.clone(),
+                    name: f.name.clone(),
+                    descriptor: f.descriptor.clone(),
+                    is_interface: false,
+                }),
+        );
     }
     for (c, ms) in classes.iter().zip(methods) {
         if !g.bound.contains_key(&c.this_class) {
@@ -478,45 +602,163 @@ pub(super) fn infer(
             .iter()
             .filter(|m| !m.is_static && m.method_name == "iterator" && m.descriptor == FACTORY)
         {
-            // Every returned view must take this collection as its T-container parameter.
-            if returns(m).next().is_some()
-                && returns(m).all(|v| {
-                    let IrExpr::NewObject {
-                        class,
-                        ctor_desc,
-                        args,
-                    } = v
-                    else {
-                        return false;
-                    };
-                    let ctor = (class.clone(), "<init>".into(), ctor_desc.clone());
-                    matches!(args.as_slice(), [IrExpr::This(_)])
-                        && g.typed_iterator_interface(class, ITERATOR)
-                        && g.bound.get(class) == g.bound.get(&c.this_class)
-                        && g.args.get(&Loc::Local(
-                            ctor,
-                            lazarus_ir::LocalVar {
-                                slot: 1,
-                                bucket: lazarus_ir::TypeBucket::Ref,
-                            },
-                        )) == Some(&Arg::Var)
-                })
-            {
+            let mut shared = false;
+            if returns(m).next().is_some() && returns(m).all(|v| {
+                if let IrExpr::GetField {
+                    field, receiver, ..
+                } = v
+                {
+                    shared = true;
+                    matches!(&**receiver, IrExpr::This(owner) if owner == &c.this_class)
+                        && g.owned_iterator_fields.contains(field)
+                        && matches!(v.ty(), IrType::Ref(view) if g.iterator_views.contains(&view))
+                        && g.expr_arg(&key(m), v, &HashMap::new()) == Some(&Arg::Var)
+                } else {
+                    constructs_view(g, &c.this_class, v)
+                }
+            }) {
                 let k = key(m);
                 g.args.insert(Loc::Return(k.clone()), Arg::Var);
                 g.parametric_returns.insert(k);
+                g.iterator_factories.insert(c.this_class.clone(), Arg::Var);
+                if shared {
+                    g.shared_iterator_factories.insert(c.this_class.clone());
+                    if buckets::nonblocking(c, m, async_methods)
+                        && buckets::factory_resets(m, &resets)
+                    {
+                        g.reset_iterator_factories.insert(c.this_class.clone());
+                    }
+                }
             }
         }
     }
     g.elem_returns
         .insert((ITERATOR.into(), "next".into(), NEXT.into()));
     for m in methods.iter().flatten() {
-        infer_locals(g, m);
+        infer_locals(g, m, async_methods);
+    }
+}
+
+/// A wrapper can have a fixed element type even when its backing collection is generic.
+/// Follow iterator() calls once the backing collections are typed, propagating whether the cursor is shared.
+pub(super) fn infer_delegates(
+    g: &mut Generics,
+    classes: &[ClassFile],
+    methods: &[Vec<IrMethod>],
+    async_methods: &BTreeSet<MethodKey>,
+) {
+    // An implementor's own or inherited class method can replace an interface default.
+    // The default body alone cannot constrain invokeinterface's result.
+    let mut pending: Vec<_> = classes
+        .iter()
+        .zip(methods)
+        .filter(|(cf, _)| !cf.access_flags.is_interface())
+        .flat_map(|(_, ms)| ms)
+        .filter(|m| !m.is_static && m.method_name == "iterator" && m.descriptor == FACTORY)
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    // A call on a base class can dispatch to an override that returns a different element
+    // or a cached iterator. Leave those factories at their erased type.
+    let mut overridden = HashSet::new();
+    for m in &pending {
+        let mut parent = g.supers.get(&m.class_name);
+        while let Some(p) = parent {
+            if !overridden.insert(p.clone()) {
+                break;
+            }
+            parent = g.supers.get(p);
+        }
+    }
+    pending.retain(|m| {
+        !overridden.contains(&m.class_name) && !g.iterator_factories.contains_key(&m.class_name)
+    });
+    let previous_count = g.iterator_factories.len();
+    let temps = HashMap::new();
+    loop {
+        let before = pending.len();
+        pending.retain(|m| {
+            let k = key(m);
+            let mut values = returns(m);
+            let Some((arg, mut shared)) =
+                values.next().and_then(|e| forwarded_arg(g, &k, e, &temps))
+            else {
+                return true;
+            };
+            if (*arg == Arg::Var && !g.bound.contains_key(&m.class_name))
+                || !values.all(|e| {
+                    let Some((other, also_shared)) = forwarded_arg(g, &k, e, &temps) else {
+                        return false;
+                    };
+                    shared |= also_shared;
+                    arg == other
+                })
+            {
+                return true;
+            }
+            let arg = arg.clone();
+            if arg == Arg::Var {
+                g.parametric_returns.insert(k.clone());
+            }
+            g.args.insert(Loc::Return(k), arg.clone());
+            g.iterator_factories.insert(m.class_name.clone(), arg);
+            if shared {
+                g.shared_iterator_factories.insert(m.class_name.clone());
+            }
+            false
+        });
+        if before == pending.len() {
+            break;
+        }
+    }
+    if g.iterator_factories.len() != previous_count {
+        g.elem_returns
+            .insert((ITERATOR.into(), "next".into(), NEXT.into()));
+        for m in methods.iter().flatten() {
+            infer_locals(g, m, async_methods);
+        }
+    }
+}
+
+fn forwarded_arg<'a>(
+    g: &'a Generics,
+    k: &MethodKey,
+    value: &IrExpr,
+    temps: &'a HashMap<u32, Arg>,
+) -> Option<(&'a Arg, bool)> {
+    match value {
+        IrExpr::Invoke {
+            method,
+            receiver: Some(_),
+            ..
+        } if method.name == "iterator" && method.descriptor == FACTORY => {
+            if g.iterator_factories.contains_key(&method.owner) {
+                Some((
+                    g.iterator_arg(k, value, temps)?,
+                    g.shared_iterator_factories.contains(&method.owner),
+                ))
+            } else if super::collections::is_view(method) {
+                Some((g.jdk_collection_arg(k, value)?, false))
+            } else {
+                None
+            }
+        }
+        IrExpr::Ternary {
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            let (a, a_shared) = forwarded_arg(g, k, then_expr, temps)?;
+            let (b, b_shared) = forwarded_arg(g, k, else_expr, temps)?;
+            (a == b).then_some((a, a_shared || b_shared))
+        }
+        _ => None,
     }
 }
 
 /// An erased iterator local takes an argument only when all its incoming values agree.
-fn infer_locals(g: &mut Generics, m: &IrMethod) {
+pub(super) fn infer_locals(g: &mut Generics, m: &IrMethod, async_methods: &BTreeSet<MethodKey>) {
     let k = key(m);
     let mut defs = HashMap::<Loc, Vec<&IrExpr>>::new();
     for s in m.blocks.iter().flat_map(|b| &b.stmts) {
@@ -535,6 +777,7 @@ fn infer_locals(g: &mut Generics, m: &IrMethod) {
     }
     let temps = HashMap::new();
     let mut fresh = HashSet::new();
+    let mut reset = HashSet::new();
     loop {
         let before = defs.len();
         defs.retain(|loc, values| {
@@ -551,9 +794,13 @@ fn infer_locals(g: &mut Generics, m: &IrMethod) {
             if values.iter().all(|v| {
                 matches!(v, IrExpr::Invoke { method, .. }
                 if method.name == "iterator" && method.descriptor == FACTORY
-                    && g.typed_iterator_interface(&method.owner, ITERABLE))
+                    && g.typed_iterator_interface(&method.owner, ITERABLE)
+                    && !g.shared_iterator_factories.contains(&method.owner))
             }) {
                 fresh.insert(loc.clone());
+            } else if values.iter().all(|v| is_reset_factory(g, v)) && !async_methods.contains(&k) {
+                // A suspension in the caller could allow another fiber to reuse this cursor.
+                reset.insert(loc.clone());
             }
             false
         });
@@ -561,19 +808,178 @@ fn infer_locals(g: &mut Generics, m: &IrMethod) {
             break;
         }
     }
-    if !fresh.is_empty() {
-        find_guarded_reads(g, m, &k, &fresh);
+    if !fresh.is_empty() || !reset.is_empty() {
+        find_guarded_reads(g, m, &k, &fresh, &reset);
     }
 }
 
+fn is_reset_factory(g: &Generics, e: &IrExpr) -> bool {
+    matches!(e, IrExpr::Invoke { method, .. } if method.name == "iterator"
+        && method.descriptor == FACTORY && g.reset_iterator_factories.contains(&method.owner))
+}
+
+fn assigned_value<'a>(loc: &Loc, stmt: &'a IrStmt) -> Option<&'a IrExpr> {
+    match (loc, stmt) {
+        (Loc::Local(_, var), IrStmt::AssignLocal { dst, value }) if var == dst => Some(value),
+        (Loc::Temp(_, var), IrStmt::AssignTemp { id, value, .. }) if var == id => Some(value),
+        (Loc::Stack(_, var), IrStmt::AssignStackReg { reg, value, .. }) if var == reg => {
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
+/// An unguarded next through any alias can leave a bucket cursor pointing at an
+/// earlier bucket's sentinel. Even a later hasNext can then give a false positive.
+/// A certified reset starts a new traversal. Follow it through every incoming
+/// path, including loop backedges; calls, suspension and writes to the cursor,
+/// bucket array or node links invalidate it until the next reset.
+fn shared_read_blocks(
+    g: &Generics,
+    m: &IrMethod,
+    k: &MethodKey,
+    loc: &Loc,
+    blocks: &HashMap<u32, &IrBlock>,
+    guards: &HashMap<u32, Loc>,
+) -> HashSet<u32> {
+    let entry = m.blocks[0].id;
+    let mut incoming = HashMap::from([(entry, false)]);
+    let mut pending = vec![entry];
+    let mut safe_reads = HashSet::new();
+    while let Some(id) = pending.pop() {
+        let block = blocks[&id];
+        let mut clean = incoming[&id];
+        let mut safe_read = false;
+        for stmt in &block.stmts {
+            if let Some(value) = assigned_value(loc, stmt) {
+                clean = is_reset_factory(g, value);
+                continue;
+            }
+            if clean {
+                clean = match stmt {
+                    IrStmt::AssignLocal { .. }
+                    | IrStmt::AssignTemp { .. }
+                    | IrStmt::AssignStackReg { .. }
+                    | IrStmt::Expr(_) => true,
+                    IrStmt::PutField { field, .. } => !g.is_iterator_protocol_field(field),
+                    _ => false,
+                };
+            }
+            if clean {
+                let (preserved, read) = check_cursor_exprs(k, loc, crate::fields::stmt_exprs(stmt));
+                clean = preserved;
+                safe_read |= clean && read;
+            }
+        }
+        if clean {
+            let (preserved, read) =
+                check_cursor_exprs(k, loc, crate::fields::term_exprs(&block.terminator));
+            clean = preserved;
+            safe_read |= clean && read;
+        }
+        if guards.get(&id) == Some(loc) {
+            if safe_read {
+                safe_reads.insert(id);
+            } else {
+                safe_reads.remove(&id);
+            }
+        }
+        let normal = block
+            .terminator
+            .successors()
+            .into_iter()
+            .map(|id| (id, clean));
+        let exceptions = block
+            .exception_edges
+            .iter()
+            .map(|e| (e.handler_block, false));
+        for (succ, state) in normal.chain(exceptions) {
+            if let Some(known) = incoming.get_mut(&succ) {
+                if *known && !state {
+                    *known = false;
+                    pending.push(succ);
+                }
+            } else {
+                incoming.insert(succ, state);
+                pending.push(succ);
+            }
+        }
+    }
+    safe_reads
+}
+
+impl Generics {
+    fn is_iterator_protocol_field(&self, field: &MemberRef) -> bool {
+        if self.iterator_protocol_fields.contains(field) {
+            return true;
+        }
+        let (owner, _, _) = self.resolve_field(&field.owner, &field.name, &field.descriptor);
+        owner != field.owner
+            && self.iterator_protocol_fields.contains(&MemberRef {
+                owner,
+                ..field.clone()
+            })
+    }
+}
+
+/// Inspect all operands of a statement together. Even a sibling operand can
+/// invoke user code before next(), depending on JVM evaluation order.
+fn check_cursor_exprs(k: &MethodKey, loc: &Loc, roots: Vec<&IrExpr>) -> (bool, bool) {
+    let mut preserved = true;
+    let mut read = false;
+    for root in roots {
+        lazarus_ir::temps::visit_exprs_pub(root, &mut |e| match e {
+            IrExpr::Invoke {
+                method,
+                receiver: Some(r),
+                ..
+            } if method.owner == ITERATOR && location(k, r).as_ref() == Some(loc) => {
+                if method.name == "next" && method.descriptor == NEXT {
+                    read = true;
+                } else if method.name != "hasNext" || method.descriptor != "()Z" {
+                    preserved = false;
+                }
+            }
+            IrExpr::Null
+            | IrExpr::IntConst(_)
+            | IrExpr::LongConst(_)
+            | IrExpr::FloatConst(_)
+            | IrExpr::DoubleConst(_)
+            | IrExpr::StringConst(_)
+            | IrExpr::ClassConst(_)
+            | IrExpr::This(_)
+            | IrExpr::Local(..)
+            | IrExpr::Temp(..)
+            | IrExpr::StackReg(..)
+            | IrExpr::BinOp { .. }
+            | IrExpr::UnOp { .. }
+            | IrExpr::ArrayLoad { .. }
+            | IrExpr::ArrayLength(_)
+            | IrExpr::GetField { .. }
+            | IrExpr::CheckCast { .. }
+            | IrExpr::InstanceOf { .. }
+            | IrExpr::PostIncLocal { .. } => {}
+            _ => preserved = false,
+        });
+    }
+    (preserved, read)
+}
+
 /// Some bucket iterators can expose a dummy node if next is called repeatedly past the end.
-/// Only discard a JVM cast when every use of this fresh iterator is a hasNext test or its
-/// single guarded read. Copies, escapes, unchecked reads and extra incoming edges keep the cast.
-fn find_guarded_reads(g: &mut Generics, m: &IrMethod, k: &MethodKey, fresh: &HashSet<Loc>) {
+/// Every use must be a hasNext test or its single guarded read. A shared cursor
+/// additionally needs a traversal uninterrupted by possible alias use.
+fn find_guarded_reads(
+    g: &mut Generics,
+    m: &IrMethod,
+    k: &MethodKey,
+    fresh: &HashSet<Loc>,
+    reset: &HashSet<Loc>,
+) {
     let mut predecessors = HashMap::<u32, usize>::new();
     let mut guards = HashMap::new();
     let mut uses = HashMap::<Loc, usize>::new();
     let mut allowed = HashMap::<Loc, usize>::new();
+    let candidate = |l: &Loc| fresh.contains(l) || reset.contains(l);
     for b in &m.blocks {
         for succ in b
             .terminator
@@ -602,7 +1008,7 @@ fn find_guarded_reads(g: &mut Generics, m: &IrMethod, k: &MethodKey, fresh: &Has
             && method.owner == ITERATOR
             && method.name == "hasNext"
             && method.descriptor == "()Z"
-            && let Some(l) = location(k, r).filter(|l| fresh.contains(l))
+            && let Some(l) = location(k, r).filter(&candidate)
         {
             *allowed.entry(l.clone()).or_default() += 1;
             guards.insert(
@@ -615,13 +1021,20 @@ fn find_guarded_reads(g: &mut Generics, m: &IrMethod, k: &MethodKey, fresh: &Has
             );
         }
     }
+    let mut shared_reads = HashSet::new();
+    if !reset.is_empty() {
+        let blocks = m.blocks.iter().map(|b| (b.id, b)).collect();
+        for loc in reset {
+            if guards.values().any(|guard| guard == loc) {
+                shared_reads.extend(shared_read_blocks(g, m, k, loc, &blocks, &guards));
+            }
+        }
+    }
     for b in &m.blocks {
         let guard = guards.get(&b.id).filter(|l| {
             predecessors.get(&b.id) == Some(&1)
-                && !b
-                    .stmts
-                    .iter()
-                    .any(|s| assignment(m, k, s).is_some_and(|(dst, _)| dst == **l))
+                && (fresh.contains(*l) || shared_reads.contains(&b.id))
+                && !b.stmts.iter().any(|s| assigned_value(l, s).is_some())
         });
         let mut reads = 0;
         for root in b
@@ -631,7 +1044,7 @@ fn find_guarded_reads(g: &mut Generics, m: &IrMethod, k: &MethodKey, fresh: &Has
             .chain(crate::fields::term_exprs(&b.terminator))
         {
             lazarus_ir::temps::visit_exprs_pub(root, &mut |e| {
-                if let Some(l) = location(k, e).filter(|l| fresh.contains(l)) {
+                if let Some(l) = location(k, e).filter(&candidate) {
                     *uses.entry(l).or_default() += 1;
                 }
                 if let IrExpr::Invoke {

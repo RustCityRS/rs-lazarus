@@ -8,6 +8,14 @@ import type { SecurityManager } from './SecurityManager';
 
 // java.lang.System
 export class System {
+    // java.lang.System.out:Ljava/io/PrintStream;
+    static readonly out: PrintStream = new PrintStream();
+    // java.lang.System.err:Ljava/io/PrintStream;
+    static readonly err = new PrintStream(null, true);
+    private static readonly overrides = new Map<string, string>();
+    /** Set by the JNI bridge (`jvm/jni.ts`) when the client has native methods. */
+    static $loadHook: ((filename: string) => void) | null = null;
+
     // java.lang.System.getenv(Ljava/lang/String;)Ljava/lang/String;
     static getenv(_name: string | null): string | null {
         requireNonNull(_name);
@@ -26,26 +34,33 @@ export class System {
         const refs = Array.isArray(src) && Array.isArray(dst);
         const bytes = ArrayBuffer.isView(src) && ArrayBuffer.isView(dst)
             && !(src instanceof DataView) && src.constructor === dst.constructor;
-        if (!refs && !bytes) throw new ArrayStoreException();
+        if (!refs && !bytes) {
+            throw new ArrayStoreException();
+        }
         const a = src as ArrayLike<unknown>;
         const b = dst as ArrayLike<unknown>;
         if (from < 0 || to < 0 || length < 0 || from > a.length - length || to > b.length - length) {
             throw new ArrayIndexOutOfBoundsException();
         }
         if (refs) {
-            if (src === dst) dst.copyWithin(to, from, from + length);
-            else for (let i = 0; i < length; i++) dst[to + i] = src[from + i];
+            if (src === dst) {
+                dst.copyWithin(to, from, from + length);
+            } else {
+                for (let i = 0; i < length; i++) {
+                    dst[to + i] = src[from + i];
+                }
+            }
         } else {
             const source = src as Int8Array;
             const dest = dst as Int8Array;
             // Same-kind typed-array copies preserve raw float bits and overlapping storage.
-            if (dest === source) dest.copyWithin(to, from, from + length);
-            else dest.set(from === 0 && length === source.length ? source : source.subarray(from, from + length), to);
+            if (dest === source) {
+                dest.copyWithin(to, from, from + length);
+            } else {
+                dest.set(from === 0 && length === source.length ? source : source.subarray(from, from + length), to);
+            }
         }
     }
-
-    // java.lang.System.out:Ljava/io/PrintStream;
-    static readonly out: PrintStream = new PrintStream();
 
     // java.lang.System.currentTimeMillis()J
     static currentTimeMillis(): bigint {
@@ -60,11 +75,11 @@ export class System {
         return BigInt(globalThis.Date.now()) * 1_000_000n;
     }
 
-    private static readonly overrides = new Map<string, string>();
-
     // java.lang.System.setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     static setProperty(key: string | null, value: string | null): string | null {
-        if (key === null || value === null) throw new TypeError('NullPointerException');
+        if (key === null || value === null) {
+            throw new TypeError('NullPointerException');
+        }
         const prev = System.getProperty(key);
         System.overrides.set(key, value);
         return prev;
@@ -74,7 +89,9 @@ export class System {
     static getProperty(key: string | null): string | null {
         if (key !== null) {
             const set = System.overrides.get(key);
-            if (set !== undefined) return set;
+            if (set !== undefined) {
+                return set;
+            }
         }
         const nav = typeof navigator !== 'undefined' ? navigator : undefined;
         switch (key) {
@@ -86,8 +103,12 @@ export class System {
                 return '1.8.0_202';
             case 'os.name': {
                 const raw = (nav?.platform || 'Windows').toLowerCase();
-                if (raw.startsWith('mac')) return 'Mac OS X';
-                if (raw.startsWith('linux')) return 'Linux';
+                if (raw.startsWith('mac')) {
+                    return 'Mac OS X';
+                }
+                if (raw.startsWith('linux')) {
+                    return 'Linux';
+                }
                 return 'Windows';
             }
             case 'os.arch':
@@ -112,16 +133,16 @@ export class System {
     }
 
     // java.lang.System.runFinalization()V
-    static runFinalization(): void {}
-
-    /** Set by the JNI bridge (`jvm/jni.ts`) when the client has native methods. */
-    static $loadHook: ((filename: string) => void) | null = null;
+    static runFinalization(): void {
+    }
 
     // java.lang.System.load(Ljava/lang/String;)V
     static load(filename: string | null): void {
         // Loading a library file always succeeds here, as it would for the real DLL; whether a
         // native method then runs depends on the JNI bridge having that library's code.
-        if (filename !== null) System.$loadHook?.(filename);
+        if (filename !== null) {
+            System.$loadHook?.(filename);
+        }
     }
 
     // java.lang.System.getSecurityManager()Ljava/lang/SecurityManager;

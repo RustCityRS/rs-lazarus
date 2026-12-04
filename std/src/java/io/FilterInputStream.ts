@@ -6,7 +6,7 @@ export class FilterInputStream extends InputStream {
     protected input: InputStream | null;
 
     // java.io.FilterInputStream.<init>(Ljava/io/InputStream;)V
-    constructor(input: InputStream | null) {
+    constructor(input: InputStream | null = null) {
         super();
         this.input = input;
     }
@@ -16,15 +16,19 @@ export class FilterInputStream extends InputStream {
         return this.input;
     }
 
+    // java.io.FilterInputStream.<init>(Ljava/io/InputStream;)V
+    override $jdkInit(input: InputStream | null): void {
+        this.input = input;
+    }
+
     // java.io.FilterInputStream.read()I
-    override read(): Promise<number>;
+    override readByteValue(): number | Promise<number> {
+        return this.input!.read();
+    }
+
     // java.io.FilterInputStream.read([BII)I
-    override read(b: Int8Array | null, off: number, len: number): Promise<number>;
-    // Implements the java.io.FilterInputStream.read overloads above.
-    override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
-        if (this.input === null) return -1;
-        if (b === undefined) return await this.input.read();
-        return await this.input.read(b, off ?? 0, len ?? (b ? b.length : 0));
+    override readRange(b: Int8Array | null, off: number, len: number): number | Promise<number> {
+        return this.input!.read(b, off, len);
     }
 
     // java.io.FilterInputStream.available()I

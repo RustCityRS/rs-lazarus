@@ -1,9 +1,29 @@
+import type { Collection } from './Collection';
 import { AbstractList } from './AbstractList';
 import { NoSuchElementException } from './NoSuchElementException';
 import type { Queue } from './Queue';
 
 // java.util.LinkedList
 export class LinkedList<T = unknown> extends AbstractList<T> implements Queue<T> {
+    // java.util.LinkedList.<init>()V
+    // java.util.LinkedList.<init>(Ljava/util/Collection;)V
+    constructor(collection?: Collection<T> | null) {
+        super();
+        if (collection !== undefined) {
+            this.addAll(collection);
+        }
+    }
+
+    // java.util.LinkedList.getFirst()Ljava/lang/Object;
+    getFirst(): T | null {
+        return this.get(0);
+    }
+
+    // java.util.LinkedList.pop()Ljava/lang/Object;
+    pop(): T | null {
+        return this.remove();
+    }
+
     // java.util.LinkedList.offer(Ljava/lang/Object;)Z
     offer(value: T | null): boolean {
         return this.add(value);
@@ -21,14 +41,18 @@ export class LinkedList<T = unknown> extends AbstractList<T> implements Queue<T>
 
     // java.util.LinkedList.pollFirst()Ljava/lang/Object;
     pollFirst(): T | null {
-        if (this.items.length === 0) return null;
+        if (this.items.length === 0) {
+            return null;
+        }
         this.version++;
         return this.items.shift()!;
     }
 
     // java.util.LinkedList.remove()Ljava/lang/Object;
     remove(): T | null {
-        if (this.items.length === 0) throw new NoSuchElementException();
+        if (this.items.length === 0) {
+            throw new NoSuchElementException();
+        }
         return this.pollFirst();
     }
 }

@@ -28,11 +28,17 @@ export class WhirlpoolWasm {
     }
 
     static async load(url = '/wasm/js5-whirlpool.wasm'): Promise<boolean> {
-        if (this.kernel !== null) return true;
-        if (typeof WebAssembly === 'undefined') return false;
+        if (this.kernel !== null) {
+            return true;
+        }
+        if (typeof WebAssembly === 'undefined') {
+            return false;
+        }
         try {
             const bytes = await wasmBytes(url);
-            if (bytes === null) return false;
+            if (bytes === null) {
+                return false;
+            }
             const mod = await WebAssembly.compile(bytes);
             this.installModule(mod);
             return true;
@@ -51,10 +57,14 @@ export class WhirlpoolWasm {
      */
     static digest(bytes: Int8Array | null, offset: number, length: number): Int8Array | null {
         const kernel = this.kernel;
-        if (kernel === null || bytes === null) return null;
+        if (kernel === null || bytes === null) {
+            return null;
+        }
         const start = offset > 0 ? offset : 0;
         // The client counts bits as `8 * length` in an int.
-        if (length < 0 || length > 0x0fffffff || start > bytes.length - length) return null;
+        if (length < 0 || length > 0x0fffffff || start > bytes.length - length) {
+            return null;
+        }
         const input = new Uint8Array(kernel.memory.buffer, kernel.begin(), WINDOW);
         const source = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length);
         let at = start;

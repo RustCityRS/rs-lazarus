@@ -4,7 +4,7 @@ import { Character } from '../src/java/lang/Character';
 import { NullPointerException } from '../src/java/lang/NullPointerException';
 import { StringBuffer } from '../src/java/lang/StringBuffer';
 import { StringIndexOutOfBoundsException } from '../src/java/lang/StringIndexOutOfBoundsException';
-import { StringOps } from '../src/jvm/string';
+import { StringOps } from '../src/jvm';
 
 const code = (s: string) => s.charCodeAt(0);
 

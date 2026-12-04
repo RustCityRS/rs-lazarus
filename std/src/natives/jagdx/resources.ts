@@ -1,6 +1,7 @@
 // The native objects behind jagdx's peers (natives/peers): Direct3D 9 resources and the plain structs
 // the client fills or reads (lights, lock buffers, vertex element lists).
 
+import { SamplerDimension as TextureKind } from '../../gpu/TranslatedProgram';
 import type { Direct3DShader } from '../../gpu/dx/Direct3DShader';
 import { addRef, peerObject, release, type NativeObject } from '../peers';
 import * as memory from '../memory';
@@ -86,23 +87,27 @@ export class GeometryResource implements NativeObject {
         readonly size: number,
         /** Index buffers: 2 or 4. Vertex buffers: 0. */
         readonly indexBytes: number
-    ) {}
+    ) {
+    }
 
     dispose(): void {
-        if (this.lockBlock !== null) memory.free(this.lockBlock);
-        else if (this.lock !== null) memory.free(this.lock.address);
+        if (this.lockBlock !== null) {
+            memory.free(this.lockBlock);
+        } else if (this.lock !== null) {
+            memory.free(this.lock.address);
+        }
         this.lockBlock = null;
         this.lock = null;
         this.device.deleteBuffer(this);
     }
 }
 
-export type TextureKind = '2d' | 'cube' | '3d';
+export { TextureKind };
 
 /** IDirect3DDevice9::CreateTexture, CreateCubeTexture and CreateVolumeTexture allocation parameters. */
 export function textureDescription(kind: TextureKind, width: number, height: number, depth: number, levels: number, usage: number, d3dFormat: number, pool: number) {
     const format = textureFormat(d3dFormat);
-    if (!format || width <= 0 || height <= 0 || depth <= 0 || (kind === 'cube' && width !== height)) return null;
+    if (!format || width <= 0 || height <= 0 || depth <= 0 || (kind === TextureKind.Cube && width !== height)) return null;
     const autoMipmap = (usage & D3DUSAGE_AUTOGENMIPMAP) !== 0;
     const chain = 1 + Math.floor(Math.log2(Math.max(width, height, depth)));
     return { kind, width, height, depth, levels: autoMipmap ? 1 : levels === 0 ? chain : Math.min(levels, chain), format, autoMipmap, pool };
@@ -122,7 +127,7 @@ export function updateTextureLevel(source: TextureDescription, dest: TextureDesc
 /** Bounds and byte pitches of 742's jagdx texture Upload and Download calls. */
 export function textureTransferBytes(texture: TextureDescription, face: number, level: number, x: number, y: number, z: number,
     width: number, height: number, depth: number, pitch: number): number {
-    if (level < 0 || level >= texture.levels || face < 0 || face >= (texture.kind === 'cube' ? 6 : 1)) return -1;
+    if (level < 0 || level >= texture.levels || face < 0 || face >= (texture.kind === TextureKind.Cube ? 6 : 1)) return -1;
     const w = Math.max(1, texture.width >> level), h = Math.max(1, texture.height >> level), d = Math.max(1, texture.depth >> level);
     const row = width * texture.format.bytes;
     if (!pitch) pitch = row;
@@ -198,13 +203,20 @@ export class TextureResource implements NativeObject {
     }
 
     dispose(): void {
-        for (const lock of this.locks.values()) memory.free(lock.address);
+        for (const lock of this.locks.values()) {
+            memory.free(lock.address);
+        }
         this.locks.clear();
         this.device.deleteTexture(this);
     }
 }
 
-export type SurfaceKind = 'window' | 'depth' | 'memory' | 'target';
+export const enum SurfaceKind {
+    Window,
+    Depth,
+    Memory,
+    Target,
+}
 
 /** IDirect3DSurface: the back buffer, the depth buffer, or a lockable surface in native memory. */
 export class SurfaceResource implements NativeObject {
@@ -221,17 +233,22 @@ export class SurfaceResource implements NativeObject {
         readonly textureHandle = 0n,
         readonly level = 0,
         readonly format = 21
-    ) {}
+    ) {
+    }
 
     /** A memory surface's pixels (B, G, R, A), allocated on first use. */
     address(): bigint {
-        if (this.memoryAddress === 0n) this.memoryAddress = memory.allocate(Math.max(1, this.width * this.height * 4));
+        if (this.memoryAddress === 0n) {
+            this.memoryAddress = memory.allocate(Math.max(1, this.width * this.height * 4));
+        }
         return this.memoryAddress;
     }
 
     dispose(): void {
         this.device?.deleteSurface(this);
-        if (this.memoryAddress !== 0n) memory.free(this.memoryAddress);
+        if (this.memoryAddress !== 0n) {
+            memory.free(this.memoryAddress);
+        }
         this.memoryAddress = 0n;
     }
 }
@@ -240,7 +257,8 @@ export class SurfaceResource implements NativeObject {
 export class ShaderResource implements NativeObject {
     refs?: number;
 
-    constructor(readonly shader: Direct3DShader) {}
+    constructor(readonly shader: Direct3DShader) {
+    }
 }
 
 /** One D3DVERTEXELEMENT9. */
@@ -257,7 +275,8 @@ export interface VertexElement {
 export class DeclarationResource implements NativeObject {
     refs?: number;
 
-    constructor(readonly elements: readonly VertexElement[]) {}
+    constructor(readonly elements: readonly VertexElement[]) {
+    }
 }
 
 /** IDirect3DSwapChain. */
@@ -265,11 +284,14 @@ export class SwapChainResource implements NativeObject {
     refs?: number;
 
     /** IDirect3DDevice9::GetSwapChain uses the window, CreateAdditionalSwapChain owns a separate back buffer. */
-    constructor(readonly device: Direct3DDevice, private readonly additionalBackBuffer = 0n) {}
+    constructor(readonly device: Direct3DDevice, private readonly additionalBackBuffer = 0n) {
+    }
 
     /** IDirect3DSwapChain9::GetBackBuffer returns a caller-owned reference to buffer zero. */
     getBackBuffer(): bigint {
-        if (!this.additionalBackBuffer) return this.device.windowSurface(false);
+        if (!this.additionalBackBuffer) {
+            return this.device.windowSurface(false);
+        }
         addRef(this.additionalBackBuffer);
         return this.additionalBackBuffer;
     }
@@ -282,7 +304,9 @@ export class SwapChainResource implements NativeObject {
             try {
                 const dest = peerObject<SurfaceResource>(window)!;
                 const result = this.device.stretchRect(source, 0, 0, source.width, source.height, dest, 0, 0, dest.width, dest.height);
-                if (result !== D3D_OK) return result;
+                if (result !== D3D_OK) {
+                    return result;
+                }
             } finally {
                 release(window);
             }
@@ -292,7 +316,9 @@ export class SwapChainResource implements NativeObject {
 
     /** IUnknown::Release drops the chain's reference to its additional back buffer. */
     dispose(): void {
-        if (this.additionalBackBuffer) release(this.additionalBackBuffer);
+        if (this.additionalBackBuffer) {
+            release(this.additionalBackBuffer);
+        }
     }
 }
 
@@ -328,7 +354,8 @@ export class GeometryWrites {
     addressExposed = false;
 
     /** The first upload establishes the worker's copy of the native lock storage. */
-    constructor(public end: number) {}
+    constructor(public end: number) {
+    }
 
     /** Covers successful writes and the zeroing required by a non-dynamic D3DLOCK_DISCARD. */
     include(offset: number, length: number): void {
@@ -341,8 +368,11 @@ export class GeometryWrites {
         if (first <= this.first && end >= this.end) {
             this.first = Infinity;
             this.end = 0;
-        } else if (first <= this.first && end > this.first) this.first = end;
-        else if (end >= this.end && first < this.end) this.end = first;
+        } else if (first <= this.first && end > this.first) {
+            this.first = end;
+        } else if (end >= this.end && first < this.end) {
+            this.end = first;
+        }
     }
 }
 

@@ -6,6 +6,25 @@ import { NoSuchElementException } from './NoSuchElementException';
 
 // java.util.Vector
 export class Vector<T = unknown> extends AbstractList<T> {
+    // java.util.Vector.<init>()V
+    // java.util.Vector.<init>(I)V
+    constructor(_initialCapacity?: number) {
+        super();
+    }
+
+    // java.util.Vector.setElementAt(Ljava/lang/Object;I)V
+    setElementAt(value: T | null, index: number): void {
+        this.set(index, value);
+    }
+
+    // java.util.Vector.lastElement()Ljava/lang/Object;
+    lastElement(): T | null {
+        if (!this.size()) {
+            throw new NoSuchElementException();
+        }
+        return this.get(this.size() - 1);
+    }
+
     // java.util.Vector.isEmpty()Z
     override isEmpty(): boolean {
         return this.items.length === 0;
@@ -13,7 +32,9 @@ export class Vector<T = unknown> extends AbstractList<T> {
 
     // java.util.Vector.insertElementAt(Ljava/lang/Object;I)V
     insertElementAt(value: T | null, index: number): void {
-        if (index < 0 || index > this.items.length) throw new RangeError('ArrayIndexOutOfBoundsException');
+        if (index < 0 || index > this.items.length) {
+            throw new RangeError('ArrayIndexOutOfBoundsException');
+        }
         this.items.splice(index, 0, value);
         this.version++;
     }
@@ -21,16 +42,12 @@ export class Vector<T = unknown> extends AbstractList<T> {
     // java.util.Vector.removeElement(Ljava/lang/Object;)Z
     removeElement(value: unknown): boolean {
         const i = this.items.findIndex(e => e === value || (value != null && ObjectOps.equals(value, e)));
-        if (i < 0) return false;
+        if (i < 0) {
+            return false;
+        }
         this.items.splice(i, 1);
         this.version++;
         return true;
-    }
-
-    // java.util.Vector.<init>()V
-    // java.util.Vector.<init>(I)V
-    constructor(_initialCapacity?: number) {
-        super();
     }
 
     // java.util.Vector.size()I
@@ -56,7 +73,9 @@ export class Vector<T = unknown> extends AbstractList<T> {
             hasMoreElements: () => i < this.items.length,
             // java.util.Enumeration.nextElement()Ljava/lang/Object;
             nextElement: () => {
-                if (i >= this.items.length) throw new NoSuchElementException();
+                if (i >= this.items.length) {
+                    throw new NoSuchElementException();
+                }
                 return this.items[i++];
             },
         };

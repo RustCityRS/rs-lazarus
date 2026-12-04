@@ -1,3 +1,5 @@
+import { IOException } from './IOException';
+import { NullPointerException } from '../lang/NullPointerException';
 import { ByteArrayInputStream } from './ByteArrayInputStream';
 import { FilterInputStream } from './FilterInputStream';
 import type { InputStream } from './InputStream';
@@ -13,35 +15,35 @@ function drainSync(stream: InputStream | null): Uint8Array | null {
 
 // java.io.InputStreamReader
 export class InputStreamReader extends Reader {
-    private readonly input: InputStream | null;
-    private lines: string[] | null = null;
-    private idx = 0;
+    private bytes: Uint8Array | null = null;
+    private pos = 0;
 
     // java.io.InputStreamReader.<init>(Ljava/io/InputStream;)V
-    constructor(input: InputStream | null) {
+    constructor(private input: InputStream | null) {
         super();
-        this.input = input;
+        if (input === null) {
+            throw new NullPointerException();
+        }
     }
 
-    // Supplies decoded lines to java.io.BufferedReader.readLine()Ljava/lang/String;
-    override readLineInternal(): string | null {
-        if (this.lines === null) {
-            const bytes = drainSync(this.input);
-            let text = '';
-            if (bytes !== null) {
-                // Platform default charset (windows-1252 on the original clients); latin-1 is the
-                // byte-preserving equivalent for the ASCII/latin text the client reads this way.
-                for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
-            }
-            this.lines = text.length === 0 ? [] : text.split(/\r\n|\r|\n/);
-            if (this.lines.length > 0 && this.lines[this.lines.length - 1] === '') this.lines.pop();
+    // java.io.InputStreamReader.read()I
+    protected override readUnit(): number {
+        if (!this.input) {
+            throw new IOException('Stream closed');
         }
-        if (this.idx >= this.lines.length) return null;
-        return this.lines[this.idx++];
+        if (!this.bytes) {
+            this.bytes = drainSync(this.input);
+            if (!this.bytes) {
+                throw new IOException('Input stream is not available for synchronous decoding');
+            }
+        }
+        return this.pos >= this.bytes.length ? -1 : this.bytes[this.pos++];
     }
 
     // java.io.InputStreamReader.close()V
     override close(): void {
         this.input?.close();
+        this.input = null;
+        this.bytes = null;
     }
 }

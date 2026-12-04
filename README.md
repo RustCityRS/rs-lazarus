@@ -18,7 +18,7 @@ Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript project
 - Follows the applet's `destroy()` callback and inlines groups of single-use static helpers that only clear references. Shutdown keeps the original field writes in order, and helpers exposed through reflection or JNI keep their declarations.
 - Simplifies the IR: folds constant branches, merges blocks, collapses `StringBuffer` chains into string concatenation, folds array initializers and post-increments, and removes the temporaries the lifter introduced.
 - Rebuilds control flow as `if`/`while`/`for`/`switch`/`try` with labeled `break`/`continue`, falling back to a `$pc` switch loop only for irreducible regions.
-- Applies the mapping file (packages, classes, fields, methods, parameters, locals) and carries names across override groups. Unmapped names get Fernflower-style defaults (`class_1`, `method_1`, `var1`, `arg0`).
+- Applies the mapping file (packages, classes, fields, methods, parameters, locals) and carries names across override groups. Packaged JVM classes keep their original paths and member names. Unmapped obfuscated names get Fernflower-style defaults (`class_1`, `method_1`, `var1`, `arg0`).
 - Makes a method `async` only if it can actually block (sleep, I/O, wait), following calls and overrides.
 - Orders static initialization: `static {}` blocks where import order allows, a lazy `$clinit()` elsewhere, and static and instance initializers moved to their declarations where that is safe.
 - Folds overloaded constructors into one constructor with default or optional parameters, and drops unused trailing parameters.

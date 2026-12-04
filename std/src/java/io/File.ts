@@ -14,55 +14,6 @@ import { opfsActive, opfsDelete, opfsReadWhole, opfsWriteWhole } from '../../web
 export class File {
     // java.io.File.separatorChar:C
     static readonly separatorChar = 47;
-
-    // java.io.File.getParent()Ljava/lang/String;
-    getParent(): string | null {
-        const key = this.path.replace(/\/+$/, '');
-        const last = key.lastIndexOf('/');
-        return last < 0 ? null : key.slice(0, last) || '/';
-    }
-
-    // java.io.File.isDirectory()Z
-    isDirectory(): boolean {
-        return this.path === '/' || virtualDirs.has(this.path.replace(/\/+$/, ''));
-    }
-
-    // java.io.File.listFiles()[Ljava/io/File;
-    listFiles(): File[] | null {
-        if (!this.isDirectory()) return null;
-        const prefix = this.path.replace(/\/+$/, '') + '/';
-        const children = new Set<string>();
-        for (const paths of [fileMeta.keys(), ephemeralFiles.keys(), virtualDirs.keys()]) {
-            for (const path of paths) {
-                if (path.startsWith(prefix)) {
-                    const child = path.slice(prefix.length).split('/')[0];
-                    if (child) children.add(child);
-                }
-            }
-        }
-        return [...children].map(name => new File(this, name));
-    }
-
-    // java.io.File.renameTo(Ljava/io/File;)Z
-    renameTo(dest: File | null): boolean {
-        if (!dest) throw new TypeError('NullPointerException');
-        if (this.path === dest.path) return this.exists();
-        if (dest.exists() || this.isDirectory()) return false;
-        const opfs = opfsActive();
-        const data = opfs ? opfsReadWhole(this.path) : readVirtualFile(this.path);
-        if (!data) return false;
-        if (opfs) {
-            if (!opfsWriteWhole(dest.path, data)) return false;
-        } else writeVirtualFile(dest.path, data);
-        if (this.delete()) return true;
-        dest.delete();
-        return false;
-    }
-
-    // java.io.File.toString()Ljava/lang/String;
-    toString(): string {
-        return this.path;
-    }
     // java.io.File.path:Ljava/lang/String;
     readonly path: string;
 
@@ -81,6 +32,73 @@ export class File {
         }
     }
 
+    // java.io.File.getParent()Ljava/lang/String;
+    getParent(): string | null {
+        const key = this.path.replace(/\/+$/, '');
+        const last = key.lastIndexOf('/');
+        return last < 0 ? null : key.slice(0, last) || '/';
+    }
+
+    // java.io.File.isDirectory()Z
+    isDirectory(): boolean {
+        return this.path === '/' || virtualDirs.has(this.path.replace(/\/+$/, ''));
+    }
+
+    // java.io.File.listFiles()[Ljava/io/File;
+    listFiles(): File[] | null {
+        if (!this.isDirectory()) {
+            return null;
+        }
+        const prefix = this.path.replace(/\/+$/, '') + '/';
+        const children = new Set<string>();
+        for (const paths of [fileMeta.keys(), ephemeralFiles.keys(), virtualDirs.keys()]) {
+            for (const path of paths) {
+                if (path.startsWith(prefix)) {
+                    const child = path.slice(prefix.length).split('/')[0];
+                    if (child) {
+                        children.add(child);
+                    }
+                }
+            }
+        }
+        return [...children].map(name => new File(this, name));
+    }
+
+    // java.io.File.renameTo(Ljava/io/File;)Z
+    renameTo(dest: File | null): boolean {
+        if (!dest) {
+            throw new TypeError('NullPointerException');
+        }
+        if (this.path === dest.path) {
+            return this.exists();
+        }
+        if (dest.exists() || this.isDirectory()) {
+            return false;
+        }
+        const opfs = opfsActive();
+        const data = opfs ? opfsReadWhole(this.path) : readVirtualFile(this.path);
+        if (!data) {
+            return false;
+        }
+        if (opfs) {
+            if (!opfsWriteWhole(dest.path, data)) {
+                return false;
+            }
+        } else {
+            writeVirtualFile(dest.path, data);
+        }
+        if (this.delete()) {
+            return true;
+        }
+        dest.delete();
+        return false;
+    }
+
+    // java.io.File.toString()Ljava/lang/String;
+    toString(): string {
+        return this.path;
+    }
+
     // java.io.File.exists()Z
     exists(): boolean {
         const key = this.path.replace(/\/+$/, '');
@@ -96,14 +114,18 @@ export class File {
     // java.io.File.length()J
     length(): bigint {
         const eph = ephemeralFiles.get(this.path);
-        if (eph !== undefined) return BigInt(eph.length);
+        if (eph !== undefined) {
+            return BigInt(eph.length);
+        }
         return BigInt(fileMeta.get(this.path)?.size ?? 0);
     }
 
     // java.io.File.mkdir()Z
     mkdir(): boolean {
         const key = this.path.replace(/\/+$/, '');
-        if (key.length > 0) virtualDirs.add(key);
+        if (key.length > 0) {
+            virtualDirs.add(key);
+        }
         return true;
     }
 

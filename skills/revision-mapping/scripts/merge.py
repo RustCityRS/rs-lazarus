@@ -13,8 +13,8 @@ the source mappings where they name the same parameter.
 A class whose members got names but which has no class pair itself (a holder of scattered statics)
 gets a placeholder class row, ROOT/statics/Statics_<cls>.
 Writes WORK/merged-REV.tsv and WORK/residue-REV.json: conflicts, duplicate names, rows only the
-secondary supplied, and everything still unnamed (never-called methods and statics nothing uses left
-out: lazarus drops them).
+secondary supplied, and everything still unnamed. The residue skips bundled third-party
+libraries, never-called methods and unused statics.
 """
 import json
 import re
@@ -22,7 +22,7 @@ import sys
 from collections import Counter, defaultdict
 
 from deadcode import is_obfuscated_name
-from common import WORK, client_dir, dead_methods, load_jar, read_tsv, row_key, unused_statics, work_path, write_rows
+from common import WORK, client_dir, dead_methods, is_bundled_library, load_jar, read_tsv, row_key, unused_statics, work_path, write_rows
 
 JUNK = re.compile(r"^field\d+$")
 args = sys.argv[1:]
@@ -112,6 +112,8 @@ unused = unused_statics(jar, dead)   # never emitted: no name needed
 missing = defaultdict(list)
 for c in jar["classes"]:
     cn = c["name"]
+    if is_bundled_library(cn):
+        continue
     if ("class", cn, "", "", "", "") not in merged:
         missing["class"].append(cn)
     for f in c["fields"]:

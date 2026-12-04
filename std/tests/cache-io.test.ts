@@ -2,10 +2,11 @@ import { expect, spyOn, test } from 'bun:test';
 import { RandomAccessFile } from '../src/java/io/RandomAccessFile';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { CRC32 } from '../src/java/util/zip/CRC32';
-import { ObjectOps } from '../src/jvm/object';
+import { ObjectOps } from '../src/jvm';
 import { setFiberPriority, sleepInternal } from '../src/jvm/thread-scheduler';
 import { DiskLink } from '../src/web/disk-link';
 import {
+    DiskWorkerStatus,
     CTL_BYTES, DONE, F64_OFFSET, F_POS, F_SIZE, FAILED, ID, LEN, OP, OP_CREATE, OP_DELETE, OP_FLUSH,
     OP_OPEN, OP_READ, OP_SET_LENGTH, OP_WRITE, OP_WRITE_BATCH, RESULT, STATE,
 } from '../src/web/disk-protocol';
@@ -204,7 +205,7 @@ function cacheMailbox(io: Pick<DiskLink, 'open' | 'write'> & Partial<Pick<DiskLi
         releaseBatch: () => {
             hold = false;
             complete();
-            worker.onmessage?.(new MessageEvent('message', { data: { t: 'wrote' } }));
+            worker.onmessage?.(new MessageEvent('message', { data: { t: DiskWorkerStatus.Wrote } }));
         },
         restore: () => mock.mockRestore(),
     };

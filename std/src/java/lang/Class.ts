@@ -1,4 +1,6 @@
 import { prototypeImplements, requireNonNull } from '../../jvm';
+import { Package } from './Package';
+import { NoSuchFieldException } from './NoSuchFieldException';
 import { ClassLoader, registerClassLookup } from './ClassLoader';
 import { ClassNotFoundException } from './ClassNotFoundException';
 import { NoSuchMethodException } from './NoSuchMethodException';
@@ -18,26 +20,26 @@ const DEFAULT_CLASS_LOADER = new ClassLoader();
 export interface ClassInfo {
     readonly superName?: string | null;
     readonly interfaces?: readonly string[];
-    readonly fields?: readonly (readonly [name: string, prop: string, descriptor: string, encoding?: FieldEncoding])[];
+    readonly fields?: readonly (readonly [name: string, prop: string, descriptor: string, encoding?: FieldEncoding, modifiers?: number])[];
     readonly constructors?: readonly (readonly [descriptor: string, make: ConstructorFactory])[];
     /**
      * Methods the client looks up by name (Class.getDeclaredMethod / getMethod with a constant name):
      * JVM name, descriptor, and a call of the decompiled method (the target is null for a static).
      */
-    readonly methods?: readonly (readonly [name: string, descriptor: string, call: (target: unknown, args: unknown[]) => unknown])[];
+    readonly methods?: readonly (readonly [name: string, descriptor: string, call: (target: unknown, args: unknown[]) => unknown, modifiers?: number])[];
 }
 
-function reflectedField(owner: string, [name, prop, descriptor, encoding]: NonNullable<ClassInfo['fields']>[number]): Field {
-    return new Field(owner, name, undefined, prop, descriptor, encoding);
+function reflectedField(owner: string, [name, prop, descriptor, encoding, modifiers]: NonNullable<ClassInfo['fields']>[number]): Field {
+    return new Field(owner, name, undefined, prop, descriptor, encoding, modifiers);
 }
 
 /** Creates a java.lang.reflect.Method from the generated JVM method table. */
-function reflectedMethod(owner: string, [name, descriptor, call]: NonNullable<ClassInfo['methods']>[number]): Method {
+function reflectedMethod(owner: string, [name, descriptor, call, modifiers]: NonNullable<ClassInfo['methods']>[number]): Method {
     const primitives = primitiveParameters(descriptor);
     return new Method(owner, name, (target, args) => {
         const values = (args ?? []).map((arg, i) => primitives[i] ? unboxReflectArg(arg) : arg);
         return call(target, values);
-    }, descriptor);
+    }, descriptor, modifiers);
 }
 
 /** Which parameters of a method descriptor are primitives (reflection passes those boxed). */
@@ -80,6 +82,7 @@ function constructorDescriptor(parameterTypes: Array<Class | null> | null): stri
 
 // java.lang.Class
 export class Class {
+    private static classPath: Set<string> | null = null;
     private static readonly cache = new Map<string, Class>();
     private static readonly factories = new Map<string, () => unknown>();
     private static readonly methodHooks = new Map<string, MethodHook>();
@@ -88,7 +91,6 @@ export class Class {
     private static readonly namesByCtor = new WeakMap<object, string>();
     /** The classes of objects whose class reflection never describes, one per JS constructor. */
     private static readonly undescribed = new WeakMap<object, Class>();
-
     // java.lang.Class.name:Ljava/lang/String;
     public readonly name: string;
     /** The prototype of this class's objects, once getClass has seen one: it carries their interface marks. */
@@ -99,14 +101,22 @@ export class Class {
         this.name = name;
     }
 
+    // Installs the binary names available to this client's class loader before client code runs.
+    static installClassPath(names: readonly string[] | null): void {
+        Class.classPath = names === null ? null : new Set(names);
+    }
+
+    // Registers the generated constructor used by java.lang.Class.newInstance()Ljava/lang/Object;.
     static register(name: string, factory: () => unknown): void {
         Class.factories.set(name, factory);
     }
 
+    // Registers a host implementation for java.lang.reflect.Method.invoke.
     static registerMethodHook(className: string, methodName: string, hook: MethodHook): void {
         Class.methodHooks.set(`${className}#${methodName}`, hook);
     }
 
+    // Registers a host accessor for java.lang.reflect.Field.get.
     static registerFieldHook(className: string, fieldName: string, getter: FieldGetter): void {
         Class.fieldHooks.set(`${className}#${fieldName}`, getter);
     }
@@ -114,7 +124,9 @@ export class Class {
     /** Called from a decompiled class's static block; `name` is its binary name (e.g. `sf`). */
     static describe(ctor: object | null, name: string, info: ClassInfo): void {
         Class.described.set(name, info);
-        if (ctor !== null) Class.namesByCtor.set(ctor, name);
+        if (ctor !== null) {
+            Class.namesByCtor.set(ctor, name);
+        }
     }
 
     /** The binary name of an object's class: the described JVM name, else the JS constructor's. */
@@ -122,8 +134,12 @@ export class Class {
         const ctor = (obj as { constructor?: { name?: string } }).constructor;
         if (ctor !== undefined) {
             const described = Class.namesByCtor.get(ctor);
-            if (described !== undefined) return described;
-            if (ctor.name) return ctor.name;
+            if (described !== undefined) {
+                return described;
+            }
+            if (ctor.name) {
+                return ctor.name;
+            }
         }
         return typeof obj;
     }
@@ -134,11 +150,13 @@ export class Class {
      */
     static of(obj: object): Class {
         const ctor = (obj as { constructor?: object }).constructor;
-        if (ctor === undefined) return Class.forName(typeof obj);
+        if (ctor === undefined) {
+            return Class.literal(typeof obj);
+        }
         const described = Class.namesByCtor.get(ctor);
         let cls: Class | undefined;
         if (described !== undefined) {
-            cls = Class.forName(described);
+            cls = Class.literal(described);
         } else {
             cls = Class.undescribed.get(ctor);
             if (cls === undefined) {
@@ -150,15 +168,100 @@ export class Class {
         return cls;
     }
 
+    // Returns the class mirror for a resolved JVM type, including primitive TYPE fields and ldc literals.
+    static literal(name: string): Class {
+        let cls = Class.cache.get(name);
+        if (!cls) {
+            cls = new Class(name);
+            Class.cache.set(name, cls);
+        }
+        return cls;
+    }
+
     // java.lang.Class.forName(Ljava/lang/String;)Ljava/lang/Class;
     static forName(name: string | null): Class {
         const key = requireNonNull(name);
-        let cls = Class.cache.get(key);
-        if (!cls) {
-            cls = new Class(key);
-            Class.cache.set(key, cls);
+        let component = key;
+        if (key.startsWith('[')) {
+            let dimensions = 1;
+            while (key[dimensions] === '[') {
+                dimensions++;
+            }
+            if (dimensions > 255) {
+                throw new ClassNotFoundException(key);
+            }
+            const element = key.slice(dimensions);
+            if (element.length === 1 && 'ZBCSIJFD'.includes(element)) {
+                return Class.literal(key);
+            }
+            if (!element.startsWith('L') || !element.endsWith(';')) {
+                throw new ClassNotFoundException(key);
+            }
+            component = element.slice(1, -1);
         }
-        return cls;
+        if (PRIMITIVE_NAMES.has(component) || !component || component.includes('/') ||
+            (Class.classPath !== null && !Class.classPath.has(component) &&
+                !Class.described.has(component) && !Class.factories.has(component))) {
+            throw new ClassNotFoundException(key);
+        }
+        return Class.literal(key);
+    }
+
+    // Walks the described superclasses and interfaces used by java.lang.Class public-member lookup.
+    private lineage(): Class[] {
+        const classes: Class[] = [], todo = [this.name], seen = new Set<string>();
+        while (todo.length) {
+            const name = todo.pop()!;
+            if (seen.has(name)) {
+                continue;
+            }
+            seen.add(name);
+            classes.push(Class.literal(name));
+            const info = Class.described.get(name);
+            if (info?.superName) {
+                todo.push(info.superName);
+            }
+            if (info?.interfaces) {
+                todo.push(...info.interfaces);
+            }
+        }
+        return classes;
+    }
+
+    // java.lang.Class.isPrimitive()Z
+    isPrimitive(): boolean {
+        return PRIMITIVE_NAMES.has(this.name);
+    }
+
+    // java.lang.Class.isArray()Z
+    isArray(): boolean {
+        return this.name.startsWith('[');
+    }
+
+    // java.lang.Class.getPackage()Ljava/lang/Package;
+    getPackage(): Package | null {
+        const cut = this.name.lastIndexOf('.');
+        return cut < 0 || this.isArray() ? null : new Package(this.name.slice(0, cut));
+    }
+
+    // java.lang.Class.getFields()[Ljava/lang/reflect/Field;
+    getFields(): Field[] {
+        return this.lineage().flatMap(cls => cls.getDeclaredFields().filter((f): f is Field => f !== null && (f.getModifiers() & 1) !== 0));
+    }
+
+    // java.lang.Class.getField(Ljava/lang/String;)Ljava/lang/reflect/Field;
+    getField(name: string | null): Field {
+        const key = requireNonNull(name);
+        const field = this.getFields().find(f => f.name === key);
+        if (!field) {
+            throw new NoSuchFieldException(key);
+        }
+        return field;
+    }
+
+    // java.lang.Class.getMethods()[Ljava/lang/reflect/Method;
+    getMethods(): Method[] {
+        return this.lineage().flatMap(cls => cls.getDeclaredMethods().filter(m => (m.getModifiers() & 1) !== 0));
     }
 
     // java.lang.Class.getName()Ljava/lang/String;
@@ -184,7 +287,9 @@ export class Class {
         const component = this.name.replace(/^\[+/, '');
         const name = component.startsWith('L') && component.endsWith(';') ? component.slice(1, -1) : component;
         if (PRIMITIVE_NAMES.has(name) || (this.name.startsWith('[') && name.length === 1)
-            || /^(java|javax|sun)\./.test(name)) return null;
+            || /^(java|javax|sun)\./.test(name)) {
+            return null;
+        }
         return DEFAULT_CLASS_LOADER;
     }
 
@@ -222,7 +327,9 @@ export class Class {
         const hook = Class.fieldHooks.get(`${this.name}#${f}`);
         if (hook === undefined) {
             const field = Class.described.get(this.name)?.fields?.find(([n]) => n === f);
-            if (field !== undefined) return reflectedField(this.name, field);
+            if (field !== undefined) {
+                return reflectedField(this.name, field);
+            }
         }
         return new Field(this.name, f, hook);
     }
@@ -238,9 +345,13 @@ export class Class {
     getDeclaredConstructor(parameterTypes: Array<Class | null> | null): Constructor | null {
         const descriptor = constructorDescriptor(parameterTypes);
         const described = Class.described.get(this.name)?.constructors?.find(([d]) => d === descriptor);
-        if (described !== undefined) return new Constructor(described[1]);
+        if (described !== undefined) {
+            return new Constructor(described[1]);
+        }
         const factory = Class.factories.get(this.name);
-        if (factory !== undefined && descriptor === '()V') return new Constructor(() => factory());
+        if (factory !== undefined && descriptor === '()V') {
+            return new Constructor(() => factory());
+        }
         throw new NoSuchMethodException(`${this.name}.<init>${descriptor}`);
     }
 
@@ -252,21 +363,37 @@ export class Class {
     // java.lang.Class.isAssignableFrom(Ljava/lang/Class;)Z
     isAssignableFrom(cls: Class | null): boolean {
         const other = requireNonNull(cls);
-        if (other === this || other.name === this.name) return true;
-        if (PRIMITIVE_NAMES.has(other.name)) return false;
-        if (this.name === 'java.lang.Object') return true;
+        if (other === this || other.name === this.name) {
+            return true;
+        }
+        if (PRIMITIVE_NAMES.has(other.name)) {
+            return false;
+        }
+        if (this.name === 'java.lang.Object') {
+            return true;
+        }
         // Walk what is described of the other class's supertypes.
         const seen = new Set<string>();
         const queue = [other.name];
         while (queue.length > 0) {
             const name = queue.pop()!;
-            if (name === this.name) return true;
-            if (seen.has(name)) continue;
+            if (name === this.name) {
+                return true;
+            }
+            if (seen.has(name)) {
+                continue;
+            }
             seen.add(name);
             const info = Class.described.get(name);
-            if (info === undefined) continue;
-            if (info.superName) queue.push(info.superName);
-            if (info.interfaces) queue.push(...info.interfaces);
+            if (info === undefined) {
+                continue;
+            }
+            if (info.superName) {
+                queue.push(info.superName);
+            }
+            if (info.interfaces) {
+                queue.push(...info.interfaces);
+            }
         }
         // An interface the class implements, as its objects' prototype is marked: what the bytecode's own instanceof
         // tests. Most classes are not described (SceneTile.getAnimable filters scenery by the LocObject interface).

@@ -1,10 +1,10 @@
+import { RenderBackend } from './connection';
 import { Control, type RenderRing } from './ring';
 
-type Backend = 'OpenGL' | 'DirectX';
-const workers = new WeakMap<Element, { input: HTMLCanvasElement; backend: Backend; ring: RenderRing }>();
+const workers = new WeakMap<Element, { input: HTMLCanvasElement; backend: RenderBackend; ring: RenderRing }>();
 
 /** A render worker has acknowledged the transferred AWT drawable and can present on this overlay. */
-export function identifyWorkerSurface(input: HTMLCanvasElement, surface: HTMLCanvasElement, backend: Backend, ring: RenderRing): void {
+export function identifyWorkerSurface(input: HTMLCanvasElement, surface: HTMLCanvasElement, backend: RenderBackend, ring: RenderRing): void {
     workers.set(surface, { input, backend, ring });
 }
 
@@ -18,10 +18,11 @@ export function exposeRenderWorkerStatus(canvas: HTMLCanvasElement): void {
             for (let element = canvas.nextElementSibling; element; element = element.nextElementSibling) {
                 const worker = workers.get(element);
                 if (!worker || worker.input !== canvas || (element as HTMLElement).style.display === 'none') continue;
+                const backend = worker.backend === RenderBackend.OpenGL ? 'OpenGL' : 'DirectX';
                 const control = worker.ring.control;
-                if (Atomics.load(control, Control.Failed)) return worker.backend + ' worker failed';
+                if (Atomics.load(control, Control.Failed)) return backend + ' worker failed';
                 const frames = Atomics.load(control, Control.Presented) >>> 0;
-                return worker.backend + ' worker (' + frames + ' frames presented)';
+                return backend + ' worker (' + frames + ' frames presented)';
             }
             return 'off';
         },

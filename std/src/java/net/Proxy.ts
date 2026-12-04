@@ -11,7 +11,9 @@ export class Proxy {
 
     // java.net.Proxy.<init>(Ljava/net/Proxy$Type;Ljava/net/SocketAddress;)V
     constructor(type: Proxy_Type | null, sa: SocketAddress | null) {
-        if (type === null) throw new TypeError('NullPointerException');
+        if (type === null) {
+            throw new TypeError('NullPointerException');
+        }
         if (type !== Proxy_Type.DIRECT && sa === null) {
             throw new TypeError('IllegalArgumentException: type ' + type.name() + ' is not compatible with address null');
         }

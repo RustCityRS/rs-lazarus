@@ -4,6 +4,33 @@ import type { Iterator } from './Iterator';
 
 // java.util.List
 export interface List<T = unknown> extends Collection<T> {
+    // java.util.List.clear()V
+    clear(): void;
+
+    // java.util.List.set(ILjava/lang/Object;)Ljava/lang/Object;
+    set(index: number, value: T | null): T | null;
+
+    // java.util.List.add(ILjava/lang/Object;)V
+    addAt(index: number, value: T | null): void;
+
+    // java.util.List.remove(I)Ljava/lang/Object;
+    removeAt(index: number): T | null;
+
+    // java.util.List.remove(Ljava/lang/Object;)Z
+    removeValue(value: unknown): boolean;
+
+    // java.util.List.retainAll(Ljava/util/Collection;)Z
+    retainAll(collection: Collection<unknown> | null): boolean;
+
+    // java.util.List.isEmpty()Z
+    isEmpty(): boolean;
+
+    // java.util.List.contains(Ljava/lang/Object;)Z
+    contains(value: unknown): boolean;
+
+    // java.util.List.toArray([Ljava/lang/Object;)[Ljava/lang/Object;
+    toArray(dest: unknown[] | null): unknown[];
+
     // java.util.List.toArray()[Ljava/lang/Object;
     toArray(): Array<T | null>;
     // java.util.List.iterator()Ljava/util/Iterator;

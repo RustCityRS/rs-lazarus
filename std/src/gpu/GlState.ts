@@ -190,7 +190,9 @@ export class TexEnvState {
     // Indexed shaders read constant colour from uniforms. Prewarmed and live GL states
     // with the same active combiner share a small ID in the owning renderer.
     indexedCombinerId(ids: Map<string, number>): number {
-        if (this.combinerId !== 0 && this.idTable === ids) return this.combinerId;
+        if (this.combinerId !== 0 && this.idTable === ids) {
+            return this.combinerId;
+        }
         const key = this.shaderKey(false);
         let id = ids.get(key);
         if (id === undefined) {
@@ -209,14 +211,20 @@ export class TexEnvState {
     // Only operands consumed by the active combiner affect its WGSL. A changing, unused constant
     // colour must not allocate a new pipeline on every water or lighting update.
     shaderKey(includeColor = true): string {
-        if (this.cachedCombinerKey === null) this.cachedCombinerKey = this.combinerKey();
-        if (!includeColor || !this.readsConstant) return this.cachedCombinerKey;
+        if (this.cachedCombinerKey === null) {
+            this.cachedCombinerKey = this.combinerKey();
+        }
+        if (!includeColor || !this.readsConstant) {
+            return this.cachedCombinerKey;
+        }
         return (this.cachedShaderKey ??= this.cachedCombinerKey + ',' + this.color.join(','));
     }
 
     private combinerKey(): string {
         this.readsConstant = false;
-        if (this.mode !== E.GL_COMBINE) return String(this.mode);
+        if (this.mode !== E.GL_COMBINE) {
+            return String(this.mode);
+        }
         const values = this.combinerValues;
         values[0] = this.mode;
         values[1] = this.combineRgb;
@@ -232,16 +240,24 @@ export class TexEnvState {
             for (let i = 0; i < count; i++) {
                 values[used++] = source[i];
                 values[used++] = operand[i];
-                if (source[i] === E.GL_CONSTANT) this.readsConstant = true;
+                if (source[i] === E.GL_CONSTANT) {
+                    this.readsConstant = true;
+                }
             }
         }
         // Alternating textured and untextured model groups repeatedly restore the same few
         // combiners. Reuse their shader keys without allocating an operand array and string.
         for (const recent of this.recentCombiners) {
-            if (recent.values.length !== used) continue;
+            if (recent.values.length !== used) {
+                continue;
+            }
             let i = 0;
-            while (i < used && values[i] === recent.values[i]) i++;
-            if (i === used) return recent.key;
+            while (i < used && values[i] === recent.values[i]) {
+                i++;
+            }
+            if (i === used) {
+                return recent.key;
+            }
         }
         values.length = used;
         const key = values.join(',');
@@ -305,7 +321,9 @@ class TextureTargetEnables extends Map<TextureTarget, boolean> {
 
     constructor() {
         super();
-        for (const target of TEXTURE_TARGETS) super.set(target, false);
+        for (const target of TEXTURE_TARGETS) {
+            super.set(target, false);
+        }
     }
 
     override set(target: TextureTarget, enabled: boolean): this {
@@ -339,7 +357,6 @@ class TextureTargetEnables extends Map<TextureTarget, boolean> {
 }
 
 export class TextureUnitState {
-    constructor(public coordinateIndex: number) {}
     // Enables of TEXTURE_1D/2D/3D/CUBE_MAP (keyed by target) and TEXTURE_GEN_S/T/R/Q (index 0..3).
     readonly targetEnabled = new TextureTargetEnables();
     readonly genEnabled = [false, false, false, false];
@@ -353,6 +370,9 @@ export class TextureUnitState {
     // Conservative fast path for 2D GL texcoords. Arbitrary matrix operations clear it.
     textureMatrixIsIdentity = true;
     readonly texCoord = vec4(0, 0, 0, 1);
+
+    constructor(public coordinateIndex: number) {
+    }
 }
 
 export class LightState {
@@ -431,20 +451,28 @@ export class ArrayPointer {
 
     // OpenGL 2.1 ?2.8, formats WebGPU can consume directly as floating-point attributes.
     get directFormat(): GPUVertexFormat | undefined {
-        if (this.type === E.GL_FLOAT) return FLOAT_FORMATS[this.size];
-        if (this.type === E.GL_UNSIGNED_BYTE && this.normalized && this.size === 4) return this.bgra ? 'unorm8x4-bgra' : 'unorm8x4';
+        if (this.type === E.GL_FLOAT) {
+            return FLOAT_FORMATS[this.size];
+        }
+        if (this.type === E.GL_UNSIGNED_BYTE && this.normalized && this.size === 4) {
+            return this.bgra ? 'unorm8x4-bgra' : 'unorm8x4';
+        }
         return undefined;
     }
 
     // OpenGL 2.1 table 2.9, conversion for attributes requiring a packed float stream.
     component(view: DataView, at: number): number {
-        if (this.type === E.GL_FLOAT) return view.getFloat32(at, true);
-        if (this.type === E.GL_DOUBLE) return view.getFloat64(at, true);
+        if (this.type === E.GL_FLOAT) {
+            return view.getFloat32(at, true);
+        }
+        if (this.type === E.GL_DOUBLE) {
+            return view.getFloat64(at, true);
+        }
         const signed = this.type === E.GL_BYTE || this.type === E.GL_SHORT || this.type === E.GL_INT;
         const bytes = this.componentBytes;
         const value = bytes === 1 ? (signed ? view.getInt8(at) : view.getUint8(at))
             : bytes === 2 ? (signed ? view.getInt16(at, true) : view.getUint16(at, true))
-            : signed ? view.getInt32(at, true) : view.getUint32(at, true);
+                : signed ? view.getInt32(at, true) : view.getUint32(at, true);
         return this.normalized ? Math.max(-1, value / (2 ** (bytes * 8 - Number(signed)) - 1)) : value;
     }
 
@@ -503,7 +531,9 @@ class ServerEnables extends Map<number, boolean> {
     constructor() {
         super();
         // Every capability starts disabled except GL_MULTISAMPLE.
-        for (const cap of SERVER_CAPS) super.set(cap, cap === E.GL_MULTISAMPLE);
+        for (const cap of SERVER_CAPS) {
+            super.set(cap, cap === E.GL_MULTISAMPLE);
+        }
     }
 
     override set(cap: number, enabled: boolean): this {
@@ -552,10 +582,8 @@ export default class GlState {
     uniformRevision = 0;
     readonly unitCount: number;
     error: number = E.GL_NO_ERROR;
-
     // Server enables (SERVER_CAPS); texture enables live in the units.
     readonly enabled = new ServerEnables();
-
     matrixMode: number = E.GL_MODELVIEW;
     readonly modelviewStack: Mat4[] = [identity()];
     private readonly matrixProduct = new Float64Array(16);
@@ -577,18 +605,15 @@ export default class GlState {
     private vectorWork?: Float32Array<ArrayBuffer>;
     private readonly freeMatrices: Mat4[] = [];
     readonly projectionStack: Mat4[] = [identity()];
-
     activeTexture = 0; // unit index (ACTIVE_TEXTURE - TEXTURE0)
     clientActiveTexture = 0;
     readonly units: TextureUnitState[];
-
     readonly viewport = Int32Array.of(0, 0, 0, 0);
     readonly scissor = Int32Array.of(0, 0, 0, 0);
     readonly clearColor = vec4(0, 0, 0, 0);
     clearDepth = 1;
     depthNear = 0;
     depthFar = 1;
-
     depthFunc: number = E.GL_LESS;
     colorMask = 15;
     depthMask = true;
@@ -610,7 +635,6 @@ export default class GlState {
     polygonModeBack: number = E.GL_FILL;
     shadeModel: number = E.GL_SMOOTH;
     fogHint: number = E.GL_DONT_CARE;
-
     readonly fog = new FogState();
     readonly lights: LightState[] = Array.from({ length: LIGHT_COUNT }, (_, i) => new LightState(i));
     readonly lightModelAmbient = vec4(0.2, 0.2, 0.2, 1);
@@ -618,7 +642,6 @@ export default class GlState {
     colorMaterialMode: number = E.GL_AMBIENT_AND_DIFFUSE;
     readonly materialFront = new MaterialState();
     readonly materialBack = new MaterialState();
-
     readonly currentColor = vec4(1, 1, 1, 1);
     readonly currentNormal = Float32Array.of(0, 0, 1);
     // Current raster position in window coordinates (x, y, z, w) and its valid bit.
@@ -629,20 +652,16 @@ export default class GlState {
     // glPixelTransferf colour scale and bias (RGBA), applied to framebuffer copies and reads.
     readonly pixelScale = vec4(1, 1, 1, 1);
     readonly pixelBias = vec4(0, 0, 0, 0);
-
     readonly genericArrays = Array.from({ length: 16 }, () => new ArrayPointer());
     genericArrayMask = 0;
     readonly vertexArray = new ArrayPointer();
     readonly normalArray = new ArrayPointer();
     readonly colorArray = new ArrayPointer();
     readonly texCoordArrays: ArrayPointer[];
-
     arrayBufferBinding = 0;
     elementArrayBufferBinding = 0;
-
     drawBuffer: number;
     readBuffer: number;
-
     // Pixel store, keyed by pname (UNPACK/PACK SWAP_BYTES, LSB_FIRST, ROW_LENGTH, SKIP_ROWS, SKIP_PIXELS, ALIGNMENT).
     readonly pixelStore = new Map<number, number>([
         [E.GL_UNPACK_SWAP_BYTES, 0],
@@ -660,15 +679,13 @@ export default class GlState {
         [E.GL_PACK_SKIP_PIXELS, 0],
         [E.GL_PACK_ALIGNMENT, 4]
     ]);
-
     vertexProgramBinding = 0;
-
     pointSizeMin = 0;
     pointSizeMax = 1;
     readonly pointDistanceAttenuation = Float32Array.of(1, 0, 0);
     pointFadeThreshold = 1;
-
     readonly attribStack: AttribEntry[] = [];
+    private readonly rectangleMatrix = identity();
 
     constructor(unitCount: number, doubleBuffered: boolean) {
         this.unitCount = unitCount;
@@ -679,7 +696,9 @@ export default class GlState {
 
     // Records a GL error: the first one sticks until read (glGetError semantics).
     setError(code: number): void {
-        if (this.error === E.GL_NO_ERROR) this.error = code;
+        if (this.error === E.GL_NO_ERROR) {
+            this.error = code;
+        }
     }
 
     takeError(): number {
@@ -722,21 +741,33 @@ export default class GlState {
             this.setError(E.GL_INVALID_ENUM);
             return false;
         }
-        if (current === on) return true;
-        if (cap === E.GL_COLOR_MATERIAL && on) this.uniformRevision++;
+        if (current === on) {
+            return true;
+        }
+        if (cap === E.GL_COLOR_MATERIAL && on) {
+            this.uniformRevision++;
+        }
         this.enabled.set(cap, on);
         // GL: while COLOR_MATERIAL is enabled the tracked material parameters follow the current colour, starting
         // at the moment it is enabled.
-        if (cap === E.GL_COLOR_MATERIAL && on) this.trackColorMaterial();
+        if (cap === E.GL_COLOR_MATERIAL && on) {
+            this.trackColorMaterial();
+        }
         return true;
     }
 
     isEnabled(cap: number): boolean {
         const server = this.enabled.get(cap);
-        if (server !== undefined) return server;
+        if (server !== undefined) {
+            return server;
+        }
         const unit = this.unit;
-        if (isTextureTarget(cap)) return (unit.targetEnabled.mask & (1 << textureTargetSlot(cap))) !== 0;
-        if (cap >= E.GL_TEXTURE_GEN_S && cap <= E.GL_TEXTURE_GEN_Q) return unit.genEnabled[cap - E.GL_TEXTURE_GEN_S];
+        if (isTextureTarget(cap)) {
+            return (unit.targetEnabled.mask & (1 << textureTargetSlot(cap))) !== 0;
+        }
+        if (cap >= E.GL_TEXTURE_GEN_S && cap <= E.GL_TEXTURE_GEN_Q) {
+            return unit.genEnabled[cap - E.GL_TEXTURE_GEN_S];
+        }
         return false;
     }
 
@@ -750,48 +781,76 @@ export default class GlState {
 
     setCurrentColor(r: number, g: number, b: number, a: number): void {
         const c = this.currentColor;
-        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) return;
+        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) {
+            return;
+        }
         this.uniformRevision++;
         c[0] = r;
         c[1] = g;
         c[2] = b;
         c[3] = a;
-        if ((this.enabled.mask & ServerFlag.ColorMaterial) !== 0) this.trackColorMaterial();
+        if ((this.enabled.mask & ServerFlag.ColorMaterial) !== 0) {
+            this.trackColorMaterial();
+        }
     }
 
     private trackColorMaterial(): void {
-        if (this.colorMaterialFace !== E.GL_BACK) this.applyCurrentColor(this.materialFront);
-        if (this.colorMaterialFace !== E.GL_FRONT) this.applyCurrentColor(this.materialBack);
+        if (this.colorMaterialFace !== E.GL_BACK) {
+            this.applyCurrentColor(this.materialFront);
+        }
+        if (this.colorMaterialFace !== E.GL_FRONT) {
+            this.applyCurrentColor(this.materialBack);
+        }
     }
 
     private applyCurrentColor(material: MaterialState): void {
         const mode = this.colorMaterialMode;
-        if (mode === E.GL_AMBIENT || mode === E.GL_AMBIENT_AND_DIFFUSE) material.ambient.set(this.currentColor);
-        if (mode === E.GL_DIFFUSE || mode === E.GL_AMBIENT_AND_DIFFUSE) material.diffuse.set(this.currentColor);
-        if (mode === E.GL_SPECULAR) material.specular.set(this.currentColor);
-        if (mode === E.GL_EMISSION) material.emission.set(this.currentColor);
+        if (mode === E.GL_AMBIENT || mode === E.GL_AMBIENT_AND_DIFFUSE) {
+            material.ambient.set(this.currentColor);
+        }
+        if (mode === E.GL_DIFFUSE || mode === E.GL_AMBIENT_AND_DIFFUSE) {
+            material.diffuse.set(this.currentColor);
+        }
+        if (mode === E.GL_SPECULAR) {
+            material.specular.set(this.currentColor);
+        }
+        if (mode === E.GL_EMISSION) {
+            material.emission.set(this.currentColor);
+        }
     }
 
     setColorMaterial(face: number, mode: number): void {
-        if (this.colorMaterialFace === face && this.colorMaterialMode === mode) return;
+        if (this.colorMaterialFace === face && this.colorMaterialMode === mode) {
+            return;
+        }
         this.uniformRevision++;
         this.colorMaterialFace = face;
         this.colorMaterialMode = mode;
-        if ((this.enabled.mask & ServerFlag.ColorMaterial) !== 0) this.trackColorMaterial();
+        if ((this.enabled.mask & ServerFlag.ColorMaterial) !== 0) {
+            this.trackColorMaterial();
+        }
     }
 
     // ----- matrices --------------------------------------------------------------------------------------------
 
     // The stack MatrixMode selects (TEXTURE: the active unit's stack).
     get currentStack(): Mat4[] {
-        if (this.matrixMode === E.GL_PROJECTION) return this.projectionStack;
-        if (this.matrixMode === E.GL_TEXTURE) return this.unit.matrixStack;
+        if (this.matrixMode === E.GL_PROJECTION) {
+            return this.projectionStack;
+        }
+        if (this.matrixMode === E.GL_TEXTURE) {
+            return this.unit.matrixStack;
+        }
         return this.modelviewStack;
     }
 
     private get stackDepthLimit(): number {
-        if (this.matrixMode === E.GL_PROJECTION) return PROJECTION_STACK_DEPTH;
-        if (this.matrixMode === E.GL_TEXTURE) return TEXTURE_STACK_DEPTH;
+        if (this.matrixMode === E.GL_PROJECTION) {
+            return PROJECTION_STACK_DEPTH;
+        }
+        if (this.matrixMode === E.GL_TEXTURE) {
+            return TEXTURE_STACK_DEPTH;
+        }
         return MODELVIEW_STACK_DEPTH;
     }
 
@@ -852,7 +911,9 @@ export default class GlState {
     rectangleTexture(unit: number): TextureObject | null {
         const u = this.units[unit];
         const slot = u.targetEnabled.selectedSlot;
-        if (slot < 0) return null;
+        if (slot < 0) {
+            return null;
+        }
         const texture = u.boundObjects[slot];
         return texture !== null && texture.rectangle ? texture : null;
     }
@@ -875,12 +936,12 @@ export default class GlState {
     linearlyMagnified(unit: number): boolean {
         const u = this.units[unit];
         const slot = u.targetEnabled.selectedSlot;
-        if (slot < 0) return false;
+        if (slot < 0) {
+            return false;
+        }
         const texture = u.boundObjects[slot];
         return texture !== null && texture.magFilter === E.GL_LINEAR;
     }
-
-    private readonly rectangleMatrix = identity();
 
     /**
      * The texture matrix fixed-function vertex processing applies on `unit`: the client's, followed for a
@@ -891,7 +952,9 @@ export default class GlState {
     fixedTextureMatrix(unit: number): Mat4 {
         const m = this.textureMatrix(unit);
         const image = this.rectangleTexture(unit)?.baseImage();
-        if (image == null || image.width === 0 || image.height === 0) return m;
+        if (image == null || image.width === 0 || image.height === 0) {
+            return m;
+        }
         const out = this.rectangleMatrix;
         for (let c = 0; c < 4; c++) {
             out[c * 4] = m[c * 4] / image.width;
@@ -912,15 +975,20 @@ export default class GlState {
             this.uniformRevision++;
         } else {
             this.transformRevision++;
-            if (this.matrixMode === E.GL_MODELVIEW) this.modelviewVersion++;
-            else if (this.matrixMode === E.GL_PROJECTION) this.projectionVersion++;
+            if (this.matrixMode === E.GL_MODELVIEW) {
+                this.modelviewVersion++;
+            } else if (this.matrixMode === E.GL_PROJECTION) {
+                this.projectionVersion++;
+            }
         }
     }
 
     loadIdentity(): void {
         if (this.matrixMode === E.GL_TEXTURE) {
             const u = this.unit;
-            if (u.textureMatrixIsIdentity) return;
+            if (u.textureMatrixIsIdentity) {
+                return;
+            }
             const m = u.matrixStack[u.matrixStack.length - 1];
             m.fill(0);
             m[0] = m[5] = m[10] = m[15] = 1;
@@ -956,7 +1024,9 @@ export default class GlState {
 
     // m is copied as raw bits.
     loadMatrix(m: Float32Array, offset: number): void {
-        if (!copyFloatBitsChanged(this.current, m, offset, 16)) return;
+        if (!copyFloatBitsChanged(this.current, m, offset, 16)) {
+            return;
+        }
         this.matrixChanged();
     }
 
@@ -1056,7 +1126,9 @@ export default class GlState {
             return;
         }
         const len = Math.sqrt(x * x + y * y + z * z);
-        if (len === 0) return;
+        if (len === 0) {
+            return;
+        }
         x /= len;
         y /= len;
         z /= len;
@@ -1154,7 +1226,9 @@ export default class GlState {
             y = p[1],
             z = p[2],
             w = p[3];
-        for (let j = 0; j < 4; j++) g.eyePlane[j] = x * inv[j * 4] + y * inv[j * 4 + 1] + z * inv[j * 4 + 2] + w * inv[j * 4 + 3];
+        for (let j = 0; j < 4; j++) {
+            g.eyePlane[j] = x * inv[j * 4] + y * inv[j * 4 + 1] + z * inv[j * 4 + 2] + w * inv[j * 4 + 3];
+        }
     }
 
     // POSITION is transformed by the current modelview; AMBIENT and DIFFUSE are stored as given (light colours are
@@ -1174,18 +1248,26 @@ export default class GlState {
             const nz = Math.fround(m[2] * px + m[6] * py + m[10] * pz + m[14] * pw);
             const nw = Math.fround(m[3] * px + m[7] * py + m[11] * pz + m[15] * pw);
             const dst = l.position;
-            if (Object.is(dst[0], nx) && Object.is(dst[1], ny) && Object.is(dst[2], nz) && Object.is(dst[3], nw) && nx === nx && ny === ny && nz === nz && nw === nw) return;
+            if (Object.is(dst[0], nx) && Object.is(dst[1], ny) && Object.is(dst[2], nz) && Object.is(dst[3], nw) && nx === nx && ny === ny && nz === nz && nw === nw) {
+                return;
+            }
             dst[0] = nx;
             dst[1] = ny;
             dst[2] = nz;
             dst[3] = nw;
             this.uniformRevision++;
         } else if (pname === E.GL_AMBIENT) {
-            if (copyFloatBitsChanged(l.ambient, params, offset, 4)) this.uniformRevision++;
+            if (copyFloatBitsChanged(l.ambient, params, offset, 4)) {
+                this.uniformRevision++;
+            }
         } else if (pname === E.GL_DIFFUSE) {
-            if (copyFloatBitsChanged(l.diffuse, params, offset, 4)) this.uniformRevision++;
+            if (copyFloatBitsChanged(l.diffuse, params, offset, 4)) {
+                this.uniformRevision++;
+            }
         } else if (pname === E.GL_SPECULAR) {
-            if (copyFloatBitsChanged(l.specular, params, offset, 4)) this.uniformRevision++;
+            if (copyFloatBitsChanged(l.specular, params, offset, 4)) {
+                this.uniformRevision++;
+            }
         }
     }
 
@@ -1196,13 +1278,19 @@ export default class GlState {
         }
         const l = this.lights[light];
         if (pname === E.GL_CONSTANT_ATTENUATION) {
-            if (Object.is(l.constantAttenuation, value)) return;
+            if (Object.is(l.constantAttenuation, value)) {
+                return;
+            }
             l.constantAttenuation = value;
         } else if (pname === E.GL_LINEAR_ATTENUATION) {
-            if (Object.is(l.linearAttenuation, value)) return;
+            if (Object.is(l.linearAttenuation, value)) {
+                return;
+            }
             l.linearAttenuation = value;
         } else if (pname === E.GL_QUADRATIC_ATTENUATION) {
-            if (Object.is(l.quadraticAttenuation, value)) return;
+            if (Object.is(l.quadraticAttenuation, value)) {
+                return;
+            }
             l.quadraticAttenuation = value;
         } else {
             return;
@@ -1212,27 +1300,37 @@ export default class GlState {
 
     // LIGHT_MODEL_AMBIENT is not clamped. Copied as raw bits: glGetFloatv reads it back bit for bit.
     setLightModelAmbient(params: Float32Array, offset: number): void {
-        if (copyFloatBitsChanged(this.lightModelAmbient, params, offset, 4)) this.uniformRevision++;
+        if (copyFloatBitsChanged(this.lightModelAmbient, params, offset, 4)) {
+            this.uniformRevision++;
+        }
     }
 
     // ----- fog ------------------------------------------------------------------------------------------------
 
     setFogScalar(pname: number, value: number): void {
         if (pname === E.GL_FOG_MODE) {
-            if (this.fog.mode === value) return;
+            if (this.fog.mode === value) {
+                return;
+            }
             this.fog.mode = value;
         } else if (pname === E.GL_FOG_DENSITY) {
             if (value < 0) {
                 this.setError(E.GL_INVALID_VALUE);
                 return;
             }
-            if (Object.is(this.fog.density, value)) return;
+            if (Object.is(this.fog.density, value)) {
+                return;
+            }
             this.fog.density = value;
         } else if (pname === E.GL_FOG_START) {
-            if (Object.is(this.fog.start, value)) return;
+            if (Object.is(this.fog.start, value)) {
+                return;
+            }
             this.fog.start = value;
         } else if (pname === E.GL_FOG_END) {
-            if (Object.is(this.fog.end, value)) return;
+            if (Object.is(this.fog.end, value)) {
+                return;
+            }
             this.fog.end = value;
         } else {
             return;
@@ -1242,13 +1340,17 @@ export default class GlState {
 
     // FOG_COLOR is clamped to [0, 1] when specified.
     setFogColor(params: Float32Array, offset: number): void {
-        if (offset < 0 || offset + 4 > params.length) throw new RangeError('GL read 4 floats at ' + offset + ' of a float[' + params.length + ']');
+        if (offset < 0 || offset + 4 > params.length) {
+            throw new RangeError('GL read 4 floats at ' + offset + ' of a float[' + params.length + ']');
+        }
         const r = clamp01(params[offset]);
         const g = clamp01(params[offset + 1]);
         const b = clamp01(params[offset + 2]);
         const a = clamp01(params[offset + 3]);
         const c = this.fog.color;
-        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) return;
+        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) {
+            return;
+        }
         c[0] = r;
         c[1] = g;
         c[2] = b;
@@ -1262,63 +1364,93 @@ export default class GlState {
         const env = this.unit.env;
         switch (pname) {
             case E.GL_TEXTURE_ENV_MODE:
-                if (env.mode === value) return;
+                if (env.mode === value) {
+                    return;
+                }
                 env.mode = value;
                 break;
             case E.GL_COMBINE_RGB:
-                if (env.combineRgb === value) return;
+                if (env.combineRgb === value) {
+                    return;
+                }
                 env.combineRgb = value;
                 break;
             case E.GL_COMBINE_ALPHA:
-                if (env.combineAlpha === value) return;
+                if (env.combineAlpha === value) {
+                    return;
+                }
                 env.combineAlpha = value;
                 break;
             case E.GL_SOURCE0_RGB:
-                if (env.sourceRgb[0] === value) return;
+                if (env.sourceRgb[0] === value) {
+                    return;
+                }
                 env.sourceRgb[0] = value;
                 break;
             case E.GL_SOURCE1_RGB:
-                if (env.sourceRgb[1] === value) return;
+                if (env.sourceRgb[1] === value) {
+                    return;
+                }
                 env.sourceRgb[1] = value;
                 break;
             case E.GL_SOURCE2_RGB:
-                if (env.sourceRgb[2] === value) return;
+                if (env.sourceRgb[2] === value) {
+                    return;
+                }
                 env.sourceRgb[2] = value;
                 break;
             case E.GL_SOURCE0_ALPHA:
-                if (env.sourceAlpha[0] === value) return;
+                if (env.sourceAlpha[0] === value) {
+                    return;
+                }
                 env.sourceAlpha[0] = value;
                 break;
             case E.GL_SOURCE1_ALPHA:
-                if (env.sourceAlpha[1] === value) return;
+                if (env.sourceAlpha[1] === value) {
+                    return;
+                }
                 env.sourceAlpha[1] = value;
                 break;
             case E.GL_SOURCE2_ALPHA:
-                if (env.sourceAlpha[2] === value) return;
+                if (env.sourceAlpha[2] === value) {
+                    return;
+                }
                 env.sourceAlpha[2] = value;
                 break;
             case E.GL_OPERAND0_RGB:
-                if (env.operandRgb[0] === value) return;
+                if (env.operandRgb[0] === value) {
+                    return;
+                }
                 env.operandRgb[0] = value;
                 break;
             case E.GL_OPERAND1_RGB:
-                if (env.operandRgb[1] === value) return;
+                if (env.operandRgb[1] === value) {
+                    return;
+                }
                 env.operandRgb[1] = value;
                 break;
             case E.GL_OPERAND2_RGB:
-                if (env.operandRgb[2] === value) return;
+                if (env.operandRgb[2] === value) {
+                    return;
+                }
                 env.operandRgb[2] = value;
                 break;
             case E.GL_OPERAND0_ALPHA:
-                if (env.operandAlpha[0] === value) return;
+                if (env.operandAlpha[0] === value) {
+                    return;
+                }
                 env.operandAlpha[0] = value;
                 break;
             case E.GL_OPERAND1_ALPHA:
-                if (env.operandAlpha[1] === value) return;
+                if (env.operandAlpha[1] === value) {
+                    return;
+                }
                 env.operandAlpha[1] = value;
                 break;
             case E.GL_OPERAND2_ALPHA:
-                if (env.operandAlpha[2] === value) return;
+                if (env.operandAlpha[2] === value) {
+                    return;
+                }
                 env.operandAlpha[2] = value;
                 break;
             case E.GL_RGB_SCALE:
@@ -1340,10 +1472,14 @@ export default class GlState {
         }
         const env = this.unit.env;
         if (pname === E.GL_RGB_SCALE) {
-            if (env.rgbScale === value) return;
+            if (env.rgbScale === value) {
+                return;
+            }
             env.rgbScale = value;
         } else {
-            if (env.alphaScale === value) return;
+            if (env.alphaScale === value) {
+                return;
+            }
             env.alphaScale = value;
         }
         env.invalidateShaderKey();
@@ -1351,13 +1487,17 @@ export default class GlState {
 
     // TEXTURE_ENV_COLOR is clamped to [0, 1] when specified.
     setTexEnvColor(params: Float32Array, offset: number): void {
-        if (offset < 0 || offset + 4 > params.length) throw new RangeError('GL read 4 floats at ' + offset + ' of a float[' + params.length + ']');
+        if (offset < 0 || offset + 4 > params.length) {
+            throw new RangeError('GL read 4 floats at ' + offset + ' of a float[' + params.length + ']');
+        }
         const r = clamp01(params[offset]);
         const g = clamp01(params[offset + 1]);
         const b = clamp01(params[offset + 2]);
         const a = clamp01(params[offset + 3]);
         const c = this.unit.env.color;
-        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) return;
+        if (Object.is(c[0], r) && Object.is(c[1], g) && Object.is(c[2], b) && Object.is(c[3], a)) {
+            return;
+        }
         c[0] = r;
         c[1] = g;
         c[2] = b;
@@ -1427,11 +1567,17 @@ export default class GlState {
             return;
         }
         if (entry.enables !== null) {
-            for (const [cap, on] of entry.enables.server) this.enabled.set(cap, on);
+            for (const [cap, on] of entry.enables.server) {
+                this.enabled.set(cap, on);
+            }
             entry.enables.units.forEach((saved, i) => {
                 const u = this.units[i];
-                for (const [t, on] of saved.targets) u.targetEnabled.set(t, on);
-                for (let k = 0; k < 4; k++) u.genEnabled[k] = saved.gen[k];
+                for (const [t, on] of saved.targets) {
+                    u.targetEnabled.set(t, on);
+                }
+                for (let k = 0; k < 4; k++) {
+                    u.genEnabled[k] = saved.gen[k];
+                }
             });
         }
         if (entry.fog !== null && entry.fogEnabled !== null) {

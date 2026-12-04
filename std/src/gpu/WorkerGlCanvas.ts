@@ -1,11 +1,11 @@
-import type { PageState } from '../web/page-link';
+import { PageMessage, type PageState } from '../web/page-link';
 import type { GlCanvas } from './compat';
 import { releasePresenter } from './Presenter';
 
 /** The part of the page display link used by the GL drawable and dedicated render workers. */
 interface CanvasHost {
     readonly state: Pick<PageState, 'glBackingWidth' | 'glBackingHeight'>;
-    post(message: { t: 'gl-surface'; visible: boolean }): void;
+    post(message: { t: PageMessage.GlSurface; visible: boolean }): void;
 }
 
 /** The worker's logical and backing dimensions start with the transfer and advance in graphics command order. */
@@ -38,9 +38,11 @@ export default class WorkerGlCanvas implements GlCanvas {
     }
 
     setVisible(visible: boolean): void {
-        if (this.disposed || this.visible === visible) return;
+        if (this.disposed || this.visible === visible) {
+            return;
+        }
         this.visible = visible;
-        this.link.post({ t: 'gl-surface', visible });
+        this.link.post({ t: PageMessage.GlSurface, visible });
     }
 
     isDisplayable(): boolean {
@@ -84,7 +86,9 @@ export default class WorkerGlCanvas implements GlCanvas {
     }
 
     getContext(kind: 'webgpu'): GPUCanvasContext | null {
-        if (this.disposed) return null;
+        if (this.disposed) {
+            return null;
+        }
         this.syncBacking();
         this.context ??= this.surface.getContext(kind) as GPUCanvasContext | null;
         return this.context;
@@ -95,7 +99,9 @@ export default class WorkerGlCanvas implements GlCanvas {
     }
 
     dispose(): void {
-        if (this.disposed) return;
+        if (this.disposed) {
+            return;
+        }
         this.setVisible(false);
         this.disposed = true;
         releasePresenter(this);

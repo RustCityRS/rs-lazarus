@@ -13,7 +13,7 @@ import glob
 import json
 import sys
 
-from common import WORK, dead_methods, load_jar, mapping, write_rows
+from common import WORK, dead_methods, is_bundled_library, is_obf, load_jar, mapping, view_class_name, write_rows
 
 for rev in sys.argv[1:]:
     jar = load_jar(rev)
@@ -24,8 +24,10 @@ for rev in sys.argv[1:]:
     add = []
     for c in jar["classes"]:
         cn = c["name"]
+        if is_bundled_library(cn):
+            continue
         if ("class", cn, "", "", "", "") not in rows:
-            add.append(["class", cn, "", "", "", "", "Unknown_" + cn.replace("/", "_"), ""])
+            add.append(["class", cn, "", "", "", "", view_class_name(cn), ""])
         for f in c["fields"]:
             if ("field", cn, f["name"], f["desc"], "", "") not in rows:
                 add.append(["field", cn, f["name"], f["desc"], "", "", "F_" + f["name"], ""])
@@ -33,11 +35,10 @@ for rev in sys.argv[1:]:
             mk = (cn, m["name"], m["desc"])
             if "|".join(mk) in dead:
                 continue
-            if ("method",) + mk + ("", "") not in rows and m["name"] not in ("<init>", "<clinit>"):
-                add.append(["method", cn, m["name"], m["desc"], "", "", f"M_{m['name']}_{i}", ""])
-            if m["name"] in ("<init>", "<clinit>") and ("method",) + mk + ("", "") not in rows:
-                # constructors need their own (identity) method row before params/locals can attach
-                add.append(["method", cn, m["name"], m["desc"], "", "", m["name"], ""])
+            if ("method",) + mk + ("", "") not in rows:
+                # An identity row allows variables to attach on constructors and real-named methods.
+                name = f"M_{m['name']}_{i}" if is_obf(m["name"]) else m["name"]
+                add.append(["method", cn, m["name"], m["desc"], "", "", name, ""])
             for s in m["entry_slots"][(0 if m["static"] else 1):]:
                 if ("param",) + mk + (str(s), "") not in rows:
                     add.append(["param", cn, m["name"], m["desc"], str(s), "", f"P{s}", ""])

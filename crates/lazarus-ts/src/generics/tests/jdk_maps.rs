@@ -110,6 +110,7 @@ fn program(replacement: &str, copy_entries_to_array: bool) -> Generics {
         &internal,
         &BTreeSet::new(),
         &hoisted,
+        &BTreeSet::new(),
     )
 }
 

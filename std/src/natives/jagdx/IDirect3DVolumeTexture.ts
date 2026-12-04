@@ -1,10 +1,9 @@
 // jagdx.IDirect3DVolumeTexture: a 3D GL texture, written by locking a box of a level.
 
-import type { TextureResource } from './resources';
 import type { ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import { texture } from './IDirect3DTexture';
-import { D3DERR_INVALIDCALL, type LockBufferStruct } from './resources';
+import { D3DERR_INVALIDCALL, type LockBufferStruct, type TextureResource } from './resources';
 
 export const IDirect3DVolumeTexture: ScriptClass = {
     natives: {

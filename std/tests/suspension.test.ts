@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ObjectOps } from '../src/jvm/object';
-import { runWithSuspension, suspendOn } from '../src/jvm/suspension';
+import { ObjectOps, runWithSuspension, suspendOn } from '../src/jvm';
 
 test('recursive JVM frames with immediate results finish in the same JS turn', () => {
     function* visit(depth: number): Generator<Promise<unknown>, number, unknown> {

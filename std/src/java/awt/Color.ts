@@ -35,6 +35,7 @@ export class Color {
         return (0xff000000 | ((this.r & 255) << 16) | ((this.g & 255) << 8) | (this.b & 255)) | 0;
     }
 
+    // Converts java.awt.Color components to the CSS color accepted by the drawing context.
     toCss(): string {
         return `rgb(${this.r & 255}, ${this.g & 255}, ${this.b & 255})`;
     }

@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import BrowserGlCanvas from '../src/gpu/BrowserGlCanvas';
+import { BrowserGlCanvas } from '../src/gpu';
 import { Cursor } from '../src/java/awt/Cursor';
 import { BufferedImage } from '../src/java/awt/image/BufferedImage';
 import { Point } from '../src/java/awt/Point';
 import { Toolkit } from '../src/java/awt/Toolkit';
 import { applyCanvasCursor, refreshCanvasCursor, trackCanvasCursor } from '../src/web/canvas-cursor';
-import { ScaledCanvasPresenter } from '../src/web/scaler';
+import { ScaledCanvasPresenter } from '../src';
 
 test('native cursor hover defers edge PNGs and keeps the scaled hotspot on each viewport boundary', () => {
     const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
@@ -40,7 +40,8 @@ test('native cursor hover defers edge PNGs and keeps the scaled hotspot on each 
     }
     try {
         Object.defineProperty(globalThis, 'document', { configurable: true, value: doc });
-        Object.defineProperty(globalThis, 'ImageData', { configurable: true, value: class {} });
+        Object.defineProperty(globalThis, 'ImageData', { configurable: true, value: class {
+            } });
         applyCanvasCursor(canvas, cursor(1, 1, 0, 0));
         move(400, 300);
         const sprite = cursor(12, 9, 3, 2);
@@ -111,7 +112,10 @@ test('AWT action changes reuse native sprites and display geometry across defaul
     }
     try {
         Object.defineProperty(globalThis, 'document', { configurable: true, value: doc });
-        Object.defineProperty(globalThis, 'ImageData', { configurable: true, value: class { constructor(readonly data: Uint8ClampedArray) {} } });
+        Object.defineProperty(globalThis, 'ImageData', { configurable: true, value: class {
+                constructor(readonly data: Uint8ClampedArray) {
+                }
+            } });
         trackCanvasCursor(canvas);
         move(799);
         show(21);
@@ -156,10 +160,14 @@ test('changing only the native cursor on an observed ancestor skips WebGPU overl
     let canvas: BrowserGlCanvas | undefined;
     try {
         Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class {
-            constructor(callback: typeof notify) { notify = callback; }
-            observe() {}
-            disconnect() {}
-        } });
+                constructor(callback: typeof notify) {
+                    notify = callback;
+                }
+                observe() {
+                }
+                disconnect() {
+                }
+            } });
         canvas = new BrowserGlCanvas(input);
         const initial = syncs;
         cursor = 'url(an-edge-crop.png), auto';

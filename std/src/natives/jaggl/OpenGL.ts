@@ -12,10 +12,9 @@
 import { createCanvasGlContext, renderWorkerOverlay } from '../../gpu';
 import { RemoteDrawable, workerGlDrawable } from '../../gpu/gl/render-client';
 import type { OpenGlDriver } from '../../gpu/gl/render-abi';
-import { GLCapabilities, type GLDrawable } from '../../gpu/GlTypes';
+import { GLCapabilities, GLContext, type GLDrawable } from '../../gpu/GlTypes';
 import type Buffer from '../../java/nio/Buffer';
 import ByteBuffer from '../../java/nio/ByteBuffer';
-import GLContext from '../../javax/media/opengl/GLContext';
 import { jniGetField, jniSetField, type ScriptClass, type ScriptNative } from '../../jvm/jni';
 import * as memory from '../memory';
 import OpenGLContext from './OpenGLContext';
@@ -80,8 +79,11 @@ class Context extends OpenGLContext {
     }
 
     override glBindBufferARB(target: number, buffer: number): void {
-        if (target === GL_ARRAY_BUFFER) this.arrayBuffer = buffer;
-        else if (target === GL_ELEMENT_ARRAY_BUFFER) this.elementBuffer = buffer;
+        if (target === GL_ARRAY_BUFFER) {
+            this.arrayBuffer = buffer;
+        } else if (target === GL_ELEMENT_ARRAY_BUFFER) {
+            this.elementBuffer = buffer;
+        }
         super.glBindBufferARB(target, buffer);
     }
 
@@ -89,8 +91,12 @@ class Context extends OpenGLContext {
         for (let i = 0; i < n; i++) {
             const id = buffers[offset + i];
             this.sizes.delete(id);
-            if (id === this.arrayBuffer) this.arrayBuffer = 0;
-            if (id === this.elementBuffer) this.elementBuffer = 0;
+            if (id === this.arrayBuffer) {
+                this.arrayBuffer = 0;
+            }
+            if (id === this.elementBuffer) {
+                this.elementBuffer = 0;
+            }
         }
         super.glDeleteBuffersARB(n, buffers, offset);
     }
@@ -136,9 +142,15 @@ class Context extends OpenGLContext {
     // shader, and texture formats the WebGPU driver implements beyond the JOGL profile.
     override glGetString(name: number): string | null {
         const value = super.glGetString(name);
-        if (name !== GL_EXTENSIONS || value === null) return value;
+        if (name !== GL_EXTENSIONS || value === null) {
+            return value;
+        }
         const extensions = value.split(' ').filter(e => e !== '');
-        for (const extension of JAGGL_EXTENSIONS) if (!extensions.includes(extension)) extensions.push(extension);
+        for (const extension of JAGGL_EXTENSIONS) {
+            if (!extensions.includes(extension)) {
+                extensions.push(extension);
+            }
+        }
         return extensions.join(' ');
     }
 
@@ -147,7 +159,9 @@ class Context extends OpenGLContext {
     }
 
     override glBindTexture(target: number, texture: number): void {
-        if (target === GL_TEXTURE_RECTANGLE) this.driver.markRectangleTexture?.(texture);
+        if (target === GL_TEXTURE_RECTANGLE) {
+            this.driver.markRectangleTexture?.(texture);
+        }
         super.glBindTexture(Context.target(target), texture);
     }
 
@@ -194,12 +208,16 @@ class Context extends OpenGLContext {
     // A rectangle texture drawn into through a framebuffer object is GLPostProcessing's capture of part of the window:
     // the driver stores it at the window's display scale, so post-processing keeps rs-lazarus supersampling.
     override glFramebufferTexture2DEXT(target: number, attachment: number, textarget: number, texture: number, level: number): void {
-        if (textarget === GL_TEXTURE_RECTANGLE && texture !== 0) this.driver.supersampleRenderTarget?.(texture);
+        if (textarget === GL_TEXTURE_RECTANGLE && texture !== 0) {
+            this.driver.supersampleRenderTarget?.(texture);
+        }
         super.glFramebufferTexture2DEXT(target, attachment, Context.target(textarget), texture, level);
     }
 
     override glTexParameteri(target: number, pname: number, param: number): void {
-        if (target === GL_TEXTURE_RECTANGLE && (pname === GL_TEXTURE_WRAP_S || pname === GL_TEXTURE_WRAP_T) && (param === GL_REPEAT || param === GL_MIRRORED_REPEAT)) return;
+        if (target === GL_TEXTURE_RECTANGLE && (pname === GL_TEXTURE_WRAP_S || pname === GL_TEXTURE_WRAP_T) && (param === GL_REPEAT || param === GL_MIRRORED_REPEAT)) {
+            return;
+        }
         super.glTexParameteri(Context.target(target), pname, param);
     }
 
@@ -211,7 +229,9 @@ class Context extends OpenGLContext {
     mapBuffer(target: number): bigint {
         const buffer = this.bound(target);
         const size = this.sizes.get(buffer) ?? 0;
-        if (buffer === 0 || size <= 0 || this.mapped.has(target)) return 0n;
+        if (buffer === 0 || size <= 0 || this.mapped.has(target)) {
+            return 0n;
+        }
         const address = memory.allocate(size);
         this.mapped.set(target, { address, size });
         return address;
@@ -219,7 +239,9 @@ class Context extends OpenGLContext {
 
     unmapBuffer(target: number): boolean {
         const mapping = this.mapped.get(target);
-        if (mapping === undefined) return false;
+        if (mapping === undefined) {
+            return false;
+        }
         this.mapped.delete(target);
         super.glBufferSubDataARBub(target, 0, mapping.size, memory.view(mapping.address, mapping.size), 0);
         memory.free(mapping.address);
@@ -233,7 +255,9 @@ class Context extends OpenGLContext {
     }
 
     private repointClientArrays(): void {
-        if (this.clientGeneration === memory.generation()) return;
+        if (this.clientGeneration === memory.generation()) {
+            return;
+        }
         this.clientGeneration = memory.generation();
         for (const [key, point] of this.clientArrays) {
             try {
@@ -255,37 +279,51 @@ class Context extends OpenGLContext {
     glVertexAttribPointer(index: number, size: number, type: number, normalized: boolean, stride: number, pointer: bigint): void {
         const key = 'attrib' + index;
         this.clientArrays.delete(key);
-        if (this.arrayBuffer !== 0) this.driver.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
-        else this.pointClient(key, () => this.driver.glVertexAttribPointer(index, size, type, normalized, stride, this.vertexBuffer(pointer)));
+        if (this.arrayBuffer !== 0) {
+            this.driver.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+        } else {
+            this.pointClient(key, () => this.driver.glVertexAttribPointer(index, size, type, normalized, stride, this.vertexBuffer(pointer)));
+        }
     }
 
     override glVertexPointer(size: number, type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('vertex');
-        if (this.arrayBuffer !== 0) super.glVertexPointer(size, type, stride, pointer);
-        else this.pointClient('vertex', () => this.driver.glVertexPointer(size, type, stride, this.vertexBuffer(pointer)));
+        if (this.arrayBuffer !== 0) {
+            super.glVertexPointer(size, type, stride, pointer);
+        } else {
+            this.pointClient('vertex', () => this.driver.glVertexPointer(size, type, stride, this.vertexBuffer(pointer)));
+        }
     }
 
     override glNormalPointer(type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('normal');
-        if (this.arrayBuffer !== 0) super.glNormalPointer(type, stride, pointer);
-        else this.pointClient('normal', () => this.driver.glNormalPointer(type, stride, this.vertexBuffer(pointer)));
+        if (this.arrayBuffer !== 0) {
+            super.glNormalPointer(type, stride, pointer);
+        } else {
+            this.pointClient('normal', () => this.driver.glNormalPointer(type, stride, this.vertexBuffer(pointer)));
+        }
     }
 
     override glColorPointer(size: number, type: number, stride: number, pointer: bigint): void {
         this.clientArrays.delete('color');
-        if (this.arrayBuffer !== 0) super.glColorPointer(size, type, stride, pointer);
-        else this.pointClient('color', () => this.driver.glColorPointer(size, type, stride, this.vertexBuffer(pointer)));
+        if (this.arrayBuffer !== 0) {
+            super.glColorPointer(size, type, stride, pointer);
+        } else {
+            this.pointClient('color', () => this.driver.glColorPointer(size, type, stride, this.vertexBuffer(pointer)));
+        }
     }
 
     override glTexCoordPointer(size: number, type: number, stride: number, pointer: bigint): void {
         const unit = this.clientTexture;
         this.clientArrays.delete('texcoord' + unit);
-        if (this.arrayBuffer !== 0) super.glTexCoordPointer(size, type, stride, pointer);
-        else
+        if (this.arrayBuffer !== 0) {
+            super.glTexCoordPointer(size, type, stride, pointer);
+        } else {
             this.pointClient('texcoord' + unit, () => {
                 this.driver.glClientActiveTexture(unit);
                 this.driver.glTexCoordPointer(size, type, stride, this.vertexBuffer(pointer));
             });
+        }
     }
 
     override glDrawArrays(mode: number, first: number, count: number): void {
@@ -295,8 +333,11 @@ class Context extends OpenGLContext {
 
     override glDrawElements(mode: number, count: number, type: number, indices: bigint): void {
         this.repointClientArrays();
-        if (this.elementBuffer !== 0) super.glDrawElements(mode, count, type, indices);
-        else this.driver.glDrawElements(mode, count, type, this.client(indices));
+        if (this.elementBuffer !== 0) {
+            super.glDrawElements(mode, count, type, indices);
+        } else {
+            this.driver.glDrawElements(mode, count, type, this.client(indices));
+        }
     }
 
     // Entry points jaggl has that the client-ts port did not need.

@@ -1,7 +1,7 @@
 /// <reference types="@webgpu/types" />
 /// <reference path="../wgsl/wgsl.d.ts" />
 import { Canvas } from '../java/awt/Canvas';
-import GLCapabilities from '../javax/media/opengl/GLCapabilities';
+import { GLCapabilities } from './GlTypes';
 import BrowserGlCanvas from './BrowserGlCanvas';
 import WorkerGlCanvas from './WorkerGlCanvas';
 import { workerGlSurface } from '../web/worker-display';

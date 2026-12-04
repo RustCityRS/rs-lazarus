@@ -18,12 +18,14 @@
 // Anything else (ps_1_x, vs_3_0, ps_3_0, flow control, predication) is rejected with a Direct3DShaderError,
 // which the device reports as D3DERR_INVALIDCALL: the client then goes without the effect.
 
-import type { SamplerDimension, TranslatedFragment, TranslatedProgram } from '../TranslatedProgram';
+import { ShaderStage, SamplerDimension, type TranslatedFragment, type TranslatedProgram } from '../TranslatedProgram';
+
 import { GLX as E } from '../GlEnums';
 import { textureTargetSlot } from '../GlState';
 import direct3DHelpers from '../../wgsl/direct3DHelpers.wgsl' with { type: 'text' };
 
-export class Direct3DShaderError extends Error {}
+export class Direct3DShaderError extends Error {
+}
 
 /** A vertex shader input's declaration: D3DDECLUSAGE and usage index. */
 export interface ShaderInput {
@@ -35,7 +37,7 @@ export interface ShaderInput {
 export interface Direct3DShader {
     /** Unique per translated shader: part of the pipeline key. */
     readonly id: number;
-    readonly stage: 'vertex' | 'pixel';
+    readonly stage: ShaderStage;
     readonly major: number;
     readonly minor: number;
     /** Number of device float constants this stage can address, including indirect reads. */
@@ -43,7 +45,7 @@ export interface Direct3DShader {
     /** Vertex shaders: input register -> declaration. */
     readonly inputs: ReadonlyMap<number, ShaderInput>;
     /** Clip W forwarded from POSITION0.w, or the float constant dotted with POSITION0 to produce it. */
-    readonly positionW?: 'vertex' | number;
+    readonly positionW?: number;
     /** Pixel shaders: sampler register -> texture dimension. */
     readonly samplers: ReadonlyMap<number, SamplerDimension>;
     /** ps_3_0: input register -> the varying it reads (ps_2_x reads colours as v#, coordinates as t#). */
@@ -57,6 +59,9 @@ export const DIRECT3D_PIXEL_CONSTANTS = 32;
 /** First vec4 of each constant bank in the permanent Direct3D device state. */
 export const DIRECT3D_VERTEX_CONSTANT_BASE = 1;
 export const DIRECT3D_PIXEL_CONSTANT_BASE = DIRECT3D_VERTEX_CONSTANT_BASE + DIRECT3D_VERTEX_CONSTANTS;
+
+/** A negative register denotes W from the vertex position itself. */
+const VERTEX_POSITION_W = -1;
 
 const D3DDECLUSAGE_POSITION = 0;
 const D3DDECLUSAGE_NORMAL = 3;
@@ -103,10 +108,10 @@ function screenSpriteTest(vs: Direct3DShader, ps: Direct3DShader | null, registe
     for (const { usage } of vs.inputs.values()) {
         if (usage !== D3DDECLUSAGE_POSITION && usage !== D3DDECLUSAGE_TEXCOORD && usage !== D3DDECLUSAGE_COLOR) return undefined;
     }
-    for (const dimension of ps.samplers.values()) if (dimension !== '2d') return undefined;
+    for (const dimension of ps.samplers.values()) if (dimension !== SamplerDimension.TwoD) return undefined;
     const units = [...ps.samplers.keys()];
     const slot = textureTargetSlot(E.GL_TEXTURE_2D);
-    const w = vs.positionW === 'vertex' ? undefined : (DIRECT3D_VERTEX_CONSTANT_BASE + vs.positionW) * 4;
+    const w = vs.positionW === VERTEX_POSITION_W ? undefined : (DIRECT3D_VERTEX_CONSTANT_BASE + vs.positionW) * 4;
     return state => {
         // FLOAT2/3 declarations supply w=1. Read the live matrix row when the shader transforms its positions.
         if (!state.vertexArray.enabled || state.vertexArray.size > 3) return false;
@@ -213,10 +218,10 @@ export function translateDirect3DShader(bytes: Uint8Array): Direct3DShader {
     const version = words[0];
     const kind = version >>> 16;
     if (kind !== 0xfffe && kind !== 0xffff) throw new Direct3DShaderError('not a shader: 0x' + version.toString(16));
-    const stage = kind === 0xfffe ? 'vertex' : 'pixel';
+    const stage = kind === 0xfffe ? ShaderStage.Vertex : ShaderStage.Fragment;
     const major = (version >>> 8) & 0xff;
     const minor = version & 0xff;
-    if (stage === 'vertex' ? major < 1 || major > 3 : major < 2 || major > 3) throw new Direct3DShaderError(stage + ' shader ' + major + '.' + minor);
+    if (stage === ShaderStage.Vertex ? major < 1 || major > 3 : major < 2 || major > 3) throw new Direct3DShaderError((stage === ShaderStage.Vertex ? 'vertex' : 'pixel') + ' shader ' + major + '.' + minor);
     return new Translator(words, stage, major, minor).run();
 }
 
@@ -236,10 +241,11 @@ class Translator {
 
     constructor(
         private readonly words: Uint32Array,
-        private readonly stage: 'vertex' | 'pixel',
+        private readonly stage: ShaderStage,
         private readonly major: number,
         private readonly minor: number
-    ) {}
+    ) {
+    }
 
     run(): Direct3DShader {
         const w = this.words;
@@ -257,21 +263,34 @@ class Translator {
                 continue;
             }
             let length: number;
-            if (this.major >= 2) length = (token >>> 24) & 0xf;
-            else {
+            if (this.major >= 2) {
+                length = (token >>> 24) & 0xf;
+            } else {
                 const known = SM1_LENGTHS[opcode];
-                if (known === undefined) throw new Direct3DShaderError('unsupported vs_1_x instruction ' + opcode);
+                if (known === undefined) {
+                    throw new Direct3DShaderError('unsupported vs_1_x instruction ' + opcode);
+                }
                 length = known;
             }
-            if (pos + length > w.length) throw new Direct3DShaderError('truncated instruction ' + opcode);
+            if (pos + length > w.length) {
+                throw new Direct3DShaderError('truncated instruction ' + opcode);
+            }
             this.instruction(opcode, (token >>> 16) & 0xff, w.subarray(pos, pos + length));
             pos += length;
         }
-        if (!ended) throw new Direct3DShaderError('missing end token');
+        if (!ended) {
+            throw new Direct3DShaderError('missing end token');
+        }
         let prologue = '';
-        for (const r of [...this.temps].sort((a, b) => a - b)) prologue += 'var r' + r + ' = vec4f(0.0);\n';
-        if (this.usesAddress) prologue += 'var addr = vec4i(0);\n';
-        if ([...this.outputs.values()].includes('oSink')) prologue += 'var oSink = vec4f(0.0);\n';
+        for (const r of [...this.temps].sort((a, b) => a - b)) {
+            prologue += 'var r' + r + ' = vec4f(0.0);\n';
+        }
+        if (this.usesAddress) {
+            prologue += 'var addr = vec4i(0);\n';
+        }
+        if ([...this.outputs.values()].includes('oSink')) {
+            prologue += 'var oSink = vec4f(0.0);\n';
+        }
         const positionW = typeof this.positionW === 'number' && this.defs.has(this.positionW) ? undefined : this.positionW;
         return { id: nextId++, stage: this.stage, major: this.major, minor: this.minor, constantCount: this.constantCount, inputs: this.inputs, positionW, samplers: this.samplers, pixelInputs: this.pixelInputs, body: prologue + this.code };
     }
@@ -282,7 +301,7 @@ class Translator {
     private register(token: number, relative?: number): string {
         const type = regType(token);
         const n = regNumber(token);
-        const vertex = this.stage === 'vertex';
+        const vertex = this.stage === ShaderStage.Vertex;
         switch (type) {
             case TEMP:
                 this.temps.add(n);
@@ -297,14 +316,20 @@ class Translator {
                     this.constantCount = DIRECT3D_VERTEX_CONSTANTS;
                     let component = 'x';
                     if (relative !== undefined) {
-                        if (regType(relative) !== ADDR) throw new Direct3DShaderError('relative address through register type ' + regType(relative));
+                        if (regType(relative) !== ADDR) {
+                            throw new Direct3DShaderError('relative address through register type ' + regType(relative));
+                        }
                         component = 'xyzw'[(relative >>> 16) & 3];
                     }
                     return 'u.regs[' + DIRECT3D_VERTEX_CONSTANT_BASE + ' + clamp(addr.' + component + ' + ' + n + ', 0, ' + limit + ')]';
                 }
                 const def = this.defs.get(n);
-                if (def !== undefined) return def;
-                if (n > limit) throw new Direct3DShaderError('constant c' + n);
+                if (def !== undefined) {
+                    return def;
+                }
+                if (n > limit) {
+                    throw new Direct3DShaderError('constant c' + n);
+                }
                 this.constantCount = Math.max(this.constantCount, n + 1);
                 return vertex ? 'u.regs[' + (DIRECT3D_VERTEX_CONSTANT_BASE + n) + ']' : 'u.regs[d3dPixelBase + ' + n + ']';
             }
@@ -325,7 +350,9 @@ class Translator {
         let expr = this.register(token, src.relative);
         if (swizzleBits !== 0xe4) {
             let swizzle = '';
-            for (let i = 0; i < 4; i++) swizzle += 'xyzw'[(swizzleBits >>> (2 * i)) & 3];
+            for (let i = 0; i < 4; i++) {
+                swizzle += 'xyzw'[(swizzleBits >>> (2 * i)) & 3];
+            }
             expr = expr + '.' + swizzle;
         }
         const modifier = (token >>> 24) & 0xf;
@@ -355,35 +382,48 @@ class Translator {
         const srcs: Source[] = [];
         while (i < params.length) {
             const token = params[i++];
-            if (this.major >= 2 && (token & 0x2000) !== 0) srcs.push({ token, relative: params[i++] });
-            else srcs.push({ token });
+            if (this.major >= 2 && (token & 0x2000) !== 0) {
+                srcs.push({ token, relative: params[i++] });
+            } else {
+                srcs.push({ token });
+            }
         }
-        if (hasDestination && (dst & 0x2000) !== 0) throw new Direct3DShaderError('relative destination');
+        if (hasDestination && (dst & 0x2000) !== 0) {
+            throw new Direct3DShaderError('relative destination');
+        }
         return { dst, srcs };
     }
 
     private destination(dst: number): string {
         const type = regType(dst);
         const n = regNumber(dst);
-        if (this.stage === 'vertex') {
+        if (this.stage === ShaderStage.Vertex) {
             switch (type) {
                 case TEMP:
                     this.temps.add(n);
                     return 'r' + n;
                 case RASTOUT:
-                    if (n > 2) throw new Direct3DShaderError('oRast' + n);
+                    if (n > 2) {
+                        throw new Direct3DShaderError('oRast' + n);
+                    }
                     return ['oPos', 'oFog', 'oPts'][n];
                 case ATTROUT:
-                    if (n > 1) throw new Direct3DShaderError('oD' + n);
+                    if (n > 1) {
+                        throw new Direct3DShaderError('oD' + n);
+                    }
                     return 'oD' + n;
                 case TEXCRDOUT: {
                     if (this.major >= 3) {
                         // vs_3_0's o# registers: what their declarations say they are.
                         const output = this.outputs.get(n);
-                        if (output === undefined) throw new Direct3DShaderError('undeclared output o' + n);
+                        if (output === undefined) {
+                            throw new Direct3DShaderError('undeclared output o' + n);
+                        }
                         return output;
                     }
-                    if (n > 7) throw new Direct3DShaderError('oT' + n);
+                    if (n > 7) {
+                        throw new Direct3DShaderError('oT' + n);
+                    }
                     return 'oT' + n;
                 }
                 default:
@@ -394,20 +434,30 @@ class Translator {
             this.temps.add(n);
             return 'r' + n;
         }
-        if (type === COLOROUT && n === 0) return 'oC0';
+        if (type === COLOROUT && n === 0) {
+            return 'oC0';
+        }
         throw new Direct3DShaderError('pixel destination register type ' + type + ' #' + n);
     }
 
     /** Assigns a vec4f `value` to the destination token's register under its write mask and modifiers. */
     private write(dst: number, value: string): void {
         const shift = (dst >>> 24) & 0xf;
-        if (shift !== 0) throw new Direct3DShaderError('destination shift');
+        if (shift !== 0) {
+            throw new Direct3DShaderError('destination shift');
+        }
         const modifier = (dst >>> 20) & 0xf;
-        if (modifier & ~3) throw new Direct3DShaderError('destination modifier ' + modifier); // _sat (1), _pp (2)
-        if (modifier & 1) value = 'saturate(' + value + ')';
+        if (modifier & ~3) {
+            throw new Direct3DShaderError('destination modifier ' + modifier);
+        } // _sat (1), _pp (2)
+        if (modifier & 1) {
+            value = 'saturate(' + value + ')';
+        }
         const mask = (dst >>> 16) & 0xf;
-        if (mask === 0) return;
-        if (this.stage === 'vertex' && regType(dst) === ADDR) {
+        if (mask === 0) {
+            return;
+        }
+        if (this.stage === ShaderStage.Vertex && regType(dst) === ADDR) {
             // vs_1_1 `mov a0.x, src` truncates toward negative infinity.
             this.usesAddress = true;
             this.assign('addr', mask, 'vec4i(floor(' + value + '))');
@@ -423,7 +473,11 @@ class Translator {
         }
         const t = 'x' + this.serial++;
         this.code += '{ let ' + t + ' = ' + value + ';';
-        for (let i = 0; i < 4; i++) if (mask & (1 << i)) this.code += ' ' + target + '.' + 'xyzw'[i] + ' = ' + t + '.' + 'xyzw'[i] + ';';
+        for (let i = 0; i < 4; i++) {
+            if (mask & (1 << i)) {
+                this.code += ' ' + target + '.' + 'xyzw'[i] + ' = ' + t + '.' + 'xyzw'[i] + ';';
+            }
+        }
         this.code += ' }\n';
     }
 
@@ -432,15 +486,27 @@ class Translator {
     /** Records the source of oPos.w for the D3D9 MOV, DP4 and M4x4 screen-space vertex transforms. */
     private clipWSource(opcode: number, dst: number, srcs: Source[]): Direct3DShader['positionW'] {
         // The identity transform requires an unmodified destination and direct, unmodified XYZW sources.
-        if ((dst >>> 20 & 0xff) !== 0 || srcs.some(({ token }) => (token >>> 16 & 0xfff) !== 0xe4 || (token & 0x2000) !== 0)) return undefined;
+        if ((dst >>> 20 & 0xff) !== 0 || srcs.some(({ token }) => (token >>> 16 & 0xfff) !== 0xe4 || (token & 0x2000) !== 0)) {
+            return undefined;
+        }
         let input = srcs[0]?.token;
         let row = srcs[1]?.token;
-        if (opcode === 9 && regType(input) === CONST) [input, row] = [row, input];
-        if (regType(input) !== INPUT) return undefined;
+        if (opcode === 9 && regType(input) === CONST) {
+            [input, row] = [row, input];
+        }
+        if (regType(input) !== INPUT) {
+            return undefined;
+        }
         const semantic = this.inputs.get(regNumber(input));
-        if (semantic?.usage !== D3DDECLUSAGE_POSITION || semantic.index !== 0) return undefined;
-        if (opcode === 1) return 'vertex';
-        if ((opcode === 9 || opcode === 20) && regType(row) === CONST) return regNumber(row) + (opcode === 20 ? 3 : 0);
+        if (semantic?.usage !== D3DDECLUSAGE_POSITION || semantic.index !== 0) {
+            return undefined;
+        }
+        if (opcode === 1) {
+            return VERTEX_POSITION_W;
+        }
+        if ((opcode === 9 || opcode === 20) && regType(row) === CONST) {
+            return regNumber(row) + (opcode === 20 ? 3 : 0);
+        }
         return undefined;
     }
 
@@ -468,13 +534,17 @@ class Translator {
                 this.texld(controls, params);
                 return;
         }
-        if (OPCODE_NAMES[opcode] !== undefined) throw new Direct3DShaderError('unsupported instruction ' + OPCODE_NAMES[opcode]);
+        if (OPCODE_NAMES[opcode] !== undefined) {
+            throw new Direct3DShaderError('unsupported instruction ' + OPCODE_NAMES[opcode]);
+        }
         const { dst, srcs } = this.operands(params);
-        if (this.stage === 'vertex' && (dst & 0x00080000) && (regType(dst) === RASTOUT || regType(dst) === TEXCRDOUT) && this.destination(dst) === 'oPos') {
+        if (this.stage === ShaderStage.Vertex && (dst & 0x00080000) && (regType(dst) === RASTOUT || regType(dst) === TEXCRDOUT) && this.destination(dst) === 'oPos') {
             this.positionW = this.clipWSource(opcode, dst, srcs);
         }
         const s = (i: number) => {
-            if (i >= srcs.length) throw new Direct3DShaderError('instruction ' + opcode + ' lacks source ' + i);
+            if (i >= srcs.length) {
+                throw new Direct3DShaderError('instruction ' + opcode + ' lacks source ' + i);
+            }
             return this.source(srcs[i]);
         };
         const splat = (scalar: string) => 'vec4f(' + scalar + ')';
@@ -581,12 +651,18 @@ class Translator {
                 this.assign('addr', (dst >>> 16) & 0xf, 'vec4i(round(' + s(0) + '))');
                 return;
             case 78: // expp
-                if (this.major >= 2) this.write(dst, splat('exp2(' + s(0) + '.w)'));
-                else this.write(dst, 'd3dExpp(' + s(0) + '.w)');
+                if (this.major >= 2) {
+                    this.write(dst, splat('exp2(' + s(0) + '.w)'));
+                } else {
+                    this.write(dst, 'd3dExpp(' + s(0) + '.w)');
+                }
                 return;
             case 79: // logp
-                if (this.major >= 2) this.write(dst, splat('d3dLog(' + s(0) + '.w)'));
-                else this.write(dst, 'd3dLogp(' + s(0) + '.w)');
+                if (this.major >= 2) {
+                    this.write(dst, splat('d3dLog(' + s(0) + '.w)'));
+                } else {
+                    this.write(dst, 'd3dLogp(' + s(0) + '.w)');
+                }
                 return;
             case 80: // cnd
                 this.write(dst, 'select(' + s(2) + ', ' + s(1) + ', ' + s(0) + ' > vec4f(0.5))');
@@ -609,44 +685,60 @@ class Translator {
         const n = regNumber(reg);
         if (type === SAMPLER) {
             const textureType = (usage >>> 27) & 0xf;
-            const dimension: SamplerDimension | undefined = textureType === 2 ? '2d' : textureType === 3 ? 'cube' : textureType === 4 ? '3d' : undefined;
-            if (dimension === undefined) throw new Direct3DShaderError('sampler type ' + textureType);
+            const dimension: SamplerDimension | undefined = textureType === 2 ? SamplerDimension.TwoD : textureType === 3 ? SamplerDimension.Cube : textureType === 4 ? SamplerDimension.ThreeD : undefined;
+            if (dimension === undefined) {
+                throw new Direct3DShaderError('sampler type ' + textureType);
+            }
             this.samplers.set(n, dimension);
             return;
         }
         const semantic = usage & 0x1f;
         const index = (usage >>> 16) & 0xf;
-        if (this.stage === 'vertex') {
+        if (this.stage === ShaderStage.Vertex) {
             if (type === TEXCRDOUT && this.major >= 3) {
                 this.outputs.set(n, outputFor(semantic, index));
                 return;
             }
-            if (type !== INPUT) throw new Direct3DShaderError('vertex declaration of register type ' + type);
+            if (type !== INPUT) {
+                throw new Direct3DShaderError('vertex declaration of register type ' + type);
+            }
             this.inputs.set(n, { usage: semantic, index });
             return;
         }
         if (this.major >= 3) {
-            if (type !== INPUT) throw new Direct3DShaderError('pixel declaration of register type ' + type);
+            if (type !== INPUT) {
+                throw new Direct3DShaderError('pixel declaration of register type ' + type);
+            }
             this.pixelInputs.set(n, varyingFor(semantic, index));
         }
         // ps_2_x inputs (t#, v#) need no declaration here: they are always interpolated.
     }
 
     private texld(controls: number, params: Uint32Array): void {
-        if (this.stage !== 'pixel') throw new Direct3DShaderError('texld in a vertex shader');
+        if (this.stage !== ShaderStage.Fragment) {
+            throw new Direct3DShaderError('texld in a vertex shader');
+        }
         const { dst, srcs } = this.operands(params);
-        if (srcs.length !== 2 || regType(srcs[1].token) !== SAMPLER) throw new Direct3DShaderError('texld operands');
+        if (srcs.length !== 2 || regType(srcs[1].token) !== SAMPLER) {
+            throw new Direct3DShaderError('texld operands');
+        }
         const sampler = regNumber(srcs[1].token);
         const dimension = this.samplers.get(sampler);
-        if (dimension === undefined) throw new Direct3DShaderError('texld of undeclared sampler s' + sampler);
+        if (dimension === undefined) {
+            throw new Direct3DShaderError('texld of undeclared sampler s' + sampler);
+        }
         const coord = this.source(srcs[0]);
         const c = 'x' + this.serial++;
         this.code += 'let ' + c + ' = ' + coord + ';\n';
-        const lookup = dimension === '2d' ? (controls === 1 ? c + '.xy / ' + c + '.w' : c + '.xy') : controls === 1 ? c + '.xyz / ' + c + '.w' : c + '.xyz';
+        const lookup = dimension === SamplerDimension.TwoD ? (controls === 1 ? c + '.xy / ' + c + '.w' : c + '.xy') : controls === 1 ? c + '.xyz / ' + c + '.w' : c + '.xyz';
         let value: string;
-        if (controls === 2) value = 'textureSampleBias(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ', ' + c + '.w)';
-        else if (controls <= 1) value = 'textureSample(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ')';
-        else throw new Direct3DShaderError('texld controls ' + controls);
+        if (controls === 2) {
+            value = 'textureSampleBias(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ', ' + c + '.w)';
+        } else if (controls <= 1) {
+            value = 'textureSample(texture' + sampler + ', sampler' + sampler + ', ' + lookup + ')';
+        } else {
+            throw new Direct3DShaderError('texld controls ' + controls);
+        }
         this.write(dst, 'sampleColor' + sampler + '(' + value + ')');
     }
 }

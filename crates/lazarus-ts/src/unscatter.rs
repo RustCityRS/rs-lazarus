@@ -2009,6 +2009,7 @@ fn ensure_clinit(
             is_override: false,
             is_jdk_override: false,
             is_static: true,
+            fire_and_forget: false,
             param_names: BTreeMap::new(),
             local_names: BTreeMap::new(),
             local_webs: Vec::new(),

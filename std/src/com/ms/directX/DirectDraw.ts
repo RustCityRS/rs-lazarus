@@ -13,13 +13,16 @@ export class DirectDraw {
     }
 
     // com.ms.directX.DirectDraw.setCooperativeLevel(Ljava/awt/Component;I)V
-    setCooperativeLevel(_component: Component | null, _flags: number): void {}
+    setCooperativeLevel(_component: Component | null, _flags: number): void {
+    }
 
     // com.ms.directX.DirectDraw.setDisplayMode(IIIII)V
-    setDisplayMode(_width: number, _height: number, _bpp: number, _refreshRate: number, _flags: number): void {}
+    setDisplayMode(_width: number, _height: number, _bpp: number, _refreshRate: number, _flags: number): void {
+    }
 
     // com.ms.directX.DirectDraw.restoreDisplayMode()V
-    restoreDisplayMode(): void {}
+    restoreDisplayMode(): void {
+    }
 
     // com.ms.directX.DirectDraw.enumDisplayModes(ILcom/ms/directX/DDSurfaceDesc;Lcom/ms/com/IUnknown;Lcom/ms/directX/IEnumModesCallback;)V
     enumDisplayModes(
@@ -27,5 +30,6 @@ export class DirectDraw {
         _desc: DDSurfaceDesc | null,
         _context: IUnknown | null,
         _callback: IEnumModesCallback | null,
-    ): void {}
+    ): void {
+    }
 }

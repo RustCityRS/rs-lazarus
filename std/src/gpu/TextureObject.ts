@@ -361,7 +361,9 @@ export class TextureObject {
 
     setImage(face: number, level: number, image: LevelImage): void {
         const old = this.images[face].get(level);
-        if (old?.detached) old.detached.owner.retire(old.detached.texture);
+        if (old?.detached) {
+            old.detached.owner.retire(old.detached.texture);
+        }
         this.images[face].set(level, image);
         if (face === 0 && level === 0) {
             this.level0 = image;
@@ -373,7 +375,9 @@ export class TextureObject {
 
     /** Stores the texture at `x` x `y` its GL size from its next realization (contents undefined, as a new target's). */
     setRenderScale(x: number, y: number): void {
-        if ((this.renderScale?.x ?? 1) === x && (this.renderScale?.y ?? 1) === y) return;
+        if ((this.renderScale?.x ?? 1) === x && (this.renderScale?.y ?? 1) === y) {
+            return;
+        }
         this.renderScale = x === 1 && y === 1 ? null : { x, y };
         this.version++;
     }
@@ -382,8 +386,12 @@ export class TextureObject {
     // texture whose texels were never uploaded (rendered into, not sampled from data) is scaled.
     private scaledExtent(base: StoredImage, levels: number): { width: number; height: number } | null {
         const scale = this.renderScale;
-        if (scale === null || this.target !== E.GL_TEXTURE_2D || levels !== 1 || this.images[0].size !== 1) return null;
-        if (base.data !== null && base.data.some(byte => byte !== 0)) return null;
+        if (scale === null || this.target !== E.GL_TEXTURE_2D || levels !== 1 || this.images[0].size !== 1) {
+            return null;
+        }
+        if (base.data !== null && base.data.some(byte => byte !== 0)) {
+            return null;
+        }
         const width = Math.max(1, Math.round(base.width * scale.x)),
             height = Math.max(1, Math.round(base.height * scale.y));
         return width === base.width && height === base.height ? null : { width, height };
@@ -398,24 +406,34 @@ export class TextureObject {
     setParameter(pname: number, value: number): void {
         switch (pname) {
             case E.GL_TEXTURE_MIN_FILTER:
-                if (this.minFilter === value) return;
+                if (this.minFilter === value) {
+                    return;
+                }
                 this.minFilter = value;
                 this.complete = undefined;
                 break;
             case E.GL_TEXTURE_MAG_FILTER:
-                if (this.magFilter === value) return;
+                if (this.magFilter === value) {
+                    return;
+                }
                 this.magFilter = value;
                 break;
             case E.GL_TEXTURE_WRAP_S:
-                if (this.wrapS === value) return;
+                if (this.wrapS === value) {
+                    return;
+                }
                 this.wrapS = value;
                 break;
             case E.GL_TEXTURE_WRAP_T:
-                if (this.wrapT === value) return;
+                if (this.wrapT === value) {
+                    return;
+                }
                 this.wrapT = value;
                 break;
             case E.GL_TEXTURE_WRAP_R:
-                if (this.wrapR === value) return;
+                if (this.wrapR === value) {
+                    return;
+                }
                 this.wrapR = value;
                 break;
         }
@@ -451,7 +469,9 @@ export class TextureObject {
     private consistentLevels(face: number): number {
         const levels = this.images[face];
         const base = face === 0 ? (this.level0 ?? undefined) : levels.get(0);
-        if (base === undefined) return 0;
+        if (base === undefined) {
+            return 0;
+        }
         let n = 1;
         let w = base.width,
             h = base.height,
@@ -462,7 +482,9 @@ export class TextureObject {
             h = Math.max(1, h >> 1);
             d = Math.max(1, d >> 1);
             const img = levels.get(n);
-            if (img === undefined || img.width !== w || img.height !== h || img.depth !== d || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) break;
+            if (img === undefined || img.width !== w || img.height !== h || img.depth !== d || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) {
+                break;
+            }
             n++;
         }
         return n;
@@ -476,13 +498,21 @@ export class TextureObject {
 
     private checkComplete(): boolean {
         const base = this.level0;
-        if (base === null || base.width === 0 || base.height === 0 || base.depth === 0) return false;
+        if (base === null || base.width === 0 || base.height === 0 || base.depth === 0) {
+            return false;
+        }
         const needed = isMipmapFilter(this.minFilter) ? TextureObject.chainLength(base.width, base.height, base.depth) : 1;
         for (let face = 0; face < this.images.length; face++) {
             const img = face === 0 ? base : this.images[face].get(0);
-            if (img === undefined || img.width !== base.width || img.height !== base.height || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) return false;
-            if (this.target === E.GL_TEXTURE_CUBE_MAP && img.width !== img.height) return false;
-            if (this.consistentLevels(face) < needed) return false;
+            if (img === undefined || img.width !== base.width || img.height !== base.height || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) {
+                return false;
+            }
+            if (this.target === E.GL_TEXTURE_CUBE_MAP && img.width !== img.height) {
+                return false;
+            }
+            if (this.consistentLevels(face) < needed) {
+                return false;
+            }
         }
         return true;
     }
@@ -494,9 +524,13 @@ export class TextureObject {
     // A submitted frame has finished encoding its references to this texture. A queue write now follows
     // those reads and snapshots the caller's bytes before it can refill its pixel buffer.
     updateResident2D(gpu: GpuDevice, width: number, height: number, internalFormat: number, bytesPerRow: number, pixels: Uint8Array): boolean {
-        if (this.gpu === null || this.residentDevice !== gpu || this.lastUseEpoch === gpu.epoch || this.gpuVersion !== this.version || this.scaledResident) return false;
+        if (this.gpu === null || this.residentDevice !== gpu || this.lastUseEpoch === gpu.epoch || this.gpuVersion !== this.version || this.scaledResident) {
+            return false;
+        }
         const base = this.baseImage();
-        if (!base || base.width !== width || base.height !== height || base.internalFormat !== internalFormat) return false;
+        if (!base || base.width !== width || base.height !== height || base.internalFormat !== internalFormat) {
+            return false;
+        }
         gpu.device.queue.writeTexture({ texture: this.gpu }, pixels, { bytesPerRow }, [width, height]);
         this.gpuVersion = ++this.version;
         return true;
@@ -509,9 +543,15 @@ export class TextureObject {
      */
     subImage(gpu: GpuDevice | null, face: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, texels: Uint8Array): number {
         const img = this.images[face].get(level);
-        if (img === undefined) return E.GL_INVALID_OPERATION;
-        if (x < 0 || y < 0 || z < 0 || width < 0 || height < 0 || depth < 0 || x + width > img.width || y + height > img.height || z + depth > img.depth) return E.GL_INVALID_VALUE;
-        if (width === 0 || height === 0 || depth === 0) return 0;
+        if (img === undefined) {
+            return E.GL_INVALID_OPERATION;
+        }
+        if (x < 0 || y < 0 || z < 0 || width < 0 || height < 0 || depth < 0 || x + width > img.width || y + height > img.height || z + depth > img.depth) {
+            return E.GL_INVALID_VALUE;
+        }
+        if (width === 0 || height === 0 || depth === 0) {
+            return 0;
+        }
         const texel = bytesPerTexel(img.base, img.internalFormat);
         const rowBytes = width * texel;
         if (img.data !== null) {
@@ -526,7 +566,9 @@ export class TextureObject {
             return 0;
         }
         let target = img.detached?.texture ?? (this.residentDevice === gpu ? this.gpu : null);
-        if (gpu === null || target === null) return 0;
+        if (gpu === null || target === null) {
+            return 0;
+        }
         if (target === this.gpu && this.scaledResident) {
             this.setRenderScale(1, 1);
             target = this.realize(gpu, true);
@@ -560,11 +602,17 @@ export class TextureObject {
     // built from the consistent levels it has.
     realize(gpu: GpuDevice, forWrite = false): GPUTexture {
         this.lastUseEpoch = gpu.epoch;
-        if (this.gpu !== null && this.residentDevice === gpu && this.gpuVersion === this.version && (!this.renderAttachment || this.gpuRenderAttachment)) return this.gpu;
+        if (this.gpu !== null && this.residentDevice === gpu && this.gpuVersion === this.version && (!this.renderAttachment || this.gpuRenderAttachment)) {
+            return this.gpu;
+        }
         const base = this.baseImage();
-        if (base === null || (!forWrite && !this.isComplete())) throw new Error('WebGpuGL: realize of incomplete texture ' + this.name);
+        if (base === null || (!forWrite && !this.isComplete())) {
+            throw new Error('WebGpuGL: realize of incomplete texture ' + this.name);
+        }
         let levels = Number.MAX_SAFE_INTEGER;
-        for (let face = 0; face < this.images.length; face++) levels = Math.min(levels, Math.max(1, this.consistentLevels(face)));
+        for (let face = 0; face < this.images.length; face++) {
+            levels = Math.min(levels, Math.max(1, this.consistentLevels(face)));
+        }
         const format = gpuFormat(base.base, base.internalFormat);
         const is3d = this.target === E.GL_TEXTURE_3D;
         const device = gpu.device;
@@ -591,12 +639,18 @@ export class TextureObject {
                             gpu.endPass();
                             gpu.getEncoder().copyTextureToTexture({ texture: resident }, { texture }, { width: scaled.width, height: scaled.height });
                         }
-                        if (img.data !== null || img.detached) changes.push({ face, level, image: { ...img, data: null, detached: undefined } });
+                        if (img.data !== null || img.detached) {
+                            changes.push({ face, level, image: { ...img, data: null, detached: undefined } });
+                        }
                         continue;
                     }
                     if (level >= levels) {
-                        if (img.data !== null || img.detached) continue;
-                        if (!resident) throw new Error('WebGpuGL: missing resident texture level');
+                        if (img.data !== null || img.detached) {
+                            continue;
+                        }
+                        if (!resident) {
+                            throw new Error('WebGpuGL: missing resident texture level');
+                        }
                         // Replacing an intermediate mip can exclude its unaffected descendants. Preserve just
                         // those images, so a later compatible chain can use them without pinning the old base.
                         const detached = device.createTexture({
@@ -624,7 +678,9 @@ export class TextureObject {
                             extent
                         );
                     } else {
-                        if (!resident) throw new Error('WebGpuGL: missing resident texture level');
+                        if (!resident) {
+                            throw new Error('WebGpuGL: missing resident texture level');
+                        }
                         if (level === 0 && resident === this.gpu && this.scaledResident) {
                             // A CPU update or new mip chain needs the whole resolved image on the logical grid.
                             const region = { level: 0, layer: face, width: img.width, height: img.height };
@@ -635,25 +691,35 @@ export class TextureObject {
                             gpu.getEncoder().copyTextureToTexture(source, destination, extent);
                         }
                     }
-                    if (img.data !== null || img.detached) changes.push({ face, level, image: { ...img, data: null, detached: undefined } });
+                    if (img.data !== null || img.detached) {
+                        changes.push({ face, level, image: { ...img, data: null, detached: undefined } });
+                    }
                 }
             }
         } catch (error) {
             gpu.retire(texture);
-            for (const change of changes) if (change.image.detached) gpu.retire(change.image.detached.texture);
+            for (const change of changes) {
+                if (change.image.detached) {
+                    gpu.retire(change.image.detached.texture);
+                }
+            }
             throw error;
         }
         // Commit only after all copies are encoded. Display lists retain their own captured client image.
         for (const { face, level, image } of changes) {
             const old = this.images[face].get(level);
-            if (old?.detached) old.detached.owner.retire(old.detached.texture);
+            if (old?.detached) {
+                old.detached.owner.retire(old.detached.texture);
+            }
             this.images[face].set(level, image);
             if (face === 0 && level === 0) {
                 this.level0 = image;
                 this.level0Base = image.base;
             }
         }
-        if (this.gpu !== null) (this.residentDevice ?? gpu).retire(this.gpu);
+        if (this.gpu !== null) {
+            (this.residentDevice ?? gpu).retire(this.gpu);
+        }
         this.gpu = texture;
         this.residentDevice = gpu;
         this.gpuVersion = this.version;
@@ -664,14 +730,20 @@ export class TextureObject {
 
     // The view the shaders bind for this object's target.
     viewDimension(): GPUTextureViewDimension {
-        if (this.target === E.GL_TEXTURE_3D) return '3d';
-        if (this.target === E.GL_TEXTURE_CUBE_MAP) return 'cube';
+        if (this.target === E.GL_TEXTURE_3D) {
+            return '3d';
+        }
+        if (this.target === E.GL_TEXTURE_CUBE_MAP) {
+            return 'cube';
+        }
         return '2d';
     }
 
     destroy(retire: (old: GPUTexture) => void): void {
         this.deleted = true;
-        if (this.gpu !== null) retire(this.gpu);
+        if (this.gpu !== null) {
+            retire(this.gpu);
+        }
         for (let face = 0; face < this.images.length; face++) {
             const levels = this.images[face];
             for (const [level, img] of levels) {
@@ -679,7 +751,9 @@ export class TextureObject {
                     retire(img.detached.texture);
                     const next: StoredImage = { ...img, detached: undefined };
                     levels.set(level, next);
-                    if (face === 0 && level === 0) this.level0 = next;
+                    if (face === 0 && level === 0) {
+                        this.level0 = next;
+                    }
                 }
             }
         }

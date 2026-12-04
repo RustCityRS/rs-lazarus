@@ -81,10 +81,14 @@ export class WebGpuDrawableFactory extends GLDrawableFactory {
 
     // javax.media.opengl.GLDrawableFactory.getGLDrawable(Ljava/lang/Object;Ljavax/media/opengl/GLCapabilities;Ljavax/media/opengl/GLCapabilitiesChooser;)Ljavax/media/opengl/GLDrawable;
     getGLDrawable(target: object | null, capabilities: GLCapabilities | null, _chooser: GLCapabilitiesChooser | null): GLDrawable {
-        if (target === null) throw new Error('IllegalArgumentException: Null target');
+        if (target === null) {
+            throw new Error('IllegalArgumentException: Null target');
+        }
         const caps = capabilities === null ? new GLCapabilities() : capabilities.clone();
         const remote = this.options.workerDrawable?.(target, caps);
-        if (remote) return remote;
+        if (remote) {
+            return remote;
+        }
         const surface = (this.options.resolveSurface ?? defaultSurface)(target);
         if (surface === null) {
             const type = (target as { constructor?: { name?: string } }).constructor?.name ?? typeof target;
@@ -124,7 +128,9 @@ export class WebGpuDrawable implements GLDrawable {
     // The buffers of this drawable on `gpu`, sized to the surface now. Allocated on first use.
     targets(gpu: GpuDevice): SurfaceTargets {
         let t = this.surfaceTargets;
-        if (t !== null && t === this.sceneTargets && t.gpu === gpu) return t;
+        if (t !== null && t === this.sceneTargets && t.gpu === gpu) {
+            return t;
+        }
         if (t === null || t.gpu !== gpu) {
             if (t !== null) {
                 t.dispose();
@@ -141,7 +147,9 @@ export class WebGpuDrawable implements GLDrawable {
             const height = this.surface.height();
             t.ensureSize(width, height, this.surface.logicalWidth?.() ?? width, this.surface.logicalHeight?.() ?? height);
         }
-        if (this.worldDrawDepth !== 0) this.sceneTargets = t;
+        if (this.worldDrawDepth !== 0) {
+            this.sceneTargets = t;
+        }
         return t;
     }
 
@@ -152,7 +160,9 @@ export class WebGpuDrawable implements GLDrawable {
     }
 
     endWorldDraw(): void {
-        if (--this.worldDrawDepth === 0) this.sceneTargets = null;
+        if (--this.worldDrawDepth === 0) {
+            this.sceneTargets = null;
+        }
     }
 
     // The drawable's buffers if a context has used them (tests read them back).
@@ -189,9 +199,13 @@ export class WebGpuDrawable implements GLDrawable {
     swapBuffers(): void {
         const t = this.surfaceTargets;
         const p = this.presenter;
-        if (t === null || p === null) return; // no context has drawn into this drawable yet
+        if (t === null || p === null) {
+            return;
+        } // no context has drawn into this drawable yet
         const gpu = t.gpu;
-        if (gpu.lost) throw new GLException('WebGPU device lost: ' + gpu.lostMessage);
+        if (gpu.lost) {
+            throw new GLException('WebGPU device lost: ' + gpu.lostMessage);
+        }
         const front = p.ensureFront(t.width, t.height);
         t.copyTo(front);
         p.present();
@@ -216,16 +230,26 @@ export class WebGpuContext extends GLContext {
     // javax.media.opengl.GLContext.makeCurrent()I
     makeCurrent(): number {
         const current = GLContext.getCurrent();
-        if (current === this) return GLContext.CONTEXT_CURRENT;
-        if (current !== null) current.release();
-        if (!this.drawable.isRealized() || this.destroyed) return GLContext.CONTEXT_NOT_CURRENT;
+        if (current === this) {
+            return GLContext.CONTEXT_CURRENT;
+        }
+        if (current !== null) {
+            current.release();
+        }
+        if (!this.drawable.isRealized() || this.destroyed) {
+            return GLContext.CONTEXT_NOT_CURRENT;
+        }
         const gpu = this.drawable.factory.device();
-        if (gpu === null || gpu.lost) throw new JavaError('UnsatisfiedLinkError: no WebGPU device' + (gpu === null ? '' : ' (lost: ' + gpu.lostMessage + ')'));
+        if (gpu === null || gpu.lost) {
+            throw new JavaError('UnsatisfiedLinkError: no WebGPU device' + (gpu === null ? '' : ' (lost: ' + gpu.lostMessage + ')'));
+        }
         const width = this.drawable.surface.width();
         const height = this.drawable.surface.height();
         const logicalWidth = this.drawable.surface.logicalWidth ? this.drawable.surface.logicalWidth() : width;
         const logicalHeight = this.drawable.surface.logicalHeight ? this.drawable.surface.logicalHeight() : height;
-        if (!(width > 0 && height > 0 && logicalWidth > 0 && logicalHeight > 0)) return GLContext.CONTEXT_NOT_CURRENT;
+        if (!(width > 0 && height > 0 && logicalWidth > 0 && logicalHeight > 0)) {
+            return GLContext.CONTEXT_NOT_CURRENT;
+        }
         const drawable = this.drawable;
         if (!this.created) {
             // GL: the viewport and scissor box start as the (logical) window size when the context is first made current.
@@ -256,7 +280,9 @@ export class WebGpuContext extends GLContext {
 
     // javax.media.opengl.GLContext.destroy()V
     destroy(): void {
-        if (!this.destroyed) this.gl.dispose();
+        if (!this.destroyed) {
+            this.gl.dispose();
+        }
         this.destroyed = true;
     }
 

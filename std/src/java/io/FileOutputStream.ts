@@ -25,22 +25,33 @@ export class FileOutputStream extends OutputStream {
             const start = off | 0;
             const count = (len ?? b.length - start) | 0;
             const copy = new Uint8Array(count);
-            for (let i = 0; i < count; i++) copy[i] = b[start + i] & 0xff;
+            for (let i = 0; i < count; i++) {
+                copy[i] = b[start + i] & 0xff;
+            }
             this.chunks.push(copy);
         }
     }
 
     // java.io.FileOutputStream.close()V
     override close(): void {
-        if (this.path === null) return;
+        if (this.path === null) {
+            return;
+        }
         let total = 0;
-        for (const c of this.chunks) total += c.length;
+        for (const c of this.chunks) {
+            total += c.length;
+        }
         const merged = new Int8Array(total);
         let pos = 0;
         for (const c of this.chunks) {
-            for (let i = 0; i < c.length; i++) merged[pos++] = c[i];
+            for (let i = 0; i < c.length; i++) {
+                merged[pos++] = c[i];
+            }
         }
-        if (opfsActive() && !isEphemeralAudioScratch(this.path)) opfsWriteWhole(this.path, merged);
-        else writeVirtualFile(this.path, merged);
+        if (opfsActive() && !isEphemeralAudioScratch(this.path)) {
+            opfsWriteWhole(this.path, merged);
+        } else {
+            writeVirtualFile(this.path, merged);
+        }
     }
 }

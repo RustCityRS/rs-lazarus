@@ -1,14 +1,50 @@
 import { expect, test } from 'bun:test';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { ArrayStoreException } from '../src/java/lang/ArrayStoreException';
+import { ClassCastException } from '../src/java/lang/ClassCastException';
+import { Comparable } from '../src/java/lang/Comparable';
+import { Integer } from '../src/java/lang/Integer';
+import { Long } from '../src/java/lang/Long';
+import { NullPointerException } from '../src/java/lang/NullPointerException';
 import { System } from '../src/java/lang/System';
+import { ArrayList } from '../src/java/util/ArrayList';
 import { Arrays } from '../src/java/util/Arrays';
+import { Collections } from '../src/java/util/Collections';
 import { ConcurrentModificationException } from '../src/java/util/ConcurrentModificationException';
 import { HashMap } from '../src/java/util/HashMap';
 import { HashSet } from '../src/java/util/HashSet';
 import { Hashtable } from '../src/java/util/Hashtable';
 import { Vector } from '../src/java/util/Vector';
 import { ConcurrentLinkedQueue } from '../src/java/util/concurrent/ConcurrentLinkedQueue';
+
+test('Collections.sort uses the signed natural order of boxed integers', () => {
+    const sizes = new ArrayList<Integer>();
+    for (const value of [10000, 20, 260]) {
+        sizes.add(Integer.valueOf(value));
+    }
+    Collections.sort(sizes);
+    expect(sizes.toArray().map(size => size!.intValue())).toEqual([20, 260, 10000]);
+
+    const min = Integer.valueOf(-2147483648);
+    const max = Integer.valueOf(2147483647);
+    expect(min.compareTo(max)).toBe(-1);
+    expect(max.compareTo(min)).toBe(1);
+    expect(max.compareTo(new Integer(2147483647))).toBe(0);
+    const erased: Comparable = max;
+    expect(() => erased.compareTo(Long.valueOf(1n))).toThrow(ClassCastException);
+    expect(() => max.compareTo(null)).toThrow(NullPointerException);
+});
+
+test('erased Comparable dispatch handles strings and enforces Java interface and bridge casts', () => {
+    expect(Comparable.compareTo('az', 'aa')).toBe(25);
+    expect(Comparable.compareTo('az', 'azbc')).toBe(-2);
+    expect(Comparable.compareTo(Integer.valueOf(5), Integer.valueOf(3))).toBe(1);
+    expect(() => Comparable.compareTo('5', Integer.valueOf(5))).toThrow(ClassCastException);
+    expect(() => Comparable.compareTo(Integer.valueOf(5), '5')).toThrow(ClassCastException);
+    expect(() => Comparable.compareTo({ compareTo: () => 0 }, '5')).toThrow(ClassCastException);
+    expect(() => Comparable.compareTo(null, '5')).toThrow(NullPointerException);
+    expect(() => Comparable.compareTo('5', null)).toThrow(NullPointerException);
+});
 
 test('java.util.Arrays.hashCode(float[]) matches Java 8 for signed zero and noncanonical NaNs', () => {
     const bits = Uint32Array.of(

@@ -1,3 +1,4 @@
+import { RenderBackend } from '../src/gpu/worker/connection';
 import { expect, spyOn, test } from 'bun:test';
 import * as gpu from '../src/gpu';
 import { Class } from '../src/java/lang/Class';
@@ -201,7 +202,7 @@ test('COM mirrors preserve buffer lifetimes, readonly locks and held surfaces ac
         isDisplayable: () => true, getWidth: () => 64, getHeight: () => 32,
         getSize: () => ({ width: 64, height: 32 }),
         transfer(report: (...n: number[]) => void) { report(64, 32, 96, 48); return {}; },
-        identifyWorker(backend: string, attached: RenderRing) { expect(backend).toBe('DirectX'); expect(attached).toBe(ring); },
+        identifyWorker(backend: RenderBackend, attached: RenderRing) { expect(backend).toBe(RenderBackend.DirectX); expect(attached).toBe(ring); },
         dispose() {},
     } as unknown as gpu.BrowserGlCanvas);
     const worker = { postMessage(m: { ack: Int32Array }) { Atomics.store(m.ack, 0, 1); } } as Worker;
@@ -267,9 +268,14 @@ test('jagdx peer devices submit to the worker, retain output peers on failure an
     class Reference {
         peer = 0n;
         /** jaclib.PeerReference.setPeer releases the previous native object before replacing its name. */
-        setPeer(h: bigint) { release(this.peer); this.peer = h; }
+        setPeer(h: bigint) {
+            release(this.peer);
+            this.peer = h;
+        }
     }
-    class Peer { reference = new Reference(); }
+    class Peer {
+        reference = new Reference();
+    }
     registerJniClass(Reference, 'test/DxReference', { fields: { 'peer:J': 'peer' }, methods: { 'setPeer(J)V': 'setPeer' } });
     registerJniClass(Peer, 'test/DxPeer', { fields: { 'reference:Ljaclib/peer/PeerReference;': 'reference' } });
     const ring = new RenderRing(), writer = new RenderWriter(ring), reply = new SharedArrayBuffer(64);

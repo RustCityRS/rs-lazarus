@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lazarus_classfile::{
-    ClassFile, FieldType, ReturnType, parse_field_descriptor, parse_method_descriptor,
+    ClassFile, FieldType, MemberRef, ReturnType, parse_field_descriptor, parse_method_descriptor,
 };
 use lazarus_ir::{
     ArrayElemType, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalVar, StackReg,
@@ -38,6 +38,7 @@ use lazarus_ir::{
 };
 
 mod collections;
+pub(crate) mod comparable;
 mod iterators;
 mod pairs;
 pub use collections::{ENTRY, jdk_collection, jdk_collection_subtype, map_or_entry};
@@ -94,6 +95,9 @@ pub struct Generics {
     pub bound: HashMap<String, String>,
     /// Classes with two erased component fields, in constructor argument order.
     pub pairs: HashMap<String, [String; 2]>,
+    /// Classes and interfaces that directly declare a known Comparable operand type.
+    pub comparable_args: HashMap<String, FieldType>,
+    pub(crate) comparable_members: comparable::Members,
     elem_params: HashMap<MethodKey, BTreeSet<usize>>,
     elem_returns: HashSet<MethodKey>,
     args: HashMap<Loc, Arg>,
@@ -108,7 +112,19 @@ pub struct Generics {
     parametric_returns: HashSet<MethodKey>,
     /// Implementations whose erased Iterator.next was traced back to their collection.
     iterator_views: HashSet<String>,
-    /// Fresh iterators consumed exclusively after successful hasNext checks.
+    /// Element argument proven across all returns of an iterator() factory.
+    iterator_factories: HashMap<String, Arg>,
+    /// Factories which can return the same cursor to two independently held iterators.
+    shared_iterator_factories: HashSet<String>,
+    /// Shared factories which restore their cursor to the start of a guarded traversal.
+    reset_iterator_factories: HashSet<String>,
+    /// Writes to these fields can invalidate a guarded traversal of a shared cursor.
+    iterator_protocol_fields: HashSet<MemberRef>,
+    /// Fields assigned only an iterator constructed over the containing collection itself.
+    owned_iterator_fields: HashSet<MemberRef>,
+    /// Concrete Iterator classes holding one candidate intrusive collection.
+    iterator_candidates: HashSet<String>,
+    /// Iterators for which all next() calls are proven to follow successful hasNext checks.
     guarded_iterators: HashSet<Loc>,
     supers: HashMap<String, String>,
     fields: HashSet<(String, String, String)>,
@@ -201,6 +217,7 @@ pub fn find_generics(
     internal: &BTreeSet<String>,
     opaque: &BTreeSet<String>,
     hoisted: &HashMap<MethodKey, IrExpr>,
+    async_methods: &BTreeSet<MethodKey>,
 ) -> Generics {
     let supers: HashMap<String, String> = classes
         .iter()
@@ -214,6 +231,14 @@ pub fn find_generics(
     let mut g = Generics {
         supers,
         opaque: opaque.clone(),
+        comparable_members: comparable::Members::collect(classes, lifted_by_class),
+        comparable_args: classes
+            .iter()
+            .zip(lifted_by_class)
+            .filter_map(|(cf, methods)| {
+                comparable::argument(cf, methods).map(|arg| (cf.this_class.clone(), arg))
+            })
+            .collect(),
         fields: classes
             .iter()
             .flat_map(|c| {
@@ -321,8 +346,26 @@ pub fn find_generics(
             .collect();
         if let [b] = nodes.as_slice() {
             views.insert(cf.this_class.clone(), (*b).clone());
+        } else if nodes.is_empty()
+            && let [bound] = held.as_slice()
+            && cf.interfaces.iter().any(|i| i == ITERATOR)
+            && cf.methods.iter().any(|m| {
+                !m.access_flags.is_static()
+                    && m.name == "next"
+                    && m.descriptor == "()Ljava/lang/Object;"
+            })
+        {
+            // An iterator may expose only next():Object. Its one held container can
+            // supply the view's bound; the cursor proof still checks what next returns.
+            views.insert(cf.this_class.clone(), (*bound).clone());
         }
     }
+    g.iterator_candidates = classes
+        .iter()
+        .filter(|c| views.contains_key(&c.this_class) && c.interfaces.iter().any(|i| i == ITERATOR))
+        .map(|c| c.this_class.clone())
+        .collect();
+    g.owned_iterator_fields = iterators::owned_view_fields(&g.iterator_candidates, lifted_by_class);
     containers.extend(views.iter().map(|(c, b)| (c.clone(), b.clone())));
 
     let mut off: HashSet<String> = HashSet::new();
@@ -362,11 +405,12 @@ pub fn find_generics(
     g.parametric_fields = shape.fields;
     g.parametric_returns = shape.returns;
     g.bound = containers;
-    iterators::infer(&mut g, classes, lifted_by_class, &views);
+    iterators::infer(&mut g, classes, lifted_by_class, &views, async_methods);
     pairs::infer(&mut g, classes, lifted_by_class, internal, opaque);
     if has_jdk_collections || hoisted.values().any(collections::has_allocation) {
         collections::infer(&mut g, classes, lifted_by_class, internal, hoisted);
     }
+    iterators::infer_delegates(&mut g, classes, lifted_by_class, async_methods);
     g
 }
 
@@ -576,6 +620,7 @@ fn analyse(
         bulk_sources: Vec::new(),
         jdk_slots: HashMap::new(),
         plain_collections: HashSet::new(),
+        constructed_iterators: Vec::new(),
         has_jdk_collections: false,
         assigns: Vec::new(),
         cur: None,
@@ -769,6 +814,16 @@ fn analyse(
                 args.insert(loc.clone(), Arg::Array(elem.clone()));
             }
             _ => {}
+        }
+    }
+    // A fresh iterator can be used exclusively through java.util.Iterator. Its
+    // constructor's argument still connects its T to the owning collection's T.
+    for (owner, view, param) in &a.constructed_iterators {
+        if !broken.contains(owner) && args.get(param) == Some(&Arg::Var) {
+            theta_classes
+                .entry(owner.clone())
+                .or_default()
+                .insert(view.clone());
         }
     }
     // a typed class's `T` containers need theirs
@@ -970,6 +1025,7 @@ struct Walk<'a> {
     bulk_sources: Vec<(usize, usize)>,
     jdk_slots: HashMap<(usize, collections::Slot), usize>,
     plain_collections: HashSet<usize>,
+    constructed_iterators: Vec<(String, String, Loc)>,
     has_jdk_collections: bool,
     /// assignments to the locals of a container's instance methods
     assigns: Vec<(Loc, Put)>,
@@ -1241,6 +1297,20 @@ impl Walk<'_> {
                     }
                 }
                 IrTerminator::Return(Some(e)) => {
+                    if self.analysis == Analysis::Containers
+                        && m.method_name == "iterator"
+                        && m.descriptor == iterators::FACTORY
+                        && let Some((view, param)) = iterators::view_constructor(&m.class_name, e)
+                        && self.g.iterator_candidates.contains(view)
+                        && self.shape.params.contains_key(&param)
+                    {
+                        self.constructed_iterators.push((
+                            m.class_name.clone(),
+                            view.to_owned(),
+                            param,
+                        ));
+                        continue;
+                    }
                     let v = self.eval(e, m);
                     let ret = match parse_method_descriptor(&m.descriptor).map(|d| d.ret) {
                         Ok(ReturnType::Type(ft)) => self.holder(&IrType::from_field_type(&ft)),
@@ -1250,6 +1320,16 @@ impl Walk<'_> {
                         (Some(c), Some(v)) => {
                             let r = self.loc(Loc::Return(key.clone()), c);
                             self.unify(r, v);
+                        }
+                        (None, Some(_))
+                            if self.analysis == Analysis::Containers
+                                && m.method_name == "iterator"
+                                && m.descriptor == iterators::FACTORY
+                                && matches!(e, IrExpr::GetField { field, receiver, .. }
+                                    if matches!(&**receiver, IrExpr::This(_)) && self.g.owned_iterator_fields.contains(field)) =>
+                        {
+                            // Java's Iterator can read and remove elements. Returning an
+                            // owned cursor through that interface cannot write a foreign T.
                         }
                         (None, Some(v)) => self.escape(v),
                         (Some(c), None)
@@ -1350,6 +1430,26 @@ impl Walk<'_> {
                 field,
                 value,
             } => {
+                if self.analysis == Analysis::Containers
+                    && self.g.owned_iterator_fields.contains(field)
+                    && self.shape.fields.contains(&(
+                        field.owner.clone(),
+                        field.name.clone(),
+                        field.descriptor.clone(),
+                    ))
+                    && let IrExpr::NewObject { class, .. } = value
+                {
+                    // The cursor is permanently bound to this instance. Both share its T.
+                    self.loc(
+                        Loc::Field(
+                            field.owner.clone(),
+                            field.name.clone(),
+                            field.descriptor.clone(),
+                        ),
+                        class.clone(),
+                    );
+                    return;
+                }
                 let r = self.eval(receiver, m);
                 if let (Analysis::Pair(slot), Some(n)) = (self.analysis, r)
                     && self
@@ -1942,6 +2042,22 @@ impl Generics {
         (owner.to_string(), name.to_string(), desc.to_string())
     }
 
+    pub fn comparable_field(&self, field: &MemberRef) -> Option<&FieldType> {
+        if field.descriptor != "Ljava/lang/Comparable;" {
+            return None;
+        }
+        let key = self.resolve_field(&field.owner, &field.name, &field.descriptor);
+        self.comparable_members.fields.get(&key)
+    }
+
+    pub fn comparable_method(&self, member: &MemberRef) -> Option<&comparable::MethodArguments> {
+        if !member.descriptor.contains("Ljava/lang/Comparable;") {
+            return None;
+        }
+        let key = self.resolve_method(&member.owner, &member.name, &member.descriptor)?;
+        self.comparable_members.methods.get(&key)
+    }
+
     fn resolve_method(&self, owner: &str, name: &str, desc: &str) -> Option<MethodKey> {
         let mut c = owner.to_string();
         for _ in 0..64 {
@@ -2506,6 +2622,7 @@ mod tests {
             &internal,
             &BTreeSet::new(),
             &HashMap::new(),
+            &BTreeSet::new(),
         )
     }
 
@@ -2671,6 +2788,7 @@ mod tests {
             &internal,
             &BTreeSet::new(),
             &HashMap::new(),
+            &BTreeSet::new(),
         );
         let expected = |a: Option<&str>, b: &str| Arg::Pair {
             class: "P".into(),
@@ -2737,6 +2855,322 @@ mod tests {
         assert_eq!(field(&g, "H", "a"), None);
         assert_eq!(field(&g, "H", "b"), None);
         assert_eq!(field(&g, "H", "it"), None);
+    }
+
+    #[test]
+    fn interface_default_iterator_does_not_narrow_dispatch_to_an_implementor() {
+        let factory = "()Ljava/util/Iterator;";
+        let iterable = "java/lang/Iterable";
+        let owners = [("Farm", "Plums", "Plum"), ("Override", "Opals", "Opal")];
+        let mut g = Generics::default();
+        let mut classes = Vec::new();
+        let mut methods = Vec::new();
+        for (owner, backing, item) in owners {
+            let mut cf = class(owner, OBJECT, &[], &[("iterator", factory, false)]);
+            if owner == "Farm" {
+                cf.access_flags = AccessFlags(AccessFlags::INTERFACE | AccessFlags::ABSTRACT);
+                cf.interfaces.push(iterable.into());
+            } else {
+                cf.interfaces.push("Farm".into());
+            }
+            classes.push(cf);
+            let source = (backing.to_owned(), "iterator".into(), factory.into());
+            let arg = Arg::Class(item.into());
+            g.methods.insert(source.clone());
+            g.args.insert(Loc::Return(source), arg.clone());
+            g.iterator_factories.insert(backing.into(), arg);
+            let result = invoke(
+                new(backing, "()V", vec![]),
+                backing,
+                "iterator",
+                factory,
+                vec![],
+                r(ITERATOR),
+            );
+            methods.push(vec![method(
+                owner,
+                "iterator",
+                factory,
+                false,
+                vec![],
+                Some(result),
+            )]);
+        }
+        iterators::infer_delegates(&mut g, &classes, &methods, &BTreeSet::new());
+        assert_eq!(g.iterator_interface_arg("Farm", iterable), None);
+        assert_eq!(
+            g.iterator_interface_arg("Override", iterable),
+            Some(&Arg::Class("Opal".into()))
+        );
+    }
+
+    #[test]
+    fn a_shared_iterator_cast_requires_an_uninterrupted_traversal_from_reset() {
+        let mut g = Generics::default();
+        let factory = "()Ljava/util/Iterator;";
+        let source = ("Box".to_owned(), "iterator".into(), factory.into());
+        let item = Arg::Class("Item".into());
+        g.methods.insert(source.clone());
+        g.args.insert(Loc::Return(source), item.clone());
+        g.iterator_factories.insert("Box".into(), item);
+        g.shared_iterator_factories.insert("Box".into());
+        g.reset_iterator_factories.insert("Box".into());
+        g.iterator_protocol_fields
+            .insert(member("Node", "link", "LNode;"));
+        g.fields
+            .insert(("Node".into(), "link".into(), "LNode;".into()));
+        g.supers.insert("Item".into(), "Node".into());
+        let reference = |slot| LocalVar {
+            slot,
+            bucket: TypeBucket::Ref,
+        };
+        let slot = reference(2);
+        let cursor = IrExpr::Local(slot, r(ITERATOR));
+        let acquire = || {
+            invoke(
+                get("Host", "box", "LBox;"),
+                "Box",
+                "iterator",
+                factory,
+                vec![],
+                r(ITERATOR),
+            )
+        };
+        let reset = IrStmt::AssignLocal {
+            dst: slot,
+            value: acquire(),
+        };
+        let next = || {
+            invoke(
+                cursor.clone(),
+                ITERATOR,
+                "next",
+                "()Ljava/lang/Object;",
+                vec![],
+                r(OBJECT),
+            )
+        };
+        let has_next = invoke(
+            cursor.clone(),
+            ITERATOR,
+            "hasNext",
+            "()Z",
+            vec![],
+            IrType::Int,
+        );
+        let write = |field| IrStmt::PutField {
+            field,
+            receiver: IrExpr::Local(reference(0), r("Item")),
+            value: IrExpr::Null,
+        };
+        let alias = IrStmt::Expr(acquire());
+        let mutation = write(member("Item", "link", "LNode;"));
+        let unrelated = write(member("Item", "chat", "Ljava/lang/String;"));
+        let callback = call(
+            IrExpr::Local(reference(1), r("Observer")),
+            "Observer",
+            "visit",
+            "()V",
+            vec![],
+        );
+        let nested = IrStmt::Expr(IrExpr::Invoke {
+            kind: lazarus_ir::InvokeKind::Static,
+            method: member(
+                "Observer",
+                "apply",
+                "(Ljava/lang/Object;Ljava/lang/Object;)V",
+            ),
+            receiver: None,
+            args: vec![acquire(), next()],
+            ret_ty: IrType::Void,
+        });
+        let scenarios = [
+            (
+                "adjacent",
+                vec![],
+                vec![IrStmt::Expr(next()), unrelated],
+                true,
+            ),
+            (
+                "rawAfterEnd",
+                vec![IrStmt::Expr(next())],
+                vec![IrStmt::Expr(next())],
+                false,
+            ),
+            (
+                "aliasBefore",
+                vec![alias.clone()],
+                vec![IrStmt::Expr(next())],
+                false,
+            ),
+            (
+                "aliasBetween",
+                vec![],
+                vec![alias.clone(), IrStmt::Expr(next())],
+                false,
+            ),
+            (
+                "callbackOnBackedge",
+                vec![],
+                vec![IrStmt::Expr(next()), callback.clone()],
+                false,
+            ),
+            (
+                "linkWrite",
+                vec![],
+                vec![IrStmt::Expr(next()), mutation],
+                false,
+            ),
+            ("siblingOperand", vec![], vec![nested], false),
+            (
+                "newTraversal",
+                vec![callback, reset.clone()],
+                vec![IrStmt::Expr(next())],
+                true,
+            ),
+        ];
+        for (name, before, body, guarded) in scenarios {
+            let mut m = method(
+                "Host",
+                name,
+                "(LItem;LObserver;)V",
+                true,
+                vec![reset.clone()],
+                None,
+            );
+            m.locals.insert(slot, r(ITERATOR));
+            m.blocks[0].stmts.extend(before);
+            m.blocks[0].terminator = IrTerminator::Goto(1);
+            for (id, stmts, terminator) in [
+                (
+                    1,
+                    vec![],
+                    IrTerminator::CondBranch {
+                        cond: IrCondition::IntCmp {
+                            op: lazarus_ir::CmpOp::Ne,
+                            lhs: has_next.clone(),
+                            rhs: IrExpr::IntConst(0),
+                        },
+                        true_target: 2,
+                        false_target: 3,
+                    },
+                ),
+                (2, body, IrTerminator::Goto(1)),
+                (3, vec![], IrTerminator::Return(None)),
+            ] {
+                let mut block = m.blocks[0].clone();
+                block.id = id;
+                block.stmts = stmts;
+                block.terminator = terminator;
+                m.blocks.push(block);
+            }
+            let k = (
+                m.class_name.clone(),
+                m.method_name.clone(),
+                m.descriptor.clone(),
+            );
+            iterators::infer_locals(&mut g, &m, &BTreeSet::from([k.clone()]));
+            assert!(
+                !g.iterator_read_is_guarded(&k, &next()),
+                "suspending {name}"
+            );
+            iterators::infer_locals(&mut g, &m, &BTreeSet::new());
+            assert_eq!(g.iterator_read_is_guarded(&k, &next()), guarded, "{name}");
+        }
+    }
+
+    #[test]
+    fn erased_only_views_take_their_owners_element_type_when_new_or_exclusively_owned() {
+        let factory = "()Ljava/util/Iterator;";
+        let erased = "()Ljava/lang/Object;";
+        for (cached, replaced) in [(false, false), (true, false), (true, true)] {
+            let (mut classes, mut methods) = program(false);
+            classes[3].interfaces.push("java/lang/Iterable".into());
+            classes[4].interfaces.push(ITERATOR.into());
+            classes[4].methods.retain(|m| m.name != "next");
+            methods[4].retain(|m| m.method_name != "next");
+            // Exercise a cursor instantiated only by its generic collection.
+            methods[5][0].blocks[0]
+                .stmts
+                .retain(|s| !matches!(s, IrStmt::PutStatic { field, .. } if field.name == "it"));
+            let owner = IrExpr::This("L".into());
+            let view = IrExpr::This("I".into());
+            let create = new("I", "(LL;)V", vec![owner.clone()]);
+            let cache = member("L", "cached", "LI;");
+            let factory_result = if cached {
+                let extra = class("L", OBJECT, &[("cached", "LI;", false)], &[]);
+                classes[3].fields.extend(extra.fields);
+                let ctor = methods[3]
+                    .iter_mut()
+                    .find(|m| m.method_name == "<init>")
+                    .unwrap();
+                ctor.blocks[0].stmts.push(IrStmt::PutField {
+                    field: cache.clone(),
+                    receiver: owner.clone(),
+                    value: create,
+                });
+                if replaced {
+                    methods[5][0].blocks[0].stmts.push(IrStmt::PutField {
+                        field: cache.clone(),
+                        receiver: get("H", "a", "LL;"),
+                        value: new("I", "(LL;)V", vec![get("H", "b", "LL;")]),
+                    });
+                }
+                IrExpr::GetField {
+                    field: cache,
+                    receiver: Box::new(owner),
+                    ty: r("I"),
+                }
+            } else {
+                create
+            };
+            let held = IrExpr::GetField {
+                field: member("I", "l", "LL;"),
+                receiver: Box::new(view),
+                ty: r("L"),
+            };
+            let element = invoke(held, "L", "pop", "()LN;", vec![], r("N"));
+            for (index, m) in [
+                (
+                    3,
+                    method(
+                        "L",
+                        "iterator",
+                        factory,
+                        false,
+                        vec![],
+                        Some(factory_result),
+                    ),
+                ),
+                (4, method("I", "next", erased, false, vec![], Some(element))),
+            ] {
+                let extra = class(
+                    &m.class_name,
+                    OBJECT,
+                    &[],
+                    &[(&m.method_name, &m.descriptor, false)],
+                );
+                classes[index].methods.extend(extra.methods);
+                methods[index].push(m);
+            }
+            let internal = classes.iter().map(|c| c.this_class.clone()).collect();
+            let g = find_generics(
+                &classes,
+                &methods,
+                &internal,
+                &BTreeSet::new(),
+                &HashMap::new(),
+                &BTreeSet::new(),
+            );
+            assert_eq!(
+                g.typed_iterator_interface("L", "java/lang/Iterable"),
+                !replaced
+            );
+            assert_eq!(
+                g.shared_iterator_factories.contains("L"),
+                cached && !replaced
+            );
+        }
     }
 
     #[test]
@@ -2929,6 +3363,42 @@ mod tests {
                 IrTerminator::Return(None),
             ));
             add(5, use_it);
+            // A fixed wrapper and its delegate are deliberately in reverse dependency order.
+            let nested = invoke(
+                new("Wrapper", "()V", vec![]),
+                "Wrapper",
+                "iterator",
+                factory,
+                vec![],
+                r(ITERATOR),
+            );
+            let mixed = IrExpr::Ternary {
+                cond: Box::new(IrCondition::IsNull {
+                    is_null: true,
+                    expr: get("H", "a", "LL;"),
+                }),
+                then_expr: Box::new(make("a")),
+                else_expr: Box::new(make("b")),
+                ty: r(ITERATOR),
+            };
+            for (owner, result) in [
+                ("Outer", nested),
+                ("Wrapper", make("a")),
+                ("Mixed", mixed),
+                ("Cached", get("H", "old", "Ljava/util/Iterator;")),
+            ] {
+                let mut cf = class(owner, OBJECT, &[], &[("iterator", factory, false)]);
+                cf.interfaces.push("java/lang/Iterable".into());
+                classes.push(cf);
+                methods.push(vec![method(
+                    owner,
+                    "iterator",
+                    factory,
+                    false,
+                    vec![],
+                    Some(result),
+                )]);
+            }
             let internal = classes.iter().map(|c| c.this_class.clone()).collect();
             let g = find_generics(
                 &classes,
@@ -2936,12 +3406,24 @@ mod tests {
                 &internal,
                 &BTreeSet::new(),
                 &HashMap::new(),
+                &BTreeSet::new(),
             );
             assert_eq!(
                 g.typed_iterator_interface("L", "java/lang/Iterable"),
                 trusted
             );
             assert_eq!(g.typed_iterator_interface("I", ITERATOR), trusted);
+            for owner in ["Outer", "Wrapper", "Mixed", "Cached"] {
+                let expected = (trusted && matches!(owner, "Outer" | "Wrapper"))
+                    .then(|| Arg::Class("X".into()));
+                let key = (owner.to_owned(), "iterator".into(), factory.into());
+                assert_eq!(
+                    g.iterator_interface_arg(owner, "java/lang/Iterable"),
+                    expected.as_ref()
+                );
+                assert_eq!(g.arg(&Loc::Return(key)), expected.as_ref());
+                assert!(!g.bound.contains_key(owner));
+            }
             for i in 0..8 {
                 let typed = trusted && matches!(i, 1 | 2 | 5..=7);
                 assert_eq!(

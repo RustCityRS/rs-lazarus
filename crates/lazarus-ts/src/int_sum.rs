@@ -1,13 +1,13 @@
 use lazarus_ir::{BinOp, IrExpr};
 
-use crate::{Result, format_int_mask, wrap_operand};
+use crate::{Result, wrap_operand};
 
 /// JVM int addition and subtraction wrap modulo 2^32. Keep the operand evaluation order
 /// and defer the wrap until the sum is observed as a signed int.
 pub(super) fn emit(
     expr: &IrExpr,
     needs_signed_result: bool,
-    mut emit_operand: impl FnMut(&IrExpr) -> Result<String>,
+    mut emit_operand: impl FnMut(&IrExpr, bool) -> Result<String>,
 ) -> Result<String> {
     let mut terms = Vec::new();
     collect_terms(expr, false, &mut terms);
@@ -41,11 +41,7 @@ pub(super) fn emit(
                 " + "
             });
         }
-        if packed && let IrExpr::IntConst(mask) = term {
-            sum.push_str(&format_int_mask(*mask));
-        } else {
-            sum.push_str(&wrap_operand(&emit_operand(term)?));
-        }
+        sum.push_str(&wrap_operand(&emit_operand(term, packed)?));
     }
     if needs_signed_result && !packed {
         Ok(format!("(({sum}) | 0)"))
@@ -107,7 +103,7 @@ mod tests {
         // a - ((b + c) - d)
         let rhs = binary(BinOp::ISub, binary(BinOp::IAdd, temp(1), temp(2)), temp(3));
         let expr = binary(BinOp::ISub, temp(0), rhs);
-        let read = |e: &IrExpr| match e {
+        let read = |e: &IrExpr, _| match e {
             IrExpr::Temp(id, _) => Ok(format!("read({id})")),
             _ => panic!("unexpected term {e:?}"),
         };
@@ -128,12 +124,12 @@ mod tests {
             binary(BinOp::IAdd, byte(40), byte(0)),
         );
         assert_eq!(
-            emit(&packed, true, |_| Ok("read()".into())).unwrap(),
+            emit(&packed, true, |_, _| Ok("read()".into())).unwrap(),
             "(read() | read() | read())"
         );
         let overlapping = binary(BinOp::IAdd, byte(32), byte(4));
         assert_eq!(
-            emit(&overlapping, true, |_| Ok("read()".into())).unwrap(),
+            emit(&overlapping, true, |_, _| Ok("read()".into())).unwrap(),
             "((read() + read()) | 0)"
         );
     }
@@ -143,7 +139,7 @@ mod tests {
         let difference = binary(BinOp::ISub, temp(1), temp(2));
         let division = binary(BinOp::IDiv, difference, IrExpr::IntConst(4));
         let expr = binary(BinOp::IAdd, temp(0), division.clone());
-        let result = emit(&expr, true, |term| {
+        let result = emit(&expr, true, |term, _| {
             if term == &division {
                 Ok("divide()".into())
             } else {

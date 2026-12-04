@@ -22,11 +22,17 @@ export class InflateWasm {
     }
 
     static async load(url = '/wasm/js5-inflate.wasm'): Promise<boolean> {
-        if (this.kernel !== null) return true;
-        if (typeof WebAssembly === 'undefined') return false;
+        if (this.kernel !== null) {
+            return true;
+        }
+        if (typeof WebAssembly === 'undefined') {
+            return false;
+        }
         try {
             const bytes = await wasmBytes(url);
-            if (bytes === null) return false;
+            if (bytes === null) {
+                return false;
+            }
             const mod = await WebAssembly.compile(bytes);
             this.installModule(mod);
             return true;
@@ -86,9 +92,13 @@ export class InflateWasm {
 
         kernel.reset();
         const status = kernel.inflate_raw(base, srcLen, dstPtr, dstLen);
-        if (status < 0) return -1;
+        if (status < 0) {
+            return -1;
+        }
         const n = kernel.written();
-        if (n < 0 || n > dstLen) return -1;
+        if (n < 0 || n > dstLen) {
+            return -1;
+        }
         if (n > 0) {
             const dstBytes = new Uint8Array(dst.buffer, dst.byteOffset + dstOff, n);
             dstBytes.set(view.subarray(dstPtr, dstPtr + n), 0);

@@ -3,7 +3,7 @@ import { Applet } from '../java/applet/Applet';
 import { Socket } from '../java/net/Socket';
 import { startDiskWorker } from './disk-link';
 import { initOpfs, opfsFlush, useDiskWorker } from './opfs-fs';
-import { connectPage, deliverFromPage, type FromPage, type PageInit } from './page-link';
+import { PageMessage, connectPage, deliverFromPage, type FromPage, type PageInit } from './page-link';
 import { PcmContext, pcmWorkletSupported } from './pcm-context';
 import { attachPcmPort, enablePcmOut } from './pcm-out';
 import { CanvasScaler } from './scaler';
@@ -102,7 +102,7 @@ async function bootInWorker<T extends Applet>(
     };
     const init = await new Promise<PageInit>((resolve) => {
         const first = (e: MessageEvent) => {
-            if ((e.data as { t?: string })?.t !== 'init') return;
+            if ((e.data as { t?: PageMessage })?.t !== PageMessage.Init) return;
             scope.removeEventListener('message', first);
             resolve(e.data as PageInit);
         };
@@ -110,12 +110,12 @@ async function bootInWorker<T extends Applet>(
     });
     const link = connectPage(scope, init.state);
     scope.addEventListener('message', (e: MessageEvent) => deliverFromPage(e.data as FromPage));
-    link.on('flush', () => {
+    link.on(PageMessage.Flush, () => {
         opfsFlush();
         void flushDirtySync();
     });
     enablePcmOut();
-    link.on('audio-port', (m) => attachPcmPort(m.port));
+    link.on(PageMessage.AudioPort, (m) => attachPcmPort(m.port));
 
     const canvas = init.canvas as unknown as HTMLCanvasElement;
     startWorkerDisplay(init, link, config.enableScaler !== false);

@@ -1,6 +1,8 @@
 import { InputStream } from '../io/InputStream';
 import { IOException } from '../io/IOException';
 import { OutputStream } from '../io/OutputStream';
+import { IllegalArgumentException } from '../lang/IllegalArgumentException';
+import { InetSocketAddress } from './InetSocketAddress';
 import { InetAddress } from './InetAddress';
 import { Proxy } from './Proxy';
 import type { SocketAddress } from './SocketAddress';
@@ -13,26 +15,34 @@ class WebSocketInputStream extends InputStream {
     private closed = false;
     private waiters: Array<() => void> = [];
 
+    // Queues a received WebSocket packet for java.net.Socket.getInputStream().
     pushBytes(bytes: Uint8Array): void {
-        if (bytes.length === 0) return;
+        if (bytes.length === 0) {
+            return;
+        }
         this.chunks.push(bytes);
         this.buffered += bytes.length;
         this.wakeWaiters();
     }
 
+    // Signals EOF to readers of the java.net.Socket input stream.
     markClosed(): void {
         this.closed = true;
         this.wakeWaiters();
     }
 
+    // Resumes java.net.Socket readers waiting for data or EOF.
     private wakeWaiters(): void {
         while (this.waiters.length > 0) {
             this.waiters.shift()?.();
         }
     }
 
+    // Waits for a packet or EOF on the java.net.Socket input stream.
     private async waitForData(): Promise<void> {
-        if (this.buffered > 0 || this.closed) return;
+        if (this.buffered > 0 || this.closed) {
+            return;
+        }
         await new Promise<void>((resolve) => {
             this.waiters.push(resolve);
         });
@@ -52,7 +62,9 @@ class WebSocketInputStream extends InputStream {
     // java.io.InputStream.read([BII)I
     override async read(b?: Int8Array | null, off = 0, len = 0): Promise<number> {
         while (this.buffered === 0) {
-            if (this.closed) return -1;
+            if (this.closed) {
+                return -1;
+            }
             await this.waitForData();
         }
         if (b === undefined) {
@@ -65,8 +77,12 @@ class WebSocketInputStream extends InputStream {
             }
             return val;
         }
-        if (b === null) throw new TypeError('NullPointerException');
-        if (len <= 0) return 0;
+        if (b === null) {
+            throw new TypeError('NullPointerException');
+        }
+        if (len <= 0) {
+            return 0;
+        }
         let written = 0;
         const max = Math.min(len | 0, this.buffered);
         while (written < max && this.chunks.length > 0) {
@@ -94,6 +110,7 @@ class WebSocketInputStream extends InputStream {
 
 // Browser implementation of the java.io.OutputStream returned by java.net.Socket.getOutputStream().
 class WebSocketOutputStream extends OutputStream {
+    // Connects the java.net.Socket output stream to its host WebSocket.
     constructor(private readonly ws: WebSocket) {
         super();
     }
@@ -110,9 +127,13 @@ class WebSocketOutputStream extends OutputStream {
         } else if (b instanceof Int8Array) {
             const start = off | 0;
             const count = (len ?? b.length - start) | 0;
-            if (count <= 0) return;
+            if (count <= 0) {
+                return;
+            }
             const payload = new Uint8Array(count);
-            for (let i = 0; i < count; i++) payload[i] = b[start + i] & 0xff;
+            for (let i = 0; i < count; i++) {
+                payload[i] = b[start + i] & 0xff;
+            }
             this.ws.send(payload);
         }
     }
@@ -138,21 +159,27 @@ export class Socket {
         return `ws://${host}:8080/`;
     };
 
-    private readonly ws: WebSocket;
-    private readonly input: WebSocketInputStream;
-    private readonly output: WebSocketOutputStream;
+    private ws: WebSocket | null;
+    private input: WebSocketInputStream | null;
+    private output: WebSocketOutputStream | null;
+    private closed = false;
+    private receiveSize = 65536;
+    private sendSize = 65536;
 
     // Constructs the java.net.Socket wrapper around an established WebSocket connection.
-    constructor(ws: WebSocket, input: WebSocketInputStream) {
+    constructor(ws: WebSocket | null = null, input: WebSocketInputStream | null = null) {
         this.ws = ws;
         this.input = input;
-        this.output = new WebSocketOutputStream(ws);
+        this.output = ws ? new WebSocketOutputStream(ws) : null;
     }
 
     // java.net.Socket.<init>(Ljava/net/InetAddress;I)V
     // java.net.Socket.<init>(Ljava/lang/String;I)V
     // java.net.Socket.<init>(Ljava/net/Proxy;)V
-    static async open(address: InetAddress | string | Proxy | null, port = 0): Promise<Socket> {
+    static async open(address?: InetAddress | string | Proxy | null, port = 0): Promise<Socket> {
+        if (address === undefined) {
+            return new Socket();
+        }
         if (address instanceof Proxy) {
             // An unconnected socket would need a synchronous connect(); every socket here is a
             // WebSocket opened in one step, so proxied sockets are refused like a failed connect.
@@ -162,8 +189,8 @@ export class Socket {
             address instanceof InetAddress
                 ? address.getHostName()
                 : typeof address === 'string'
-                  ? address
-                  : 'localhost';
+                    ? address
+                    : 'localhost';
         const url = Socket.urlResolver(host, port | 0);
         const ws = new WebSocket(url, 'binary');
         ws.binaryType = 'arraybuffer';
@@ -188,32 +215,70 @@ export class Socket {
     }
 
     // java.net.Socket.getInputStream()Ljava/io/InputStream;
-    getInputStream(): InputStream {
+    getInputStream(): InputStream | null {
+        if (!this.input || this.closed) {
+            throw new IOException('Socket is not open');
+        }
         return this.input;
     }
 
     // java.net.Socket.getOutputStream()Ljava/io/OutputStream;
-    getOutputStream(): OutputStream {
+    getOutputStream(): OutputStream | null {
+        if (!this.output || this.closed) {
+            throw new IOException('Socket is not open');
+        }
         return this.output;
     }
 
     // java.net.Socket.connect(Ljava/net/SocketAddress;)V
-    connect(_endpoint: SocketAddress | null): void {
-        // Sockets are connected when opened, as with a JVM socket that is already connected.
-        throw new IOException('Socket is already connected');
+    async connect(endpoint: SocketAddress | null): Promise<void> {
+        if (!(endpoint instanceof InetSocketAddress)) {
+            throw new IllegalArgumentException('Invalid socket address');
+        }
+        if (this.ws || this.closed) {
+            throw new IOException('Socket is already connected or closed');
+        }
+        const connected = await Socket.open(endpoint.getHostName(), endpoint.getPort());
+        this.ws = connected.ws;
+        this.input = connected.input;
+        this.output = connected.output;
+    }
+
+    // java.net.Socket.isConnected()Z
+    isConnected(): boolean {
+        return this.ws !== null;
+    }
+
+    // java.net.Socket.setReceiveBufferSize(I)V
+    setReceiveBufferSize(size: number): void {
+        if (size <= 0) {
+            throw new IllegalArgumentException();
+        }
+        this.receiveSize = size;
+    }
+
+    // java.net.Socket.setSendBufferSize(I)V
+    setSendBufferSize(size: number): void {
+        if (size <= 0) {
+            throw new IllegalArgumentException();
+        }
+        this.sendSize = size;
     }
 
     // java.net.Socket.setSoTimeout(I)V
-    setSoTimeout(_timeout: number): void {}
+    setSoTimeout(_timeout: number): void {
+    }
 
     // java.net.Socket.setTcpNoDelay(Z)V
-    setTcpNoDelay(_on: boolean): void {}
+    setTcpNoDelay(_on: boolean): void {
+    }
 
     // java.net.Socket.close()V
     close(): void {
-        this.input.close();
-        this.output.close();
-        if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+        this.closed = true;
+        this.input?.close();
+        this.output?.close();
+        if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
             this.ws.close();
         }
     }

@@ -35,7 +35,9 @@ class ElementIndexBounds {
     /** Includes whole boundary blocks when GL draws just part of an element buffer. */
     range(offset: number, count: number): [number, number] | null {
         const end = offset + count * 2;
-        if (offset < 0 || offset % 2 !== 0 || end > this.size) return null;
+        if (offset < 0 || offset % 2 !== 0 || end > this.size) {
+            return null;
+        }
         const firstBlock = Math.floor(offset / (2 * INDICES_PER_BLOCK));
         const endBlock = Math.ceil(end / (2 * INDICES_PER_BLOCK));
         let low = 0xffff, high = 0;
@@ -73,51 +75,77 @@ export class GlClientArrays {
     private readonly elementBounds = new Map<number, ElementIndexBounds>();
 
     /** JOGL and jaggl array pointers latch a position at gl*Pointer and read mutable client bytes at draw time. */
-    constructor(private readonly context: number, private readonly writer: GlCommandWriter) {}
+    constructor(private readonly context: number, private readonly writer: GlCommandWriter) {
+    }
 
     /** Tracks glBindBuffer, glBufferData, glBufferSubData and glDeleteBuffers in submission order. */
     bufferCall(name: string, a: IArguments): void {
         const target = a[0];
         if (name === 'glBindBufferARB') {
-            if (target === E.GL_ARRAY_BUFFER) this.arrayBuffer = a[1];
-            if (target === E.GL_ELEMENT_ARRAY_BUFFER) this.elementBuffer = a[1];
+            if (target === E.GL_ARRAY_BUFFER) {
+                this.arrayBuffer = a[1];
+            }
+            if (target === E.GL_ELEMENT_ARRAY_BUFFER) {
+                this.elementBuffer = a[1];
+            }
             return;
         }
         if (name === 'glDeleteBuffersARB') {
             const ids = a[1] as Int32Array | null, offset = a[2], count = a[0];
-            if (!ids || offset < 0 || offset + count > ids.length) return;
+            if (!ids || offset < 0 || offset + count > ids.length) {
+                return;
+            }
             for (let i = offset; i < offset + count; i++) {
                 const id = ids[i];
                 this.elementBounds.delete(id);
-                if (id === this.arrayBuffer) this.arrayBuffer = 0;
-                if (id === this.elementBuffer) this.elementBuffer = 0;
+                if (id === this.arrayBuffer) {
+                    this.arrayBuffer = 0;
+                }
+                if (id === this.elementBuffer) {
+                    this.elementBuffer = 0;
+                }
             }
             return;
         }
         const id = target === E.GL_ARRAY_BUFFER ? this.arrayBuffer : target === E.GL_ELEMENT_ARRAY_BUFFER ? this.elementBuffer : 0;
-        if (!id) return;
+        if (!id) {
+            return;
+        }
         // A write through either binding changes the same GL name. Fall back to the full vertex store
         // after a partial replacement, where the old and new bytes can form a different index.
         this.elementBounds.delete(id);
-        if (target !== E.GL_ELEMENT_ARRAY_BUFFER || (name !== 'glBufferDataARB' && name !== 'glBufferDataARBBytes')) return;
+        if (target !== E.GL_ELEMENT_ARRAY_BUFFER || (name !== 'glBufferDataARB' && name !== 'glBufferDataARBBytes')) {
+            return;
+        }
         const size = a[1], source = a[2];
-        if (a[a.length - 1] !== E.GL_STATIC_DRAW || source == null || size < 2) return;
+        if (a[a.length - 1] !== E.GL_STATIC_DRAW || source == null || size < 2) {
+            return;
+        }
         const bytes = source instanceof Buffer ? bufferByteView(source, source.position(), source.capacity()) : source;
         const offset = name === 'glBufferDataARBBytes' ? a[3] : 0;
-        if (!(bytes instanceof Uint8Array || bytes instanceof Int8Array) || offset < 0 || offset + size > bytes.length) return;
+        if (!(bytes instanceof Uint8Array || bytes instanceof Int8Array) || offset < 0 || offset + size > bytes.length) {
+            return;
+        }
         // Another thread could change shared upload bytes after the writer copied them into the FIFO.
-        if (bytes.buffer instanceof SharedArrayBuffer) return;
+        if (bytes.buffer instanceof SharedArrayBuffer) {
+            return;
+        }
         this.elementBounds.set(id, new ElementIndexBounds(bytes, offset, size));
     }
 
     /** The OpenGL client-state slot selected by glEnableClientState/glDisableClientState. */
     private slot(cap: number): number {
         switch (cap) {
-            case E.GL_VERTEX_ARRAY: return VERTEX;
-            case E.GL_NORMAL_ARRAY: return NORMAL;
-            case E.GL_COLOR_ARRAY: return COLOR;
-            case E.GL_TEXTURE_COORD_ARRAY: return TEXCOORD + this.unit;
-            default: return -1;
+            case E.GL_VERTEX_ARRAY:
+                return VERTEX;
+            case E.GL_NORMAL_ARRAY:
+                return NORMAL;
+            case E.GL_COLOR_ARRAY:
+                return COLOR;
+            case E.GL_TEXTURE_COORD_ARRAY:
+                return TEXCOORD + this.unit;
+            default:
+                return -1;
         }
     }
 
@@ -129,26 +157,44 @@ export class GlClientArrays {
             this.writer.call(GlControl.DropStorage, this.context, [old.id]);
         }
         if (store) {
-            if (store !== old) store.refs++;
+            if (store !== old) {
+                store.refs++;
+            }
             this.slots.set(slot, { storage: store, position, stride: stride || width, width });
-        } else this.slots.delete(slot);
+        } else {
+            this.slots.delete(slot);
+        }
     }
 
     /** Mirrors pointer latching and the client texture selector. The draw itself still runs in the GL driver. */
     before(name: string, a: IArguments): void {
         switch (name) {
-            case 'glClientActiveTexture': this.unit = a[0] - E.GL_TEXTURE0; return;
-            case 'glEnableClientState': this.enabled.add(this.slot(a[0])); return;
-            case 'glDisableClientState': this.enabled.delete(this.slot(a[0])); return;
+            case 'glClientActiveTexture':
+                this.unit = a[0] - E.GL_TEXTURE0;
+                return;
+            case 'glEnableClientState':
+                this.enabled.add(this.slot(a[0]));
+                return;
+            case 'glDisableClientState':
+                this.enabled.delete(this.slot(a[0]));
+                return;
             case 'setVertexAttribArray':
-                if (a[1]) this.enabled.add(ATTRIB + a[0]); else this.enabled.delete(ATTRIB + a[0]);
+                if (a[1]) {
+                    this.enabled.add(ATTRIB + a[0]);
+                } else {
+                    this.enabled.delete(ATTRIB + a[0]);
+                }
                 return;
             case 'glDrawArrays': case 'glDrawElements':
-                if (this.slots.size) this.snapshot(name, a);
+                if (this.slots.size) {
+                    this.snapshot(name, a);
+                }
                 return;
         }
         const last = a.length - 1, ptr = a[last], stride = a[last - 1] as number;
-        if (stride < 0) return;
+        if (stride < 0) {
+            return;
+        }
         let store: Storage | undefined, position = 0;
         if (ptr instanceof Buffer) {
             store = this.storage.get(ptr);
@@ -183,17 +229,24 @@ export class GlClientArrays {
     private snapshot(name: string, a: IArguments): void {
         let range: [number, number] | null = null;
         if (name === 'glDrawArrays') {
-            if (a[2] <= 0 || a[1] < 0) return;
+            if (a[2] <= 0 || a[1] < 0) {
+                return;
+            }
             range = [a[1], a[1] + a[2] - 1];
         } else {
-            if (a[1] <= 0) return;
-            if (a[3] instanceof Buffer) range = indexRange(a[3], a[1], a[2]);
-            else if (typeof a[3] === 'bigint' && a[2] === E.GL_UNSIGNED_SHORT) {
+            if (a[1] <= 0) {
+                return;
+            }
+            if (a[3] instanceof Buffer) {
+                range = indexRange(a[3], a[1], a[2]);
+            } else if (typeof a[3] === 'bigint' && a[2] === E.GL_UNSIGNED_SHORT) {
                 range = this.elementBounds.get(this.elementBuffer)?.range(Number(a[3]), a[1]) ?? null;
             }
         }
         for (const [slot, pointer] of this.slots) {
-            if (!this.enabled.has(slot)) continue;
+            if (!this.enabled.has(slot)) {
+                continue;
+            }
             const s = pointer.storage;
             s.start = Math.min(s.start, range ? pointer.position + range[0] * pointer.stride : 0);
             s.end = Math.max(s.end, range ? pointer.position + range[1] * pointer.stride + pointer.width : Infinity);
@@ -201,8 +254,11 @@ export class GlClientArrays {
         for (const s of this.storage.values()) {
             if (s.start < s.end) {
                 const data = bufferByteView(s.buffer, 0, s.buffer.capacity()).subarray(s.start, s.end);
-                if (data.length) this.writer.call(GlControl.UpdateStorage, this.context, [s.id, s.start, data]);
-                s.start = Infinity; s.end = 0;
+                if (data.length) {
+                    this.writer.call(GlControl.UpdateStorage, this.context, [s.id, s.start, data]);
+                }
+                s.start = Infinity;
+                s.end = 0;
             }
         }
     }

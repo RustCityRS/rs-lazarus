@@ -1,5 +1,5 @@
 //! Recover integer fields stored as `logical * encoder` and read as `stored * decoder`.
-//! Read and write evidence must agree on a unique inverse pair at the field's JVM width.
+//! Match read and write factors at the field's JVM width, or cancel a common factor on a write-only field.
 
 use std::collections::{HashMap, HashSet};
 
@@ -208,6 +208,10 @@ struct Evidence {
     post_increment: bool,
     /// Some store writes anything but a literal 0.
     nonzero_store: bool,
+    /// Includes reads without a multiplier, which do not appear in `reads`.
+    has_load: bool,
+    /// A nonzero store without an explicit outer encoder, or a conversion from another field.
+    has_unfactored_store: bool,
 }
 
 /// Factors for translating between a decompiled field and its original bits at a JVM boundary.
@@ -299,6 +303,25 @@ fn scaled_write_pair(
 }
 
 impl Evidence {
+    /// With no JVM loads, a factor common to every nonzero store can be taken out of storage.
+    /// Reflection and JNI still expose the original bits through the recorded inverse pair.
+    fn write_only_codec(&self, width: Width) -> Option<FieldEncoding> {
+        if self.has_load
+            || self.post_increment
+            || !self.nonzero_store
+            || self.has_unfactored_store
+            || self.writes.len() != 1
+        {
+            return None;
+        }
+        let encoder = *self.writes.iter().next()?;
+        random_factor(width, encoder).then(|| FieldEncoding {
+            width,
+            encoder,
+            decoder: width.inverse(encoder),
+        })
+    }
+
     /// A pair from the field's own accesses wins. Copy factors count only when those give none.
     fn codec(&self, width: Width, with_copies: bool) -> Option<FieldEncoding> {
         if self.post_increment {
@@ -601,7 +624,7 @@ impl Fields<'_> {
     }
 }
 
-/// Change the storage representation for fields with one witnessed inverse pair. A raw read
+/// Remove recoverable multipliers from integer field storage. A raw read
 /// or write still gets its original JVM bits. Normal getter/setter pairs cancel entirely.
 pub fn decode_field_multipliers(
     classes: &[ClassFile],
@@ -611,7 +634,7 @@ pub fn decode_field_multipliers(
     decode_field_multipliers_with_encodings(classes, methods, hierarchy).len()
 }
 
-/// Also return the witnessed encodings keyed by declaring class, JVM name and descriptor.
+/// Also return the encodings keyed by declaring class, JVM name and descriptor.
 /// Reflection and JNI apply them, so code outside the client still sees the original bits.
 pub fn decode_field_multipliers_with_encodings(
     classes: &[ClassFile],
@@ -658,6 +681,9 @@ pub fn decode_field_multipliers_with_encodings(
         for block in &method.blocks {
             // `converted` are a store's `k * src` terms, whose factors go to the copy witnesses.
             let observe = |e: &IrExpr, converted: &[&IrExpr], evidence: &mut [Evidence]| {
+                if let Some(id) = loaded_field(e).and_then(|field| fields.id(field)) {
+                    evidence[id].has_load = true;
+                }
                 if let IrExpr::PostIncField { field, .. } | IrExpr::PostIncStatic { field, .. } = e
                     && let Some(id) = fields.id(field)
                 {
@@ -686,6 +712,12 @@ pub fn decode_field_multipliers_with_encodings(
                     let width = fields.widths[id];
                     if width.literal(value) != Some(0) {
                         evidence[id].nonzero_store = true;
+                        evidence[id].has_unfactored_store |=
+                            !width.product(value).is_some_and(|(k, operand)| {
+                                obfuscating_factor(k)
+                                    && width.literal(operand).is_none()
+                                    && loaded_field(operand).is_none()
+                            });
                     }
                     let term = fields.written_term(id, value);
                     let conversions = fields.conversions(id, term);
@@ -727,7 +759,13 @@ pub fn decode_field_multipliers_with_encodings(
             term_visit(&block.terminator, &mut |e| observe(e, &[], &mut evidence));
         }
     }
-    let codecs = recover_encodings(&mut evidence, &fields.widths, &copies);
+    let mut codecs = recover_encodings(&mut evidence, &fields.widths, &copies);
+    // A write-only representation needs no decoder witness. It supplies no evidence about other fields.
+    for (id, codec) in codecs.iter_mut().enumerate() {
+        if codec.is_none() {
+            *codec = evidence[id].write_only_codec(fields.widths[id]);
+        }
+    }
     if codecs.iter().all(Option::is_none) {
         return HashMap::new();
     }
@@ -1066,6 +1104,136 @@ mod tests {
             ]
         );
         assert_eq!(result.terminator, IrTerminator::Return(Some(read)));
+    }
+
+    #[test]
+    fn write_only_field_removes_one_consistent_outer_factor() {
+        for (width, desc, add, mul, encoder, decoder) in [
+            (
+                Width::Int,
+                "I",
+                BinOp::IAdd,
+                BinOp::IMul,
+                -541870261,
+                1285003875,
+            ),
+            (
+                Width::Long,
+                "J",
+                BinOp::LAdd,
+                BinOp::LMul,
+                -1712425603,
+                5186484758980422613,
+            ),
+        ] {
+            let field = |name: &str| MemberRef {
+                owner: "Child".into(),
+                name: name.into(),
+                descriptor: desc.into(),
+                is_interface: false,
+            };
+            let classes = [class(
+                "Child",
+                "java/lang/Object",
+                ["sink", "source"]
+                    .map(|name| FieldInfo {
+                        access_flags: AccessFlags(AccessFlags::STATIC),
+                        name: name.into(),
+                        descriptor: desc.into(),
+                        constant_value: None,
+                        signature: None,
+                    })
+                    .into(),
+            )];
+            let hierarchy = ClassHierarchy::from_classes(&classes);
+            let number = |n: i64| match width {
+                Width::Int => IrExpr::IntConst(n as i32),
+                Width::Long => IrExpr::LongConst(n),
+            };
+            let put = |value| IrStmt::PutStatic {
+                field: field("sink"),
+                value,
+            };
+            let get = |name| IrExpr::GetStatic {
+                field: field(name),
+                ty: number(0).ty(),
+            };
+            let input = IrExpr::Local(
+                LocalVar {
+                    slot: 1,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            );
+            let input = match width {
+                Width::Int => input,
+                Width::Long => IrExpr::UnOp {
+                    op: UnOp::I2L,
+                    operand: Box::new(input),
+                    ty: IrType::Long,
+                },
+            };
+            let maximum = if width == Width::Int {
+                i64::from(i32::MAX)
+            } else {
+                i64::MAX
+            };
+            let sum = binary(add, input.clone(), number(maximum));
+            let store = put(binary(mul, sum.clone(), number(encoder)));
+            let mut methods = [vec![method(
+                vec![
+                    put(number(0)),
+                    store.clone(),
+                    put(binary(mul, number(encoder), input.clone())),
+                ],
+                IrExpr::IntConst(0),
+            )]];
+            let codecs =
+                decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+            assert_eq!(
+                codecs.get(&("Child".into(), "sink".into(), desc.into())),
+                Some(&FieldEncoding {
+                    width,
+                    encoder,
+                    decoder
+                })
+            );
+            assert_eq!(
+                methods[0][0].blocks[0].stmts,
+                [put(number(0)), put(sum), put(input.clone())]
+            );
+
+            let scaled = |factor| put(binary(mul, number(factor), input.clone()));
+            for stores in [
+                vec![store.clone(), IrStmt::Expr(get("sink"))],
+                vec![store.clone(), put(input.clone())],
+                vec![store.clone(), scaled(encoder + 2)],
+                vec![scaled(3)],
+                vec![scaled(encoder + 1)],
+                vec![put(binary(mul, number(encoder), get("source")))],
+            ] {
+                let original = [vec![method(stores, IrExpr::IntConst(0))]];
+                let mut methods = original.clone();
+                assert_eq!(
+                    decode_field_multipliers(&classes, &mut methods, &hierarchy),
+                    0
+                );
+                assert_eq!(methods, original);
+            }
+            if width == Width::Int {
+                let mut methods = [vec![method(
+                    vec![store],
+                    IrExpr::PostIncStatic {
+                        field: field("sink"),
+                        delta: 1,
+                    },
+                )]];
+                assert_eq!(
+                    decode_field_multipliers(&classes, &mut methods, &hierarchy),
+                    0
+                );
+            }
+        }
     }
 
     #[test]

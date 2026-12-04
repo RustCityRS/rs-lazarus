@@ -28,7 +28,9 @@ export class Inflater {
     // java.util.zip.Inflater.inflate([BII)I
     inflate(dst: Int8Array | null, off = 0, len?: number): number {
         const out = requireNonNull(dst);
-        if (this.src === null || this.srcLen <= 0) return 0;
+        if (this.src === null || this.srcLen <= 0) {
+            return 0;
+        }
         const dstOff = off | 0;
         const dstLen = (len ?? out.length - dstOff) | 0;
         let inOff = this.srcOff;

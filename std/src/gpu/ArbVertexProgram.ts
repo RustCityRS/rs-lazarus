@@ -140,7 +140,8 @@ class ArbTranslator {
     constructor(
         private readonly text: string,
         private readonly registers: Float32Array
-    ) {}
+    ) {
+    }
 
     private error(message: string): never {
         throw new ArbProgramError(message, this.position);
@@ -148,23 +149,35 @@ class ArbTranslator {
 
     run(): TranslatedProgram {
         const header = '!!ARBvp1.0';
-        if (!this.text.startsWith(header)) this.error('not an ARBvp1.0 program');
+        if (!this.text.startsWith(header)) {
+            this.error('not an ARBvp1.0 program');
+        }
         // Comments run to the end of their line; statements end with ';', the program with END.
         const text = this.text.slice(header.length).replace(/#[^\n]*/g, m => ' '.repeat(m.length));
         const end = /\bEND\b/.exec(text);
-        if (end === null) this.error('missing END');
+        if (end === null) {
+            this.error('missing END');
+        }
         let start = 0;
         const body = text.slice(0, end.index);
         for (let i = 0; i <= body.length; i++) {
-            if (i < body.length && body[i] !== ';') continue;
+            if (i < body.length && body[i] !== ';') {
+                continue;
+            }
             const statement = body.slice(start, i).trim();
             this.position = header.length + start;
-            if (statement !== '') this.statement(statement);
+            if (statement !== '') {
+                this.statement(statement);
+            }
             start = i + 1;
         }
-        if (body.slice(start).trim() !== '') this.error('statement without ;');
+        if (body.slice(start).trim() !== '') {
+            this.error('statement without ;');
+        }
         let tail = '';
-        if (this.positionInvariant) tail = 'oPos = u.projection * (t.modelview * ' + this.input(0, 'vec4f(0.0, 0.0, 0.0, 1.0)') + ');\n';
+        if (this.positionInvariant) {
+            tail = 'oPos = u.projection * (t.modelview * ' + this.input(0, 'vec4f(0.0, 0.0, 0.0, 1.0)') + ');\n';
+        }
         const packs = this.packs;
         return {
             key: 'arb' + nextId++,
@@ -178,8 +191,10 @@ class ArbTranslator {
                 packs.length === 0
                     ? undefined
                     : (s: GlState) => {
-                          for (const { register, pack } of packs) pack(s, this.registers, register * 4);
-                      },
+                        for (const { register, pack } of packs) {
+                            pack(s, this.registers, register * 4);
+                        }
+                    },
         };
     }
 
@@ -187,34 +202,49 @@ class ArbTranslator {
 
     private statement(statement: string): void {
         const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*([\s\S]*)$/.exec(statement);
-        if (m === null) this.error('bad statement: ' + statement);
+        if (m === null) {
+            this.error('bad statement: ' + statement);
+        }
         const keyword = m[1];
         const rest = m[2].trim();
         switch (keyword) {
             case 'OPTION':
-                if (rest === 'ARB_position_invariant') this.positionInvariant = true;
-                else this.error('unsupported option ' + rest);
+                if (rest === 'ARB_position_invariant') {
+                    this.positionInvariant = true;
+                } else {
+                    this.error('unsupported option ' + rest);
+                }
                 return;
             case 'ATTRIB': {
                 const d = /^(\w+)\s*=\s*([\s\S]+)$/.exec(rest);
-                if (d === null) this.error('bad ATTRIB');
+                if (d === null) {
+                    this.error('bad ATTRIB');
+                }
                 this.declare(d[1]);
                 this.attribs.set(d[1], this.attribBinding(d[2].replace(/\s+/g, '')));
                 return;
             }
             case 'PARAM': {
                 const d = /^(\w+)\s*(\[\s*(\d*)\s*\])?\s*=\s*([\s\S]+)$/.exec(rest);
-                if (d === null) this.error('bad PARAM');
+                if (d === null) {
+                    this.error('bad PARAM');
+                }
                 this.declare(d[1]);
                 const value = d[4].trim();
                 let elements: ParamElement[];
                 if (d[2] !== undefined) {
-                    if (!value.startsWith('{') || !value.endsWith('}')) this.error('PARAM array without { }');
+                    if (!value.startsWith('{') || !value.endsWith('}')) {
+                        this.error('PARAM array without { }');
+                    }
                     elements = splitOperands(value.slice(1, -1)).flatMap(item => this.paramBinding(item));
-                    if (d[3] !== '' && Number(d[3]) !== elements.length) this.error('PARAM ' + d[1] + ' has ' + elements.length + ' elements, not ' + d[3]);
+                    if (d[3] !== '' && Number(d[3]) !== elements.length) {
+                        this.error('PARAM ' + d[1] + ' has ' + elements.length + ' elements, not ' + d[3]);
+                    }
                 } else {
                     elements = value.startsWith('{') ? [{ expr: this.vectorConstant(value) }] : this.paramBinding(value);
-                    if (elements.length !== 1) this.error('PARAM ' + d[1] + ' binds ' + elements.length + ' vectors');
+                    if (elements.length !== 1) {
+                        this.error('PARAM ' + d[1] + ' binds ' + elements.length + ' vectors');
+                    }
                 }
                 this.params.set(d[1], elements);
                 return;
@@ -222,7 +252,9 @@ class ArbTranslator {
             case 'TEMP':
             case 'ADDRESS':
                 for (const name of rest.split(',').map(s => s.trim())) {
-                    if (!/^\w+$/.test(name)) this.error('bad ' + keyword + ' name ' + name);
+                    if (!/^\w+$/.test(name)) {
+                        this.error('bad ' + keyword + ' name ' + name);
+                    }
                     this.declare(name);
                     if (keyword === 'TEMP') {
                         this.temps.add(name);
@@ -235,14 +267,18 @@ class ArbTranslator {
                 return;
             case 'OUTPUT': {
                 const d = /^(\w+)\s*=\s*([\s\S]+)$/.exec(rest);
-                if (d === null) this.error('bad OUTPUT');
+                if (d === null) {
+                    this.error('bad OUTPUT');
+                }
                 this.declare(d[1]);
                 this.outputs.set(d[1], this.resultBinding(d[2].replace(/\s+/g, '')));
                 return;
             }
             case 'ALIAS': {
                 const d = /^(\w+)\s*=\s*(\w+)$/.exec(rest);
-                if (d === null) this.error('bad ALIAS');
+                if (d === null) {
+                    this.error('bad ALIAS');
+                }
                 this.declare(d[1]);
                 this.aliases.set(d[1], d[2]);
                 return;
@@ -252,7 +288,9 @@ class ArbTranslator {
     }
 
     private declare(name: string): void {
-        if (this.attribs.has(name) || this.params.has(name) || this.temps.has(name) || this.addresses.has(name) || this.outputs.has(name) || this.aliases.has(name)) this.error('redeclared ' + name);
+        if (this.attribs.has(name) || this.params.has(name) || this.temps.has(name) || this.addresses.has(name) || this.outputs.has(name) || this.aliases.has(name)) {
+            this.error('redeclared ' + name);
+        }
     }
 
     /** The let a vertex attribute is read through (GL array slot, else the current value). */
@@ -268,51 +306,91 @@ class ArbTranslator {
 
     private attribBinding(binding: string): string {
         const texcoord = (n: number) => (n < 3 ? this.input(3 + n, 'u.currentTex[' + n + ']') : this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)'));
-        if (binding === 'vertex.position') return this.input(0, 'vec4f(0.0, 0.0, 0.0, 1.0)');
-        if (binding === 'vertex.color' || binding === 'vertex.color.primary') return this.input(1, 'u.currentColor');
-        if (binding === 'vertex.color.secondary') return this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)');
-        if (binding === 'vertex.normal') return this.input(2, 'vec4f(u.currentNormal.xyz, 1.0)');
-        if (binding === 'vertex.fogcoord') return this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)');
-        if (binding === 'vertex.texcoord') return texcoord(0);
+        if (binding === 'vertex.position') {
+            return this.input(0, 'vec4f(0.0, 0.0, 0.0, 1.0)');
+        }
+        if (binding === 'vertex.color' || binding === 'vertex.color.primary') {
+            return this.input(1, 'u.currentColor');
+        }
+        if (binding === 'vertex.color.secondary') {
+            return this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)');
+        }
+        if (binding === 'vertex.normal') {
+            return this.input(2, 'vec4f(u.currentNormal.xyz, 1.0)');
+        }
+        if (binding === 'vertex.fogcoord') {
+            return this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)');
+        }
+        if (binding === 'vertex.texcoord') {
+            return texcoord(0);
+        }
         let m = /^vertex\.texcoord\[(\d+)\]$/.exec(binding);
-        if (m !== null) return texcoord(Number(m[1]));
+        if (m !== null) {
+            return texcoord(Number(m[1]));
+        }
         m = /^vertex\.attrib\[(\d+)\]$/.exec(binding);
         if (m !== null) {
             // Conventional aliasing: 0 position, 2 normal, 3 colour, 8+n texture coordinate n.
             const n = Number(m[1]);
-            if (n === 0) return this.attribBinding('vertex.position');
-            if (n === 2) return this.attribBinding('vertex.normal');
-            if (n === 3) return this.attribBinding('vertex.color');
-            if (n >= 8 && n < 16) return texcoord(n - 8);
+            if (n === 0) {
+                return this.attribBinding('vertex.position');
+            }
+            if (n === 2) {
+                return this.attribBinding('vertex.normal');
+            }
+            if (n === 3) {
+                return this.attribBinding('vertex.color');
+            }
+            if (n >= 8 && n < 16) {
+                return texcoord(n - 8);
+            }
             return this.input(-1, 'vec4f(0.0, 0.0, 0.0, 1.0)');
         }
         return this.error('unsupported attribute ' + binding);
     }
 
     private resultBinding(binding: string): string {
-        if (binding === 'result.position') return 'oPos';
-        if (/^result\.color(\.front)?(\.primary)?$/.test(binding)) return 'oD0';
-        if (/^result\.color(\.front)?\.secondary$/.test(binding)) return 'oD1';
+        if (binding === 'result.position') {
+            return 'oPos';
+        }
+        if (/^result\.color(\.front)?(\.primary)?$/.test(binding)) {
+            return 'oD0';
+        }
+        if (/^result\.color(\.front)?\.secondary$/.test(binding)) {
+            return 'oD1';
+        }
         if (/^result\.color\.back(\.primary|\.secondary)?$/.test(binding)) {
             // Two-sided lighting is not drawn: back colours go nowhere.
             const name = 'oBack' + this.serial++;
             this.prologue += 'var ' + name + ' = vec4f(0.0);\n';
             return name;
         }
-        if (binding === 'result.fogcoord') return 'oFog';
-        if (binding === 'result.pointsize') return 'oPts';
-        if (binding === 'result.texcoord') return 'oT0';
+        if (binding === 'result.fogcoord') {
+            return 'oFog';
+        }
+        if (binding === 'result.pointsize') {
+            return 'oPts';
+        }
+        if (binding === 'result.texcoord') {
+            return 'oT0';
+        }
         const m = /^result\.texcoord\[(\d+)\]$/.exec(binding);
-        if (m !== null && Number(m[1]) < 8) return 'oT' + m[1];
+        if (m !== null && Number(m[1]) < 8) {
+            return 'oT' + m[1];
+        }
         return this.error('unsupported result ' + binding);
     }
 
     private vectorConstant(text: string): string {
         const values = splitOperands(text.slice(1, -1)).map(v => {
-            if (!NUMBER.test(v)) this.error('bad constant ' + v);
+            if (!NUMBER.test(v)) {
+                this.error('bad constant ' + v);
+            }
             return Number(v);
         });
-        if (values.length < 1 || values.length > 4) this.error('bad vector constant ' + text);
+        if (values.length < 1 || values.length > 4) {
+            this.error('bad vector constant ' + text);
+        }
         const filled = [0, 0, 0, 1];
         values.forEach((v, i) => (filled[i] = v));
         return vec4(filled);
@@ -322,7 +400,9 @@ class ArbTranslator {
     private stateRegister(key: string, pack: Pack): ParamElement {
         let register = this.stateRegisters.get(key);
         if (register === undefined) {
-            if (this.nextRegister >= PROGRAM_REGISTERS) this.error('too much GL state bound');
+            if (this.nextRegister >= PROGRAM_REGISTERS) {
+                this.error('too much GL state bound');
+            }
             register = this.nextRegister++;
             this.stateRegisters.set(key, register);
             this.packs.push({ register, pack });
@@ -333,19 +413,31 @@ class ArbTranslator {
     /** The vectors a PARAM binding names (several for ranges and whole matrices). */
     private paramBinding(text: string): ParamElement[] {
         const binding = text.replace(/\s+/g, '');
-        if (NUMBER.test(binding)) return [{ expr: vec4([Number(binding), Number(binding), Number(binding), Number(binding)]) }];
-        if (binding.startsWith('{')) return [{ expr: this.vectorConstant(binding) }];
+        if (NUMBER.test(binding)) {
+            return [{ expr: vec4([Number(binding), Number(binding), Number(binding), Number(binding)]) }];
+        }
+        if (binding.startsWith('{')) {
+            return [{ expr: this.vectorConstant(binding) }];
+        }
         let m = /^program\.local\[(\d+)(?:\.\.(\d+))?\]$/.exec(binding);
         if (m !== null) {
             const first = Number(m[1]);
             const last = m[2] === undefined ? first : Number(m[2]);
-            if (last < first || last >= PROGRAM_LOCAL_PARAMETERS) this.error('program.local out of range');
+            if (last < first || last >= PROGRAM_LOCAL_PARAMETERS) {
+                this.error('program.local out of range');
+            }
             const out: ParamElement[] = [];
-            for (let i = first; i <= last; i++) out.push({ expr: 'u.regs[' + i + ']', register: i });
+            for (let i = first; i <= last; i++) {
+                out.push({ expr: 'u.regs[' + i + ']', register: i });
+            }
             return out;
         }
-        if (/^program\.env\[/.test(binding)) this.error('program.env is not supported');
-        if (binding.startsWith('state.matrix.')) return this.matrixRows(binding);
+        if (/^program\.env\[/.test(binding)) {
+            this.error('program.env is not supported');
+        }
+        if (binding.startsWith('state.matrix.')) {
+            return this.matrixRows(binding);
+        }
         return [this.stateVector(binding)];
     }
 
@@ -354,34 +446,46 @@ class ArbTranslator {
         let m = /^state\.material(?:\.front|\.back)?\.(ambient|diffuse|specular|emission|shininess)$/.exec(binding);
         if (m !== null) {
             const what = m[1] as 'ambient' | 'diffuse' | 'specular' | 'emission' | 'shininess';
-            if (what === 'shininess') return this.stateRegister(binding, (s, out, at) => out.set([s.materialFront.shininess, 0, 0, 1], at));
+            if (what === 'shininess') {
+                return this.stateRegister(binding, (s, out, at) => out.set([s.materialFront.shininess, 0, 0, 1], at));
+            }
             return this.stateRegister(binding, v4(s => s.materialFront[what]));
         }
         m = /^state\.light\[(\d+)\]\.(ambient|diffuse|specular|position|attenuation|spot\.direction|half)$/.exec(binding);
         if (m !== null) {
             const n = Number(m[1]);
             const what = m[2];
-            if (n >= 8) this.error('state.light[' + n + ']');
-            if (what === 'attenuation') return this.stateRegister(binding, (s, out, at) => {
-                const l = s.lights[n];
-                out.set([l.constantAttenuation, l.linearAttenuation, l.quadraticAttenuation, l.spotExponent], at);
-            });
-            if (what === 'spot.direction') return this.stateRegister(binding, (s, out, at) => {
-                const l = s.lights[n];
-                out.set([l.spotDirection[0], l.spotDirection[1], l.spotDirection[2], Math.cos((l.spotCutoff * Math.PI) / 180)], at);
-            });
-            if (what === 'half') return this.stateRegister(binding, (s, out, at) => {
-                // Infinite viewer: normalize(light direction + (0, 0, 1)).
-                const p = s.lights[n].position;
-                const len = Math.hypot(p[0], p[1], p[2]) || 1;
-                const h = [p[0] / len, p[1] / len, p[2] / len + 1];
-                const hl = Math.hypot(h[0], h[1], h[2]) || 1;
-                out.set([h[0] / hl, h[1] / hl, h[2] / hl, 1], at);
-            });
+            if (n >= 8) {
+                this.error('state.light[' + n + ']');
+            }
+            if (what === 'attenuation') {
+                return this.stateRegister(binding, (s, out, at) => {
+                    const l = s.lights[n];
+                    out.set([l.constantAttenuation, l.linearAttenuation, l.quadraticAttenuation, l.spotExponent], at);
+                });
+            }
+            if (what === 'spot.direction') {
+                return this.stateRegister(binding, (s, out, at) => {
+                    const l = s.lights[n];
+                    out.set([l.spotDirection[0], l.spotDirection[1], l.spotDirection[2], Math.cos((l.spotCutoff * Math.PI) / 180)], at);
+                });
+            }
+            if (what === 'half') {
+                return this.stateRegister(binding, (s, out, at) => {
+                    // Infinite viewer: normalize(light direction + (0, 0, 1)).
+                    const p = s.lights[n].position;
+                    const len = Math.hypot(p[0], p[1], p[2]) || 1;
+                    const h = [p[0] / len, p[1] / len, p[2] / len + 1];
+                    const hl = Math.hypot(h[0], h[1], h[2]) || 1;
+                    out.set([h[0] / hl, h[1] / hl, h[2] / hl, 1], at);
+                });
+            }
             const key = what as 'ambient' | 'diffuse' | 'specular' | 'position';
             return this.stateRegister(binding, v4(s => s.lights[n][key]));
         }
-        if (binding === 'state.lightmodel.ambient') return this.stateRegister(binding, v4(s => s.lightModelAmbient));
+        if (binding === 'state.lightmodel.ambient') {
+            return this.stateRegister(binding, v4(s => s.lightModelAmbient));
+        }
         if (/^state\.lightmodel(?:\.front|\.back)?\.scenecolor$/.test(binding)) {
             return this.stateRegister(binding, (s, out, at) => {
                 const m0 = s.materialFront;
@@ -393,7 +497,9 @@ class ArbTranslator {
         if (m !== null) {
             const n = Number(m[1]);
             const what = m[2] as 'ambient' | 'diffuse' | 'specular';
-            if (n >= 8) this.error('state.lightprod[' + n + ']');
+            if (n >= 8) {
+                this.error('state.lightprod[' + n + ']');
+            }
             return this.stateRegister(binding, (s, out, at) => {
                 const l = s.lights[n][what];
                 const mat = s.materialFront[what];
@@ -410,33 +516,47 @@ class ArbTranslator {
                 out.set(eye ? g.eyePlane : g.objectPlane, at);
             });
         }
-        if (binding === 'state.fog.color') return this.stateRegister(binding, v4(s => s.fog.color));
+        if (binding === 'state.fog.color') {
+            return this.stateRegister(binding, v4(s => s.fog.color));
+        }
         if (binding === 'state.fog.params') {
             return this.stateRegister(binding, (s, out, at) => out.set([s.fog.density, s.fog.start, s.fog.end, 1 / (s.fog.end - s.fog.start)], at));
         }
-        if (binding === 'state.point.size') return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 8192, 0], at));
-        if (binding === 'state.point.attenuation') return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 0, 1], at));
+        if (binding === 'state.point.size') {
+            return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 8192, 0], at));
+        }
+        if (binding === 'state.point.attenuation') {
+            return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 0, 1], at));
+        }
         return this.error('unsupported state ' + binding);
     }
 
     /** The rows a state.matrix binding names. */
     private matrixRows(binding: string): ParamElement[] {
         const m = /^state\.matrix\.(modelview|projection|mvp|texture|program|palette)(?:\[(\d+)\])?(?:\.(inverse|transpose|invtrans))?(?:\.row\[(\d+)(?:\.\.(\d+))?\])?$/.exec(binding);
-        if (m === null) this.error('bad matrix binding ' + binding);
+        if (m === null) {
+            this.error('bad matrix binding ' + binding);
+        }
         const [, name, indexText, modifier = '', firstText, lastText] = m;
         const index = indexText === undefined ? 0 : Number(indexText);
         const first = firstText === undefined ? 0 : Number(firstText);
         const last = firstText === undefined ? 3 : lastText === undefined ? first : Number(lastText);
-        if (last > 3 || last < first) this.error('bad matrix rows ' + binding);
+        if (last > 3 || last < first) {
+            this.error('bad matrix rows ' + binding);
+        }
         let rows: (r: number) => ParamElement;
         if ((name === 'modelview' && index === 0) || name === 'mvp') {
             // On the GPU: the per-model transform, its normal matrix (the inverse transpose) and the projection.
             let matrix: string;
             if (name === 'modelview') {
-                if (modifier === 'inverse' || modifier === 'invtrans') this.normalMatrix = true;
+                if (modifier === 'inverse' || modifier === 'invtrans') {
+                    this.normalMatrix = true;
+                }
                 matrix = modifier === 'inverse' ? 't.normalMatrix' : modifier === 'invtrans' ? 'transpose(t.normalMatrix)' : modifier === 'transpose' ? 't.modelview' : 'transpose(t.modelview)';
             } else {
-                if (modifier === 'inverse' || modifier === 'invtrans') this.error('state.matrix.mvp.' + modifier + ' is not supported');
+                if (modifier === 'inverse' || modifier === 'invtrans') {
+                    this.error('state.matrix.mvp.' + modifier + ' is not supported');
+                }
                 matrix = modifier === 'transpose' ? '(u.projection * t.modelview)' : 'transpose(u.projection * t.modelview)';
             }
             let rowsName = this.matrices.get(matrix);
@@ -458,7 +578,9 @@ class ArbTranslator {
             return this.error('unsupported matrix ' + binding);
         }
         const out: ParamElement[] = [];
-        for (let r = first; r <= last; r++) out.push(rows(r));
+        for (let r = first; r <= last; r++) {
+            out.push(rows(r));
+        }
         return out;
     }
 
@@ -466,7 +588,9 @@ class ArbTranslator {
 
     private resolveName(name: string): string {
         let n = name;
-        for (let i = 0; i < 16 && this.aliases.has(n); i++) n = this.aliases.get(n)!;
+        for (let i = 0; i < 16 && this.aliases.has(n); i++) {
+            n = this.aliases.get(n)!;
+        }
         return n;
     }
 
@@ -477,7 +601,9 @@ class ArbTranslator {
         if (operand.startsWith('-')) {
             negate = true;
             operand = operand.slice(1);
-        } else if (operand.startsWith('+')) operand = operand.slice(1);
+        } else if (operand.startsWith('+')) {
+            operand = operand.slice(1);
+        }
         let expr: string;
         let swizzle = '';
         if (NUMBER.test(operand)) {
@@ -487,7 +613,9 @@ class ArbTranslator {
             expr = this.vectorConstant(operand.slice(0, close + 1));
             const rest = operand.slice(close + 1);
             if (rest !== '') {
-                if (!rest.startsWith('.') || !SWIZZLE.test(rest.slice(1))) this.error('bad operand ' + text);
+                if (!rest.startsWith('.') || !SWIZZLE.test(rest.slice(1))) {
+                    this.error('bad operand ' + text);
+                }
                 swizzle = rest.slice(1);
             }
         } else {
@@ -496,9 +624,11 @@ class ArbTranslator {
             let dot = -1;
             for (let i = operand.length - 1; i >= 0; i--) {
                 const c = operand[i];
-                if (c === ']') depth++;
-                else if (c === '[') depth--;
-                else if (c === '.' && depth === 0) {
+                if (c === ']') {
+                    depth++;
+                } else if (c === '[') {
+                    depth--;
+                } else if (c === '.' && depth === 0) {
                     dot = i;
                     break;
                 }
@@ -510,38 +640,56 @@ class ArbTranslator {
             }
             expr = this.sourceBase(base);
         }
-        if (swizzle.length === 1) swizzle = swizzle.repeat(4);
-        if (swizzle !== '' && swizzle !== 'xyzw') expr = expr + '.' + swizzle;
+        if (swizzle.length === 1) {
+            swizzle = swizzle.repeat(4);
+        }
+        if (swizzle !== '' && swizzle !== 'xyzw') {
+            expr = expr + '.' + swizzle;
+        }
         return negate ? '(-' + expr + ')' : expr;
     }
 
     private sourceBase(text: string): string {
-        if (text.startsWith('vertex.')) return this.attribBinding(text);
+        if (text.startsWith('vertex.')) {
+            return this.attribBinding(text);
+        }
         if (text.startsWith('state.') || text.startsWith('program.')) {
             const elements = this.paramBinding(text);
-            if (elements.length !== 1) this.error(text + ' is not one vector');
+            if (elements.length !== 1) {
+                this.error(text + ' is not one vector');
+            }
             return elements[0].expr;
         }
         const indexed = /^(\w+)\[(.+)\]$/.exec(text);
         const name = this.resolveName(indexed === null ? text : indexed[1]);
         if (indexed !== null) {
             const elements = this.params.get(name);
-            if (elements === undefined) this.error(name + ' is not a PARAM array');
+            if (elements === undefined) {
+                this.error(name + ' is not a PARAM array');
+            }
             const index = indexed[2];
             if (/^\d+$/.test(index)) {
                 const i = Number(index);
-                if (i >= elements.length) this.error(name + '[' + i + '] out of range');
+                if (i >= elements.length) {
+                    this.error(name + '[' + i + '] out of range');
+                }
                 return elements[i].expr;
             }
             const rel = /^(\w+)\.x(?:([+-])(\d+))?$/.exec(index);
-            if (rel === null) this.error('bad index ' + index);
+            if (rel === null) {
+                this.error('bad index ' + index);
+            }
             const address = this.resolveName(rel[1]);
-            if (!this.addresses.has(address)) this.error(address + ' is not an ADDRESS');
+            if (!this.addresses.has(address)) {
+                this.error(address + ' is not an ADDRESS');
+            }
             const offset = rel[2] === undefined ? 0 : (rel[2] === '-' ? -1 : 1) * Number(rel[3]);
             const at = 'clamp(a_' + address + '.x + ' + offset + ', 0, ' + (elements.length - 1) + ')';
             // Consecutive registers index u.regs; anything else becomes an array.
             const base = elements[0].register;
-            if (base !== undefined && elements.every((e, i) => e.register === base + i)) return 'u.regs[' + base + ' + ' + at + ']';
+            if (base !== undefined && elements.every((e, i) => e.register === base + i)) {
+                return 'u.regs[' + base + ' + ' + at + ']';
+            }
             let array = this.paramArrays.get(name);
             if (array === undefined) {
                 array = 'parr_' + name;
@@ -550,15 +698,23 @@ class ArbTranslator {
             }
             return array + '[' + at + ']';
         }
-        if (this.temps.has(name)) return 'r_' + name;
+        if (this.temps.has(name)) {
+            return 'r_' + name;
+        }
         const attrib = this.attribs.get(name);
-        if (attrib !== undefined) return attrib;
+        if (attrib !== undefined) {
+            return attrib;
+        }
         const param = this.params.get(name);
         if (param !== undefined) {
-            if (param.length !== 1) this.error(name + ' is an array');
+            if (param.length !== 1) {
+                this.error(name + ' is an array');
+            }
             return param[0].expr;
         }
-        if (this.outputs.has(name)) this.error('output ' + name + ' read');
+        if (this.outputs.has(name)) {
+            this.error('output ' + name + ' read');
+        }
         return this.error('undeclared ' + name);
     }
 
@@ -573,14 +729,24 @@ class ArbTranslator {
         if (suffix !== '' && /^x?y?z?w?$/.test(suffix)) {
             base = operand.slice(0, dot);
             mask = 0;
-            for (const c of suffix) mask |= 1 << 'xyzw'.indexOf(c);
+            for (const c of suffix) {
+                mask |= 1 << 'xyzw'.indexOf(c);
+            }
         }
-        if (base.startsWith('result.')) return { target: this.resultBinding(base), mask, address: false };
+        if (base.startsWith('result.')) {
+            return { target: this.resultBinding(base), mask, address: false };
+        }
         const name = this.resolveName(base);
-        if (this.temps.has(name)) return { target: 'r_' + name, mask, address: false };
+        if (this.temps.has(name)) {
+            return { target: 'r_' + name, mask, address: false };
+        }
         const output = this.outputs.get(name);
-        if (output !== undefined) return { target: output, mask, address: false };
-        if (this.addresses.has(name)) return { target: 'a_' + name, mask, address: true };
+        if (output !== undefined) {
+            return { target: output, mask, address: false };
+        }
+        if (this.addresses.has(name)) {
+            return { target: 'a_' + name, mask, address: true };
+        }
         return this.error('bad destination ' + text);
     }
 
@@ -591,7 +757,11 @@ class ArbTranslator {
         }
         const t = 'x' + this.serial++;
         this.code += '{ let ' + t + ' = ' + value + ';';
-        for (let i = 0; i < 4; i++) if (mask & (1 << i)) this.code += ' ' + target + '.' + 'xyzw'[i] + ' = ' + t + '.' + 'xyzw'[i] + ';';
+        for (let i = 0; i < 4; i++) {
+            if (mask & (1 << i)) {
+                this.code += ' ' + target + '.' + 'xyzw'[i] + ' = ' + t + '.' + 'xyzw'[i] + ';';
+            }
+        }
         this.code += ' }\n';
     }
 
@@ -601,10 +771,16 @@ class ArbTranslator {
             MAD: 4, MAX: 3, MIN: 3, MOV: 2, MUL: 3, POW: 3, RCP: 2, RSQ: 2, SGE: 3, SLT: 3, SUB: 3, SWZ: 6, XPD: 3
         };
         const count = counts[op];
-        if (count === undefined) this.error('unknown instruction ' + op);
-        if (operands.length !== count) this.error(op + ' takes ' + count + ' operands');
+        if (count === undefined) {
+            this.error('unknown instruction ' + op);
+        }
+        if (operands.length !== count) {
+            this.error(op + ' takes ' + count + ' operands');
+        }
         const dst = this.destination(operands[0]);
-        if (dst.address !== (op === 'ARL')) this.error(op === 'ARL' ? 'ARL writes an ADDRESS' : op + ' writes an ADDRESS');
+        if (dst.address !== (op === 'ARL')) {
+            this.error(op === 'ARL' ? 'ARL writes an ADDRESS' : op + ' writes an ADDRESS');
+        }
         if (op === 'SWZ') {
             this.assign(dst.target, dst.mask, this.extendedSwizzle(operands[1], operands.slice(2)));
             return;
@@ -706,9 +882,13 @@ class ArbTranslator {
             const negate = s.startsWith('-');
             const c = s.replace(/^[-+]/, '');
             let value: string;
-            if (c === '0' || c === '1') value = c + '.0';
-            else if (/^[xyzw]$/.test(c)) value = v + '.' + c;
-            else return this.error('bad SWZ selector ' + sel);
+            if (c === '0' || c === '1') {
+                value = c + '.0';
+            } else if (/^[xyzw]$/.test(c)) {
+                value = v + '.' + c;
+            } else {
+                return this.error('bad SWZ selector ' + sel);
+            }
             return negate ? '-' + value : value;
         });
         return 'vec4f(' + parts.join(', ') + ')';

@@ -3,6 +3,7 @@
 // operations and lets the page hand off cache writes while the worker persists the previous batch.
 
 import {
+    DiskWorkerStatus,
     CTL_BYTES,
     DATA_BYTES,
     DONE,
@@ -60,7 +61,9 @@ export class DiskLink {
         this.queued = new DiskWriteBatch(capacity);
         this.sent = new DiskWriteBatch(capacity);
         worker.onmessage = (event) => {
-            if (event.data?.t === 'wrote') this.publishReadyWrites();
+            if (event.data?.t === DiskWorkerStatus.Wrote) {
+                this.publishReadyWrites();
+            }
         };
     }
 
@@ -82,7 +85,9 @@ export class DiskLink {
         this.drainWrites();
         this.f64[F_POS] = pos;
         const n = this.call(OP_READ, id, len);
-        if (n > 0) out.set(this.data.subarray(0, n));
+        if (n > 0) {
+            out.set(this.data.subarray(0, n));
+        }
         return n;
     }
 
@@ -97,7 +102,9 @@ export class DiskLink {
     /** Cache sectors and indexes can share a worker request. Only a full second batch or a
      * dependent operation has to wait while the worker is writing the first. */
     writeCache(id: number, pos: number, bytes: Uint8Array): void {
-        if (this.sent.length && Atomics.load(this.ctl, STATE) === IDLE) this.finishBatch();
+        if (this.sent.length && Atomics.load(this.ctl, STATE) === IDLE) {
+            this.finishBatch();
+        }
         let done = this.queued.append(id, pos, bytes);
         while (done < bytes.length) {
             this.publishWrites();
@@ -127,7 +134,9 @@ export class DiskLink {
 
     private publishReadyWrites(): void {
         // A completion message can arrive after a synchronous caller has already reused the mailbox.
-        if (this.sent.length && Atomics.load(this.ctl, STATE) !== DONE) return;
+        if (this.sent.length && Atomics.load(this.ctl, STATE) !== DONE) {
+            return;
+        }
         try {
             this.publishWrites();
         } catch (error) {
@@ -137,7 +146,9 @@ export class DiskLink {
 
     private publishWrites(): void {
         this.finishBatch();
-        if (!this.queued.length) return;
+        if (!this.queued.length) {
+            return;
+        }
         const spare = this.sent;
         this.sent = this.queued;
         this.queued = spare;
@@ -150,10 +161,14 @@ export class DiskLink {
     }
 
     private finishBatch(): void {
-        if (!this.sent.length) return;
+        if (!this.sent.length) {
+            return;
+        }
         // A failed request leaves the mailbox idle and the original batch intact. Replaying its
         // positional writes is safe because every subsequent file operation passes this barrier.
-        if (Atomics.load(this.ctl, STATE) === IDLE) this.startBatch();
+        if (Atomics.load(this.ctl, STATE) === IDLE) {
+            this.startBatch();
+        }
         this.waitForResult(OP_WRITE_BATCH);
         this.sent.length = 0;
     }
@@ -202,8 +217,9 @@ export class DiskLink {
         while (Atomics.load(ctl, STATE) !== DONE) {
             if ((++spins & 0xfff) === 0) {
                 const now = performance.now();
-                if (since === 0) since = now;
-                else if (now - since > CALL_TIMEOUT_MS) {
+                if (since === 0) {
+                    since = now;
+                } else if (now - since > CALL_TIMEOUT_MS) {
                     throw new Error(`[disk] the disk worker did not answer (operation ${op})`);
                 }
             }
@@ -260,14 +276,14 @@ export async function startDiskWorker(
         worker.onmessage = (e: MessageEvent) => resolve(e.data as DiskWorkerReply);
         worker.onerror = (e) => {
             console.warn('[disk] the disk worker failed:', e.message);
-            resolve({ t: 'failed' });
+            resolve({ t: DiskWorkerStatus.Failed });
         };
         const start: DiskWorkerStart = { ctl, data, namespace, migrateFrom };
         worker.postMessage(start);
     });
     URL.revokeObjectURL(url);
     worker.onmessage = null;
-    if (reply.t !== 'ready') {
+    if (reply.t !== DiskWorkerStatus.Ready) {
         worker.terminate();
         return null;
     }

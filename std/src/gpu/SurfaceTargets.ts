@@ -136,10 +136,16 @@ export default class SurfaceTargets implements PassOwner {
             }
             return;
         }
-        if (width <= 0 || height <= 0) throw new Error('WebGpuGL: surface has no size');
+        if (width <= 0 || height <= 0) {
+            throw new Error('WebGpuGL: surface has no size');
+        }
         this.gpu.endPass();
         this.retireUiTexture();
-        for (const t of [this.back, this.resolveTexture, this.depth]) if (t !== null) this.gpu.retire(t);
+        for (const t of [this.back, this.resolveTexture, this.depth]) {
+            if (t !== null) {
+                this.gpu.retire(t);
+            }
+        }
         const device = this.gpu.device;
         const msaa = this.sampleCount > 1;
         this.back = device.createTexture({
@@ -195,13 +201,17 @@ export default class SurfaceTargets implements PassOwner {
         this.depth = depth;
         this.views = { back: colorView, depth: depthView };
         // A multisample attachment resolves into a snapshot of this object's own for reads (glCopyPixels).
-        if (this.resolveTexture !== null) this.gpu.retire(this.resolveTexture);
+        if (this.resolveTexture !== null) {
+            this.gpu.retire(this.resolveTexture);
+        }
         this.resolveSource = this.sampleCount > 1 ? colorView : null;
         this.resolveTexture = null;
         this.resolvePasses = new WeakMap();
         this.width = width;
         this.height = height;
-        if (logicalWidth !== this.logicalWidth || logicalHeight !== this.logicalHeight) this.retireUiTexture();
+        if (logicalWidth !== this.logicalWidth || logicalHeight !== this.logicalHeight) {
+            this.retireUiTexture();
+        }
         this.logicalWidth = logicalWidth;
         this.logicalHeight = logicalHeight;
         this.scaleX = width / logicalWidth;
@@ -216,7 +226,9 @@ export default class SurfaceTargets implements PassOwner {
     // Starts a render pass on the frame encoder. A null clear value loads the attachment's contents.
     beginPass(color: GPUColorDict | null, depth: number | null): DrawPass {
         const views = this.views;
-        if (views === null) throw new Error('WebGpuGL: drawable has no buffers yet');
+        if (views === null) {
+            throw new Error('WebGpuGL: drawable has no buffers yet');
+        }
         if (color !== null) {
             // A full color clear discards any pending 2D UI layer contents.
             if (this.uiPass !== null) {
@@ -258,7 +270,9 @@ export default class SurfaceTargets implements PassOwner {
 
     // The open pass, or a new one that loads both attachments.
     currentPass(): DrawPass {
-        if (this.uiDirty || this.uiPass !== null) this.flushUi();
+        if (this.uiDirty || this.uiPass !== null) {
+            this.flushUi();
+        }
         return this.pass ?? this.beginPass(null, null);
     }
 
@@ -275,7 +289,9 @@ export default class SurfaceTargets implements PassOwner {
 
     // Opens or continues a 1:1 logical-resolution 2D UI render pass (premultiplied transparent clear on first draw).
     uiCurrentPass(): DrawPass {
-        if (this.uiPass !== null) return this.uiPass;
+        if (this.uiPass !== null) {
+            return this.uiPass;
+        }
         const encoder = this.gpu.claimPass(this);
         if (this.pass !== null) {
             this.pass.end();
@@ -312,12 +328,16 @@ export default class SurfaceTargets implements PassOwner {
 
     // Composites the logical-resolution 2D UI layer onto the supersampled 3D back buffer with sharpScale.wgsl.
     flushUi(): void {
-        if (!this.uiDirty && this.uiPass === null) return;
+        if (!this.uiDirty && this.uiPass === null) {
+            return;
+        }
         if (this.uiPass !== null) {
             this.uiPass.end();
             this.uiPass = null;
         }
-        if (!this.uiDirty || this.uiTexture === null || this.uiView === null) return;
+        if (!this.uiDirty || this.uiTexture === null || this.uiView === null) {
+            return;
+        }
         this.uiDirty = false;
         const device = this.gpu.device;
         const pipeline = this.gpu.uiCompositePipeline(this.sampleCount, this.alphaBits, this.format, this.hasDepth);
@@ -385,7 +405,9 @@ export default class SurfaceTargets implements PassOwner {
     // Frees the buffers (the drawable was unrealized). Encoded work that uses them is submitted first by the retire
     // mechanism: they are destroyed only after the next submit.
     dispose(): void {
-        if (this.pass !== null || this.uiPass !== null) this.gpu.endPass();
+        if (this.pass !== null || this.uiPass !== null) {
+            this.gpu.endPass();
+        }
         this.retireUiTexture();
         if (this.uiUniformBuffer !== null) {
             this.gpu.retire(this.uiUniformBuffer);
@@ -394,9 +416,15 @@ export default class SurfaceTargets implements PassOwner {
         this.uiSampler = null;
         this.uiLastUniformW = this.uiLastUniformH = this.uiLastUniformLW = this.uiLastUniformLH = 0;
         if (this.external) {
-            if (this.resolveTexture) this.gpu.retire(this.resolveTexture);
+            if (this.resolveTexture) {
+                this.gpu.retire(this.resolveTexture);
+            }
         } else {
-            for (const t of [this.back, this.resolveTexture, this.depth]) if (t !== null) this.gpu.retire(t);
+            for (const t of [this.back, this.resolveTexture, this.depth]) {
+                if (t !== null) {
+                    this.gpu.retire(t);
+                }
+            }
         }
         this.back = this.resolveTexture = this.depth = null;
         this.views = this.resolveSource = null;
@@ -431,7 +459,9 @@ export default class SurfaceTargets implements PassOwner {
 
     /** Direct3D swap-chain back buffer as a StretchRect destination, before presentation resolves it. */
     get backTexture(): GPUTexture {
-        if (!this.back) throw new Error('WebGpuGL: drawable has no color buffer');
+        if (!this.back) {
+            throw new Error('WebGpuGL: drawable has no color buffer');
+        }
         return this.back;
     }
 
@@ -462,7 +492,9 @@ export default class SurfaceTargets implements PassOwner {
         this.flushUi();
         const back = this.backTexture;
         this.gpu.endPass();
-        if (!this.resolveSource) return back;
+        if (!this.resolveSource) {
+            return back;
+        }
         this.resolveTexture ??= this.gpu.device.createTexture({
             label: 'gl-back-resolve',
             size: { width: this.width, height: this.height },
@@ -478,8 +510,11 @@ export default class SurfaceTargets implements PassOwner {
     copyTo(front: GPUTexture): void {
         this.flushUi();
         this.gpu.endPass();
-        if (this.resolveSource) this.resolveInto(this.resolveSource, front);
-        else this.gpu.getEncoder().copyTextureToTexture({ texture: this.backTexture }, { texture: front }, { width: this.width, height: this.height });
+        if (this.resolveSource) {
+            this.resolveInto(this.resolveSource, front);
+        } else {
+            this.gpu.getEncoder().copyTextureToTexture({ texture: this.backTexture }, { texture: front }, { width: this.width, height: this.height });
+        }
     }
 
     // ----- diagnostics (tests): read the buffers back ------------------------------------------------------------
@@ -492,7 +527,9 @@ export default class SurfaceTargets implements PassOwner {
     // Depth values of the back buffer (sample 0), top row first. Submits the pending work.
     async readDepth(): Promise<Float32Array> {
         const depth = this.depth;
-        if (!depth) throw new Error('WebGpuGL: framebuffer has no depth attachment');
+        if (!depth) {
+            throw new Error('WebGpuGL: framebuffer has no depth attachment');
+        }
         this.gpu.endPass();
         const device = this.gpu.device;
         const count = this.width * this.height;

@@ -23,11 +23,17 @@ export class Bzip2Wasm {
     }
 
     static async load(url = '/wasm/js5-bzip.wasm'): Promise<boolean> {
-        if (this.kernel !== null) return true;
-        if (typeof WebAssembly === 'undefined') return false;
+        if (this.kernel !== null) {
+            return true;
+        }
+        if (typeof WebAssembly === 'undefined') {
+            return false;
+        }
         try {
             const bytes = await wasmBytes(url);
-            if (bytes === null) return false;
+            if (bytes === null) {
+                return false;
+            }
             const mod = await WebAssembly.compile(bytes);
             this.installModule(mod);
             return true;

@@ -17,12 +17,10 @@ import { bitsToFloat } from './GlTraceHelpers';
 import { BufferObject, StaticBufferStores } from './BufferObject';
 import ImmediateRenderer, { type FastImmediateList } from './ImmediateRenderer';
 import IndexedRenderer from './IndexedRenderer';
-import { GLX as E, GlUnsupported, notYet } from './GlEnums';
+import { DriverBatch, GLX as E, GlUnsupported, notYet } from './GlEnums';
 import GlState, { type ArrayPointer, copyFloatBits, isTextureTarget, PROGRAM_LOCAL_PARAMETERS, ServerFlag, type TextureTarget, textureTargetSlot } from './GlState';
-import type GpuDevice from './GpuDevice';
-import type { BufferSlice } from './GpuDevice';
-import { glLogicalBoxToRect } from './SurfaceTargets';
-import type SurfaceTargets from './SurfaceTargets';
+import type { default as GpuDevice, BufferSlice } from './GpuDevice';
+import { type default as SurfaceTargets, glLogicalBoxToRect } from './SurfaceTargets';
 import { transferPixels } from './PixelTransfer';
 import { captureSprite } from './SpriteCapture';
 import { baseFormat, bytesPerTexel, isFloatFormat, componentCount, convertPixels, cubeFaceIndex, isCubeFace, type LevelImage, TextureObject, unpackImage, unpackFloatRgba } from './TextureObject';
@@ -51,7 +49,7 @@ export interface WebGpuGLHost {
 }
 
 import { ArbProgramError, translateArbVertexProgram } from './ArbVertexProgram';
-import { PROGRAM_REGISTER_FLOATS, type SamplerDimension, type TranslatedProgram } from './TranslatedProgram';
+import { PROGRAM_REGISTER_FLOATS, SamplerDimension, type TranslatedProgram } from './TranslatedProgram';
 
 type Command = () => void;
 
@@ -178,12 +176,14 @@ export default class WebGpuGL implements GL {
     // BufferObject calls this synchronously when renaming the currently attached device's VBO.
     private readonly retireBuffer = (buffer: GPUBuffer): void => {
         const gpu = this.requireHost().gpu;
-        if (typeof gpu.recycleBuffer === 'function') gpu.recycleBuffer(buffer);
-        else gpu.retire(buffer);
+        if (typeof gpu.recycleBuffer === 'function') {
+            gpu.recycleBuffer(buffer);
+        } else {
+            gpu.retire(buffer);
+        }
     };
     private readonly clearRect = { x: 0, y: 0, width: 0, height: 0 };
     private readonly clearColorScratch = new Float32Array(4);
-
     private nextTexture = 1;
     private nextBuffer = 1;
     private nextProgram = 1;
@@ -205,9 +205,80 @@ export default class WebGpuGL implements GL {
     private captureDx = 0;
     private captureDy = 0;
     private captureTop = 0;
+    readonly programs = new Map<number, ProgramObject>();
+    // GL_PROGRAM_ERROR_POSITION_ARB / GL_PROGRAM_ERROR_STRING_ARB of the last glProgramStringARB.
+    private programErrorPosition = -1;
+    programErrorString = '';
+    readonly lists = new Map<number, Command[]>();
+    private readonly fastLists = new Map<number, FastImmediateList>();
+    private compiling: CompilingList | null = null;
+    private callDepth = 0;
+    private immediate = new ImmediateRenderer();
+    private indexed = new IndexedRenderer();
+    private readonly proxyImages = new Map<number, Map<number, readonly [number, number, number]>>();
+    // setSwapInterval is recorded and has no effect (the browser paces frames).
+    swapInterval = 0;
+    // glClear calls executed (diagnostics).
+    clears = 0;
+    private fanElementBuffer: BufferObject | null = null;
+    private fanCapacity = 0;
+    private quadElementBuffer: BufferObject | null = null;
+    /** quads the quad index buffer covers */
+    private quadCapacity = 0;
+    // jagdx (natives/jagdx): Direct3D shaders in place of fixed-function vertex processing.
+    private direct3DProgram: TranslatedProgram | null = null;
+    // ---- GL_ARB_shader_objects / GL_ARB_fragment_shader (ShaderObjects.ts) ---------------------------------------
+
+    private readonly glslObjects = new Map<bigint, GlslShader | GlslProgram>();
+    private nextGlslObject = 1n;
+    private glslCurrent: GlslProgram | null = null;
+    // ---- GL_EXT_framebuffer_object --------------------------------------------------------------------------------
+
+    private readonly framebuffers = new Map<number, FramebufferObject>();
+    private readonly renderbuffers = new Map<number, RenderbufferObject>();
+    private nextFramebuffer = 1;
+    private nextRenderbuffer = 1;
+    private drawFramebuffer: FramebufferObject | null = null;
+    private readFramebuffer: FramebufferObject | null = null;
+    private boundRenderbuffer: RenderbufferObject | null = null;
+    private drawableTargets: (() => SurfaceTargets) | null = null;
+
+    constructor(profile: CapsProfile, doubleBuffered: boolean = true, host: WebGpuGLHost | null = null) {
+        validateCapsProfile(profile);
+        this.profile = profile;
+        this.missingEntryPoints = profile.missingEntryPoints.length > 0 ? new Set(profile.missingEntryPoints) : null;
+        const units = profile.integers[String(E.GL_MAX_TEXTURE_UNITS)];
+        const unitCount = units === undefined || units.length === 0 ? 4 : Math.max(1, Math.min(8, units[0]));
+        this.state = new GlState(unitCount, doubleBuffered);
+        this.host = null;
+        if (host) {
+            this.attach(host);
+        }
+        for (const pname of PIXEL_STORE) {
+            const v = profile.integers[String(pname)];
+            if (v !== undefined && v.length > 0) {
+                this.state.pixelStore.set(pname, v[0]);
+            }
+        }
+        const pointMax = profile.floats[String(E.GL_POINT_SIZE_MAX)];
+        if (pointMax !== undefined && pointMax.length > 0) {
+            this.state.pointSizeMax = bitsToFloat(parseInt(pointMax[0], 16) >>> 0);
+        }
+        const t1d = new TextureObject(0, E.GL_TEXTURE_1D);
+        const t2d = new TextureObject(0, E.GL_TEXTURE_2D);
+        const t3d = new TextureObject(0, E.GL_TEXTURE_3D);
+        const tCube = new TextureObject(0, E.GL_TEXTURE_CUBE_MAP);
+        this.defaultTextures.set(E.GL_TEXTURE_1D, t1d);
+        this.defaultTextures.set(E.GL_TEXTURE_2D, t2d);
+        this.defaultTextures.set(E.GL_TEXTURE_3D, t3d);
+        this.defaultTextures.set(E.GL_TEXTURE_CUBE_MAP, tCube);
+        this.defaultTextureBySlot = [t1d, t2d, t3d, tCube];
+    }
 
     beginBloomCapture(x: number, y: number, width: number, height: number): void {
-        if (this.bloomWindow || width <= 0 || height <= 0) return;
+        if (this.bloomWindow || width <= 0 || height <= 0) {
+            return;
+        }
         const host = this.requireHost();
         const window = host.targets();
         host.gpu.endPass();
@@ -233,7 +304,9 @@ export default class WebGpuGL implements GL {
     }
 
     resolveBloomCapture(threshold: number, white: number, strength: number): void {
-        if (!this.bloomWindow) return;
+        if (!this.bloomWindow) {
+            return;
+        }
         const window = this.bloomWindow;
         this.bloomWindow = null;
         const left = -this.captureDx;
@@ -252,48 +325,6 @@ export default class WebGpuGL implements GL {
         this.bloom = null;
     }
 
-    readonly programs = new Map<number, ProgramObject>();
-    // GL_PROGRAM_ERROR_POSITION_ARB / GL_PROGRAM_ERROR_STRING_ARB of the last glProgramStringARB.
-    private programErrorPosition = -1;
-    programErrorString = '';
-    readonly lists = new Map<number, Command[]>();
-    private readonly fastLists = new Map<number, FastImmediateList>();
-    private compiling: CompilingList | null = null;
-    private callDepth = 0;
-    private immediate = new ImmediateRenderer();
-    private indexed = new IndexedRenderer();
-    private readonly proxyImages = new Map<number, Map<number, readonly [number, number, number]>>();
-    // setSwapInterval is recorded and has no effect (the browser paces frames).
-    swapInterval = 0;
-    // glClear calls executed (diagnostics).
-    clears = 0;
-
-    constructor(profile: CapsProfile, doubleBuffered: boolean = true, host: WebGpuGLHost | null = null) {
-        validateCapsProfile(profile);
-        this.profile = profile;
-        this.missingEntryPoints = profile.missingEntryPoints.length > 0 ? new Set(profile.missingEntryPoints) : null;
-        const units = profile.integers[String(E.GL_MAX_TEXTURE_UNITS)];
-        const unitCount = units === undefined || units.length === 0 ? 4 : Math.max(1, Math.min(8, units[0]));
-        this.state = new GlState(unitCount, doubleBuffered);
-        this.host = null;
-        if (host) this.attach(host);
-        for (const pname of PIXEL_STORE) {
-            const v = profile.integers[String(pname)];
-            if (v !== undefined && v.length > 0) this.state.pixelStore.set(pname, v[0]);
-        }
-        const pointMax = profile.floats[String(E.GL_POINT_SIZE_MAX)];
-        if (pointMax !== undefined && pointMax.length > 0) this.state.pointSizeMax = bitsToFloat(parseInt(pointMax[0], 16) >>> 0);
-        const t1d = new TextureObject(0, E.GL_TEXTURE_1D);
-        const t2d = new TextureObject(0, E.GL_TEXTURE_2D);
-        const t3d = new TextureObject(0, E.GL_TEXTURE_3D);
-        const tCube = new TextureObject(0, E.GL_TEXTURE_CUBE_MAP);
-        this.defaultTextures.set(E.GL_TEXTURE_1D, t1d);
-        this.defaultTextures.set(E.GL_TEXTURE_2D, t2d);
-        this.defaultTextures.set(E.GL_TEXTURE_3D, t3d);
-        this.defaultTextures.set(E.GL_TEXTURE_CUBE_MAP, tCube);
-        this.defaultTextureBySlot = [t1d, t2d, t3d, tCube];
-    }
-
     // Host only: binds the GL to a drawable's buffers (WebGpuContext does this when it is first made current).
     attach(host: WebGpuGLHost): void {
         this.drawableTargets = () => host.targets();
@@ -309,7 +340,9 @@ export default class WebGpuGL implements GL {
     }
 
     private requireHost(): WebGpuGLHost {
-        if (this.host === null) throw new Error('WebGpuGL: no drawable (this GL was made without a host)');
+        if (this.host === null) {
+            throw new Error('WebGpuGL: no drawable (this GL was made without a host)');
+        }
         return this.host;
     }
 
@@ -336,7 +369,9 @@ export default class WebGpuGL implements GL {
         if (this.compiling !== null) {
             this.compiling.fast = null;
             this.compiling.commands.push(command);
-        } else command();
+        } else {
+            command();
+        }
     }
 
     private get compilingList(): boolean {
@@ -345,7 +380,9 @@ export default class WebGpuGL implements GL {
 
     // A display list retains its argument. An ordinary GL call consumes it synchronously.
     private floatArgument(src: Float32Array, offset: number, count: number): Float32Array {
-        if (!this.compilingList && offset === 0 && src.length === count) return src;
+        if (!this.compilingList && offset === 0 && src.length === count) {
+            return src;
+        }
         const out = new Float32Array(count);
         copyFloatBits(out, src, offset, count);
         return out;
@@ -380,7 +417,9 @@ export default class WebGpuGL implements GL {
     effectiveTexture(unit: number): TextureObject | null {
         const u = this.state.units[unit];
         const slot = u.targetEnabled.selectedSlot;
-        if (slot < 0) return null;
+        if (slot < 0) {
+            return null;
+        }
         const t = u.boundObjects[slot] ?? this.defaultTextureBySlot[slot];
         return t.isComplete() ? t : null;
     }
@@ -402,7 +441,9 @@ export default class WebGpuGL implements GL {
     }
 
     getBuffer(id: number): BufferObject | undefined {
-        if (id === 0) return undefined;
+        if (id === 0) {
+            return undefined;
+        }
         return id >= 0 && id < 65536 ? this.bufferList[id] : this.buffers.get(id);
     }
 
@@ -428,8 +469,11 @@ export default class WebGpuGL implements GL {
         this.indexed.dispose(host?.gpu);
         host?.gpu.releaseUploadPages();
         const retire = (r: GPUTexture | GPUBuffer) => {
-            if (host !== null) host.gpu.retire(r);
-            else r.destroy();
+            if (host !== null) {
+                host.gpu.retire(r);
+            } else {
+                r.destroy();
+            }
         };
         if (this.fanElementBuffer !== null) {
             this.fanElementBuffer.destroy(retire);
@@ -441,11 +485,21 @@ export default class WebGpuGL implements GL {
             this.quadElementBuffer = null;
             this.quadCapacity = 0;
         }
-        for (const t of this.textures.values()) t.destroy(retire);
-        for (const t of this.defaultTextures.values()) t.destroy(retire);
-        for (const b of this.buffers.values()) b.destroy(retire);
-        for (const fbo of this.framebuffers.values()) fbo.destroy(host?.gpu ?? null);
-        for (const rb of this.renderbuffers.values()) rb.destroy(host?.gpu ?? null);
+        for (const t of this.textures.values()) {
+            t.destroy(retire);
+        }
+        for (const t of this.defaultTextures.values()) {
+            t.destroy(retire);
+        }
+        for (const b of this.buffers.values()) {
+            b.destroy(retire);
+        }
+        for (const fbo of this.framebuffers.values()) {
+            fbo.destroy(host?.gpu ?? null);
+        }
+        for (const rb of this.renderbuffers.values()) {
+            rb.destroy(host?.gpu ?? null);
+        }
         this.bufferList.length = 0;
         this.boundArrayBuffer = null;
         this.boundElementBuffer = null;
@@ -493,10 +547,18 @@ export default class WebGpuGL implements GL {
 
     private proxyQuery(target: number, level: number, pname: number): number {
         const image = this.proxyImages.get(target)?.get(level);
-        if (image === undefined) return 0;
-        if (pname === E.GL_TEXTURE_WIDTH) return image[0];
-        if (pname === E.GL_TEXTURE_HEIGHT) return image[1];
-        if (pname === E.GL_TEXTURE_DEPTH) return image[2];
+        if (image === undefined) {
+            return 0;
+        }
+        if (pname === E.GL_TEXTURE_WIDTH) {
+            return image[0];
+        }
+        if (pname === E.GL_TEXTURE_HEIGHT) {
+            return image[1];
+        }
+        if (pname === E.GL_TEXTURE_DEPTH) {
+            return image[2];
+        }
         return 0;
     }
 
@@ -504,46 +566,66 @@ export default class WebGpuGL implements GL {
 
     private unitOf(texture: number, what: string): number {
         const unit = texture - E.GL_TEXTURE0;
-        if (unit < 0 || unit >= 32) throw unsupported(what, texture);
+        if (unit < 0 || unit >= 32) {
+            throw unsupported(what, texture);
+        }
         return unit;
     }
 
     private lightIndex(light: number): number {
         const i = light - E.GL_LIGHT0;
-        if (!Number.isInteger(i) || i < 0 || i > 7) throw unsupported('light', light);
+        if (!Number.isInteger(i) || i < 0 || i > 7) {
+            throw unsupported('light', light);
+        }
         return i;
     }
 
     private checkCap(cap: number, enabling: boolean): void {
-        if (isTextureTarget(cap)) return;
-        if (cap >= E.GL_TEXTURE_GEN_S && cap <= E.GL_TEXTURE_GEN_Q) return;
+        if (isTextureTarget(cap)) {
+            return;
+        }
+        if (cap >= E.GL_TEXTURE_GEN_S && cap <= E.GL_TEXTURE_GEN_Q) {
+            return;
+        }
         if (cap >= E.GL_LIGHT0 && cap <= E.GL_LIGHT7) {
             this.lightIndex(cap);
             return;
         }
-        if (cap === E.GL_FRAGMENT_PROGRAM_ARB && enabling) throw unsupported('glEnable', cap);
-        if (!this.state.enabled.has(cap)) throw unsupported(enabling ? 'glEnable' : 'glDisable', cap);
+        if (cap === E.GL_FRAGMENT_PROGRAM_ARB && enabling) {
+            throw unsupported('glEnable', cap);
+        }
+        if (!this.state.enabled.has(cap)) {
+            throw unsupported(enabling ? 'glEnable' : 'glDisable', cap);
+        }
     }
 
     private texGenCoord(coord: number): number {
         const i = coord - E.GL_S;
-        if (i < 0 || i > 3) throw unsupported('texgen coord', coord);
+        if (i < 0 || i > 3) {
+            throw unsupported('texgen coord', coord);
+        }
         return i;
     }
 
     private checkTexEnvTarget(target: number): void {
-        if (target !== E.GL_TEXTURE_ENV) throw unsupported('texture environment target', target);
+        if (target !== E.GL_TEXTURE_ENV) {
+            throw unsupported('texture environment target', target);
+        }
     }
 
     // Inventory check for an enum-valued texture environment parameter.
     private checkTexEnvEnum(pname: number, value: number): void {
         switch (pname) {
             case E.GL_TEXTURE_ENV_MODE:
-                if (value !== E.GL_MODULATE && value !== E.GL_REPLACE && value !== E.GL_ADD && value !== E.GL_COMBINE) throw unsupported('TEXTURE_ENV_MODE', value);
+                if (value !== E.GL_MODULATE && value !== E.GL_REPLACE && value !== E.GL_ADD && value !== E.GL_COMBINE) {
+                    throw unsupported('TEXTURE_ENV_MODE', value);
+                }
                 return;
             case E.GL_COMBINE_RGB:
             case E.GL_COMBINE_ALPHA:
-                if (!COMBINE_MODES.has(value)) throw unsupported('combiner function', value);
+                if (!COMBINE_MODES.has(value)) {
+                    throw unsupported('combiner function', value);
+                }
                 return;
             case E.GL_SOURCE0_RGB:
             case E.GL_SOURCE1_RGB:
@@ -551,17 +633,23 @@ export default class WebGpuGL implements GL {
             case E.GL_SOURCE0_ALPHA:
             case E.GL_SOURCE1_ALPHA:
             case E.GL_SOURCE2_ALPHA:
-                if (!COMBINE_SOURCES.has(value)) throw unsupported('combiner source', value);
+                if (!COMBINE_SOURCES.has(value)) {
+                    throw unsupported('combiner source', value);
+                }
                 return;
             case E.GL_OPERAND0_RGB:
             case E.GL_OPERAND1_RGB:
             case E.GL_OPERAND2_RGB:
-                if (value < E.GL_SRC_COLOR || value > E.GL_ONE_MINUS_SRC_ALPHA || (value | 0) !== value) throw unsupported('combiner RGB operand', value);
+                if (value < E.GL_SRC_COLOR || value > E.GL_ONE_MINUS_SRC_ALPHA || (value | 0) !== value) {
+                    throw unsupported('combiner RGB operand', value);
+                }
                 return;
             case E.GL_OPERAND0_ALPHA:
             case E.GL_OPERAND1_ALPHA:
             case E.GL_OPERAND2_ALPHA:
-                if (value !== E.GL_SRC_ALPHA && value !== E.GL_ONE_MINUS_SRC_ALPHA) throw unsupported('combiner alpha operand', value);
+                if (value !== E.GL_SRC_ALPHA && value !== E.GL_ONE_MINUS_SRC_ALPHA) {
+                    throw unsupported('combiner alpha operand', value);
+                }
                 return;
             case E.GL_RGB_SCALE:
             case E.GL_ALPHA_SCALE:
@@ -572,18 +660,26 @@ export default class WebGpuGL implements GL {
     }
 
     private checkTexParameter(target: number, pname: number, param: number): void {
-        if (!isTextureTarget(target)) throw unsupported('glTexParameteri target', target);
+        if (!isTextureTarget(target)) {
+            throw unsupported('glTexParameteri target', target);
+        }
         switch (pname) {
             case E.GL_TEXTURE_MIN_FILTER:
-                if (!isMinFilter(param)) throw unsupported('TEXTURE_MIN_FILTER', param);
+                if (!isMinFilter(param)) {
+                    throw unsupported('TEXTURE_MIN_FILTER', param);
+                }
                 return;
             case E.GL_TEXTURE_MAG_FILTER:
-                if (param !== E.GL_NEAREST && param !== E.GL_LINEAR) throw unsupported('TEXTURE_MAG_FILTER', param);
+                if (param !== E.GL_NEAREST && param !== E.GL_LINEAR) {
+                    throw unsupported('TEXTURE_MAG_FILTER', param);
+                }
                 return;
             case E.GL_TEXTURE_WRAP_S:
             case E.GL_TEXTURE_WRAP_T:
             case E.GL_TEXTURE_WRAP_R:
-                if (param !== E.GL_REPEAT && param !== E.GL_CLAMP_TO_EDGE) throw unsupported('texture wrap mode', param);
+                if (param !== E.GL_REPEAT && param !== E.GL_CLAMP_TO_EDGE) {
+                    throw unsupported('texture wrap mode', param);
+                }
                 return;
             default:
                 throw unsupported('glTexParameteri pname', pname);
@@ -598,18 +694,26 @@ export default class WebGpuGL implements GL {
     glActiveTexture(texture: GLenum): void {
         this.checkAvailable('glActiveTexture');
         const unit = this.unitOf(texture, 'glActiveTexture');
-        if (this.compiling === null) this.setActiveTexture(unit);
-        else this.pushCompiled(this.setActiveTexture.bind(this, unit));
+        if (this.compiling === null) {
+            this.setActiveTexture(unit);
+        } else {
+            this.pushCompiled(this.setActiveTexture.bind(this, unit));
+        }
     }
 
     private setActiveTexture(unit: number): void {
-        if (unit >= this.state.unitCount) this.state.setError(E.GL_INVALID_ENUM);
-        else this.state.activeTexture = unit;
+        if (unit >= this.state.unitCount) {
+            this.state.setError(E.GL_INVALID_ENUM);
+        } else {
+            this.state.activeTexture = unit;
+        }
     }
 
     // javax.media.opengl.GL.glAlphaFunc(IF)V
     glAlphaFunc(func: GLenum, ref: GLclampf): void {
-        if (!isCompareFunc(func)) throw unsupported('glAlphaFunc', func);
+        if (!isCompareFunc(func)) {
+            throw unsupported('glAlphaFunc', func);
+        }
         const r = clamp01(Math.fround(ref));
         if (this.compiling === null) {
             this.state.alphaFunc = func;
@@ -624,7 +728,9 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glBegin(I)V
     glBegin(mode: GLenum): void {
-        if (mode !== E.GL_LINES && mode !== E.GL_LINE_LOOP && mode !== E.GL_TRIANGLES && mode !== E.GL_TRIANGLE_FAN && mode !== E.GL_QUADS) throw unsupported('glBegin mode', mode);
+        if (mode !== E.GL_LINES && mode !== E.GL_LINE_LOOP && mode !== E.GL_TRIANGLES && mode !== E.GL_TRIANGLE_FAN && mode !== E.GL_QUADS) {
+            throw unsupported('glBegin mode', mode);
+        }
         if (this.compiling === null) {
             // The units a stage can read coordinates from: any with a target enabled, every one under a GLSL program.
             const units = this.state.units;
@@ -647,16 +753,22 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glBindBufferARB(II)V
     glBindBufferARB(target: GLenum, buffer: GLuint): void {
-        if (this.missingEntryPoints !== null) this.checkAvailable('glBindBufferARB');
+        if (this.missingEntryPoints !== null) {
+            this.checkAvailable('glBindBufferARB');
+        }
         if (target === E.GL_ARRAY_BUFFER) {
-            if (this.state.arrayBufferBinding === buffer) return;
+            if (this.state.arrayBufferBinding === buffer) {
+                return;
+            }
             let obj: BufferObject | null = null;
             if (buffer !== 0) {
                 let existing = buffer >= 0 && buffer < 65536 ? this.bufferList[buffer] : this.buffers.get(buffer);
                 if (existing === undefined) {
                     existing = new BufferObject(buffer, this.staticStores);
                     this.buffers.set(buffer, existing);
-                    if (buffer >= 0 && buffer < 65536) this.bufferList[buffer] = existing;
+                    if (buffer >= 0 && buffer < 65536) {
+                        this.bufferList[buffer] = existing;
+                    }
                 }
                 obj = existing;
             }
@@ -665,14 +777,18 @@ export default class WebGpuGL implements GL {
             return;
         }
         if (target === E.GL_ELEMENT_ARRAY_BUFFER) {
-            if (this.state.elementArrayBufferBinding === buffer) return;
+            if (this.state.elementArrayBufferBinding === buffer) {
+                return;
+            }
             let obj: BufferObject | null = null;
             if (buffer !== 0) {
                 let existing = buffer >= 0 && buffer < 65536 ? this.bufferList[buffer] : this.buffers.get(buffer);
                 if (existing === undefined) {
                     existing = new BufferObject(buffer, this.staticStores);
                     this.buffers.set(buffer, existing);
-                    if (buffer >= 0 && buffer < 65536) this.bufferList[buffer] = existing;
+                    if (buffer >= 0 && buffer < 65536) {
+                        this.bufferList[buffer] = existing;
+                    }
                 }
                 obj = existing;
             }
@@ -686,13 +802,19 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glBindProgramARB(II)V
     glBindProgramARB(target: GLenum, program: GLuint): void {
         this.checkAvailable('glBindProgramARB');
-        if (target !== E.GL_VERTEX_PROGRAM_ARB) throw unsupported('glBindProgramARB target', target);
+        if (target !== E.GL_VERTEX_PROGRAM_ARB) {
+            throw unsupported('glBindProgramARB target', target);
+        }
         if (this.compiling === null) {
-            if (!this.programs.has(program)) this.programs.set(program, new ProgramObject(program));
+            if (!this.programs.has(program)) {
+                this.programs.set(program, new ProgramObject(program));
+            }
             this.state.vertexProgramBinding = program;
         } else {
             this.pushCompiled(() => {
-                if (!this.programs.has(program)) this.programs.set(program, new ProgramObject(program));
+                if (!this.programs.has(program)) {
+                    this.programs.set(program, new ProgramObject(program));
+                }
                 this.state.vertexProgramBinding = program;
             });
         }
@@ -700,9 +822,14 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glBindTexture(II)V
     glBindTexture(target: GLenum, texture: GLuint): void {
-        if (!isTextureTarget(target)) throw unsupported('glBindTexture target', target);
-        if (this.compiling === null) this.bindTexture(target, texture);
-        else this.pushCompiled(this.bindTexture.bind(this, target, texture));
+        if (!isTextureTarget(target)) {
+            throw unsupported('glBindTexture target', target);
+        }
+        if (this.compiling === null) {
+            this.bindTexture(target, texture);
+        } else {
+            this.pushCompiled(this.bindTexture.bind(this, target, texture));
+        }
     }
 
     private bindTexture(target: TextureTarget, texture: GLuint): void {
@@ -710,14 +837,20 @@ export default class WebGpuGL implements GL {
         const slot = textureTargetSlot(target);
         const current = unit.boundObjects[slot];
         // A rectangle texture's size is part of the fixed-function texture matrix (GlState.fixedTextureMatrix).
-        if (current?.rectangle) this.state.uniformRevision++;
+        if (current?.rectangle) {
+            this.state.uniformRevision++;
+        }
         if (texture === 0) {
-            if (current === null) return;
+            if (current === null) {
+                return;
+            }
             unit.boundObjects[slot] = null;
             unit.binding.set(target, 0);
             return;
         }
-        if (current !== null && current.name === texture) return;
+        if (current !== null && current.name === texture) {
+            return;
+        }
         let object = this.textures.get(texture);
         if (object === undefined) {
             object = new TextureObject(texture, target);
@@ -728,7 +861,9 @@ export default class WebGpuGL implements GL {
         }
         unit.boundObjects[slot] = object;
         unit.binding.set(target, texture);
-        if (object.rectangle) this.state.uniformRevision++;
+        if (object.rectangle) {
+            this.state.uniformRevision++;
+        }
     }
 
     /**
@@ -737,13 +872,17 @@ export default class WebGpuGL implements GL {
      * it starts out as the extension defines: clamped to its edges and filtered linearly.
      */
     markRectangleTexture(texture: GLuint): void {
-        if (texture === 0) return;
+        if (texture === 0) {
+            return;
+        }
         let object = this.textures.get(texture);
         if (object === undefined) {
             object = new TextureObject(texture, E.GL_TEXTURE_2D);
             this.textures.set(texture, object);
         }
-        if (object.rectangle || object.target !== E.GL_TEXTURE_2D) return;
+        if (object.rectangle || object.target !== E.GL_TEXTURE_2D) {
+            return;
+        }
         object.rectangle = true;
         object.setParameter(E.GL_TEXTURE_WRAP_S, E.GL_CLAMP_TO_EDGE);
         object.setParameter(E.GL_TEXTURE_WRAP_T, E.GL_CLAMP_TO_EDGE);
@@ -755,7 +894,9 @@ export default class WebGpuGL implements GL {
     private setBoundImage(target: TextureTarget, face: number, level: number, image: LevelImage): void {
         const texture = this.boundTexture(target);
         texture.setImage(face, level, image);
-        if (texture.rectangle && level === 0) this.state.uniformRevision++;
+        if (texture.rectangle && level === 0) {
+            this.state.uniformRevision++;
+        }
     }
 
     // 742 jaggl/OpenGL.glDepthRange(FF)V
@@ -770,7 +911,9 @@ export default class WebGpuGL implements GL {
     // 742 jaggl/OpenGL.glStencilFunc(III)V. These depth-only drawables have zero stencil bits,
     // so the reference clamps to zero and all fragments pass the stencil test (GL 2.1 ?4.1.4).
     glStencilFunc(func: number, _ref: number, mask: number): void {
-        if (!isCompareFunc(func)) return this.state.setError(E.GL_INVALID_ENUM);
+        if (!isCompareFunc(func)) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
         this.emit(() => {
             this.state.stencilFunc = func;
             this.state.stencilMask = mask;
@@ -780,7 +923,9 @@ export default class WebGpuGL implements GL {
     // 742 jaggl/OpenGL.glStencilOp(III)V
     glStencilOp(fail: number, depthFail: number, depthPass: number): void {
         const ops: readonly number[] = [E.GL_ZERO, E.GL_KEEP, E.GL_REPLACE, E.GL_INCR, E.GL_DECR, E.GL_INVERT, E.GL_INCR_WRAP, E.GL_DECR_WRAP];
-        if (![fail, depthFail, depthPass].every(op => ops.includes(op))) return this.state.setError(E.GL_INVALID_ENUM);
+        if (![fail, depthFail, depthPass].every(op => ops.includes(op))) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
         this.emit(() => {
             this.state.stencilFail = fail;
             this.state.stencilDepthFail = depthFail;
@@ -800,7 +945,9 @@ export default class WebGpuGL implements GL {
 
     // 742 jaggl/OpenGL.glBlendFuncSeparate(IIII)V
     glBlendFuncSeparate(src: number, dst: number, srcAlpha: number, dstAlpha: number): void {
-        if (!isBlendSrc(src) || !isBlendDst(dst) || !isBlendSrc(srcAlpha) || !isBlendDst(dstAlpha)) return this.state.setError(E.GL_INVALID_ENUM);
+        if (!isBlendSrc(src) || !isBlendDst(dst) || !isBlendSrc(srcAlpha) || !isBlendDst(dstAlpha)) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
         this.emit(() => {
             this.state.blendSrc = src;
             this.state.blendDst = dst;
@@ -812,8 +959,12 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glBufferDataARB(IILjava/nio/Buffer;I)V
     glBufferDataARB(target: GLenum, size: GLsizeiptrARB, data: Buffer | null, usage: GLenum): void {
         this.checkAvailable('glBufferDataARB');
-        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) throw unsupported('glBufferDataARB target', target);
-        if (usage !== E.GL_STATIC_DRAW && usage !== E.GL_STREAM_DRAW) throw unsupported('glBufferDataARB usage', usage);
+        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) {
+            throw unsupported('glBufferDataARB target', target);
+        }
+        if (usage !== E.GL_STATIC_DRAW && usage !== E.GL_STREAM_DRAW) {
+            throw unsupported('glBufferDataARB usage', usage);
+        }
         // Not compiled into display lists.
         const b = this.boundBuffer(target);
         if (b === null) {
@@ -827,17 +978,25 @@ export default class WebGpuGL implements GL {
         let src: Uint8Array | null = null;
         if (data !== null) {
             src = clientBytes(data);
-            if (src.length < size) throw new RangeError('glBufferDataARB reads ' + size + ' bytes from a buffer holding ' + src.length);
+            if (src.length < size) {
+                throw new RangeError('glBufferDataARB reads ' + size + ' bytes from a buffer holding ' + src.length);
+            }
         }
         b.setData(size, src, usage, target);
-        if (target === E.GL_ARRAY_BUFFER) this.indexed.invalidateVertexInput();
+        if (target === E.GL_ARRAY_BUFFER) {
+            this.indexed.invalidateVertexInput();
+        }
     }
 
     // Fast byte-array overload used by jaggl/OpenGL.glBufferDataARBub to avoid ByteBuffer.wrap allocations.
     glBufferDataARBBytes(target: GLenum, size: GLsizeiptrARB, bytes: Uint8Array | Int8Array | null, offset: number, usage: GLenum): void {
         this.checkAvailable('glBufferDataARB');
-        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) throw unsupported('glBufferDataARB target', target);
-        if (usage !== E.GL_STATIC_DRAW && usage !== E.GL_STREAM_DRAW) throw unsupported('glBufferDataARB usage', usage);
+        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) {
+            throw unsupported('glBufferDataARB target', target);
+        }
+        if (usage !== E.GL_STATIC_DRAW && usage !== E.GL_STREAM_DRAW) {
+            throw unsupported('glBufferDataARB usage', usage);
+        }
         const b = this.boundBuffer(target);
         if (b === null) {
             this.state.setError(E.GL_INVALID_OPERATION);
@@ -857,13 +1016,17 @@ export default class WebGpuGL implements GL {
             src = bytes instanceof Uint8Array && offset === 0 && bytes.length === size ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset + offset, size);
         }
         b.setData(size, src, usage, target);
-        if (target === E.GL_ARRAY_BUFFER) this.indexed.invalidateVertexInput();
+        if (target === E.GL_ARRAY_BUFFER) {
+            this.indexed.invalidateVertexInput();
+        }
     }
 
     // javax.media.opengl.GL.glBufferSubDataARB(IIILjava/nio/Buffer;)V
     glBufferSubDataARB(target: GLenum, offset: GLintptrARB, size: GLsizeiptrARB, data: Buffer | null): void {
         this.checkAvailable('glBufferSubDataARB');
-        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) throw unsupported('glBufferSubDataARB target', target);
+        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) {
+            throw unsupported('glBufferSubDataARB target', target);
+        }
         const b = this.boundBuffer(target);
         if (b === null) {
             this.state.setError(E.GL_INVALID_OPERATION);
@@ -874,15 +1037,21 @@ export default class WebGpuGL implements GL {
             return;
         }
         const src = data === null ? new Uint8Array(size) : clientBytes(data);
-        if (src.length < size) throw new RangeError('glBufferSubDataARB reads ' + size + ' bytes from a buffer holding ' + src.length);
+        if (src.length < size) {
+            throw new RangeError('glBufferSubDataARB reads ' + size + ' bytes from a buffer holding ' + src.length);
+        }
         b.setSubData(offset, src.length === size ? src : src.subarray(0, size));
-        if (target === E.GL_ARRAY_BUFFER) this.indexed.invalidateVertexInput();
+        if (target === E.GL_ARRAY_BUFFER) {
+            this.indexed.invalidateVertexInput();
+        }
     }
 
     // Fast byte-array overload used by jaggl/OpenGL.glBufferSubDataARBub to avoid ByteBuffer.wrap allocations.
     glBufferSubDataARBBytes(target: GLenum, start: GLintptrARB, size: GLsizeiptrARB, bytes: Uint8Array | Int8Array, offset: number): void {
         this.checkAvailable('glBufferSubDataARB');
-        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) throw unsupported('glBufferSubDataARB target', target);
+        if (target !== E.GL_ARRAY_BUFFER && target !== E.GL_ELEMENT_ARRAY_BUFFER) {
+            throw unsupported('glBufferSubDataARB target', target);
+        }
         const b = this.boundBuffer(target);
         if (b === null) {
             this.state.setError(E.GL_INVALID_OPERATION);
@@ -899,27 +1068,38 @@ export default class WebGpuGL implements GL {
         }
         const src = bytes instanceof Uint8Array && offset === 0 && bytes.length === size ? bytes : new Uint8Array(bytes.buffer, bytes.byteOffset + offset, size);
         b.setSubData(start, src);
-        if (target === E.GL_ARRAY_BUFFER) this.indexed.invalidateVertexInput();
+        if (target === E.GL_ARRAY_BUFFER) {
+            this.indexed.invalidateVertexInput();
+        }
     }
 
     // javax.media.opengl.GL.glCallList(I)V
     glCallList(list: GLuint): void {
-        if (this.compiling === null) this.execCallList(list);
-        else this.pushCompiled(this.execCallList.bind(this, list));
+        if (this.compiling === null) {
+            this.execCallList(list);
+        } else {
+            this.pushCompiled(this.execCallList.bind(this, list));
+        }
     }
 
     private execCallList(list: number): void {
-        if (this.callDepth >= MAX_LIST_NESTING) return;
+        if (this.callDepth >= MAX_LIST_NESTING) {
+            return;
+        }
         const fast = this.fastLists.get(list);
         if (fast !== undefined && this.immediate.isIdle()) {
             this.immediate.replayFast(this, this.host, fast);
             return;
         }
         const commands = this.lists.get(list);
-        if (commands === undefined) return;
+        if (commands === undefined) {
+            return;
+        }
         this.callDepth++;
         try {
-            for (let i = 0; i < commands.length; i++) commands[i]();
+            for (let i = 0; i < commands.length; i++) {
+                commands[i]();
+            }
         } finally {
             this.callDepth--;
         }
@@ -927,9 +1107,14 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glClear(I)V
     glClear(mask: GLbitfield): void {
-        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT | E.GL_STENCIL_BUFFER_BIT)) !== 0) throw unsupported('glClear mask', mask);
-        if (this.compiling === null) this.execClear(mask);
-        else this.pushCompiled(() => this.execClear(mask));
+        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT | E.GL_STENCIL_BUFFER_BIT)) !== 0) {
+            throw unsupported('glClear mask', mask);
+        }
+        if (this.compiling === null) {
+            this.execClear(mask);
+        } else {
+            this.pushCompiled(() => this.execClear(mask));
+        }
     }
 
     // GL's glClear honours the scissor box and the depth mask but no other per-fragment state. Unscissored (or a
@@ -940,8 +1125,12 @@ export default class WebGpuGL implements GL {
         const color = (mask & E.GL_COLOR_BUFFER_BIT) !== 0 && s.colorMask !== 0;
         const depth = (mask & E.GL_DEPTH_BUFFER_BIT) !== 0 && s.depthMask;
         this.clears++;
-        if (!color && !depth) return;
-        if (color && this.drawFramebuffer === null && s.drawBuffer !== E.GL_BACK && s.drawBuffer !== E.GL_BACK_LEFT) throw notYet('H2', 'glClear with draw buffer ' + s.drawBuffer);
+        if (!color && !depth) {
+            return;
+        }
+        if (color && this.drawFramebuffer === null && s.drawBuffer !== E.GL_BACK && s.drawBuffer !== E.GL_BACK_LEFT) {
+            throw notYet(DriverBatch.H2, 'glClear with draw buffer ' + s.drawBuffer);
+        }
         const host = this.requireHost();
         let t = host.targets();
         let rect = this.clearRect;
@@ -951,7 +1140,9 @@ export default class WebGpuGL implements GL {
         rect.height = t.height;
         if ((s.enabled.mask & ServerFlag.Scissor) !== 0) {
             const r = glLogicalBoxToRect(s.scissor[0], s.scissor[1], s.scissor[2], s.scissor[3], t.scaleX, t.scaleY, t.width, t.height, rect, t.bottomUp);
-            if (r === null) return;
+            if (r === null) {
+                return;
+            }
             rect = r;
         }
         const c = s.clearColor;
@@ -1020,8 +1211,11 @@ export default class WebGpuGL implements GL {
         this.checkAvailable('glClientActiveTexture');
         const unit = this.unitOf(texture, 'glClientActiveTexture');
         // Client state: not compiled.
-        if (unit >= this.state.unitCount) this.state.setError(E.GL_INVALID_ENUM);
-        else this.state.clientActiveTexture = unit;
+        if (unit >= this.state.unitCount) {
+            this.state.setError(E.GL_INVALID_ENUM);
+        } else {
+            this.state.clientActiveTexture = unit;
+        }
     }
 
     // javax.media.opengl.GL.glColor3ub(BBB)V
@@ -1029,8 +1223,11 @@ export default class WebGpuGL implements GL {
         const r = Math.fround((red & 0xff) / 255),
             g = Math.fround((green & 0xff) / 255),
             b = Math.fround((blue & 0xff) / 255);
-        if (this.compiling === null) this.state.setCurrentColor(r, g, b, 1);
-        else this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, 1));
+        if (this.compiling === null) {
+            this.state.setCurrentColor(r, g, b, 1);
+        } else {
+            this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, 1));
+        }
     }
 
     // javax.media.opengl.GL.glColor4f(FFFF)V
@@ -1056,8 +1253,11 @@ export default class WebGpuGL implements GL {
             g = Math.fround(green),
             b = Math.fround(blue),
             a = Math.fround(alpha);
-        if (this.compiling === null) this.state.setCurrentColor(r, g, b, a);
-        else this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, a));
+        if (this.compiling === null) {
+            this.state.setCurrentColor(r, g, b, a);
+        } else {
+            this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, a));
+        }
     }
 
     // javax.media.opengl.GL.glColor4fv([FI)V
@@ -1065,7 +1265,9 @@ export default class WebGpuGL implements GL {
         checkArrayOffset(v, v_offset, 'v_offset');
         const arr = requireNonNull(v);
         if (this.compiling === null) {
-            if (v_offset < 0 || v_offset + 4 > arr.length) throw new RangeError('GL read 4 floats at ' + v_offset + ' of a float[' + arr.length + ']');
+            if (v_offset < 0 || v_offset + 4 > arr.length) {
+                throw new RangeError('GL read 4 floats at ' + v_offset + ' of a float[' + arr.length + ']');
+            }
             this.state.setCurrentColor(arr[v_offset], arr[v_offset + 1], arr[v_offset + 2], arr[v_offset + 3]);
         } else {
             const c = this.floatArgument(arr, v_offset, 4);
@@ -1081,7 +1283,9 @@ export default class WebGpuGL implements GL {
             this.state.currentNormal[2] = z;
             this.state.uniformRevision++;
         } else {
-            if (this.compiling.fast) this.compiling.fast = null;
+            if (this.compiling.fast) {
+                this.compiling.fast = null;
+            }
             this.compiling.commands.push(() => {
                 this.state.currentNormal[0] = x;
                 this.state.currentNormal[1] = y;
@@ -1097,35 +1301,55 @@ export default class WebGpuGL implements GL {
             g = Math.fround((green & 0xff) / 255);
         const b = Math.fround((blue & 0xff) / 255),
             a = Math.fround((alpha & 0xff) / 255);
-        if (this.compiling === null) this.state.setCurrentColor(r, g, b, a);
-        else this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, a));
+        if (this.compiling === null) {
+            this.state.setCurrentColor(r, g, b, a);
+        } else {
+            this.pushCompiled(this.state.setCurrentColor.bind(this.state, r, g, b, a));
+        }
     }
 
     // javax.media.opengl.GL.glColorMaterial(II)V
     glColorMaterial(face: GLenum, mode: GLenum): void {
-        if (face !== E.GL_FRONT && face !== E.GL_BACK && face !== E.GL_FRONT_AND_BACK) throw unsupported('glColorMaterial face', face);
-        if (mode !== E.GL_AMBIENT_AND_DIFFUSE) throw unsupported('glColorMaterial mode', mode);
-        if (this.compiling === null) this.state.setColorMaterial(face, mode);
-        else this.pushCompiled(() => this.state.setColorMaterial(face, mode));
+        if (face !== E.GL_FRONT && face !== E.GL_BACK && face !== E.GL_FRONT_AND_BACK) {
+            throw unsupported('glColorMaterial face', face);
+        }
+        if (mode !== E.GL_AMBIENT_AND_DIFFUSE) {
+            throw unsupported('glColorMaterial mode', mode);
+        }
+        if (this.compiling === null) {
+            this.state.setColorMaterial(face, mode);
+        } else {
+            this.pushCompiled(() => this.state.setColorMaterial(face, mode));
+        }
     }
 
     // javax.media.opengl.GL.glColorPointer(IIILjava/nio/Buffer;)V
     glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+
     // javax.media.opengl.GL.glColorPointer(IIIJ)V
     glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+
     glColorPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null | bigint): void {
         const bgra = size === E.GL_BGRA && type === E.GL_UNSIGNED_BYTE;
         const sz = bgra ? 4 : size;
-        if (sz !== 3 && sz !== 4) throw unsupported('glColorPointer size', sz);
-        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_FLOAT) throw unsupported('glColorPointer type', type);
+        if (sz !== 3 && sz !== 4) {
+            throw unsupported('glColorPointer size', sz);
+        }
+        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_FLOAT) {
+            throw unsupported('glColorPointer type', type);
+        }
         this.setPointer(this.state.colorArray, sz, type, stride, ptr, bgra);
     }
 
     // 742 jaggl/OpenGL.glVertexAttribPointer(IIIZIJ)V, captured at pointer specification.
     glVertexAttribPointer(index: number, size: number, type: number, normalized: boolean, stride: number, ptr: Buffer | bigint): void {
         const p = this.state.genericArrays[index];
-        if (!p || size < 1 || size > 4 || stride < 0) return this.state.setError(E.GL_INVALID_VALUE);
-        if ((type < E.GL_BYTE || type > E.GL_FLOAT) && type !== E.GL_DOUBLE) return this.state.setError(E.GL_INVALID_ENUM);
+        if (!p || size < 1 || size > 4 || stride < 0) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
+        if ((type < E.GL_BYTE || type > E.GL_FLOAT) && type !== E.GL_DOUBLE) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
         this.setPointer(p, size, type, stride, ptr);
         if (p.normalized !== normalized) {
             p.normalized = normalized;
@@ -1136,8 +1360,12 @@ export default class WebGpuGL implements GL {
     // 742 jaggl/OpenGL.glEnableVertexAttribArray(I)V and glDisableVertexAttribArray(I)V.
     setVertexAttribArray(index: number, enabled: boolean): void {
         const p = this.state.genericArrays[index];
-        if (!p) return this.state.setError(E.GL_INVALID_VALUE);
-        if (p.enabled === enabled) return;
+        if (!p) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
+        if (p.enabled === enabled) {
+            return;
+        }
         p.enabled = enabled;
         this.state.genericArrayMask = enabled ? this.state.genericArrayMask | (1 << index) : this.state.genericArrayMask & ~(1 << index);
         this.indexed.invalidateVertexInput();
@@ -1170,9 +1398,13 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glCopyPixels(IIIII)V
     glCopyPixels(x: GLint, y: GLint, width: GLsizei, height: GLsizei, type: GLenum): void {
-        if (type !== E.GL_COLOR) throw unsupported('glCopyPixels type', type);
+        if (type !== E.GL_COLOR) {
+            throw unsupported('glCopyPixels type', type);
+        }
         this.emit(() => {
-            if (!this.drawPixelRect(width, height)) return;
+            if (!this.drawPixelRect(width, height)) {
+                return;
+            }
             const host = this.requireHost();
             const targets = host.targets();
             if (this.state.readBuffer === E.GL_FRONT || this.state.readBuffer === E.GL_FRONT_LEFT) {
@@ -1198,7 +1430,9 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glCullFace(I)V
     glCullFace(mode: GLenum): void {
-        if (mode !== E.GL_FRONT && mode !== E.GL_BACK) throw unsupported('glCullFace', mode);
+        if (mode !== E.GL_FRONT && mode !== E.GL_BACK) {
+            throw unsupported('glCullFace', mode);
+        }
         if (this.compiling === null) {
             this.state.cullFaceMode = mode;
         } else {
@@ -1220,17 +1454,25 @@ export default class WebGpuGL implements GL {
         const array = requireNonNull(ids);
         const host = this.host;
         const retire = (r: GPUBuffer): void => {
-            if (host === null) r.destroy();
-            else if (typeof host.gpu.recycleBuffer === 'function') host.gpu.recycleBuffer(r);
-            else host.gpu.retire(r);
+            if (host === null) {
+                r.destroy();
+            } else if (typeof host.gpu.recycleBuffer === 'function') {
+                host.gpu.recycleBuffer(r);
+            } else {
+                host.gpu.retire(r);
+            }
         };
         for (let i = 0; i < n; i++) {
             const name = array[ids_offset + i];
             const b = name === 0 ? undefined : name >= 0 && name < 65536 ? this.bufferList[name] : this.buffers.get(name);
-            if (b === undefined) continue;
+            if (b === undefined) {
+                continue;
+            }
             b.destroy(retire);
             this.buffers.delete(name);
-            if (name >= 0 && name < 65536) this.bufferList[name] = undefined;
+            if (name >= 0 && name < 65536) {
+                this.bufferList[name] = undefined;
+            }
             this.indexed.invalidateVertexInput();
             const s = this.state;
             if (s.arrayBufferBinding === name) {
@@ -1241,11 +1483,25 @@ export default class WebGpuGL implements GL {
                 s.elementArrayBufferBinding = 0;
                 this.boundElementBuffer = null;
             }
-            for (const p of s.genericArrays) if (p.buffer === name) p.buffer = 0;
-            if (s.vertexArray.buffer === name) s.vertexArray.buffer = 0;
-            if (s.normalArray.buffer === name) s.normalArray.buffer = 0;
-            if (s.colorArray.buffer === name) s.colorArray.buffer = 0;
-            for (let t = 0; t < s.texCoordArrays.length; t++) if (s.texCoordArrays[t].buffer === name) s.texCoordArrays[t].buffer = 0;
+            for (const p of s.genericArrays) {
+                if (p.buffer === name) {
+                    p.buffer = 0;
+                }
+            }
+            if (s.vertexArray.buffer === name) {
+                s.vertexArray.buffer = 0;
+            }
+            if (s.normalArray.buffer === name) {
+                s.normalArray.buffer = 0;
+            }
+            if (s.colorArray.buffer === name) {
+                s.colorArray.buffer = 0;
+            }
+            for (let t = 0; t < s.texCoordArrays.length; t++) {
+                if (s.texCoordArrays[t].buffer === name) {
+                    s.texCoordArrays[t].buffer = 0;
+                }
+            }
         }
     }
 
@@ -1276,7 +1532,9 @@ export default class WebGpuGL implements GL {
         for (let i = 0; i < n; i++) {
             const name = array[textures_offset + i];
             const t = name === 0 ? undefined : this.textures.get(name);
-            if (t === undefined) continue;
+            if (t === undefined) {
+                continue;
+            }
             deletedAny = true;
             t.destroy(r => (host !== null ? host.gpu.retire(r) : r.destroy()));
             this.textures.delete(name);
@@ -1299,7 +1557,9 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glDepthFunc(I)V
     glDepthFunc(func: GLenum): void {
-        if (!isCompareFunc(func)) throw unsupported('glDepthFunc', func);
+        if (!isCompareFunc(func)) {
+            throw unsupported('glDepthFunc', func);
+        }
         if (this.compiling === null) {
             this.state.depthFunc = func;
         } else {
@@ -1323,8 +1583,11 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glDisable(I)V
     glDisable(cap: GLenum): void {
         this.checkCap(cap, false);
-        if (this.compiling === null) this.state.setEnabled(cap, false);
-        else this.pushCompiled(this.state.setEnabled.bind(this.state, cap, false));
+        if (this.compiling === null) {
+            this.state.setEnabled(cap, false);
+        } else {
+            this.pushCompiled(this.state.setEnabled.bind(this.state, cap, false));
+        }
     }
 
     // javax.media.opengl.GL.glDisableClientState(I)V
@@ -1363,7 +1626,9 @@ export default class WebGpuGL implements GL {
             this.drawFramebuffer.drawBuffer = mode;
             return;
         }
-        if (mode !== E.GL_FRONT && mode !== E.GL_BACK && mode !== E.GL_FRONT_LEFT && mode !== E.GL_BACK_LEFT) throw unsupported('glDrawBuffer', mode);
+        if (mode !== E.GL_FRONT && mode !== E.GL_BACK && mode !== E.GL_FRONT_LEFT && mode !== E.GL_BACK_LEFT) {
+            throw unsupported('glDrawBuffer', mode);
+        }
         if (this.compiling === null) {
             this.state.drawBuffer = mode;
         } else {
@@ -1372,12 +1637,6 @@ export default class WebGpuGL implements GL {
             });
         }
     }
-
-    private fanElementBuffer: BufferObject | null = null;
-    private fanCapacity = 0;
-    private quadElementBuffer: BufferObject | null = null;
-    /** quads the quad index buffer covers */
-    private quadCapacity = 0;
 
     /**
      * OpenGL and D3D9 vertex shaders can compute position from another attribute. The 742
@@ -1393,13 +1652,17 @@ export default class WebGpuGL implements GL {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (!count || !this.hasVertexInput()) return;
+        if (!count || !this.hasVertexInput()) {
+            return;
+        }
         const host = this.requireHost();
         if (mode === E.GL_QUADS) {
             // GL_QUADS (the 647 GL toolkit's billboards and particles): two triangles per quad,
             // 0 1 2 and 0 2 3 as in immediate mode, which keeps the winding; leftover vertices draw nothing.
             const quads = count >> 2;
-            if (quads === 0) return;
+            if (quads === 0) {
+                return;
+            }
             let quad = this.quadElementBuffer;
             if (quad === null) {
                 quad = new BufferObject(0, this.staticStores);
@@ -1425,7 +1688,9 @@ export default class WebGpuGL implements GL {
             return;
         }
         if (mode === E.GL_TRIANGLE_FAN) {
-            if (count < 3) return;
+            if (count < 3) {
+                return;
+            }
             let fan = this.fanElementBuffer;
             if (fan === null) {
                 fan = new BufferObject(0, this.staticStores);
@@ -1445,7 +1710,9 @@ export default class WebGpuGL implements GL {
             return;
         }
         const topology = mode === E.GL_TRIANGLES ? 'triangle-list' : mode === E.GL_TRIANGLE_STRIP ? 'triangle-strip' : mode === E.GL_LINES ? 'line-list' : mode === E.GL_LINE_STRIP ? 'line-strip' : mode === E.GL_POINTS ? 'point-list' : null;
-        if (!topology) throw unsupported('glDrawArrays mode', mode);
+        if (!topology) {
+            throw unsupported('glDrawArrays mode', mode);
+        }
         this.indexed.draw(this, host, count, first, 2, topology);
     }
 
@@ -1455,12 +1722,18 @@ export default class WebGpuGL implements GL {
     }
 
     drawDirect3DIndices(primitive: number, baseVertex: number, firstIndex: number, primitives: number, indexBytes = 2): void {
-        if (primitives === 0 || !this.hasVertexInput()) return;
+        if (primitives === 0 || !this.hasVertexInput()) {
+            return;
+        }
         const host = this.requireHost();
         if (primitive === 6) {
-            if (indexBytes !== 2) throw new GlUnsupported('32-bit indexed triangle fan');
+            if (indexBytes !== 2) {
+                throw new GlUnsupported('32-bit indexed triangle fan');
+            }
             const elem = this.boundElementBuffer;
-            if (elem === null) throw new GlUnsupported('indexed draw offset without an element buffer');
+            if (elem === null) {
+                throw new GlUnsupported('indexed draw offset without an element buffer');
+            }
             const indices = elem.data;
             const outCount = primitives * 3;
             let data = this.fanScratchU16;
@@ -1491,14 +1764,16 @@ export default class WebGpuGL implements GL {
      * of one colour, drawn by the immediate renderer so that successive ones join one draw.
      */
     drawDirect3DSolid(mode: GLenum, clip: Float64Array, count: number, colour: Float32Array): void {
-        if (this.compiling !== null || !this.immediate.isIdle()) throw new GlUnsupported('Direct3D draw inside a display list or glBegin');
+        if (this.compiling !== null || !this.immediate.isIdle()) {
+            throw new GlUnsupported('Direct3D draw inside a display list or glBegin');
+        }
         this.immediate.drawSolid(this, this.requireHost(), mode, clip, count, colour);
     }
 
-    // jagdx (natives/jagdx): Direct3D shaders in place of fixed-function vertex processing.
-    private direct3DProgram: TranslatedProgram | null = null;
     setDirect3DProgram(program: TranslatedProgram | null): void {
-        if (this.direct3DProgram === program) return;
+        if (this.direct3DProgram === program) {
+            return;
+        }
         this.direct3DProgram = program;
         this.state.uniformRevision++;
     }
@@ -1508,17 +1783,25 @@ export default class WebGpuGL implements GL {
      * has a vertex shader, else the bound ARB vertex program while GL_VERTEX_PROGRAM_ARB is enabled.
      */
     translatedProgram(): TranslatedProgram | null | undefined {
-        if (this.direct3DProgram !== null) return this.direct3DProgram;
+        if (this.direct3DProgram !== null) {
+            return this.direct3DProgram;
+        }
         const glsl = this.glslProgram;
         if (glsl !== null && glsl.hasVertexShader()) {
             const program = glsl.indexedProgram();
-            if (program) return program;
+            if (program) {
+                return program;
+            }
             this.state.setError(E.GL_INVALID_OPERATION);
             return undefined;
         }
-        if ((this.state.enabled.mask & ServerFlag.VertexProgram) === 0) return null;
+        if ((this.state.enabled.mask & ServerFlag.VertexProgram) === 0) {
+            return null;
+        }
         const program = this.programs.get(this.state.vertexProgramBinding)?.translated;
-        if (program == null) throw new GlUnsupported('indexed draw with an unloaded vertex program');
+        if (program == null) {
+            throw new GlUnsupported('indexed draw with an unloaded vertex program');
+        }
         return program;
     }
 
@@ -1527,12 +1810,16 @@ export default class WebGpuGL implements GL {
      * complete. Shaders ignore the fixed-function target enables.
      */
     samplerTexture(unit: number, dimension: SamplerDimension | undefined): TextureObject | null {
-        if (dimension === undefined) return null;
-        const target = dimension === 'cube' ? E.GL_TEXTURE_CUBE_MAP : dimension === '3d' ? E.GL_TEXTURE_3D : E.GL_TEXTURE_2D;
+        if (dimension === undefined) {
+            return null;
+        }
+        const target = dimension === SamplerDimension.Cube ? E.GL_TEXTURE_CUBE_MAP : dimension === SamplerDimension.ThreeD ? E.GL_TEXTURE_3D : E.GL_TEXTURE_2D;
         const u = this.state.units[unit];
         const slot = textureTargetSlot(target);
         const t = u.boundObjects[slot] ?? this.defaultTextureBySlot[slot];
-        if (!t.isComplete()) throw new GlUnsupported('shader samples texture unit ' + unit + ' without a complete ' + dimension + ' texture');
+        if (!t.isComplete()) {
+            throw new GlUnsupported('shader samples texture unit ' + unit + ' without a complete ' + (dimension === SamplerDimension.Cube ? 'cube' : dimension === SamplerDimension.ThreeD ? '3d' : '2d') + ' texture');
+        }
         return t;
     }
 
@@ -1546,17 +1833,27 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glDrawElements(IIILjava/nio/Buffer;)V
     glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices: Buffer | null): void;
+
     // javax.media.opengl.GL.glDrawElements(IIIJ)V
     glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices_buffer_offset: bigint): void;
+
     glDrawElements(mode: GLenum, count: GLsizei, type: GLenum, indices: Buffer | null | bigint): void {
-        if (mode !== E.GL_TRIANGLES) throw unsupported('glDrawElements mode', mode);
-        if (type !== E.GL_UNSIGNED_INT && type !== E.GL_UNSIGNED_SHORT) throw unsupported('glDrawElements type', type);
-        if (this.compilingList) throw new GlUnsupported("glDrawElements inside a display list is outside the jar's inventory");
+        if (mode !== E.GL_TRIANGLES) {
+            throw unsupported('glDrawElements mode', mode);
+        }
+        if (type !== E.GL_UNSIGNED_INT && type !== E.GL_UNSIGNED_SHORT) {
+            throw unsupported('glDrawElements type', type);
+        }
+        if (this.compilingList) {
+            throw new GlUnsupported("glDrawElements inside a display list is outside the jar's inventory");
+        }
         if (count < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (count === 0 || !this.hasVertexInput()) return;
+        if (count === 0 || !this.hasVertexInput()) {
+            return;
+        }
         const indexBytes = type === E.GL_UNSIGNED_SHORT ? 2 : 4;
         if (typeof indices === 'bigint') {
             this.indexed.drawOffset(this, this.requireHost(), count, Number(indices), indexBytes);
@@ -1567,10 +1864,18 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glDrawPixels(IIIILjava/nio/Buffer;)V
     glDrawPixels(width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (format !== E.GL_BGRA) throw unsupported('glDrawPixels format', format);
-        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_UNSIGNED_INT_8_8_8_8_REV) throw unsupported('glDrawPixels type', type);
-        if (this.compilingList) throw new GlUnsupported("glDrawPixels inside a display list is outside the jar's inventory");
-        if (!this.drawPixelRect(width, height)) return;
+        if (format !== E.GL_BGRA) {
+            throw unsupported('glDrawPixels format', format);
+        }
+        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_UNSIGNED_INT_8_8_8_8_REV) {
+            throw unsupported('glDrawPixels type', type);
+        }
+        if (this.compilingList) {
+            throw new GlUnsupported("glDrawPixels inside a display list is outside the jar's inventory");
+        }
+        if (!this.drawPixelRect(width, height)) {
+            return;
+        }
         const store = this.state.pixelStore;
         const bgra = unpackImage(clientBytes(requireNonNull(pixels)), width, height, 1, 4, {
             alignment: requireNonNull(store.get(E.GL_UNPACK_ALIGNMENT)),
@@ -1600,8 +1905,11 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glEnable(I)V
     glEnable(cap: GLenum): void {
         this.checkCap(cap, true);
-        if (this.compiling === null) this.state.setEnabled(cap, true);
-        else this.pushCompiled(this.state.setEnabled.bind(this.state, cap, true));
+        if (this.compiling === null) {
+            this.state.setEnabled(cap, true);
+        } else {
+            this.pushCompiled(this.state.setEnabled.bind(this.state, cap, true));
+        }
     }
 
     // javax.media.opengl.GL.glEnableClientState(I)V
@@ -1620,8 +1928,11 @@ export default class WebGpuGL implements GL {
         } else {
             const f = this.compiling.fast;
             if (f !== null && f !== undefined) {
-                if (f.stage === 1) f.stage = 2;
-                else this.compiling.fast = null;
+                if (f.stage === 1) {
+                    f.stage = 2;
+                } else {
+                    this.compiling.fast = null;
+                }
             }
             this.compiling.commands.push(this.endImmediate.bind(this));
         }
@@ -1664,9 +1975,14 @@ export default class WebGpuGL implements GL {
             this.glFogi(pname, v | 0);
             return;
         }
-        if (pname !== E.GL_FOG_DENSITY && pname !== E.GL_FOG_START && pname !== E.GL_FOG_END) throw unsupported('glFogf pname', pname);
-        if (this.compiling === null) this.state.setFogScalar(pname, v);
-        else this.pushCompiled(() => this.state.setFogScalar(pname, v));
+        if (pname !== E.GL_FOG_DENSITY && pname !== E.GL_FOG_START && pname !== E.GL_FOG_END) {
+            throw unsupported('glFogf pname', pname);
+        }
+        if (this.compiling === null) {
+            this.state.setFogScalar(pname, v);
+        } else {
+            this.pushCompiled(() => this.state.setFogScalar(pname, v));
+        }
     }
 
     // javax.media.opengl.GL.glFogfv(I[FI)V
@@ -1682,21 +1998,33 @@ export default class WebGpuGL implements GL {
             }
             return;
         }
-        if (params_offset < 0 || params_offset >= array.length) throw new RangeError('GL read 1 floats at ' + params_offset + ' of a float[' + array.length + ']');
+        if (params_offset < 0 || params_offset >= array.length) {
+            throw new RangeError('GL read 1 floats at ' + params_offset + ' of a float[' + array.length + ']');
+        }
         this.glFogf(pname, array[params_offset]);
     }
 
     // javax.media.opengl.GL.glFogi(II)V
     glFogi(pname: GLenum, param: GLint): void {
         if (pname === E.GL_FOG_MODE) {
-            if (param !== E.GL_LINEAR) throw unsupported('FOG_MODE', param);
-            if (this.compiling === null) this.state.setFogScalar(pname, param);
-            else this.pushCompiled(() => this.state.setFogScalar(pname, param));
+            if (param !== E.GL_LINEAR) {
+                throw unsupported('FOG_MODE', param);
+            }
+            if (this.compiling === null) {
+                this.state.setFogScalar(pname, param);
+            } else {
+                this.pushCompiled(() => this.state.setFogScalar(pname, param));
+            }
             return;
         }
-        if (pname !== E.GL_FOG_DENSITY && pname !== E.GL_FOG_START && pname !== E.GL_FOG_END) throw unsupported('glFogi pname', pname);
-        if (this.compiling === null) this.state.setFogScalar(pname, param);
-        else this.pushCompiled(() => this.state.setFogScalar(pname, param));
+        if (pname !== E.GL_FOG_DENSITY && pname !== E.GL_FOG_START && pname !== E.GL_FOG_END) {
+            throw unsupported('glFogi pname', pname);
+        }
+        if (this.compiling === null) {
+            this.state.setFogScalar(pname, param);
+        } else {
+            this.pushCompiled(() => this.state.setFogScalar(pname, param));
+        }
     }
 
     // javax.media.opengl.GL.glGenBuffersARB(I[II)V
@@ -1704,13 +2032,19 @@ export default class WebGpuGL implements GL {
         rangeCheck(ids, ids_offset, n);
         checkArrayOffset(ids, ids_offset, 'ids_offset');
         this.checkAvailable('glGenBuffersARB');
-        for (let i = 0; i < n; i++) arrayPutI32(ids, ids_offset + i, this.nextBuffer++);
+        for (let i = 0; i < n; i++) {
+            arrayPutI32(ids, ids_offset + i, this.nextBuffer++);
+        }
     }
 
     // javax.media.opengl.GL.glGenLists(I)I
     glGenLists(range: GLsizei): GLuint {
-        if (range < 0) this.state.setError(E.GL_INVALID_VALUE);
-        if (range <= 0) return 0;
+        if (range < 0) {
+            this.state.setError(E.GL_INVALID_VALUE);
+        }
+        if (range <= 0) {
+            return 0;
+        }
         const base = this.nextList;
         this.nextList = (this.nextList + range) | 0;
         for (let i = 0; i < range; i++) {
@@ -1726,7 +2060,9 @@ export default class WebGpuGL implements GL {
         rangeCheck(ids, ids_offset, n);
         checkArrayOffset(ids, ids_offset, 'ids_offset');
         this.checkAvailable('glGenProgramsARB');
-        for (let i = 0; i < n; i++) arrayPutI32(ids, ids_offset + i, this.nextProgram++);
+        for (let i = 0; i < n; i++) {
+            arrayPutI32(ids, ids_offset + i, this.nextProgram++);
+        }
     }
 
     // javax.media.opengl.GL.glDeleteProgramsARB(I[II)V
@@ -1736,7 +2072,9 @@ export default class WebGpuGL implements GL {
         this.checkAvailable('glDeleteProgramsARB');
         for (let i = 0; i < n; i++) {
             const name = arrayAtI32(ids, ids_offset + i);
-            if (name === 0 || !this.programs.delete(name)) continue;
+            if (name === 0 || !this.programs.delete(name)) {
+                continue;
+            }
             // GL: deleting the bound program binds program 0.
             if (this.state.vertexProgramBinding === name) {
                 this.state.vertexProgramBinding = 0;
@@ -1749,25 +2087,35 @@ export default class WebGpuGL implements GL {
     glGenTextures(n: GLsizei, textures: Int32Array | null, textures_offset: number): void {
         rangeCheck(textures, textures_offset, n);
         checkArrayOffset(textures, textures_offset, 'textures_offset');
-        for (let i = 0; i < n; i++) arrayPutI32(textures, textures_offset + i, this.nextTexture++);
+        for (let i = 0; i < n; i++) {
+            arrayPutI32(textures, textures_offset + i, this.nextTexture++);
+        }
     }
 
     // javax.media.opengl.GL.glGetFloatv(ILjava/nio/FloatBuffer;)V
     glGetFloatv(pname: GLenum, params: FloatBuffer | null): void;
+
     // javax.media.opengl.GL.glGetFloatv(I[FI)V
     glGetFloatv(pname: GLenum, params: Float32Array | null, params_offset: number): void;
+
     glGetFloatv(pname: GLenum, params: FloatBuffer | Float32Array | null, params_offset?: number): void {
         const bits = this.floatAnswer(pname);
         if (params_offset === undefined) {
             // The FloatBuffer form writes from the buffer's position on; the position does not move.
             const buffer = requireNonNull(params instanceof Float32Array ? null : params);
-            if (bits === null) return;
-            for (let i = 0; i < bits.length; i++) buffer.put(buffer.position() + i, bitsToFloat(bits[i]));
+            if (bits === null) {
+                return;
+            }
+            for (let i = 0; i < bits.length; i++) {
+                buffer.put(buffer.position() + i, bitsToFloat(bits[i]));
+            }
             return;
         }
         const array = params instanceof FloatBuffer ? null : params;
         checkArrayOffset(array, params_offset, 'params_offset');
-        if (bits === null) return;
+        if (bits === null) {
+            return;
+        }
         const target = requireNonNull(array);
         const raw = new Uint32Array(target.buffer, target.byteOffset, target.length);
         for (let i = 0; i < bits.length; i++) {
@@ -1800,24 +2148,45 @@ export default class WebGpuGL implements GL {
         checkArrayOffset(params, params_offset, 'params_offset');
         let values: readonly number[] | undefined;
         const s = this.state;
-        if (pname === E.GL_DRAW_BUFFER) values = [this.drawFramebuffer?.drawBuffer ?? s.drawBuffer];
-        else if (pname === E.GL_READ_BUFFER) values = [this.readFramebuffer?.readBuffer ?? s.readBuffer];
-        else if (pname === E.GL_VIEWPORT) values = [s.viewport[0] - this.captureDx, s.viewport[1] - this.captureDy, s.viewport[2], s.viewport[3]];
-        else if (pname === E.GL_STENCIL_BITS || pname === E.GL_STENCIL_REF) values = [0];
-        else if (pname === E.GL_STENCIL_TEST) values = [Number(s.isEnabled(pname))];
-        else if (pname === E.GL_NUM_COMPRESSED_TEXTURE_FORMATS) values = [4];
-        else if (pname === E.GL_COMPRESSED_TEXTURE_FORMATS) values = [E.GL_COMPRESSED_RGB_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT5_EXT];
-        else if (pname === E.GL_MAX_VERTEX_ATTRIBS) values = [s.genericArrays.length];
-        else if (pname === E.GL_STENCIL_FUNC) values = [s.stencilFunc];
-        else if (pname === E.GL_STENCIL_VALUE_MASK) values = [s.stencilMask];
-        else if (pname === E.GL_STENCIL_FAIL) values = [s.stencilFail];
-        else if (pname === E.GL_STENCIL_PASS_DEPTH_FAIL) values = [s.stencilDepthFail];
-        else if (pname === E.GL_STENCIL_PASS_DEPTH_PASS) values = [s.stencilDepthPass];
-        else if (pname === E.GL_PROGRAM_ERROR_POSITION_ARB) values = [this.programErrorPosition];
-        else if (s.pixelStore.has(pname)) values = [requireNonNull(s.pixelStore.get(pname))];
-        else values = this.profile.integers[String(pname)];
-        if (values === undefined) return;
-        for (let i = 0; i < values.length; i++) arrayPutI32(params, params_offset + i, values[i]);
+        if (pname === E.GL_DRAW_BUFFER) {
+            values = [this.drawFramebuffer?.drawBuffer ?? s.drawBuffer];
+        } else if (pname === E.GL_READ_BUFFER) {
+            values = [this.readFramebuffer?.readBuffer ?? s.readBuffer];
+        } else if (pname === E.GL_VIEWPORT) {
+            values = [s.viewport[0] - this.captureDx, s.viewport[1] - this.captureDy, s.viewport[2], s.viewport[3]];
+        } else if (pname === E.GL_STENCIL_BITS || pname === E.GL_STENCIL_REF) {
+            values = [0];
+        } else if (pname === E.GL_STENCIL_TEST) {
+            values = [Number(s.isEnabled(pname))];
+        } else if (pname === E.GL_NUM_COMPRESSED_TEXTURE_FORMATS) {
+            values = [4];
+        } else if (pname === E.GL_COMPRESSED_TEXTURE_FORMATS) {
+            values = [E.GL_COMPRESSED_RGB_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, E.GL_COMPRESSED_RGBA_S3TC_DXT5_EXT];
+        } else if (pname === E.GL_MAX_VERTEX_ATTRIBS) {
+            values = [s.genericArrays.length];
+        } else if (pname === E.GL_STENCIL_FUNC) {
+            values = [s.stencilFunc];
+        } else if (pname === E.GL_STENCIL_VALUE_MASK) {
+            values = [s.stencilMask];
+        } else if (pname === E.GL_STENCIL_FAIL) {
+            values = [s.stencilFail];
+        } else if (pname === E.GL_STENCIL_PASS_DEPTH_FAIL) {
+            values = [s.stencilDepthFail];
+        } else if (pname === E.GL_STENCIL_PASS_DEPTH_PASS) {
+            values = [s.stencilDepthPass];
+        } else if (pname === E.GL_PROGRAM_ERROR_POSITION_ARB) {
+            values = [this.programErrorPosition];
+        } else if (s.pixelStore.has(pname)) {
+            values = [requireNonNull(s.pixelStore.get(pname))];
+        } else {
+            values = this.profile.integers[String(pname)];
+        }
+        if (values === undefined) {
+            return;
+        }
+        for (let i = 0; i < values.length; i++) {
+            arrayPutI32(params, params_offset + i, values[i]);
+        }
     }
 
     // javax.media.opengl.GL.glGetString(I)Ljava/lang/String;
@@ -1840,18 +2209,36 @@ export default class WebGpuGL implements GL {
             return this.proxyQuery(target, level, pname);
         }
         const objTarget: number = isCubeFace(target) ? E.GL_TEXTURE_CUBE_MAP : target;
-        if (!isTextureTarget(objTarget)) return 0;
+        if (!isTextureTarget(objTarget)) {
+            return 0;
+        }
         const img = this.boundTexture(objTarget).images[isCubeFace(target) ? cubeFaceIndex(target) : 0].get(level);
-        if (img === undefined) return 0;
-        if (pname === E.GL_TEXTURE_WIDTH) return img.width;
-        if (pname === E.GL_TEXTURE_HEIGHT) return img.height;
-        if (pname === E.GL_TEXTURE_DEPTH) return img.depth;
-        if (pname === E.GL_TEXTURE_INTERNAL_FORMAT) return img.requestedFormat ?? img.internalFormat;
-        if (pname === E.GL_TEXTURE_BORDER) return img.border;
-        if (pname === E.GL_TEXTURE_COMPRESSED) return Number(s3tcBlockBytes(img.internalFormat) !== 0);
+        if (img === undefined) {
+            return 0;
+        }
+        if (pname === E.GL_TEXTURE_WIDTH) {
+            return img.width;
+        }
+        if (pname === E.GL_TEXTURE_HEIGHT) {
+            return img.height;
+        }
+        if (pname === E.GL_TEXTURE_DEPTH) {
+            return img.depth;
+        }
+        if (pname === E.GL_TEXTURE_INTERNAL_FORMAT) {
+            return img.requestedFormat ?? img.internalFormat;
+        }
+        if (pname === E.GL_TEXTURE_BORDER) {
+            return img.border;
+        }
+        if (pname === E.GL_TEXTURE_COMPRESSED) {
+            return Number(s3tcBlockBytes(img.internalFormat) !== 0);
+        }
         if (pname === E.GL_TEXTURE_COMPRESSED_IMAGE_SIZE) {
             const block = s3tcBlockBytes(img.internalFormat);
-            if (!block) this.state.setError(E.GL_INVALID_OPERATION);
+            if (!block) {
+                this.state.setError(E.GL_INVALID_OPERATION);
+            }
             return Math.ceil(img.width / 4) * Math.ceil(img.height / 4) * block;
         }
         return 0;
@@ -1859,8 +2246,12 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glHint(II)V
     glHint(target: GLenum, mode: GLenum): void {
-        if (target !== E.GL_FOG_HINT) throw unsupported('glHint target', target);
-        if (mode !== E.GL_FASTEST) throw unsupported('glHint mode', mode);
+        if (target !== E.GL_FOG_HINT) {
+            throw unsupported('glHint target', target);
+        }
+        if (mode !== E.GL_FASTEST) {
+            throw unsupported('glHint mode', mode);
+        }
         this.emit(() => {
             this.state.fogHint = mode;
         });
@@ -1868,13 +2259,17 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glInterleavedArrays(IILjava/nio/Buffer;)V
     glInterleavedArrays(format: GLenum, stride: GLsizei, pointer: Buffer | null): void;
+
     // javax.media.opengl.GL.glInterleavedArrays(IIJ)V
     glInterleavedArrays(format: GLenum, stride: GLsizei, pointer_buffer_offset: bigint): void;
+
     // GL 2.1 2.8 table 2.5: C4UB_V3F enables colour (4 ubyte at 0) and vertex (3 float at 4), stride 16; T2F_V3F
     // enables texcoord (2 float at 0, client-active unit) and vertex (3 float at 8), stride 20; both disable the
     // arrays their format lacks (normal; texcoord or colour). Client state: not compiled.
     glInterleavedArrays(format: GLenum, stride: GLsizei, pointer: Buffer | null | bigint): void {
-        if (format !== E.GL_C4UB_V3F && format !== E.GL_T2F_V3F) throw unsupported('glInterleavedArrays format', format);
+        if (format !== E.GL_C4UB_V3F && format !== E.GL_T2F_V3F) {
+            throw unsupported('glInterleavedArrays format', format);
+        }
         if (stride < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
@@ -1907,9 +2302,13 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glLightModelfv(I[FI)V
     glLightModelfv(pname: GLenum, params: Float32Array | null, params_offset: number): void {
         checkArrayOffset(params, params_offset, 'params_offset');
-        if (pname !== E.GL_LIGHT_MODEL_AMBIENT) throw unsupported('glLightModelfv pname', pname);
+        if (pname !== E.GL_LIGHT_MODEL_AMBIENT) {
+            throw unsupported('glLightModelfv pname', pname);
+        }
         // NullGL changes LIGHT_MODEL_AMBIENT only for 0 <= offset <= length - 4.
-        if (params === null || params_offset < 0 || params_offset > params.length - 4) return;
+        if (params === null || params_offset < 0 || params_offset > params.length - 4) {
+            return;
+        }
         if (this.compiling === null) {
             this.state.setLightModelAmbient(params, params_offset);
         } else {
@@ -1928,48 +2327,72 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glLightf(IIF)V
     glLightf(light: GLenum, pname: GLenum, param: GLfloat): void {
         const i = this.lightIndex(light);
-        if (pname !== E.GL_CONSTANT_ATTENUATION && pname !== E.GL_LINEAR_ATTENUATION && pname !== E.GL_QUADRATIC_ATTENUATION) throw unsupported('glLightf pname', pname);
+        if (pname !== E.GL_CONSTANT_ATTENUATION && pname !== E.GL_LINEAR_ATTENUATION && pname !== E.GL_QUADRATIC_ATTENUATION) {
+            throw unsupported('glLightf pname', pname);
+        }
         const v = Math.fround(param);
-        if (this.compiling === null) this.state.setLightScalar(i, pname, v);
-        else this.pushCompiled(() => this.state.setLightScalar(i, pname, v));
+        if (this.compiling === null) {
+            this.state.setLightScalar(i, pname, v);
+        } else {
+            this.pushCompiled(() => this.state.setLightScalar(i, pname, v));
+        }
     }
 
     // javax.media.opengl.GL.glLightfv(II[FI)V
     glLightfv(light: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void {
         checkArrayOffset(params, params_offset, 'params_offset');
         const i = this.lightIndex(light);
-        if (pname !== E.GL_AMBIENT && pname !== E.GL_DIFFUSE && pname !== E.GL_POSITION) throw unsupported('glLightfv pname', pname);
+        if (pname !== E.GL_AMBIENT && pname !== E.GL_DIFFUSE && pname !== E.GL_POSITION) {
+            throw unsupported('glLightfv pname', pname);
+        }
         const src = requireNonNull(params);
-        if (this.compiling === null) this.state.setLightVector(i, pname, src, params_offset);
-        else this.pushCompiled(this.state.setLightVector.bind(this.state, i, pname, this.floatArgument(src, params_offset, 4), 0));
+        if (this.compiling === null) {
+            this.state.setLightVector(i, pname, src, params_offset);
+        } else {
+            this.pushCompiled(this.state.setLightVector.bind(this.state, i, pname, this.floatArgument(src, params_offset, 4), 0));
+        }
     }
 
     // javax.media.opengl.GL.glLoadIdentity()V
     glLoadIdentity(): void {
-        if (this.compiling === null) this.state.loadIdentity();
-        else this.pushCompiled(this.state.loadIdentity.bind(this.state));
+        if (this.compiling === null) {
+            this.state.loadIdentity();
+        } else {
+            this.pushCompiled(this.state.loadIdentity.bind(this.state));
+        }
     }
 
     // javax.media.opengl.GL.glLoadMatrixf([FI)V
     glLoadMatrixf(m: Float32Array | null, m_offset: number): void {
         checkArrayOffset(m, m_offset, 'm_offset');
         const src = requireNonNull(m);
-        if (this.compiling === null) this.state.loadMatrix(src, m_offset);
-        else this.pushCompiled(this.state.loadMatrix.bind(this.state, this.floatArgument(src, m_offset, 16), 0));
+        if (this.compiling === null) {
+            this.state.loadMatrix(src, m_offset);
+        } else {
+            this.pushCompiled(this.state.loadMatrix.bind(this.state, this.floatArgument(src, m_offset, 16), 0));
+        }
     }
 
     glMultMatrixf(m: Float32Array | null, offset: number): void {
         checkArrayOffset(m, offset, 'm_offset');
         const src = requireNonNull(m);
-        if (this.compiling === null) this.state.multMatrix(offset === 0 ? src : src.subarray(offset, offset + 16));
-        else this.pushCompiled(this.state.multMatrix.bind(this.state, this.floatArgument(src, offset, 16)));
+        if (this.compiling === null) {
+            this.state.multMatrix(offset === 0 ? src : src.subarray(offset, offset + 16));
+        } else {
+            this.pushCompiled(this.state.multMatrix.bind(this.state, this.floatArgument(src, offset, 16)));
+        }
     }
 
     // javax.media.opengl.GL.glMatrixMode(I)V
     glMatrixMode(mode: GLenum): void {
-        if (mode !== E.GL_MODELVIEW && mode !== E.GL_PROJECTION && mode !== E.GL_TEXTURE) throw unsupported('glMatrixMode', mode);
-        if (this.compiling === null) this.state.setMatrixMode(mode);
-        else this.pushCompiled(this.state.setMatrixMode.bind(this.state, mode));
+        if (mode !== E.GL_MODELVIEW && mode !== E.GL_PROJECTION && mode !== E.GL_TEXTURE) {
+            throw unsupported('glMatrixMode', mode);
+        }
+        if (this.compiling === null) {
+            this.state.setMatrixMode(mode);
+        } else {
+            this.pushCompiled(this.state.setMatrixMode.bind(this.state, mode));
+        }
     }
 
     // javax.media.opengl.GL.glMultiTexCoord2f(IFF)V
@@ -1978,8 +2401,11 @@ export default class WebGpuGL implements GL {
         const unit = this.unitOf(target, 'glMultiTexCoord2f');
         const ss = Math.fround(s),
             tt = Math.fround(t);
-        if (this.compiling === null) this.setTexCoord(unit, ss, tt);
-        else this.pushCompiled(this.setTexCoord.bind(this, unit, ss, tt));
+        if (this.compiling === null) {
+            this.setTexCoord(unit, ss, tt);
+        } else {
+            this.pushCompiled(this.setTexCoord.bind(this, unit, ss, tt));
+        }
     }
 
     private setTexCoord(unit: number, s: number, t: number): void {
@@ -1988,7 +2414,9 @@ export default class WebGpuGL implements GL {
             return;
         }
         const coord = this.state.units[unit].texCoord;
-        if (Object.is(coord[0], s) && Object.is(coord[1], t) && Object.is(coord[2], 0) && coord[3] === 1) return;
+        if (Object.is(coord[0], s) && Object.is(coord[1], t) && Object.is(coord[2], 0) && coord[3] === 1) {
+            return;
+        }
         this.state.uniformRevision++;
         coord[0] = s;
         coord[1] = t;
@@ -2028,7 +2456,9 @@ export default class WebGpuGL implements GL {
             return;
         }
         const coord = this.state.units[unit].texCoord;
-        if (Object.is(coord[0], s) && Object.is(coord[1], t) && Object.is(coord[2], r) && coord[3] === 1) return;
+        if (Object.is(coord[0], s) && Object.is(coord[1], t) && Object.is(coord[2], r) && coord[3] === 1) {
+            return;
+        }
         this.state.uniformRevision++;
         coord[0] = s;
         coord[1] = t;
@@ -2038,7 +2468,9 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glNewList(II)V
     glNewList(list: GLuint, mode: GLenum): void {
-        if (mode === E.GL_COMPILE_AND_EXECUTE) throw unsupported('glNewList mode', mode);
+        if (mode === E.GL_COMPILE_AND_EXECUTE) {
+            throw unsupported('glNewList mode', mode);
+        }
         if (mode !== E.GL_COMPILE) {
             this.state.setError(E.GL_INVALID_ENUM);
             return;
@@ -2070,24 +2502,35 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glNormalPointer(IILjava/nio/Buffer;)V
     glNormalPointer(type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+
     // javax.media.opengl.GL.glNormalPointer(IIJ)V
     glNormalPointer(type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+
     glNormalPointer(type: GLenum, stride: GLsizei, ptr: Buffer | null | bigint): void {
-        if (type !== E.GL_FLOAT) throw unsupported('glNormalPointer type', type);
+        if (type !== E.GL_FLOAT) {
+            throw unsupported('glNormalPointer type', type);
+        }
         this.setPointer(this.state.normalArray, 3, type, stride, ptr);
     }
 
     // javax.media.opengl.GL.glOrtho(DDDDDD)V
     glOrtho(left: GLdouble, right: GLdouble, bottom: GLdouble, top: GLdouble, zNear: GLdouble, zFar: GLdouble): void {
-        if (this.compiling === null) this.state.ortho(left, right, bottom, top, zNear, zFar);
-        else this.pushCompiled(() => this.state.ortho(left, right, bottom, top, zNear, zFar));
+        if (this.compiling === null) {
+            this.state.ortho(left, right, bottom, top, zNear, zFar);
+        } else {
+            this.pushCompiled(() => this.state.ortho(left, right, bottom, top, zNear, zFar));
+        }
     }
 
     // javax.media.opengl.GL.glPixelStorei(II)V
     // Client state: not compiled. The packed pixel blit uses byte swapping. Bitmaps are outside the inventory.
     glPixelStorei(pname: GLenum, param: GLint): void {
-        if (!PIXEL_STORE.has(pname)) throw unsupported('glPixelStorei pname', pname);
-        if (pname === E.GL_UNPACK_LSB_FIRST && param !== 0) throw unsupported('glPixelStorei(' + pname + ')', param);
+        if (!PIXEL_STORE.has(pname)) {
+            throw unsupported('glPixelStorei pname', pname);
+        }
+        if (pname === E.GL_UNPACK_LSB_FIRST && param !== 0) {
+            throw unsupported('glPixelStorei(' + pname + ')', param);
+        }
         if (pname === E.GL_UNPACK_SWAP_BYTES) {
             this.state.pixelStore.set(pname, param === 0 ? 0 : 1);
             return;
@@ -2127,15 +2570,21 @@ export default class WebGpuGL implements GL {
     }
 
     private pointParameter(pname: number, v: number): void {
-        if (pname !== E.GL_POINT_SIZE_MIN && pname !== E.GL_POINT_SIZE_MAX && pname !== E.GL_POINT_FADE_THRESHOLD_SIZE) throw unsupported('point parameter', pname);
+        if (pname !== E.GL_POINT_SIZE_MIN && pname !== E.GL_POINT_SIZE_MAX && pname !== E.GL_POINT_FADE_THRESHOLD_SIZE) {
+            throw unsupported('point parameter', pname);
+        }
         this.emit(() => {
             if (v < 0) {
                 this.state.setError(E.GL_INVALID_VALUE);
                 return;
             }
-            if (pname === E.GL_POINT_SIZE_MIN) this.state.pointSizeMin = v;
-            else if (pname === E.GL_POINT_SIZE_MAX) this.state.pointSizeMax = v;
-            else this.state.pointFadeThreshold = v;
+            if (pname === E.GL_POINT_SIZE_MIN) {
+                this.state.pointSizeMin = v;
+            } else if (pname === E.GL_POINT_SIZE_MAX) {
+                this.state.pointSizeMax = v;
+            } else {
+                this.state.pointFadeThreshold = v;
+            }
         });
     }
 
@@ -2153,8 +2602,12 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glPolygonMode(II)V
     glPolygonMode(face: GLenum, mode: GLenum): void {
-        if (face !== E.GL_FRONT) throw unsupported('glPolygonMode face', face);
-        if (mode !== E.GL_FILL) throw unsupported('glPolygonMode mode', mode);
+        if (face !== E.GL_FRONT) {
+            throw unsupported('glPolygonMode face', face);
+        }
+        if (mode !== E.GL_FILL) {
+            throw unsupported('glPolygonMode mode', mode);
+        }
         if (this.compiling === null) {
             this.state.polygonModeFront = mode;
         } else {
@@ -2166,20 +2619,28 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glPopAttrib()V
     glPopAttrib(): void {
-        if (this.compiling === null) this.state.popAttrib();
-        else this.pushCompiled(() => this.state.popAttrib());
+        if (this.compiling === null) {
+            this.state.popAttrib();
+        } else {
+            this.pushCompiled(() => this.state.popAttrib());
+        }
     }
 
     // javax.media.opengl.GL.glPopMatrix()V
     glPopMatrix(): void {
-        if (this.compiling === null) this.state.popMatrix();
-        else this.pushCompiled(this.state.popMatrix.bind(this.state));
+        if (this.compiling === null) {
+            this.state.popMatrix();
+        } else {
+            this.pushCompiled(this.state.popMatrix.bind(this.state));
+        }
     }
 
     // javax.media.opengl.GL.glProgramLocalParameter4fARB(IIFFFF)V
     glProgramLocalParameter4fARB(target: GLenum, index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat): void {
         this.checkAvailable('glProgramLocalParameter4fARB');
-        if (target !== E.GL_VERTEX_PROGRAM_ARB) throw unsupported('glProgramLocalParameter4fARB target', target);
+        if (target !== E.GL_VERTEX_PROGRAM_ARB) {
+            throw unsupported('glProgramLocalParameter4fARB target', target);
+        }
         if (this.compiling !== null) {
             this.pushCompiled(this.execProgramLocal.bind(this, index, Float32Array.of(x, y, z, w)));
         } else {
@@ -2203,37 +2664,53 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glProgramLocalParameter4fvARB(IILjava/nio/FloatBuffer;)V
     glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: FloatBuffer | null): void;
+
     // javax.media.opengl.GL.glProgramLocalParameter4fvARB(II[FI)V
     glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: Float32Array | null, params_offset: number): void;
+
     glProgramLocalParameter4fvARB(target: GLenum, index: GLuint, params: FloatBuffer | Float32Array | null, params_offset?: number): void {
-        if (params_offset !== undefined) checkArrayOffset(params instanceof FloatBuffer ? null : params, params_offset, 'params_offset');
+        if (params_offset !== undefined) {
+            checkArrayOffset(params instanceof FloatBuffer ? null : params, params_offset, 'params_offset');
+        }
         this.checkAvailable('glProgramLocalParameter4fvARB');
-        if (target !== E.GL_VERTEX_PROGRAM_ARB) throw unsupported('glProgramLocalParameter4fvARB target', target);
+        if (target !== E.GL_VERTEX_PROGRAM_ARB) {
+            throw unsupported('glProgramLocalParameter4fvARB target', target);
+        }
         let v: Float32Array;
         if (params_offset === undefined) {
             // The FloatBuffer form reads 4 floats as stored from the buffer's position (GL's byte view).
             const buffer = requireNonNull(params instanceof Float32Array ? null : params);
             const pos = buffer.position();
             const remaining = (buffer.capacity() - pos) * 4;
-            if (remaining < 16) throw new RangeError('GL read 4 floats from a buffer holding ' + remaining + ' bytes');
+            if (remaining < 16) {
+                throw new RangeError('GL read 4 floats from a buffer holding ' + remaining + ' bytes');
+            }
             const bytes = bufferByteView(buffer, pos, pos + 4);
-            if (this.compiling !== null) v = new Float32Array(bytes.slice().buffer);
-            else {
+            if (this.compiling !== null) {
+                v = new Float32Array(bytes.slice().buffer);
+            } else {
                 this.programLocalBytes.set(bytes);
                 v = this.programLocalScratch;
             }
         } else {
             v = this.floatArgument(requireNonNull(params instanceof FloatBuffer ? null : params), params_offset, 4);
         }
-        if (this.compiling !== null) this.pushCompiled(this.execProgramLocal.bind(this, index, v));
-        else this.execProgramLocal(index, v);
+        if (this.compiling !== null) {
+            this.pushCompiled(this.execProgramLocal.bind(this, index, v));
+        } else {
+            this.execProgramLocal(index, v);
+        }
     }
 
     // javax.media.opengl.GL.glProgramStringARB(IIILjava/lang/String;)V
     glProgramStringARB(target: GLenum, format: GLenum, len: GLsizei, string: string | null): void {
         this.checkAvailable('glProgramStringARB');
-        if (target !== E.GL_VERTEX_PROGRAM_ARB) throw unsupported('glProgramStringARB target', target);
-        if (format !== E.GL_PROGRAM_FORMAT_ASCII_ARB) throw unsupported('glProgramStringARB format', format);
+        if (target !== E.GL_VERTEX_PROGRAM_ARB) {
+            throw unsupported('glProgramStringARB target', target);
+        }
+        if (format !== E.GL_PROGRAM_FORMAT_ASCII_ARB) {
+            throw unsupported('glProgramStringARB format', format);
+        }
         const source = requireNonNull(string);
         void len;
         this.emit(() => {
@@ -2246,7 +2723,9 @@ export default class WebGpuGL implements GL {
                 this.programErrorPosition = -1;
                 this.programErrorString = '';
             } catch (error) {
-                if (!(error instanceof ArbProgramError)) throw error;
+                if (!(error instanceof ArbProgramError)) {
+                    throw error;
+                }
                 this.programErrorPosition = Math.max(0, error.position);
                 this.programErrorString = error.message;
                 this.state.setError(E.GL_INVALID_OPERATION);
@@ -2258,21 +2737,31 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glPushAttrib(I)V
     glPushAttrib(mask: GLbitfield): void {
-        if ((mask & ~(E.GL_ENABLE_BIT | E.GL_FOG_BIT | E.GL_VIEWPORT_BIT)) !== 0 || mask === 0) throw unsupported('glPushAttrib mask', mask);
-        if (this.compiling === null) this.state.pushAttrib(mask);
-        else this.pushCompiled(() => this.state.pushAttrib(mask));
+        if ((mask & ~(E.GL_ENABLE_BIT | E.GL_FOG_BIT | E.GL_VIEWPORT_BIT)) !== 0 || mask === 0) {
+            throw unsupported('glPushAttrib mask', mask);
+        }
+        if (this.compiling === null) {
+            this.state.pushAttrib(mask);
+        } else {
+            this.pushCompiled(() => this.state.pushAttrib(mask));
+        }
     }
 
     // javax.media.opengl.GL.glPushMatrix()V
     glPushMatrix(): void {
-        if (this.compiling === null) this.state.pushMatrix();
-        else this.pushCompiled(this.state.pushMatrix.bind(this.state));
+        if (this.compiling === null) {
+            this.state.pushMatrix();
+        } else {
+            this.pushCompiled(this.state.pushMatrix.bind(this.state));
+        }
     }
 
     // javax.media.opengl.GL.glRasterPos2i(II)V
     glRasterPos2i(x: GLint, y: GLint): void {
         this.emit(() => {
-            if ((this.state.enabled.mask & ServerFlag.VertexProgram) !== 0) throw notYet('H2', 'glRasterPos2i under an ARB vertex program');
+            if ((this.state.enabled.mask & ServerFlag.VertexProgram) !== 0) {
+                throw notYet(DriverBatch.H2, 'glRasterPos2i under an ARB vertex program');
+            }
             this.state.setRasterPos(x, y, 0, 1);
         });
     }
@@ -2287,7 +2776,9 @@ export default class WebGpuGL implements GL {
             this.readFramebuffer.readBuffer = mode;
             return;
         }
-        if (mode !== E.GL_FRONT && mode !== E.GL_BACK && mode !== E.GL_FRONT_LEFT && mode !== E.GL_BACK_LEFT) throw unsupported('glReadBuffer', mode);
+        if (mode !== E.GL_FRONT && mode !== E.GL_BACK && mode !== E.GL_FRONT_LEFT && mode !== E.GL_BACK_LEFT) {
+            throw unsupported('glReadBuffer', mode);
+        }
         if (this.compiling === null) {
             this.state.readBuffer = mode;
         } else {
@@ -2299,14 +2790,20 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glRotatef(FFFF)V
     glRotatef(angle: GLfloat, x: GLfloat, y: GLfloat, z: GLfloat): void {
-        if (this.compiling === null) this.state.rotate(angle, x, y, z);
-        else this.pushCompiled(this.state.rotate.bind(this.state, angle, x, y, z));
+        if (this.compiling === null) {
+            this.state.rotate(angle, x, y, z);
+        } else {
+            this.pushCompiled(this.state.rotate.bind(this.state, angle, x, y, z));
+        }
     }
 
     // javax.media.opengl.GL.glScalef(FFF)V
     glScalef(x: GLfloat, y: GLfloat, z: GLfloat): void {
-        if (this.compiling === null) this.state.scale(x, y, z);
-        else this.pushCompiled(this.state.scale.bind(this.state, x, y, z));
+        if (this.compiling === null) {
+            this.state.scale(x, y, z);
+        } else {
+            this.pushCompiled(this.state.scale.bind(this.state, x, y, z));
+        }
     }
 
     private setScissor(x: number, y: number, width: number, height: number): void {
@@ -2323,13 +2820,18 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glScissor(IIII)V
     glScissor(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
-        if (this.compiling === null) this.setScissor(x, y, width, height);
-        else this.pushCompiled(() => this.setScissor(x, y, width, height));
+        if (this.compiling === null) {
+            this.setScissor(x, y, width, height);
+        } else {
+            this.pushCompiled(() => this.setScissor(x, y, width, height));
+        }
     }
 
     // javax.media.opengl.GL.glShadeModel(I)V
     glShadeModel(mode: GLenum): void {
-        if (mode !== E.GL_SMOOTH) throw unsupported('glShadeModel', mode);
+        if (mode !== E.GL_SMOOTH) {
+            throw unsupported('glShadeModel', mode);
+        }
         if (this.compiling === null) {
             this.state.shadeModel = mode;
         } else {
@@ -2363,11 +2865,17 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glTexCoordPointer(IIILjava/nio/Buffer;)V
     glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+
     // javax.media.opengl.GL.glTexCoordPointer(IIIJ)V
     glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+
     glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null | bigint): void {
-        if (size !== 1 && size !== 2 && size !== 3 && size !== 4) throw unsupported('glTexCoordPointer size', size);
-        if (type !== E.GL_FLOAT) throw unsupported('glTexCoordPointer type', type);
+        if (size !== 1 && size !== 2 && size !== 3 && size !== 4) {
+            throw unsupported('glTexCoordPointer size', size);
+        }
+        if (type !== E.GL_FLOAT) {
+            throw unsupported('glTexCoordPointer type', type);
+        }
         this.setPointer(this.state.texCoordArrays[this.state.clientActiveTexture], size, type, stride, ptr);
     }
 
@@ -2376,8 +2884,11 @@ export default class WebGpuGL implements GL {
         this.checkTexEnvTarget(target);
         const v = Math.fround(param);
         if (pname === E.GL_RGB_SCALE || pname === E.GL_ALPHA_SCALE) {
-            if (this.compiling === null) this.state.setTexEnvScale(pname, v);
-            else this.pushCompiled(() => this.state.setTexEnvScale(pname, v));
+            if (this.compiling === null) {
+                this.state.setTexEnvScale(pname, v);
+            } else {
+                this.pushCompiled(() => this.state.setTexEnvScale(pname, v));
+            }
             return;
         }
         this.glTexEnvi(target, pname, v | 0);
@@ -2389,11 +2900,16 @@ export default class WebGpuGL implements GL {
         this.checkTexEnvTarget(target);
         const array = requireNonNull(params);
         if (pname === E.GL_TEXTURE_ENV_COLOR) {
-            if (this.compiling === null) this.state.setTexEnvColor(array, params_offset);
-            else this.pushCompiled(this.state.setTexEnvColor.bind(this.state, this.floatArgument(array, params_offset, 4), 0));
+            if (this.compiling === null) {
+                this.state.setTexEnvColor(array, params_offset);
+            } else {
+                this.pushCompiled(this.state.setTexEnvColor.bind(this.state, this.floatArgument(array, params_offset, 4), 0));
+            }
             return;
         }
-        if (params_offset < 0 || params_offset >= array.length) throw new RangeError('GL read 1 floats at ' + params_offset + ' of a float[' + array.length + ']');
+        if (params_offset < 0 || params_offset >= array.length) {
+            throw new RangeError('GL read 1 floats at ' + params_offset + ' of a float[' + array.length + ']');
+        }
         this.glTexEnvf(target, pname, array[params_offset]);
     }
 
@@ -2401,19 +2917,27 @@ export default class WebGpuGL implements GL {
     glTexEnvi(target: GLenum, pname: GLenum, param: GLint): void {
         this.checkTexEnvTarget(target);
         this.checkTexEnvEnum(pname, param);
-        if (this.compiling === null) this.state.setTexEnvEnum(pname, param);
-        else this.pushCompiled(this.state.setTexEnvEnum.bind(this.state, pname, param));
+        if (this.compiling === null) {
+            this.state.setTexEnvEnum(pname, param);
+        } else {
+            this.pushCompiled(this.state.setTexEnvEnum.bind(this.state, pname, param));
+        }
     }
 
     // javax.media.opengl.GL.glTexGenfv(II[FI)V
     glTexGenfv(coord: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void {
         checkArrayOffset(params, params_offset, 'params_offset');
         const c = this.texGenCoord(coord);
-        if (pname !== E.GL_OBJECT_PLANE && pname !== E.GL_EYE_PLANE) throw unsupported('glTexGenfv pname', pname);
+        if (pname !== E.GL_OBJECT_PLANE && pname !== E.GL_EYE_PLANE) {
+            throw unsupported('glTexGenfv pname', pname);
+        }
         const src = requireNonNull(params);
         // EYE_PLANE uses the matrix at execution. Only a list retains the input plane.
-        if (this.compiling === null) this.state.setTexGenPlane(c, pname, src, params_offset);
-        else this.pushCompiled(this.state.setTexGenPlane.bind(this.state, c, pname, this.floatArgument(src, params_offset, 4), 0));
+        if (this.compiling === null) {
+            this.state.setTexGenPlane(c, pname, src, params_offset);
+        } else {
+            this.pushCompiled(this.state.setTexGenPlane.bind(this.state, c, pname, this.floatArgument(src, params_offset, 4), 0));
+        }
     }
 
     private setTexGenMode(c: number, param: number): void {
@@ -2431,73 +2955,110 @@ export default class WebGpuGL implements GL {
     // javax.media.opengl.GL.glTexGeni(III)V
     glTexGeni(coord: GLenum, pname: GLenum, param: GLint): void {
         const c = this.texGenCoord(coord);
-        if (pname !== E.GL_TEXTURE_GEN_MODE) throw unsupported('glTexGeni pname', pname);
-        if (param !== E.GL_OBJECT_LINEAR && param !== E.GL_EYE_LINEAR && param !== E.GL_NORMAL_MAP && param !== E.GL_REFLECTION_MAP) throw unsupported('TEXTURE_GEN_MODE', param);
-        if (this.compiling === null) this.setTexGenMode(c, param);
-        else this.pushCompiled(() => this.setTexGenMode(c, param));
+        if (pname !== E.GL_TEXTURE_GEN_MODE) {
+            throw unsupported('glTexGeni pname', pname);
+        }
+        if (param !== E.GL_OBJECT_LINEAR && param !== E.GL_EYE_LINEAR && param !== E.GL_NORMAL_MAP && param !== E.GL_REFLECTION_MAP) {
+            throw unsupported('TEXTURE_GEN_MODE', param);
+        }
+        if (this.compiling === null) {
+            this.setTexGenMode(c, param);
+        } else {
+            this.pushCompiled(() => this.setTexGenMode(c, param));
+        }
     }
 
     // javax.media.opengl.GL.glTexImage1D(IIIIIIILjava/nio/Buffer;)V
     glTexImage1D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (this.proxyImage(target, level, border, width, 1, 1)) return;
-        if (target !== E.GL_TEXTURE_1D) throw unsupported('glTexImage1D target', target);
+        if (this.proxyImage(target, level, border, width, 1, 1)) {
+            return;
+        }
+        if (target !== E.GL_TEXTURE_1D) {
+            throw unsupported('glTexImage1D target', target);
+        }
         this.texImage(target, level, internalformat, width, 1, 1, border, format, type, pixels);
     }
 
     // javax.media.opengl.GL.glTexImage2D(IIIIIIIILjava/nio/Buffer;)V
     glTexImage2D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (this.proxyImage(target, level, border, width, height, 1)) return;
-        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) throw unsupported('glTexImage2D target', target);
+        if (this.proxyImage(target, level, border, width, height, 1)) {
+            return;
+        }
+        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) {
+            throw unsupported('glTexImage2D target', target);
+        }
         this.texImage(target, level, internalformat, width, height, 1, border, format, type, pixels);
     }
 
     // javax.media.opengl.GL.glTexImage3D(IIIIIIIIILjava/nio/Buffer;)V
     glTexImage3D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, depth: GLsizei, border: GLint, format: GLenum, type: GLenum, pixels: Buffer | null): void {
         this.checkAvailable('glTexImage3D');
-        if (this.proxyImage(target, level, border, width, height, depth)) return;
-        if (target !== E.GL_TEXTURE_3D) throw unsupported('glTexImage3D target', target);
+        if (this.proxyImage(target, level, border, width, height, depth)) {
+            return;
+        }
+        if (target !== E.GL_TEXTURE_3D) {
+            throw unsupported('glTexImage3D target', target);
+        }
         this.texImage(target, level, internalformat, width, height, depth, border, format, type, pixels);
     }
 
     // 742 jaggl/OpenGL.glGetTexImage(IIII[B)V, glGetTexImageub(IIII[BI)V and glGetTexImagei(IIII[II)V.
     glGetTexImage(target: number, level: number, format: number, type: number, out: Uint8Array): void {
         const cube = isCubeFace(target);
-        if (!cube && target !== E.GL_TEXTURE_1D && target !== E.GL_TEXTURE_2D && target !== E.GL_TEXTURE_3D) return this.state.setError(E.GL_INVALID_ENUM);
-        if (level < 0) return this.state.setError(E.GL_INVALID_VALUE);
+        if (!cube && target !== E.GL_TEXTURE_1D && target !== E.GL_TEXTURE_2D && target !== E.GL_TEXTURE_3D) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
+        if (level < 0) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
         const texture = this.boundTexture(cube ? E.GL_TEXTURE_CUBE_MAP : target as TextureTarget);
         const face = cube ? cubeFaceIndex(target) : 0;
         const img = texture.images[face].get(level);
-        if (!img) return;
+        if (!img) {
+            return;
+        }
         let bytes = img.data;
         if (bytes === null) {
             this.drawFramebuffer?.flushUi();
             const resident = img.detached?.texture ?? texture.gpu;
-            if (!resident) return this.state.setError(E.GL_INVALID_OPERATION);
+            if (!resident) {
+                return this.state.setError(E.GL_INVALID_OPERATION);
+            }
             bytes = readTextureBytes(this.requireHost().gpu, resident, img.detached ? 0 : level,
                 img.detached ? 0 : face, img.width, img.height, img.depth, bytesPerTexel(img.base, img.internalFormat));
         }
         const error = packTextureImage(img, bytes, format, type, this.state.pixelStore, out, target === E.GL_TEXTURE_3D);
-        if (error) this.state.setError(error);
+        if (error) {
+            this.state.setError(error);
+        }
     }
 
     // 742 jaggl/OpenGL.glCompressedTexImage2Dub(IIIIIII[BI)V (EXT_texture_compression_s3tc).
     glCompressedTexImage2Dub(target: number, level: number, format: number, width: number, height: number, border: number, size: number, data: Int8Array | null, offset: number): void {
         const block = s3tcBlockBytes(format);
         const cube = isCubeFace(target);
-        if (!block || (!cube && target !== E.GL_TEXTURE_2D)) return this.state.setError(E.GL_INVALID_ENUM);
+        if (!block || (!cube && target !== E.GL_TEXTURE_2D)) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
         const bytes = Math.ceil(width / 4) * Math.ceil(height / 4) * block;
         if (level < 0 || border !== 0 || width < 0 || height < 0 || (cube && width !== height) ||
-            size !== bytes || offset < 0 || (data !== null && bytes > data.length - offset)) return this.state.setError(E.GL_INVALID_VALUE);
+            size !== bytes || offset < 0 || (data !== null && bytes > data.length - offset)) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
         const source = data === null ? new Uint8Array(bytes) : new Uint8Array(data.buffer, data.byteOffset + offset, bytes);
-        const image: LevelImage = { width, height, depth: 1, border, internalFormat: format,
+        const image: LevelImage = {
+            width, height, depth: 1, border, internalFormat: format,
             base: format === E.GL_COMPRESSED_RGB_S3TC_DXT1_EXT ? E.GL_RGB : E.GL_RGBA,
-            data: decodeS3tc(format, width, height, source) };
+            data: decodeS3tc(format, width, height, source)
+        };
         this.emit(() => this.setBoundImage(cube ? E.GL_TEXTURE_CUBE_MAP : E.GL_TEXTURE_2D, cube ? cubeFaceIndex(target) : 0, level, image));
     }
 
     /** GL_ARB_texture_float storage usable for linear sampling and framebuffer blending on this device. */
     private textureStorageFormat(format: number): number {
-        if (format !== E.GL_RGBA32F_ARB) return format;
+        if (format !== E.GL_RGBA32F_ARB) {
+            return format;
+        }
         const features = this.host?.gpu.device.features;
         return features?.has('float32-filterable') && features.has('float32-blendable') ? format : E.GL_RGBA16F;
     }
@@ -2507,9 +3068,13 @@ export default class WebGpuGL implements GL {
     private texImage(target: number, level: number, internalformat: number, width: number, height: number, depth: number, border: number, format: number, type: number, pixels: Buffer | null): void {
         const base = baseFormat(internalformat);
         const hdr = isFloatFormat(internalformat);
-        if (hdr ? format !== E.GL_RGBA || (type !== E.GL_FLOAT && type !== E.GL_HALF_FLOAT && type !== E.GL_UNSIGNED_BYTE) : type !== E.GL_UNSIGNED_BYTE) throw unsupported('texture pixel type', type);
+        if (hdr ? format !== E.GL_RGBA || (type !== E.GL_FLOAT && type !== E.GL_HALF_FLOAT && type !== E.GL_UNSIGNED_BYTE) : type !== E.GL_UNSIGNED_BYTE) {
+            throw unsupported('texture pixel type', type);
+        }
         const components = componentCount(format);
-        if (border !== 0) throw unsupported('texture border', border);
+        if (border !== 0) {
+            throw unsupported('texture border', border);
+        }
         if (level < 0 || width < 0 || height < 0 || depth < 0 || (isCubeFace(target) && width !== height)) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
@@ -2527,7 +3092,9 @@ export default class WebGpuGL implements GL {
         if (!hdr && source !== null && this.compiling === null && this.host !== null && target === E.GL_TEXTURE_2D && level === 0 && format === base && base !== E.GL_RGB) {
             const stride = width * components;
             if ((unpack.rowLength === 0 || unpack.rowLength === width) && unpack.skipRows === 0 && unpack.skipPixels === 0 && stride % unpack.alignment === 0 && source.length >= stride * height) {
-                if (this.boundTexture(E.GL_TEXTURE_2D).updateResident2D(this.host.gpu, width, height, internalformat, stride, source)) return;
+                if (this.boundTexture(E.GL_TEXTURE_2D).updateResident2D(this.host.gpu, width, height, internalformat, stride, source)) {
+                    return;
+                }
             }
         }
         const storage = this.textureStorageFormat(internalformat);
@@ -2537,7 +3104,9 @@ export default class WebGpuGL implements GL {
         } else if (source === null) {
             data = new Uint8Array(width * height * depth * bytesPerTexel(base, internalformat));
             if (base === E.GL_RGB) {
-                for (let i = 3; i < data.length; i += 4) data[i] = 0xff;
+                for (let i = 3; i < data.length; i += 4) {
+                    data[i] = 0xff;
+                }
             }
         } else {
             data = convertPixels(unpackImage(source, width, height, depth, components, unpack), format, base);
@@ -2553,12 +3122,6 @@ export default class WebGpuGL implements GL {
             });
         }
     }
-
-    // ---- GL_ARB_shader_objects / GL_ARB_fragment_shader (ShaderObjects.ts) ---------------------------------------
-
-    private readonly glslObjects = new Map<bigint, GlslShader | GlslProgram>();
-    private nextGlslObject = 1n;
-    private glslCurrent: GlslProgram | null = null;
 
     /** The GLSL program in use, when it linked: immediate draws run its fragment shader. */
     get glslProgram(): GlslProgram | null {
@@ -2593,8 +3156,11 @@ export default class WebGpuGL implements GL {
 
     glShaderSourceARB(shader: bigint, source: string): void {
         const object = this.glslShader(shader);
-        if (object === null) this.state.setError(E.GL_INVALID_OPERATION);
-        else object.source = source;
+        if (object === null) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        } else {
+            object.source = source;
+        }
     }
 
     glShaderSourceRawARB(shader: bigint, source: Uint8Array | Int8Array): void {
@@ -2603,8 +3169,11 @@ export default class WebGpuGL implements GL {
 
     glCompileShaderARB(shader: bigint): void {
         const object = this.glslShader(shader);
-        if (object === null) this.state.setError(E.GL_INVALID_OPERATION);
-        else object.compile();
+        if (object === null) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        } else {
+            object.compile();
+        }
     }
 
     glCreateProgramObjectARB(): bigint {
@@ -2616,8 +3185,11 @@ export default class WebGpuGL implements GL {
     glAttachObjectARB(program: bigint, shader: bigint): void {
         const p = this.glslProgramObject(program),
             s = this.glslShader(shader);
-        if (p === null || s === null) this.state.setError(E.GL_INVALID_OPERATION);
-        else p.shaders.add(s);
+        if (p === null || s === null) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        } else {
+            p.shaders.add(s);
+        }
     }
 
     glDetachObjectARB(program: bigint, shader: bigint): void {
@@ -2628,14 +3200,20 @@ export default class WebGpuGL implements GL {
             return;
         }
         p.shaders.delete(s);
-        if (s.deleted && ![...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(s))) this.glslObjects.delete(shader);
+        if (s.deleted && ![...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(s))) {
+            this.glslObjects.delete(shader);
+        }
     }
 
     // 742 jaggl/OpenGL.glBindAttribLocation(IILjava/lang/String;)V. Bindings take effect at link time.
     glBindAttribLocation(id: number, index: number, name: string): void {
         const program = this.glslProgramObject(BigInt(id));
-        if (!program || name.startsWith('gl_')) return this.state.setError(E.GL_INVALID_OPERATION);
-        if (index < 0 || index >= this.state.genericArrays.length) return this.state.setError(E.GL_INVALID_VALUE);
+        if (!program || name.startsWith('gl_')) {
+            return this.state.setError(E.GL_INVALID_OPERATION);
+        }
+        if (index < 0 || index >= this.state.genericArrays.length) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
         program.attributeBindings.set(name, index);
     }
 
@@ -2651,28 +3229,45 @@ export default class WebGpuGL implements GL {
 
     glLinkProgramARB(program: bigint): void {
         const p = this.glslProgramObject(program);
-        if (p === null) this.state.setError(E.GL_INVALID_OPERATION);
-        else p.link();
+        if (p === null) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        } else {
+            p.link();
+        }
     }
 
     glUseProgramObjectARB(program: bigint): void {
         const next = this.glslProgramObject(program);
-        if (program !== 0n && !next?.linked) return this.state.setError(E.GL_INVALID_OPERATION);
+        if (program !== 0n && !next?.linked) {
+            return this.state.setError(E.GL_INVALID_OPERATION);
+        }
         const old = this.glslCurrent;
         this.glslCurrent = next;
-        if (old?.deleted && old !== next) this.glDeleteObjectARB(old.handle);
+        if (old?.deleted && old !== next) {
+            this.glDeleteObjectARB(old.handle);
+        }
     }
 
     glDeleteObjectARB(obj: bigint): void {
         const object = this.glslObjects.get(obj);
-        if (object === undefined) return;
+        if (object === undefined) {
+            return;
+        }
         object.deleted = true;
         // GL keeps an object in use (the current program, a shader still attached) until it is released.
-        if (object === this.glslCurrent) return;
-        if (object instanceof GlslShader && [...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(object))) return;
+        if (object === this.glslCurrent) {
+            return;
+        }
+        if (object instanceof GlslShader && [...this.glslObjects.values()].some(o => o instanceof GlslProgram && o.shaders.has(object))) {
+            return;
+        }
         this.glslObjects.delete(obj);
         if (object instanceof GlslProgram) {
-            for (const shader of object.shaders) if (shader.deleted) this.glDeleteObjectARB(shader.handle);
+            for (const shader of object.shaders) {
+                if (shader.deleted) {
+                    this.glDeleteObjectARB(shader.handle);
+                }
+            }
             object.shaders.clear();
         }
     }
@@ -2680,7 +3275,9 @@ export default class WebGpuGL implements GL {
     // OpenGL 2.0 core object queries/deletion distinguish shader and program names.
     validShaderObject(id: number, program: boolean): boolean {
         const obj = this.glslObjects.get(BigInt(id));
-        if (obj && (obj instanceof GlslProgram) === program) return true;
+        if (obj && (obj instanceof GlslProgram) === program) {
+            return true;
+        }
         this.state.setError(obj ? E.GL_INVALID_OPERATION : E.GL_INVALID_VALUE);
         return false;
     }
@@ -2731,13 +3328,21 @@ export default class WebGpuGL implements GL {
     }
 
     glGetInfoLogARB(obj: bigint, maxLength: GLsizei, length: Int32Array | null, lengthOffset: number, infoLog: Uint8Array | Int8Array, infoLogOffset: number): void {
-        if (maxLength < 0) return this.state.setError(E.GL_INVALID_VALUE);
+        if (maxLength < 0) {
+            return this.state.setError(E.GL_INVALID_VALUE);
+        }
         const object = this.glslObjects.get(obj);
         const log = object?.log ?? '';
         const n = Math.max(0, Math.min(log.length, maxLength - 1));
-        for (let i = 0; i < n; i++) infoLog[infoLogOffset + i] = log.charCodeAt(i) & 0xff;
-        if (maxLength > 0) infoLog[infoLogOffset + n] = 0;
-        if (length !== null) length[lengthOffset] = n;
+        for (let i = 0; i < n; i++) {
+            infoLog[infoLogOffset + i] = log.charCodeAt(i) & 0xff;
+        }
+        if (maxLength > 0) {
+            infoLog[infoLogOffset + n] = 0;
+        }
+        if (length !== null) {
+            length[lengthOffset] = n;
+        }
     }
 
     glGetUniformLocationARB(program: bigint, name: string): number {
@@ -2750,7 +3355,9 @@ export default class WebGpuGL implements GL {
     }
 
     private glslUniform(location: number, x: number, y?: number, z?: number, w?: number): void {
-        if (location === -1) return;
+        if (location === -1) {
+            return;
+        }
         if (this.glslCurrent === null) {
             this.state.setError(E.GL_INVALID_OPERATION);
             return;
@@ -2760,18 +3367,24 @@ export default class WebGpuGL implements GL {
     }
 
     private glslUniformMatrix(location: number, columns: number, count: number, transpose: boolean, value: Float32Array, offset: number): void {
-        if (location === -1) return;
+        if (location === -1) {
+            return;
+        }
         if (this.glslCurrent === null) {
             this.state.setError(E.GL_INVALID_OPERATION);
             return;
         }
-        if (!this.glslCurrent.setUniformMatrix(location, columns, count, transpose, value, offset)) this.state.setError(E.GL_INVALID_OPERATION);
+        if (!this.glslCurrent.setUniformMatrix(location, columns, count, transpose, value, offset)) {
+            this.state.setError(E.GL_INVALID_OPERATION);
+        }
         this.state.uniformRevision++;
     }
 
     // 742 jaggl/OpenGL.glUniform{1,2,3,4}fv(II[FI)V, offset in floats.
     glUniformfv(location: number, width: number, count: number, value: Float32Array, offset: number): void {
-        if (location === -1) return;
+        if (location === -1) {
+            return;
+        }
         if (this.glslCurrent?.setUniformVectors(location, width, count, value, offset)) {
             this.state.uniformRevision++;
         } else if (count < 0 || offset < 0 || count * width > value.length - offset) {
@@ -2813,17 +3426,6 @@ export default class WebGpuGL implements GL {
         this.glslUniformMatrix(location, 2, count, transpose, value, offset);
     }
 
-    // ---- GL_EXT_framebuffer_object --------------------------------------------------------------------------------
-
-    private readonly framebuffers = new Map<number, FramebufferObject>();
-    private readonly renderbuffers = new Map<number, RenderbufferObject>();
-    private nextFramebuffer = 1;
-    private nextRenderbuffer = 1;
-    private drawFramebuffer: FramebufferObject | null = null;
-    private readFramebuffer: FramebufferObject | null = null;
-    private boundRenderbuffer: RenderbufferObject | null = null;
-    private drawableTargets: (() => SurfaceTargets) | null = null;
-
     glGenFramebuffersEXT(n: GLsizei, framebuffers: Int32Array, offset: number): void {
         for (let i = 0; i < n; i++) {
             const name = this.nextFramebuffer++;
@@ -2840,7 +3442,9 @@ export default class WebGpuGL implements GL {
         window.flushUi();
         const size = { width: window.logicalWidth, height: window.logicalHeight, level: 0, layer: 0 };
         const src = this.readFramebuffer ? this.readFramebuffer.readSource(gpu) : { ...size, texture: window.resolved() };
-        if (!src) return false;
+        if (!src) {
+            return false;
+        }
         // D3D9 resolves a whole multisampled surface into an equally sized single-sample texture.
         // Keep its storage on the source's pixel grid so post-processing can sample every resolved texel.
         if (src.texture.sampleCount > 1 && sx === 0 && sy === 0 && dx === 0 && dy === 0 &&
@@ -2849,7 +3453,9 @@ export default class WebGpuGL implements GL {
             if (attachment && 'texture' in attachment && attachment.level === 0 && attachment.texture.target === E.GL_TEXTURE_2D &&
                 attachment.texture.images[0].size === 1) {
                 const image = attachment.texture.baseImage();
-                if (image?.width === dw && image.height === dh) attachment.texture.setRenderScale(src.texture.width / sw, src.texture.height / sh);
+                if (image?.width === dw && image.height === dh) {
+                    attachment.texture.setRenderScale(src.texture.width / sw, src.texture.height / sh);
+                }
             }
         }
         const dst = this.drawFramebuffer ? this.drawFramebuffer.drawDestination(gpu) : { ...size, texture: window.backTexture };
@@ -2868,10 +3474,16 @@ export default class WebGpuGL implements GL {
     glDeleteFramebuffersEXT(n: GLsizei, framebuffers: Int32Array, offset: number): void {
         for (let i = 0; i < n; i++) {
             const fbo = this.framebuffers.get(framebuffers[offset + i]);
-            if (fbo === undefined) continue;
+            if (fbo === undefined) {
+                continue;
+            }
             // Deleting a bound framebuffer binds the window in its place.
-            if (fbo === this.drawFramebuffer) this.drawFramebuffer = null;
-            if (fbo === this.readFramebuffer) this.readFramebuffer = null;
+            if (fbo === this.drawFramebuffer) {
+                this.drawFramebuffer = null;
+            }
+            if (fbo === this.readFramebuffer) {
+                this.readFramebuffer = null;
+            }
             this.host?.gpu.endPass();
             fbo.destroy(this.host?.gpu ?? null);
             this.framebuffers.delete(fbo.name);
@@ -2893,10 +3505,14 @@ export default class WebGpuGL implements GL {
         }
         if (target !== E.GL_READ_FRAMEBUFFER_EXT) {
             // 2D drawn into a supersampled framebuffer object's UI layer lands in its attachments before they are used.
-            if (this.drawFramebuffer !== fbo) this.drawFramebuffer?.flushUi();
+            if (this.drawFramebuffer !== fbo) {
+                this.drawFramebuffer?.flushUi();
+            }
             this.drawFramebuffer = fbo;
         }
-        if (target !== E.GL_DRAW_FRAMEBUFFER_EXT) this.readFramebuffer = fbo;
+        if (target !== E.GL_DRAW_FRAMEBUFFER_EXT) {
+            this.readFramebuffer = fbo;
+        }
     }
 
     /** The window's display scale (rs-lazarus supersampling): its storage size over its GL size. */
@@ -2909,7 +3525,9 @@ export default class WebGpuGL implements GL {
     // (GLPostProcessing's capture), so they are stored at the window's display scale and drawn into like the window.
     supersampleRenderTarget(texture: GLuint): void {
         const object = this.textures.get(texture);
-        if (object === undefined) return;
+        if (object === undefined) {
+            return;
+        }
         const scale = this.windowScale();
         object.setRenderScale(scale.x, scale.y);
     }
@@ -2921,10 +3539,15 @@ export default class WebGpuGL implements GL {
     private setAttachment(fbo: FramebufferObject, attachment: number, value: Attachment | null): boolean {
         fbo.flushUi();
         const index = FramebufferObject.attachmentIndex(attachment);
-        if (index >= 0) fbo.color[index] = value;
-        else if (attachment === E.GL_DEPTH_ATTACHMENT_EXT) fbo.depth = value;
-        else if (attachment === E.GL_STENCIL_ATTACHMENT_EXT) return value === null;
-        else return false;
+        if (index >= 0) {
+            fbo.color[index] = value;
+        } else if (attachment === E.GL_DEPTH_ATTACHMENT_EXT) {
+            fbo.depth = value;
+        } else if (attachment === E.GL_STENCIL_ATTACHMENT_EXT) {
+            return value === null;
+        } else {
+            return false;
+        }
         return true;
     }
 
@@ -2944,7 +3567,9 @@ export default class WebGpuGL implements GL {
             value = { texture: object, face: isCubeFace(textarget) ? cubeFaceIndex(textarget) : 0, level };
         }
         this.host?.gpu.endPass();
-        if (!this.setAttachment(fbo, attachment, value)) throw unsupported('glFramebufferTexture2DEXT attachment', attachment);
+        if (!this.setAttachment(fbo, attachment, value)) {
+            throw unsupported('glFramebufferTexture2DEXT attachment', attachment);
+        }
     }
 
     // 3D attachments (GLNormalMapGenerator's water normal volume) need GLSL the driver does not recognise.
@@ -2964,7 +3589,9 @@ export default class WebGpuGL implements GL {
             return;
         }
         this.host?.gpu.endPass();
-        if (!this.setAttachment(fbo, attachment, rb === null ? null : { renderbuffer: rb })) throw unsupported('glFramebufferRenderbufferEXT attachment', attachment);
+        if (!this.setAttachment(fbo, attachment, rb === null ? null : { renderbuffer: rb })) {
+            throw unsupported('glFramebufferRenderbufferEXT attachment', attachment);
+        }
     }
 
     glCheckFramebufferStatusEXT(target: GLenum): number {
@@ -2983,16 +3610,26 @@ export default class WebGpuGL implements GL {
     glDeleteRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array, offset: number): void {
         for (let i = 0; i < n; i++) {
             const rb = this.renderbuffers.get(renderbuffers[offset + i]);
-            if (rb === undefined) continue;
-            if (rb === this.boundRenderbuffer) this.boundRenderbuffer = null;
+            if (rb === undefined) {
+                continue;
+            }
+            if (rb === this.boundRenderbuffer) {
+                this.boundRenderbuffer = null;
+            }
             // GL detaches a deleted renderbuffer from the bound framebuffer objects.
             for (const fbo of [this.drawFramebuffer, this.readFramebuffer]) {
-                if (fbo === null) continue;
+                if (fbo === null) {
+                    continue;
+                }
                 for (let index = 0; index < fbo.color.length; index++) {
                     const a = fbo.color[index];
-                    if (a !== null && 'renderbuffer' in a && a.renderbuffer === rb) fbo.color[index] = null;
+                    if (a !== null && 'renderbuffer' in a && a.renderbuffer === rb) {
+                        fbo.color[index] = null;
+                    }
                 }
-                if (fbo.depth !== null && 'renderbuffer' in fbo.depth && fbo.depth.renderbuffer === rb) fbo.depth = null;
+                if (fbo.depth !== null && 'renderbuffer' in fbo.depth && fbo.depth.renderbuffer === rb) {
+                    fbo.depth = null;
+                }
             }
             this.host?.gpu.endPass();
             rb.destroy(this.host?.gpu ?? null);
@@ -3038,10 +3675,14 @@ export default class WebGpuGL implements GL {
     // With anti-aliasing on, GLPostProcessing draws the scene into a multisample framebuffer object and blits it into
     // the texture its bloom passes read. Framebuffer object to framebuffer object, unscaled, which is all it does.
     glBlitFramebufferEXT(srcX0: GLint, srcY0: GLint, srcX1: GLint, srcY1: GLint, dstX0: GLint, dstY0: GLint, dstX1: GLint, dstY1: GLint, mask: GLbitfield, filter: GLenum): void {
-        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT)) !== 0) throw unsupported('glBlitFramebufferEXT mask', mask);
+        if ((mask & ~(E.GL_COLOR_BUFFER_BIT | E.GL_DEPTH_BUFFER_BIT)) !== 0) {
+            throw unsupported('glBlitFramebufferEXT mask', mask);
+        }
         const width = srcX1 - srcX0,
             height = srcY1 - srcY0;
-        if (width < 0 || height < 0 || dstX1 - dstX0 !== width || dstY1 - dstY0 !== height) throw unsupported('glBlitFramebufferEXT scaled or mirrored width', width);
+        if (width < 0 || height < 0 || dstX1 - dstX0 !== width || dstY1 - dstY0 !== height) {
+            throw unsupported('glBlitFramebufferEXT scaled or mirrored width', width);
+        }
         this.emit(() => {
             if (filter !== E.GL_NEAREST && filter !== E.GL_LINEAR) {
                 this.state.setError(E.GL_INVALID_ENUM);
@@ -3053,27 +3694,37 @@ export default class WebGpuGL implements GL {
             }
             const read = this.readFramebuffer,
                 draw = this.drawFramebuffer;
-            if (read === null || draw === null) throw unsupported('glBlitFramebufferEXT window framebuffer', 0);
-            if (width === 0 || height === 0) return;
+            if (read === null || draw === null) {
+                throw unsupported('glBlitFramebufferEXT window framebuffer', 0);
+            }
+            if (width === 0 || height === 0) {
+                return;
+            }
             const gpu = this.requireHost().gpu;
             const scissor = (this.state.enabled.mask & ServerFlag.Scissor) !== 0 ? this.state.scissor : undefined;
             if ((mask & E.GL_COLOR_BUFFER_BIT) !== 0) {
                 // GL copies no colour when there is no read or draw buffer.
                 const source = read.readSource(gpu),
                     dest = draw.drawDestination(gpu);
-                if (source !== null && dest !== null) blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
+                if (source !== null && dest !== null) {
+                    blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
+                }
             }
             if ((mask & E.GL_DEPTH_BUFFER_BIT) !== 0) {
                 const source = read.depthImage(gpu),
                     dest = draw.depthImage(gpu);
-                if (source !== null && dest !== null) blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
+                if (source !== null && dest !== null) {
+                    blitRegion(gpu, source, dest, srcX0, srcY0, dstX0, dstY0, width, height, scissor);
+                }
             }
         });
     }
 
     // glGenerateMipmapEXT: the whole chain below the base level, filtered down on the GPU.
     glGenerateMipmapEXT(target: GLenum): void {
-        if (target !== E.GL_TEXTURE_2D && target !== E.GL_TEXTURE_CUBE_MAP && target !== E.GL_TEXTURE_3D) throw unsupported('glGenerateMipmapEXT target', target);
+        if (target !== E.GL_TEXTURE_2D && target !== E.GL_TEXTURE_CUBE_MAP && target !== E.GL_TEXTURE_3D) {
+            throw unsupported('glGenerateMipmapEXT target', target);
+        }
         const texture = this.boundTexture(target as TextureTarget);
         const base = texture.images[0].get(0);
         if (base === undefined || base.width === 0 || base.height === 0) {
@@ -3094,16 +3745,25 @@ export default class WebGpuGL implements GL {
         const gpu = this.requireHost().gpu;
         texture.renderAttachment = true;
         const realized = texture.realize(gpu, true);
-        if (is3d) generateMipmaps3d(gpu, realized, levels);
-        else generateMipmaps(gpu, realized, texture.images.length, levels);
+        if (is3d) {
+            generateMipmaps3d(gpu, realized, levels);
+        } else {
+            generateMipmaps(gpu, realized, texture.images.length, levels);
+        }
     }
 
     // glCopyTexImage2D (GL 1.1): a new level from a window region (the minimap floor, reflections).
     glCopyTexImage2D(target: GLenum, level: GLint, internalformat: GLenum, x: GLint, y: GLint, width: GLsizei, height: GLsizei, border: GLint): void {
-        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) throw unsupported('glCopyTexImage2D target', target);
-        if (border !== 0) throw unsupported('texture border', border);
+        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) {
+            throw unsupported('glCopyTexImage2D target', target);
+        }
+        if (border !== 0) {
+            throw unsupported('texture border', border);
+        }
         const base = baseFormat(internalformat);
-        if (base !== E.GL_RGBA && base !== E.GL_RGB) throw unsupported('glCopyTexImage2D internal format', internalformat);
+        if (base !== E.GL_RGBA && base !== E.GL_RGB) {
+            throw unsupported('glCopyTexImage2D internal format', internalformat);
+        }
         this.emit(() => {
             if (level < 0 || width < 0 || height < 0) {
                 this.state.setError(E.GL_INVALID_VALUE);
@@ -3120,7 +3780,9 @@ export default class WebGpuGL implements GL {
 
     // glCopyTexSubImage2D (GL 1.1).
     glCopyTexSubImage2D(target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
-        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) throw unsupported('glCopyTexSubImage2D target', target);
+        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) {
+            throw unsupported('glCopyTexSubImage2D target', target);
+        }
         this.emit(() => {
             const objTarget: TextureTarget = isCubeFace(target) ? E.GL_TEXTURE_CUBE_MAP : (target as TextureTarget);
             this.copyWindow(objTarget, isCubeFace(target) ? cubeFaceIndex(target) : 0, level, xoffset, yoffset, x, y, width, height);
@@ -3129,7 +3791,9 @@ export default class WebGpuGL implements GL {
 
     // GL 1.2: a read-buffer region into one slice of a 3D texture (GLNormalMapGenerator's water normal volume).
     glCopyTexSubImage3D(target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, zoffset: GLint, x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
-        if (target !== E.GL_TEXTURE_3D) throw unsupported('glCopyTexSubImage3D target', target);
+        if (target !== E.GL_TEXTURE_3D) {
+            throw unsupported('glCopyTexSubImage3D target', target);
+        }
         this.emit(() => this.copyWindow(E.GL_TEXTURE_3D, 0, level, xoffset, yoffset, x, y, width, height, zoffset));
     }
 
@@ -3144,8 +3808,12 @@ export default class WebGpuGL implements GL {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (image.base !== E.GL_RGBA && image.base !== E.GL_RGB) throw unsupported('glCopyTexSubImage2D base format', image.base);
-        if (width === 0 || height === 0) return;
+        if (image.base !== E.GL_RGBA && image.base !== E.GL_RGB) {
+            throw unsupported('glCopyTexSubImage2D base format', image.base);
+        }
+        if (width === 0 || height === 0) {
+            return;
+        }
         const host = this.requireHost();
         const source = this.readSource();
         if (source === null) {
@@ -3201,7 +3869,9 @@ export default class WebGpuGL implements GL {
     // copies the window through scale 0.5, bias 0.499).
     glPixelTransferf(pname: GLenum, param: GLfloat): void {
         const slot = PIXEL_TRANSFER.get(pname);
-        if (slot === undefined) throw unsupported('glPixelTransferf pname', pname);
+        if (slot === undefined) {
+            throw unsupported('glPixelTransferf pname', pname);
+        }
         const value = Math.fround(param);
         this.emit(() => {
             (slot < 4 ? this.state.pixelScale : this.state.pixelBias)[slot & 3] = value;
@@ -3210,13 +3880,19 @@ export default class WebGpuGL implements GL {
 
     // glReadPixels (GL 1.0): a synchronous readback through a canvas (PixelReadback), one pixel per GL pixel.
     glReadPixels(x: GLint, y: GLint, width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (format !== E.GL_BGRA && format !== E.GL_RGBA) throw unsupported('glReadPixels format', format);
-        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_UNSIGNED_INT_8_8_8_8_REV) throw unsupported('glReadPixels type', type);
+        if (format !== E.GL_BGRA && format !== E.GL_RGBA) {
+            throw unsupported('glReadPixels format', format);
+        }
+        if (type !== E.GL_UNSIGNED_BYTE && type !== E.GL_UNSIGNED_INT_8_8_8_8_REV) {
+            throw unsupported('glReadPixels type', type);
+        }
         if (width < 0 || height < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
         }
-        if (width === 0 || height === 0 || pixels === null) return;
+        if (width === 0 || height === 0 || pixels === null) {
+            return;
+        }
         const out = bufferByteView(pixels, pixels.position(), pixels.capacity());
         this.readPixelsInto(x, y, width, height, format, out);
     }
@@ -3254,19 +3930,25 @@ export default class WebGpuGL implements GL {
 
     // glTexSubImage2D (GL 1.1): jaggl's glTexSubImage2Di/ub/f update sprite, font and glyph textures in place.
     glTexSubImage2D(target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, width: GLsizei, height: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) throw unsupported('glTexSubImage2D target', target);
+        if (target !== E.GL_TEXTURE_2D && !isCubeFace(target)) {
+            throw unsupported('glTexSubImage2D target', target);
+        }
         this.texSubImage(target, level, xoffset, yoffset, 0, width, height, 1, format, type, pixels);
     }
 
     // glTexSubImage3D (GL 1.2).
     glTexSubImage3D(target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, zoffset: GLint, width: GLsizei, height: GLsizei, depth: GLsizei, format: GLenum, type: GLenum, pixels: Buffer | null): void {
-        if (target !== E.GL_TEXTURE_3D) throw unsupported('glTexSubImage3D target', target);
+        if (target !== E.GL_TEXTURE_3D) {
+            throw unsupported('glTexSubImage3D target', target);
+        }
         this.texSubImage(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
     }
 
     private texSubImage(target: number, level: number, x: number, y: number, z: number, width: number, height: number, depth: number, format: number, type: number, pixels: Buffer | null): void {
         const scalarBytes = type === E.GL_HALF_FLOAT ? 2 : type === E.GL_FLOAT ? 4 : 1;
-        if (type !== E.GL_UNSIGNED_BYTE && (scalarBytes === 1 || format !== E.GL_RGBA)) throw unsupported('texture pixel type', type);
+        if (type !== E.GL_UNSIGNED_BYTE && (scalarBytes === 1 || format !== E.GL_RGBA)) {
+            throw unsupported('texture pixel type', type);
+        }
         if (pixels === null || width < 0 || height < 0 || depth < 0) {
             this.state.setError(E.GL_INVALID_VALUE);
             return;
@@ -3285,46 +3967,67 @@ export default class WebGpuGL implements GL {
         const apply = (): void => {
             const texture = this.boundTexture(objTarget);
             const image = texture.images[face].get(level);
-            if (!image) return this.state.setError(E.GL_INVALID_OPERATION);
+            if (!image) {
+                return this.state.setError(E.GL_INVALID_OPERATION);
+            }
             const base = image.base, hdr = isFloatFormat(image.internalFormat);
-            if (scalarBytes > 1 && !hdr) return this.state.setError(E.GL_INVALID_OPERATION);
+            if (scalarBytes > 1 && !hdr) {
+                return this.state.setError(E.GL_INVALID_OPERATION);
+            }
             // Matching formats already have the GPU layout, except GL_RGB which uses opaque RGBA storage.
             const converted = format === base && base !== E.GL_RGB ? packed : convertPixels(new Uint8Array(packed), format, base);
             const nativeType = image.internalFormat === E.GL_RGBA32F_ARB ? E.GL_FLOAT : E.GL_HALF_FLOAT;
             const texels = hdr && type !== nativeType
                 ? unpackFloatRgba(converted, width, height, depth, { alignment: 1, rowLength: 0, skipRows: 0, skipPixels: 0 }, type, image.internalFormat) : converted;
             const error = texture.subImage(this.host?.gpu ?? null, face, level, x, y, z, width, height, depth, texels);
-            if (error !== 0) this.state.setError(error);
+            if (error !== 0) {
+                this.state.setError(error);
+            }
         };
-        if (this.compiling === null) apply();
-        else this.pushCompiled(apply);
+        if (this.compiling === null) {
+            apply();
+        } else {
+            this.pushCompiled(apply);
+        }
     }
 
     // javax.media.opengl.GL.glTexParameteri(III)V
     glTexParameteri(target: GLenum, pname: GLenum, param: GLint): void {
         this.checkTexParameter(target, pname, param);
-        if (this.compiling === null) this.boundTexture(target as TextureTarget).setParameter(pname, param);
-        else this.pushCompiled(() => this.boundTexture(target as TextureTarget).setParameter(pname, param));
+        if (this.compiling === null) {
+            this.boundTexture(target as TextureTarget).setParameter(pname, param);
+        } else {
+            this.pushCompiled(() => this.boundTexture(target as TextureTarget).setParameter(pname, param));
+        }
     }
 
     // javax.media.opengl.GL.glTranslatef(FFF)V
     glTranslatef(x: GLfloat, y: GLfloat, z: GLfloat): void {
-        if (this.compiling === null) this.state.translate(x, y, z);
-        else this.pushCompiled(this.state.translate.bind(this.state, x, y, z));
+        if (this.compiling === null) {
+            this.state.translate(x, y, z);
+        } else {
+            this.pushCompiled(this.state.translate.bind(this.state, x, y, z));
+        }
     }
 
     private recordFastVertex(xx: number, yy: number, zz: number): void {
         const c = this.compiling;
-        if (c === null) return;
+        if (c === null) {
+            return;
+        }
         const f = c.fast;
-        if (f === null || f === undefined) return;
+        if (f === null || f === undefined) {
+            return;
+        }
         if (f.stage !== 1) {
             c.fast = null;
             return;
         }
         f.vertices.push(xx, yy, zz, f.pendingTex ? f.curS : 0, f.pendingTex ? f.curT : 0);
         f.hasVertexTex.push(f.pendingTex ? 1 : 0);
-        if (!f.pendingTex) f.allTexCoords = false;
+        if (!f.pendingTex) {
+            f.allTexCoords = false;
+        }
     }
 
     // javax.media.opengl.GL.glVertex2f(FF)V
@@ -3359,11 +4062,17 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glVertexPointer(IIILjava/nio/Buffer;)V
     glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
+
     // javax.media.opengl.GL.glVertexPointer(IIIJ)V
     glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr_buffer_offset: bigint): void;
+
     glVertexPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null | bigint): void {
-        if (size !== 2 && size !== 3 && size !== 4) throw unsupported('glVertexPointer size', size);
-        if (type !== E.GL_FLOAT) throw unsupported('glVertexPointer type', type);
+        if (size !== 2 && size !== 3 && size !== 4) {
+            throw unsupported('glVertexPointer size', size);
+        }
+        if (type !== E.GL_FLOAT) {
+            throw unsupported('glVertexPointer type', type);
+        }
         this.setPointer(this.state.vertexArray, size, type, stride, ptr);
     }
 
@@ -3375,7 +4084,9 @@ export default class WebGpuGL implements GL {
         const vp = this.state.viewport;
         const nx = x + this.captureDx;
         const ny = y + this.captureDy;
-        if (vp[0] === nx && vp[1] === ny && vp[2] === width && vp[3] === height) return;
+        if (vp[0] === nx && vp[1] === ny && vp[2] === width && vp[3] === height) {
+            return;
+        }
         vp[0] = nx;
         vp[1] = ny;
         vp[2] = width;
@@ -3385,8 +4096,11 @@ export default class WebGpuGL implements GL {
 
     // javax.media.opengl.GL.glViewport(IIII)V
     glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
-        if (this.compiling === null) this.setViewport(x, y, width, height);
-        else this.pushCompiled(() => this.setViewport(x, y, width, height));
+        if (this.compiling === null) {
+            this.setViewport(x, y, width, height);
+        } else {
+            this.pushCompiled(() => this.setViewport(x, y, width, height));
+        }
     }
 
     // javax.media.opengl.GL.isExtensionAvailable(Ljava/lang/String;)Z

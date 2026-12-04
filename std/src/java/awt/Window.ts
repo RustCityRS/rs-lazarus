@@ -4,13 +4,17 @@ import type { WindowListener } from './event/WindowListener';
 // java.awt.Window
 export class Window extends Container {
     // java.awt.Window.addWindowListener(Ljava/awt/event/WindowListener;)V
-    addWindowListener(_l: WindowListener | null): void {}
+    addWindowListener(_l: WindowListener | null): void {
+    }
     // java.awt.Window.show()V
-    show(): void {}
+    show(): void {
+    }
     // java.awt.Window.toFront()V
-    toFront(): void {}
+    toFront(): void {
+    }
     // java.awt.Window.pack()V
-    pack(): void {}
+    pack(): void {
+    }
     // java.awt.Component.setVisible(Z)V
     override setVisible(visible: boolean): void {
         // Do not toggle $canvas.hidden: the shared host canvas stays visible when a fullscreen

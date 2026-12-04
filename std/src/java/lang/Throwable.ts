@@ -7,7 +7,9 @@ export class Throwable extends globalThis.Error {
     // java.lang.Throwable.<init>(Ljava/lang/Throwable;)V
     constructor(message?: string | Throwable | null) {
         super(message?.toString());
-        if (message instanceof Throwable) this.jCause = message;
+        if (message instanceof Throwable) {
+            this.jCause = message;
+        }
         this.name = new.target.name;
     }
 

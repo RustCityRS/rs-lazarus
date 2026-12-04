@@ -4,7 +4,7 @@ import { ByteArrayInputStream } from '../../java/io/ByteArrayInputStream';
 import type { InputStream } from '../../java/io/InputStream';
 import { IOException } from '../../java/io/IOException';
 import { requireNonNull } from '../../jvm';
-import { ImageDecodeError, ImageWasm, isPng } from '../../natives/image';
+import { ImageFormat, ImageDecodeError, ImageWasm, isPng } from '../../natives/image';
 import { readPng } from './png';
 
 // The sprite decoder reads a grayscale raster as samples and a grayscale/alpha raster as pairs.
@@ -24,7 +24,7 @@ interface Decoded {
 }
 
 /** image-decode.wasm: zlib and the Independent JPEG Group's libjpeg 6b, which Java's reader uses. */
-function viaWasm(bytes: Uint8Array, format: 'png' | 'jpeg'): Decoded {
+function viaWasm(bytes: Uint8Array, format: ImageFormat): Decoded {
     try {
         const image = ImageWasm.decode(bytes, format, false);
         return { ...image, pixels: new Int32Array(image.data.buffer) };
@@ -35,8 +35,8 @@ function viaWasm(bytes: Uint8Array, format: 'png' | 'jpeg'): Decoded {
 }
 
 /** The TypeScript decoders, the same pixels, until the module has loaded. */
-function viaTypeScript(bytes: Uint8Array, format: 'png' | 'jpeg'): Decoded {
-    if (format === 'png') return { ...readPng(bytes)!, components: 0 };
+function viaTypeScript(bytes: Uint8Array, format: ImageFormat): Decoded {
+    if (format === ImageFormat.Png) return { ...readPng(bytes)!, components: 0 };
     let jpeg;
     try {
         jpeg = decodeJpeg(bytes);
@@ -56,14 +56,30 @@ function viaTypeScript(bytes: Uint8Array, format: 'png' | 'jpeg'): Decoded {
 // Synchronous, and so not among lazarus-hierarchy's blocking JDK calls: an awaited read would make
 // every caller async, and 742 decodes textures and sprites from inside its draw calls.
 export class ImageIO {
+    private static useCache = true;
+
+    // javax.imageio.ImageIO.setUseCache(Z)V
+    static setUseCache(useCache: boolean): void {
+        this.useCache = useCache;
+    }
+
+    // javax.imageio.ImageIO.getUseCache()Z
+    static getUseCache(): boolean {
+        return this.useCache;
+    }
+
     // javax.imageio.ImageIO.read(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;
     // Only a byte array can be read without waiting; the clients' callers pass a ByteArrayInputStream.
     static read(stream: InputStream | null): BufferedImage | null {
         const input = requireNonNull(stream);
-        if (!(input instanceof ByteArrayInputStream)) throw new IOException('ImageIO.read reads only a ByteArrayInputStream synchronously');
+        if (!(input instanceof ByteArrayInputStream)) {
+            throw new IOException('ImageIO.read reads only a ByteArrayInputStream synchronously');
+        }
         const bytes = input.readAllRemainingSync();
-        if (!bytes.length) return null;
-        const format = isPng(bytes) ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpeg' : null;
+        if (!bytes.length) {
+            return null;
+        }
+        const format = isPng(bytes) ? ImageFormat.Png : bytes[0] === 0xff && bytes[1] === 0xd8 ? ImageFormat.Jpeg : null;
         if (format === null) {
             // Java also has GIF and BMP readers; no client reads those through ImageIO.
             if ((bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) || (bytes[0] === 0x42 && bytes[1] === 0x4d)) {
@@ -72,7 +88,7 @@ export class ImageIO {
             return null; // no reader for this format
         }
         const image = ImageWasm.isLoaded() ? viaWasm(bytes, format) : viaTypeScript(bytes, format);
-        const type = format === 'png' ? pngType(bytes) : image.components === 1 ? 10 : 1;
+        const type = format === ImageFormat.Png ? pngType(bytes) : image.components === 1 ? 10 : 1;
         const result = new BufferedImage(image.width, image.height, type);
         result.setRGB(0, 0, image.width, image.height, image.pixels, 0, image.width);
         return result;

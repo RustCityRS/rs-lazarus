@@ -26,7 +26,7 @@ import { NullPointerException } from '../java/lang/NullPointerException';
 import { OutOfMemoryError } from '../java/lang/OutOfMemoryError';
 import { RuntimeException } from '../java/lang/RuntimeException';
 import { System } from '../java/lang/System';
-import { ObjectOps } from './object';
+import { ObjectOps } from '.';
 
 /** A method name for native callers; the tuple form lists the parameters the decompiler kept. */
 export type JniMethodName = string | readonly [string, readonly number[]];
@@ -74,7 +74,8 @@ export function registerJniClass(ctor: object, name: string, info: JniClassInfo)
 
 /** A class native code asked for by name that the client does not define (e.g. an exception). */
 class ClassToken {
-    constructor(readonly name: string) {}
+    constructor(readonly name: string) {
+    }
 }
 
 function classNameOf(cls: unknown): string {
@@ -397,10 +398,13 @@ export class JniLibrary {
     private exportTable: Record<string, unknown> = {};
     env = 0;
 
-    private constructor(readonly name: string) {}
+    private constructor(readonly name: string) {
+    }
 
     get memory(): WebAssembly.Memory {
-        if (this.exportsRef === null) throw new Error(`JNI library ${this.name} is not instantiated`);
+        if (this.exportsRef === null) {
+            throw new Error(`JNI library ${this.name} is not instantiated`);
+        }
         return this.exportsRef.memory;
     }
 
@@ -418,7 +422,9 @@ export class JniLibrary {
     readCString(ptr: number): string {
         const bytes = new Uint8Array(this.memory.buffer);
         let end = ptr;
-        while (end < bytes.length && bytes[end] !== 0) end++;
+        while (end < bytes.length && bytes[end] !== 0) {
+            end++;
+        }
         return new TextDecoder().decode(bytes.subarray(ptr, end));
     }
 
@@ -433,11 +439,17 @@ export class JniLibrary {
         extraImports: (lib: JniLibrary) => WebAssembly.Imports = () => ({}),
     ): Promise<JniLibrary | null> {
         const existing = libraries.get(name);
-        if (existing !== undefined) return existing;
-        if (typeof WebAssembly === 'undefined') return null;
+        if (existing !== undefined) {
+            return existing;
+        }
+        if (typeof WebAssembly === 'undefined') {
+            return null;
+        }
         try {
             const bytes = await wasmBytes(url);
-            if (bytes === null) return null;
+            if (bytes === null) {
+                return null;
+            }
             const module = await WebAssembly.compile(bytes);
             return await JniLibrary.instantiate(name, module, extraImports);
         } catch (e) {
@@ -770,16 +782,20 @@ const methodIdCache = new Map<string, number>();
 
 // findMember's answers by class, kind and key: the walk up the class's supertypes runs once per member.
 // Only found members are kept (a class's table is registered with the class, before any of its objects).
-const memberCache = new Map<keyof JniClassInfo, WeakMap<object, Map<string, unknown>>>();
+const enum MemberKind {
+    Field,
+    Method,
+}
+
+const memberCache = [
+    new WeakMap<object, Map<string, unknown>>(),
+    new WeakMap<object, Map<string, unknown>>(),
+];
 
 /** Walks `cls` and its superclasses for a registered member; null when none declares it. */
-function findMember(cls: unknown, kind: keyof JniClassInfo, key: string): unknown {
+function findMember(cls: unknown, kind: MemberKind, key: string): unknown {
     if (typeof cls !== 'function') return null;
-    let byClass = memberCache.get(kind);
-    if (byClass === undefined) {
-        byClass = new WeakMap();
-        memberCache.set(kind, byClass);
-    }
+    const byClass = memberCache[kind];
     let members = byClass.get(cls);
     if (members === undefined) {
         members = new Map();
@@ -792,10 +808,11 @@ function findMember(cls: unknown, kind: keyof JniClassInfo, key: string): unknow
     return found;
 }
 
-function findMemberUncached(cls: unknown, kind: keyof JniClassInfo, key: string): unknown {
+function findMemberUncached(cls: unknown, kind: MemberKind, key: string): unknown {
     let cur: unknown = cls;
     while (typeof cur === 'function') {
-        const table = registered.get(cur)?.info[kind] as Readonly<Record<string, unknown>> | undefined;
+        const info = registered.get(cur)?.info;
+        const table = kind === MemberKind.Field ? info?.fields : info?.methods;
         if (table !== undefined && Object.prototype.hasOwnProperty.call(table, key)) return table[key];
         cur = Object.getPrototypeOf(cur);
     }
@@ -807,7 +824,7 @@ function fieldId(cls: unknown, name: string, sig: string): number {
     const cacheKey = `${classNameOf(cls)}|${key}`;
     const cached = fieldIdCache.get(cacheKey);
     if (cached !== undefined) return cached;
-    const field = resolveField(findMember(cls, 'fields', key), sig);
+    const field = resolveField(findMember(cls, MemberKind.Field, key), sig);
     if (field === null) {
         setPending(new JavaError(`NoSuchFieldError: ${classNameOf(cls)}.${name}`));
         return 0;
@@ -823,7 +840,7 @@ function methodId(cls: unknown, name: string, sig: string): number {
     const cacheKey = `${classNameOf(cls)}|${key}`;
     const cached = methodIdCache.get(cacheKey);
     if (cached !== undefined) return cached;
-    const entry = findMember(cls, 'methods', key) as JniMethodName | null;
+    const entry = findMember(cls, MemberKind.Method, key) as JniMethodName | null;
     if (entry === null) {
         setPending(new JavaError(`NoSuchMethodError: ${classNameOf(cls)}.${name}${sig}`));
         return 0;
@@ -850,10 +867,10 @@ function classOf(obj: unknown): unknown {
 // What JNI code reaches through GetFieldID / GetMethodID, by JVM name and descriptor, so that a
 // library implemented in TypeScript sees the client's members however the mapping names them.
 
-function memberProp(obj: object, kind: 'fields' | 'methods', key: string): JniMethodName {
+function memberProp(obj: object, kind: MemberKind, key: string): JniMethodName {
     const entry = findMember(classOf(obj), kind, key) as JniMethodName | null;
     if (entry === null) {
-        const what = kind === 'fields' ? 'NoSuchFieldError' : 'NoSuchMethodError';
+        const what = kind === MemberKind.Field ? 'NoSuchFieldError' : 'NoSuchMethodError';
         throw new JavaError(`${what}: ${classNameOf(classOf(obj))}.${key}`);
     }
     return entry;
@@ -861,14 +878,14 @@ function memberProp(obj: object, kind: 'fields' | 'methods', key: string): JniMe
 
 /** Reads instance field `name:descriptor` of `obj` as its JVM bits, e.g. `jniGetField(buffer, 'a:J')`. */
 export function jniGetField<T = unknown>(obj: object, field: string): T {
-    const entry = memberProp(obj, 'fields', field) as JniFieldName;
+    const entry = memberProp(obj, MemberKind.Field, field) as JniFieldName;
     const target = obj as Record<string, unknown>;
     return (typeof entry === 'string' ? target[entry] : scaleField(target[entry[0]], entry[1])) as T;
 }
 
 /** Writes instance field `name:descriptor` of `obj` from its JVM bits. */
 export function jniSetField(obj: object, field: string, value: unknown): void {
-    const entry = memberProp(obj, 'fields', field) as JniFieldName;
+    const entry = memberProp(obj, MemberKind.Field, field) as JniFieldName;
     const target = obj as Record<string, unknown>;
     if (typeof entry === 'string') target[entry] = value;
     else target[entry[0]] = scaleField(value, entry[2]);
@@ -876,7 +893,7 @@ export function jniSetField(obj: object, field: string, value: unknown): void {
 
 /** Calls instance method `name(params)ret` of `obj` with every Java argument. */
 export function jniCallMethod(obj: object, method: string, ...args: unknown[]): unknown {
-    const entry = memberProp(obj, 'methods', method);
+    const entry = memberProp(obj, MemberKind.Method, method);
     const prop = typeof entry === 'string' ? entry : entry[0];
     const callArgs = typeof entry === 'string' ? args : entry[1].map((i) => args[i]);
     return ((obj as Record<string, unknown>)[prop] as (...a: unknown[]) => unknown).apply(obj, callArgs);
@@ -1090,7 +1107,7 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
         let prop = byClass.get(cls);
         if (prop === undefined) {
             const [name, sig] = boundMember(lib, lib.readCString(namePtr), 'J', true);
-            prop = resolveField(findMember(cls, 'fields', `${name}:${sig}`), sig);
+            prop = resolveField(findMember(cls, MemberKind.Field, `${name}:${sig}`), sig);
             byClass.set(cls, prop);
         }
         if (prop === null) {

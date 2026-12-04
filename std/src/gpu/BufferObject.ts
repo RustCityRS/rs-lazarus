@@ -8,8 +8,7 @@
 // (destroyed after submit). Otherwise it writes in place.
 
 import { GLX as E } from './GlEnums';
-import type GpuDevice from './GpuDevice';
-import { type BufferSlice, poolBucketSize } from './GpuDevice';
+import { type default as GpuDevice, type BufferSlice, poolBucketSize } from './GpuDevice';
 import { ShadowGridImage } from './ShadowGridImage';
 
 interface SharedGpuBuffer {
@@ -40,7 +39,9 @@ class BufferCompactor {
         // A dictionary needs at least one byte per word plus its first palette entry.
         if (packed === null || packed.length + 160 >= (count + 4) * 0.85) {
             const store = this.compactWords(raw, packed);
-            if (store) return store;
+            if (store) {
+                return store;
+            }
         }
         return packed !== null && packed.length + 160 < raw.length * 0.85 ? { packed: packed.slice() } : raw;
     }
@@ -60,12 +61,16 @@ class BufferCompactor {
             let index = this.slots[slot] - 1;
             // Raw bytes remain valid for unusually long collision chains.
             for (let probes = 0; index >= 0 && this.words[index] !== word; probes++) {
-                if (probes === 32) return null;
+                if (probes === 32) {
+                    return null;
+                }
                 slot = (slot + 1) & mask;
                 index = this.slots[slot] - 1;
             }
             if (index < 0) {
-                if (size === maxEntries) return null;
+                if (size === maxEntries) {
+                    return null;
+                }
                 this.words[size] = word;
                 index = size++;
                 this.slots[slot] = size;
@@ -74,7 +79,9 @@ class BufferCompactor {
         }
         const narrow = size <= 256;
         const bytes = size * 4 + count * (narrow ? 1 : 2);
-        if (bytes > maxBytes || (packed !== null && packed.length + 160 < bytes * 0.85)) return null;
+        if (bytes > maxBytes || (packed !== null && packed.length + 160 < bytes * 0.85)) {
+            return null;
+        }
         const indices = narrow ? new Uint8Array(this.indices.subarray(0, count)) : this.indices.slice(0, count);
         return { dictionary: this.words.slice(0, size), indices };
     }
@@ -113,7 +120,9 @@ class StaticStore {
     // index scans and full dedup comparisons without reconstructing the byte array.
     compact(workspace: BufferCompactor): void {
         const raw = this.storage;
-        if (!(raw instanceof Uint8Array)) return;
+        if (!(raw instanceof Uint8Array)) {
+            return;
+        }
         this.storage = workspace.compact(raw, this.vertexOnly);
         // The original upload was copied into this store. Release its backing only
         // after a smaller representation owns all bytes and no caller has kept a view.
@@ -123,9 +132,15 @@ class StaticStore {
     }
 
     matches(source: Uint8Array, key2?: number): boolean {
-        if (this.byteLength !== source.length) return false;
-        if (key2 !== undefined && this.key2 !== key2) return false;
-        if (this.storage instanceof ShadowGridImage) return this.storage.matches(source);
+        if (this.byteLength !== source.length) {
+            return false;
+        }
+        if (key2 !== undefined && this.key2 !== key2) {
+            return false;
+        }
+        if (this.storage instanceof ShadowGridImage) {
+            return this.storage.matches(source);
+        }
         const storage = 'packed' in this.storage ? this.bytes() : this.storage;
         if (storage instanceof Uint8Array) {
             const len = source.length;
@@ -135,18 +150,24 @@ class StaticStore {
                 const s32 = new Uint32Array(source.buffer, source.byteOffset, words);
                 const t32 = new Uint32Array(storage.buffer, storage.byteOffset, words);
                 for (let w = 0; w < words; w++) {
-                    if (s32[w] !== t32[w]) return false;
+                    if (s32[w] !== t32[w]) {
+                        return false;
+                    }
                 }
                 i = words << 2;
             }
             for (; i < len; i++) {
-                if (source[i] !== storage[i]) return false;
+                if (source[i] !== storage[i]) {
+                    return false;
+                }
             }
         } else {
             const { dictionary, indices } = storage;
             const view = new DataView(source.buffer, source.byteOffset, source.length);
             for (let i = 0; i < indices.length; i++) {
-                if (view.getUint32(i * 4, true) !== dictionary[indices[i]]) return false;
+                if (view.getUint32(i * 4, true) !== dictionary[indices[i]]) {
+                    return false;
+                }
             }
         }
         return true;
@@ -156,24 +177,36 @@ class StaticStore {
         this.vertexOnly = false;
         // A former vertex source now needs synchronous arbitrary index ranges. Decode it
         // once; subsequent uncached ranges can scan it without repeated decompression.
-        if ('packed' in this.storage) this.storage = this.bytes();
-        if (!('dictionary' in this.storage) || !Number.isSafeInteger(offset) || (offset & 3) !== 0 || offset < 0 || !Number.isSafeInteger(count) || count < 0 || offset + count * 4 > this.byteLength) return undefined;
+        if ('packed' in this.storage) {
+            this.storage = this.bytes();
+        }
+        if (!('dictionary' in this.storage) || !Number.isSafeInteger(offset) || (offset & 3) !== 0 || offset < 0 || !Number.isSafeInteger(count) || count < 0 || offset + count * 4 > this.byteLength) {
+            return undefined;
+        }
         const { dictionary, indices } = this.storage;
         const start = offset / 4;
         let highest = -1;
-        for (let i = start; i < start + count; i++) highest = Math.max(highest, dictionary[indices[i]]);
+        for (let i = start; i < start + count; i++) {
+            highest = Math.max(highest, dictionary[indices[i]]);
+        }
         return highest;
     }
 
     bytes(): Uint8Array<ArrayBuffer> {
-        if (this.storage instanceof Uint8Array) this.rawEscaped = true;
+        if (this.storage instanceof Uint8Array) {
+            this.rawEscaped = true;
+        }
         return this.borrowBytes();
     }
 
     // Only for a synchronous upload or index scan. A retained view must go through bytes().
     borrowBytes(): Uint8Array<ArrayBuffer> {
-        if (this.storage instanceof Uint8Array) return this.storage;
-        if (this.storage instanceof ShadowGridImage) return this.storage.bytes();
+        if (this.storage instanceof Uint8Array) {
+            return this.storage;
+        }
+        if (this.storage instanceof ShadowGridImage) {
+            return this.storage.bytes();
+        }
         if ('packed' in this.storage) {
             const out = new Uint8Array(this.byteLength);
             out.set(this.storage.packed.subarray(0, out.length));
@@ -182,7 +215,9 @@ class StaticStore {
         const { dictionary, indices } = this.storage;
         const bytes = new Uint8Array(this.byteLength);
         const view = new DataView(bytes.buffer);
-        for (let i = 0; i < indices.length; i++) view.setUint32(i * 4, dictionary[indices[i]], true);
+        for (let i = 0; i < indices.length; i++) {
+            view.setUint32(i * 4, dictionary[indices[i]], true);
+        }
         return bytes;
     }
 
@@ -198,8 +233,12 @@ class StaticStore {
     }
 
     get retainedByteLength(): number {
-        if (this.storage instanceof ShadowGridImage) return this.storage.retainedByteLength;
-        if ('packed' in this.storage) return this.storage.packed.byteLength;
+        if (this.storage instanceof ShadowGridImage) {
+            return this.storage.retainedByteLength;
+        }
+        if ('packed' in this.storage) {
+            return this.storage.packed.byteLength;
+        }
         return this.storage instanceof Uint8Array ? this.storage.byteLength : this.storage.dictionary.byteLength + this.storage.indices.byteLength;
     }
 }
@@ -209,19 +248,10 @@ class StaticStore {
 // select a bucket; only a full byte comparison permits sharing.
 export class StaticBufferStores {
     private readonly buckets = new Map<number, StaticStore[]>();
-
     private readonly pending = new Set<StaticStore>();
     private idleCallback?: number;
     // Adjacent idle callbacks can reuse the scratch. The loaded scene never pins it across GC.
     private workspace?: WeakRef<BufferCompactor>;
-
-    queueCompaction(entry: StaticStore): void {
-        if (entry.considered || entry.byteLength < 512 || entry.byteLength > idleByteBudget || (entry.byteLength & 3) !== 0 || typeof requestIdleCallback !== 'function' || typeof cancelIdleCallback !== 'function') return;
-        entry.considered = true;
-        this.pending.add(entry);
-        if (this.idleCallback === undefined) this.idleCallback = requestIdleCallback(this.compactIdle);
-    }
-
     // Keep each idle slice bounded to a small byte/time budget so DEFLATE compaction never
     // overruns into an active 20 ms game frame during camera rotation.
     private readonly compactIdle = (deadline: IdleDeadline): void => {
@@ -229,8 +259,12 @@ export class StaticBufferStores {
         let budget = idleTickBudget;
         let workspace = this.workspace?.deref();
         for (const entry of this.pending) {
-            if (deadline.timeRemaining() < 8) break;
-            if (entry.byteLength > budget && budget < idleTickBudget) break;
+            if (deadline.timeRemaining() < 8) {
+                break;
+            }
+            if (entry.byteLength > budget && budget < idleTickBudget) {
+                break;
+            }
             this.pending.delete(entry);
             budget -= entry.byteLength;
             if (!workspace) {
@@ -238,10 +272,25 @@ export class StaticBufferStores {
                 this.workspace = new WeakRef(workspace);
             }
             entry.compact(workspace);
-            if (entry.byteLength >= 4096 || budget <= 0) break;
+            if (entry.byteLength >= 4096 || budget <= 0) {
+                break;
+            }
         }
-        if (this.pending.size !== 0) this.idleCallback = requestIdleCallback(this.compactIdle);
+        if (this.pending.size !== 0) {
+            this.idleCallback = requestIdleCallback(this.compactIdle);
+        }
     };
+
+    queueCompaction(entry: StaticStore): void {
+        if (entry.considered || entry.byteLength < 512 || entry.byteLength > idleByteBudget || (entry.byteLength & 3) !== 0 || typeof requestIdleCallback !== 'function' || typeof cancelIdleCallback !== 'function') {
+            return;
+        }
+        entry.considered = true;
+        this.pending.add(entry);
+        if (this.idleCallback === undefined) {
+            this.idleCallback = requestIdleCallback(this.compactIdle);
+        }
+    }
 
     expose(entry: StaticStore): Uint8Array<ArrayBuffer> {
         this.removePending(entry);
@@ -284,12 +333,19 @@ export class StaticBufferStores {
     }
 
     release(entry: StaticStore): void {
-        if (--entry.owners !== 0) return;
+        if (--entry.owners !== 0) {
+            return;
+        }
         this.removePending(entry);
         const bucket = this.buckets.get(entry.key);
-        if (!bucket) return;
-        if (bucket.length === 1) this.buckets.delete(entry.key);
-        else bucket.splice(bucket.indexOf(entry), 1);
+        if (!bucket) {
+            return;
+        }
+        if (bucket.length === 1) {
+            this.buckets.delete(entry.key);
+        } else {
+            bucket.splice(bucket.indexOf(entry), 1);
+        }
     }
 }
 
@@ -300,22 +356,6 @@ export class BufferObject {
     private raw: Uint8Array<ArrayBuffer> = emptyBytes;
     private rawBacking: Uint8Array<ArrayBuffer> = emptyBytes;
     private rawEscaped = false;
-
-    get byteLength(): number {
-        return this.store?.byteLength ?? this.raw.byteLength;
-    }
-
-    // This name's physical CPU store. Multiple names can share it.
-    get retainedByteLength(): number {
-        return this.store?.retainedByteLength ?? this.raw.byteLength;
-    }
-
-    get data(): Uint8Array<ArrayBuffer> {
-        if (this.store && this.stores) return this.stores.expose(this.store);
-        this.rawEscaped = true;
-        this.rawBacking = emptyBytes;
-        return this.raw;
-    }
     usage = 0;
     deleted = false;
     version = 0;
@@ -323,27 +363,6 @@ export class BufferObject {
     private sharedGpu?: SharedGpuBuffer;
     private indexVersion = -1;
     private maxIndices?: Map<number, { count: number; indexBytes: number; highest: number }>;
-
-    // Only client-vertex or repacked attributes require a CPU scan. Static element ranges repeat
-    // across animation frames; both BufferDataARB and BufferSubDataARB advance the store version.
-    highestIndex(offset: number, count: number, indexBytes = 4): number {
-        const ranges = (this.maxIndices ??= new Map());
-        if (this.indexVersion !== this.version) {
-            ranges.clear();
-            this.indexVersion = this.version;
-        }
-        const previous = ranges.get(offset);
-        if (previous?.count === count && previous.indexBytes === indexBytes) return previous.highest;
-        let highest = indexBytes === 4 ? this.store?.highest(offset, count) : undefined;
-        if (highest === undefined) {
-            const data = this.store?.borrowBytes() ?? this.raw;
-            const view = new DataView(data.buffer, data.byteOffset + offset, count * indexBytes);
-            highest = -1;
-            for (let i = 0; i < count; i++) highest = Math.max(highest, indexBytes === 2 ? view.getUint16(i * 2, true) : view.getUint32(i * 4, true));
-        }
-        ranges.set(offset, { count, indexBytes, highest });
-        return highest;
-    }
     gpu: GPUBuffer | null = null;
     gpuVersion = -1;
     private gpuDevice: GpuDevice | null = null;
@@ -364,6 +383,49 @@ export class BufferObject {
         this.name = name;
     }
 
+    get byteLength(): number {
+        return this.store?.byteLength ?? this.raw.byteLength;
+    }
+
+    // This name's physical CPU store. Multiple names can share it.
+    get retainedByteLength(): number {
+        return this.store?.retainedByteLength ?? this.raw.byteLength;
+    }
+
+    get data(): Uint8Array<ArrayBuffer> {
+        if (this.store && this.stores) {
+            return this.stores.expose(this.store);
+        }
+        this.rawEscaped = true;
+        this.rawBacking = emptyBytes;
+        return this.raw;
+    }
+
+    // Only client-vertex or repacked attributes require a CPU scan. Static element ranges repeat
+    // across animation frames; both BufferDataARB and BufferSubDataARB advance the store version.
+    highestIndex(offset: number, count: number, indexBytes = 4): number {
+        const ranges = (this.maxIndices ??= new Map());
+        if (this.indexVersion !== this.version) {
+            ranges.clear();
+            this.indexVersion = this.version;
+        }
+        const previous = ranges.get(offset);
+        if (previous?.count === count && previous.indexBytes === indexBytes) {
+            return previous.highest;
+        }
+        let highest = indexBytes === 4 ? this.store?.highest(offset, count) : undefined;
+        if (highest === undefined) {
+            const data = this.store?.borrowBytes() ?? this.raw;
+            const view = new DataView(data.buffer, data.byteOffset + offset, count * indexBytes);
+            highest = -1;
+            for (let i = 0; i < count; i++) {
+                highest = Math.max(highest, indexBytes === 2 ? view.getUint16(i * 2, true) : view.getUint32(i * 4, true));
+            }
+        }
+        ranges.set(offset, { count, indexBytes, highest });
+        return highest;
+    }
+
     // glBufferDataARB: a new store of `size` bytes, initialized from src (or zero when src is null).
     setData(size: number, src: Uint8Array | null, usage: number, target: number = E.GL_ELEMENT_ARRAY_BUFFER): void {
         let store: StaticStore | undefined, data: Uint8Array<ArrayBuffer>;
@@ -375,17 +437,24 @@ export class BufferObject {
             this.rawEscaped = false;
         } else if (!this.rawEscaped && this.store === undefined && size <= this.rawBacking.length) {
             data = size === this.raw.length ? this.raw : this.rawBacking.subarray(0, size);
-            if (src !== null) data.set(src.length === size ? src : src.subarray(0, size));
-            else data.fill(0);
+            if (src !== null) {
+                data.set(src.length === size ? src : src.subarray(0, size));
+            } else {
+                data.fill(0);
+            }
         } else {
             const capacity = usage !== E.GL_STATIC_DRAW && this.rawBacking.length > 0 && size <= 65536 ? Math.max(size, Math.min(65536, this.rawBacking.length * 2)) : size;
             const backing = new Uint8Array(capacity);
             this.rawBacking = backing;
             data = capacity === size ? backing : backing.subarray(0, size);
             this.rawEscaped = false;
-            if (src !== null) data.set(src.length === size ? src : src.subarray(0, size));
+            if (src !== null) {
+                data.set(src.length === size ? src : src.subarray(0, size));
+            }
         }
-        if (this.store) this.stores?.release(this.store);
+        if (this.store) {
+            this.stores?.release(this.store);
+        }
         this.store = store;
         this.raw = data;
         this.usage = usage;
@@ -428,7 +497,9 @@ export class BufferObject {
         const epoch = gpu.epoch;
         if (this.gpu !== null && this.gpuVersion === this.version && (this.gpuDevice === null || this.gpuDevice === gpu)) {
             this.usedEpoch = epoch;
-            if (this.sharedGpu) this.sharedGpu.usedEpoch = epoch;
+            if (this.sharedGpu) {
+                this.sharedGpu.usedEpoch = epoch;
+            }
             if (out !== undefined) {
                 out.buffer = this.gpu;
                 out.offset = 0;
@@ -471,7 +542,9 @@ export class BufferObject {
         if (streamable) {
             const staged = gpu.stageBufferData(data, out, align);
             if (staged !== null) {
-                if (renamed) this.renames++;
+                if (renamed) {
+                    this.renames++;
+                }
                 if (this.usage !== E.GL_STATIC_DRAW && this.gpu !== null) {
                     this.releaseGpu(retire);
                 }
@@ -491,17 +564,23 @@ export class BufferObject {
                 this.sharedGpu.users = 0;
                 this.sharedGpu = undefined;
             } else {
-                if (this.usedEpoch === epoch) this.renames++;
+                if (this.usedEpoch === epoch) {
+                    this.renames++;
+                }
                 this.releaseGpu(retire);
             }
         }
         const padded = size === data.length ? data : new Uint8Array(size);
-        if (padded !== data) padded.set(data);
+        if (padded !== data) {
+            padded.set(data);
+        }
         const hasPool = typeof gpu.acquireBuffer === 'function';
         const desiredSize = hasPool && size <= MAX_POOL_BUFFER_SIZE ? poolBucketSize(size) : size;
         let target = this.gpu;
         if (target !== null && (this.gpuDevice !== gpu || target.size < size || target.size > desiredSize || this.usedEpoch === epoch)) {
-            if (this.usedEpoch === epoch) this.renames++;
+            if (this.usedEpoch === epoch) {
+                this.renames++;
+            }
             retire(target);
             target = null;
         }
@@ -537,7 +616,9 @@ export class BufferObject {
     realize(device: GPUDevice, epoch: number, retire: (old: GPUBuffer) => void): GPUBuffer {
         if (this.gpu !== null && this.gpuVersion === this.version) {
             this.usedEpoch = epoch;
-            if (this.sharedGpu) this.sharedGpu.usedEpoch = epoch;
+            if (this.sharedGpu) {
+                this.sharedGpu.usedEpoch = epoch;
+            }
             return this.gpu;
         }
         const resident = this.store?.resident;
@@ -562,17 +643,23 @@ export class BufferObject {
                 this.sharedGpu.users = 0;
                 this.sharedGpu = undefined;
             } else {
-                if (this.usedEpoch === epoch) this.renames++;
+                if (this.usedEpoch === epoch) {
+                    this.renames++;
+                }
                 this.releaseGpu(retire);
             }
         }
         const data = this.store?.borrowBytes() ?? this.raw;
         const size = Math.max(4, (data.length + 3) & ~3);
         const padded = size === data.length ? data : new Uint8Array(size);
-        if (padded !== data) padded.set(data);
+        if (padded !== data) {
+            padded.set(data);
+        }
         let target = this.gpu;
         if (target !== null && (target.size !== size || this.usedEpoch === epoch)) {
-            if (this.usedEpoch === epoch) this.renames++;
+            if (this.usedEpoch === epoch) {
+                this.renames++;
+            }
             retire(target);
             target = null;
         }
@@ -596,7 +683,9 @@ export class BufferObject {
 
     destroy(retire: (old: GPUBuffer) => void): void {
         this.deleted = true;
-        if (this.store) this.stores?.release(this.store);
+        if (this.store) {
+            this.stores?.release(this.store);
+        }
         this.store = undefined;
         this.raw = emptyBytes;
         this.rawBacking = emptyBytes;

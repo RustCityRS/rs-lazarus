@@ -7,6 +7,66 @@ const CHAR_CHUNK_SIZE = 8192;
 
 // java.lang.String
 export const StringOps = {
+    // java.lang.String.hashCode()I
+    hashCode(text: string | null): number {
+        const value = requireNonNull(text);
+        let hash = 0;
+        for (let i = 0; i < value.length; i++) {
+            hash = (Math.imul(hash, 31) + value.charCodeAt(i)) | 0;
+        }
+        return hash;
+    },
+    // java.lang.String.isEmpty()Z
+    isEmpty(text: string | null): boolean {
+        return requireNonNull(text).length === 0;
+},
+    // java.lang.String.getChars(II[CI)V
+    getChars(text: string | null, start: number, end: number, dest: Uint16Array | null, offset: number): void {
+        const source = requireNonNull(text);
+        if (start < 0 || end > source.length || start > end) {
+            throw new StringIndexOutOfBoundsException();
+}
+        const array = requireNonNull(dest);
+        if (offset < 0 || end - start > array.length - offset) {
+            throw new RangeError('ArrayIndexOutOfBoundsException');
+}
+        for (let i = start; i < end; i++) {
+            array[offset++] = source.charCodeAt(i);
+}
+    },
+    // java.lang.String.format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
+    format(pattern: string | null, args: unknown[] | null): string {
+        let next = 0;
+        return requireNonNull(pattern).replace(/%(?:(\d+)\$)?([%nsd])/g, (_, position: string | undefined, conversion: string) => {
+            if (conversion === '%') {
+                return '%';
+}
+            if (conversion === 'n') {
+                return '\n';
+}
+            const index = position === undefined ? next++ : Number(position) - 1;
+            if (args !== null && index >= args.length) {
+                throw new RangeError('MissingFormatArgumentException');
+}
+            return String(args?.[index] ?? null);
+        });
+    },
+    // java.lang.String.replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    replaceAll(text: string | null, pattern: string | null, replacement: string | null): string {
+        const source = requireNonNull(text), regex = new RegExp(requireNonNull(pattern), 'g'), sub = requireNonNull(replacement);
+        if (!/[\\$]/.test(sub)) {
+            return source.replace(regex, () => sub);
+}
+        return source.replace(regex, (...match) => sub.replace(/\\(.)|\$(\d+)/g, (_, escaped, group) => {
+            if (escaped !== undefined) {
+                return escaped;
+}
+            if (Number(group) >= match.length - 2) {
+                throw new RangeError('No such group');
+}
+            return match[Number(group)] ?? '';
+        }));
+    },
     // java.lang.String.<init>()V
     empty(): string {
         return '';
@@ -154,7 +214,11 @@ export const StringOps = {
         return requireNonNull(s).substring(beginIndex | 0, endIndex | 0);
     },
     // java.lang.String.replace(CC)Ljava/lang/String;
-    replace(s: string | null, oldChar: number, newChar: number): string {
+    // java.lang.String.replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
+    replace(s: string | null, oldChar: number | { toString(): string } | null, newChar: number | { toString(): string } | null): string {
+        if (typeof oldChar !== 'number' || typeof newChar !== 'number') {
+            return requireNonNull(s).replaceAll(requireNonNull(oldChar).toString(), () => requireNonNull(newChar).toString());
+}
         return requireNonNull(s).replaceAll(
             String.fromCharCode(oldChar & 0xffff),
             String.fromCharCode(newChar & 0xffff),

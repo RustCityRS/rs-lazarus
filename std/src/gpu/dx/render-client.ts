@@ -1,5 +1,6 @@
-import { growRenderReply } from '../worker/connection';
-import { renderWorkerOverlay, type BrowserGlCanvas } from '../index';
+import { ShaderStage } from '../TranslatedProgram';
+import { RenderBackend, RenderCommand, growRenderReply } from '../worker/connection';
+import { renderWorkerOverlay, type BrowserGlCanvas } from '..';
 import { DIRECT3D_PIXEL_CONSTANTS, DIRECT3D_VERTEX_CONSTANTS } from './Direct3DShader';
 import type { ScriptClass, ScriptNative } from '../../jvm/jni';
 import * as memory from '../../natives/memory';
@@ -11,16 +12,26 @@ import { deviceContextSignature, peerDeclarationOp, peerLightOp, renderOps, type
 import { packLight, packVertexElements, presentParameters, returnBackBufferSize, type RenderMessage } from './render-protocol';
 import { Control, RenderWriter } from './render-ring';
 import {
+    TextureKind,
     D3D_OK, D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, textureDescription, textureFormat,
     lockTextureRegion, renderTargetFormat, surfaceRectFits, textureTransferBytes, unlockTextureRegion, updateTextureLevel,
-    GeometryWrites, type LightStruct, type Lock, type LockBufferStruct, type SurfaceKind, type TextureDescription, type TextureLock, type VertexElement,
+    GeometryWrites, type LightStruct, type Lock, type LockBufferStruct, SurfaceKind, type TextureDescription, type TextureLock, type VertexElement,
 } from '../../natives/jagdx/resources';
 
 const FIRST_HANDLE = 0x40000000n;
 type Args = ArrayLike<any>; // Same order as ScriptNative, including the declaring class in slot zero.
 
+const enum ResourceKind {
+    Device,
+    Buffer,
+    Surface,
+    Texture,
+    Chain,
+    Object,
+}
+
 interface Device {
-    kind: 'device';
+    kind: ResourceKind.Device;
     overlay: BrowserGlCanvas;
     back: bigint;
     windowDepth: bigint;
@@ -30,7 +41,7 @@ interface Device {
     samples: number;
 }
 interface BufferMirror {
-    kind: 'buffer';
+    kind: ResourceKind.Buffer;
     device: bigint;
     size: number;
     dynamic: boolean;
@@ -40,7 +51,7 @@ interface BufferMirror {
     writes: GeometryWrites;
 }
 interface Surface {
-    kind: 'surface';
+    kind: ResourceKind.Surface;
     device: bigint;
     surfaceKind: SurfaceKind;
     width: number;
@@ -50,8 +61,8 @@ interface Surface {
     level: number;
     samples: number;
 }
-type Resource = Device | BufferMirror | Surface | { kind: 'texture'; device: bigint; desc: TextureDescription; locks?: Map<number, TextureLock> }
-    | { kind: 'chain'; device: bigint; additional: bigint } | { kind: 'object' };
+type Resource = Device | BufferMirror | Surface | { kind: ResourceKind.Texture; device: bigint; desc: TextureDescription; locks?: Map<number, TextureLock> }
+    | { kind: ResourceKind.Chain; device: bigint; additional: bigint } | { kind: ResourceKind.Object };
 type Entry = Resource & { refs: number };
 
 /** The synchronous Java side of jagdx. Both COM bindings submit to the same worker device and resource table. */
@@ -64,7 +75,8 @@ export class RenderClient {
     private enabled = true;
 
     /** Owns the page handles, synchronous COM mirrors and shared link for one applet. */
-    constructor(private readonly worker: Worker, readonly writer: RenderWriter, private reply: SharedArrayBuffer) {}
+    constructor(private readonly worker: Worker, readonly writer: RenderWriter, private reply: SharedArrayBuffer) {
+    }
 
     /** Links static handles and jaclib instance peers to the worker that owns their device. */
     bindings(): Record<string, ScriptClass> {
@@ -73,18 +85,24 @@ export class RenderClient {
             const natives = { ...binding.natives };
             classes[owner] = { natives, resolve: binding.resolve };
             for (const op of renderOps) {
-                if (op.owner !== owner || op === peerDeclarationOp || op === peerLightOp) continue;
+                if (op.owner !== owner || op === peerDeclarationOp || op === peerLightOp) {
+                    continue;
+                }
                 const original = jagdxNative(owner, op.name, op.descriptor);
                 const client = this;
                 const remote = this.link(op);
-                natives[op.name + op.descriptor] = function (_cls, handle) {
+                natives[op.name + op.descriptor] = function(_cls, handle) {
                     if (owner === 'jagdx/D3DLIGHT' && client.enabled) {
                         const value = Reflect.apply(original, null, arguments);
                         client.writer.send(op, op.name === 'Create' ? Number(value) : 0, arguments);
-                        if (op.name === 'Destroy') client.writer.forget(Number(handle));
+                        if (op.name === 'Destroy') {
+                            client.writer.forget(Number(handle));
+                        }
                         return value;
                     }
-                    if (handle >= FIRST_HANDLE) return remote(arguments);
+                    if (handle >= FIRST_HANDLE) {
+                        return remote(arguments);
+                    }
                     return Reflect.apply(original, null, arguments);
                 };
             }
@@ -99,7 +117,9 @@ export class RenderClient {
 
     /** Assigns an opaque Java long in a range disjoint from the page's jaclib peers. */
     private reserve(resource: Resource, refs = 1): bigint {
-        if (this.nextHandle > 0x7fffffffn) throw new Error('jagdx render handles exhausted');
+        if (this.nextHandle > 0x7fffffffn) {
+            throw new Error('jagdx render handles exhausted');
+        }
         const id = this.nextHandle++;
         this.resources.set(id, Object.assign(resource, { refs }));
         return id;
@@ -107,44 +127,56 @@ export class RenderClient {
 
     /** IDirect3DDevice9 owns its implicit swap chain and holds another reference to each bound surface. */
     private windowSurfaces(device: bigint, d: Device, width: number, height: number): void {
-        const surface = (surfaceKind: SurfaceKind) => this.reserve({ kind: 'surface', surfaceKind, device, width, height, format: 21, parent: 0n, level: 0, samples: d.samples }, 2);
-        d.color = d.back = surface('window');
-        d.depth = d.windowDepth = surface('depth');
+        const surface = (surfaceKind: SurfaceKind) => this.reserve({ kind: ResourceKind.Surface, surfaceKind, device, width, height, format: 21, parent: 0n, level: 0, samples: d.samples }, 2);
+        d.color = d.back = surface(SurfaceKind.Window);
+        d.depth = d.windowDepth = surface(SurfaceKind.Depth);
         d.indices = 0n;
     }
 
     /** IDirect3D9::CreateDevice transfers a fresh overlay. Failure before exposing a handle allows local creation on a fresh canvas. */
     createDevice(canvas: object | null, params: object | null): bigint {
-        if (!this.enabled || !canvas) return 0n;
+        if (!this.enabled || !canvas) {
+            return 0n;
+        }
         const overlay = renderWorkerOverlay(canvas);
-        if (!overlay) return 0n;
-        const d: Device = { kind: 'device', overlay, back: 0n, windowDepth: 0n, color: 0n, depth: 0n, indices: 0n, samples: 1 };
+        if (!overlay) {
+            return 0n;
+        }
+        const d: Device = { kind: ResourceKind.Device, overlay, back: 0n, windowDepth: 0n, color: 0n, depth: 0n, indices: 0n, samples: 1 };
         const id = this.reserve(d);
         const sizes = new Int32Array(4);
         let attached = false;
         try {
-            if (!overlay.isDisplayable() || overlay.getWidth() <= 0 || overlay.getHeight() <= 0) return 0n;
+            if (!overlay.isDisplayable() || overlay.getWidth() <= 0 || overlay.getHeight() <= 0) {
+                return 0n;
+            }
             const offscreen = overlay.transfer((w, h, bw, bh) => {
-                if (sizes[0] === w && sizes[1] === h && sizes[2] === bw && sizes[3] === bh) return;
+                if (sizes[0] === w && sizes[1] === h && sizes[2] === bw && sizes[3] === bh) {
+                    return;
+                }
                 sizes.set([w, h, bw, bh]);
-                if (attached) this.writer.resize(Number(id), w, h, bw, bh);
+                if (attached) {
+                    this.writer.resize(Number(id), w, h, bw, bh);
+                }
             });
             const values = presentParameters(params, sizes[0], sizes[1]);
             d.samples = values && values[3] >= 2 ? 4 : 1;
             const ack = new Int32Array(new SharedArrayBuffer(4));
-            const message: RenderMessage = { t: 'attach', id: Number(id), canvas: offscreen, sizes, params: values, ack };
+            const message: RenderMessage = { t: RenderCommand.Attach, id: Number(id), canvas: offscreen, sizes, params: values, ack };
             this.worker.postMessage(message, [offscreen]);
             this.writer.ring.waitFor(() => Atomics.load(ack, 0) !== 0);
-            if (Atomics.load(ack, 0) < 0) return 0n;
+            if (Atomics.load(ack, 0) < 0) {
+                return 0n;
+            }
             this.windowSurfaces(id, d, sizes[0], sizes[1]);
             returnBackBufferSize(params, values);
-            overlay.identifyWorker('DirectX', this.writer.ring);
+            overlay.identifyWorker(RenderBackend.DirectX, this.writer.ring);
             attached = true;
             return id;
         } catch (error) {
             console.warn('[jagdx] render worker could not attach the canvas', error);
             // A startup timeout may leave a device in flight. Retire the worker if no other device is using it.
-            if (![...this.resources.values()].some(entry => entry !== d && entry.kind === 'device')) {
+            if (![...this.resources.values()].some(entry => entry !== d && entry.kind === ResourceKind.Device)) {
                 this.enabled = false;
                 this.worker.terminate();
             }
@@ -166,26 +198,50 @@ export class RenderClient {
     /** Frees the shadow allocation and aliases when the corresponding explicit or implicit COM reference reaches zero. */
     private drop(h: bigint): number {
         const r = this.resources.get(h);
-        if (!r) return 0;
-        if (--r.refs) return r.refs;
+        if (!r) {
+            return 0;
+        }
+        if (--r.refs) {
+            return r.refs;
+        }
         this.resources.delete(h);
         this.writer.forget(Number(h));
         switch (r.kind) {
-            case 'buffer': {
-                if (r.lock?.readOnly) memory.free(r.lock.address);
-                if (r.shadow) memory.free(r.shadow);
+            case ResourceKind.Buffer: {
+                if (r.lock?.readOnly) {
+                    memory.free(r.lock.address);
+                }
+                if (r.shadow) {
+                    memory.free(r.shadow);
+                }
                 const d = this.resources.get(r.device);
-                if (d?.kind === 'device' && d.indices === h) d.indices = 0n;
+                if (d?.kind === ResourceKind.Device && d.indices === h) {
+                    d.indices = 0n;
+                }
                 break;
             }
-            case 'surface': if (r.parent) this.drop(r.parent); break;
-            case 'texture':
-                if (r.locks) for (const lock of r.locks.values()) memory.free(lock.address);
+            case ResourceKind.Surface:
+                if (r.parent) {
+                    this.drop(r.parent);
+                }
                 break;
-            case 'chain': if (r.additional) this.drop(r.additional); break;
-            case 'device':
+            case ResourceKind.Texture:
+                if (r.locks) {
+                    for (const lock of r.locks.values()) {
+                        memory.free(lock.address);
+                    }
+                }
+                break;
+            case ResourceKind.Chain:
+                if (r.additional) {
+                    this.drop(r.additional);
+                }
+                break;
+            case ResourceKind.Device:
                 r.overlay.dispose();
-                for (const old of [r.color, r.depth, r.back, r.windowDepth]) this.drop(old);
+                for (const old of [r.color, r.depth, r.back, r.windowDepth]) {
+                    this.drop(old);
+                }
                 break;
         }
         return 0;
@@ -200,7 +256,9 @@ export class RenderClient {
 
     /** GetBackBuffer and GetRenderTarget return the same pointer and take one caller-owned reference on each side. */
     private getSurface(op: RenderOp, args: Args, h: bigint): bigint {
-        if (!this.retain(h)) return 0n;
+        if (!this.retain(h)) {
+            return 0n;
+        }
         this.writer.send(op, Number(h), args);
         return h;
     }
@@ -210,15 +268,22 @@ export class RenderClient {
         const depth = op.name === 'SetDepthStencilSurface';
         const h = args[depth ? 2 : 3] as bigint;
         const s = this.resources.get(h);
-        if (!depth && args[2] !== 0) return D3DERR_INVALIDCALL;
-        if ((!depth || h) && (s?.kind !== 'surface' || s.device !== args[1] ||
-            (depth ? s.surfaceKind !== 'depth' : s.surfaceKind !== 'target' && s.surfaceKind !== 'window'))) return D3DERR_INVALIDCALL;
+        if (!depth && args[2] !== 0) {
+            return D3DERR_INVALIDCALL;
+        }
+        if ((!depth || h) && (s?.kind !== ResourceKind.Surface || s.device !== args[1] ||
+            (depth ? s.surfaceKind !== SurfaceKind.Depth : s.surfaceKind !== SurfaceKind.Target && s.surfaceKind !== SurfaceKind.Window))) {
+            return D3DERR_INVALIDCALL;
+        }
         this.writer.send(op, 0, args);
         const previous = depth ? d.depth : d.color;
         if (h !== previous) {
             this.retain(h);
-            if (depth) d.depth = h;
-            else d.color = h;
+            if (depth) {
+                d.depth = h;
+            } else {
+                d.color = h;
+            }
             this.drop(previous);
         }
         return D3D_OK;
@@ -238,73 +303,105 @@ export class RenderClient {
                     const old = [d.color, d.depth, d.back, d.windowDepth];
                     this.windowSurfaces(device, d, size.width, size.height);
                     this.writer.send(op, Number(d.back), a, data);
-                    for (const h of old) this.drop(h);
+                    for (const h of old) {
+                        this.drop(h);
+                    }
                     return D3D_OK;
                 }
-                if (!params || params[0] <= 0 || params[1] <= 0 || !renderTargetFormat(params[2] || 22)) return 0n;
-                const chain = { kind: 'chain' as const, device, additional: 0n };
+                if (!params || params[0] <= 0 || params[1] <= 0 || !renderTargetFormat(params[2] || 22)) {
+                    return 0n;
+                }
+                const chain = { kind: ResourceKind.Chain as const, device, additional: 0n };
                 const h = this.reserve(chain);
-                chain.additional = this.reserve({ kind: 'surface', surfaceKind: 'target', device, width: params[0], height: params[1],
-                    format: params[2] || 22, parent: 0n, level: 0, samples: params[3] > 1 ? 4 : 1 });
+                chain.additional = this.reserve({
+                    kind: ResourceKind.Surface, surfaceKind: SurfaceKind.Target, device, width: params[0], height: params[1],
+                    format: params[2] || 22, parent: 0n, level: 0, samples: params[3] > 1 ? 4 : 1
+                });
                 this.writer.send(op, Number(h), a, data);
                 return h;
             }
-            case 'GetRenderTarget': return a[2] === 0 ? this.getSurface(op, a, d.color) : 0n;
-            case 'GetDepthStencilSurface': return this.getSurface(op, a, d.depth);
-            case 'GetBackBuffer': return a[2] === 0 && a[3] === 0 && a[4] === 0 ? this.getSurface(op, a, d.back) : 0n;
-            case 'GetSwapChain': return a[2] === 0 ? this.create(op, a, { kind: 'chain', device, additional: 0n }) : 0n;
-            case 'CreateEventQuery': return this.create(op, a, { kind: 'object' });
+            case 'GetRenderTarget':
+                return a[2] === 0 ? this.getSurface(op, a, d.color) : 0n;
+            case 'GetDepthStencilSurface':
+                return this.getSurface(op, a, d.depth);
+            case 'GetBackBuffer':
+                return a[2] === 0 && a[3] === 0 && a[4] === 0 ? this.getSurface(op, a, d.back) : 0n;
+            case 'GetSwapChain':
+                return a[2] === 0 ? this.create(op, a, { kind: ResourceKind.Chain, device, additional: 0n }) : 0n;
+            case 'CreateEventQuery':
+                return this.create(op, a, { kind: ResourceKind.Object });
             case 'CreateVertexBuffer':
             case 'CreateIndexBuffer': {
                 const index = op.name === 'CreateIndexBuffer';
-                if (a[2] <= 0 || (index && a[4] !== 101 && a[4] !== 102)) return 0n;
+                if (a[2] <= 0 || (index && a[4] !== 101 && a[4] !== 102)) {
+                    return 0n;
+                }
                 const upload = this.uploads.get(index ? 'jagdx/IDirect3DIndexBuffer' : 'jagdx/IDirect3DVertexBuffer')!;
-                return this.create(op, a, { kind: 'buffer', device, size: a[2], dynamic: !!(a[3] & D3DUSAGE_DYNAMIC),
-                    shadow: 0n, lock: null, upload, writes: new GeometryWrites(a[2]) });
+                return this.create(op, a, {
+                    kind: ResourceKind.Buffer, device, size: a[2], dynamic: !!(a[3] & D3DUSAGE_DYNAMIC),
+                    shadow: 0n, lock: null, upload, writes: new GeometryWrites(a[2])
+                });
             }
             case 'CreateVertexDeclaration': {
-                if (!a[2]) return 0n;
+                if (!a[2]) {
+                    return 0n;
+                }
                 const data = memory.tail(a[2]);
                 const elements = declarationElements(data);
-                return elements ? this.create(op, a, { kind: 'object' }, data.subarray(0, (elements.length + 1) * 8)) : 0n;
+                return elements ? this.create(op, a, { kind: ResourceKind.Object }, data.subarray(0, (elements.length + 1) * 8)) : 0n;
             }
             case 'CreateVertexShader':
             case 'CreatePixelShader': {
                 const code: Int8Array | null = a[2];
-                if (!code || !createShader(code, op.name === 'CreateVertexShader' ? 'vertex' : 'pixel')) return 0n;
-                return this.create(op, a, { kind: 'object' }, new Uint8Array(code.buffer, code.byteOffset, code.byteLength));
+                if (!code || !createShader(code, op.name === 'CreateVertexShader' ? ShaderStage.Vertex : ShaderStage.Fragment)) {
+                    return 0n;
+                }
+                return this.create(op, a, { kind: ResourceKind.Object }, new Uint8Array(code.buffer, code.byteOffset, code.byteLength));
             }
             case 'CreateTexture':
             case 'CreateCubeTexture':
             case 'CreateVolumeTexture': {
-                const desc = op.name === 'CreateTexture' ? textureDescription('2d', a[2], a[3], 1, a[4], a[5], a[6], a[7])
-                    : op.name === 'CreateCubeTexture' ? textureDescription('cube', a[2], a[2], 1, a[3], a[4], a[5], a[6])
-                    : textureDescription('3d', a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
-                return desc ? this.create(op, a, { kind: 'texture', device, desc }) : 0n;
+                const desc = op.name === 'CreateTexture' ? textureDescription(TextureKind.TwoD, a[2], a[3], 1, a[4], a[5], a[6], a[7])
+                    : op.name === 'CreateCubeTexture' ? textureDescription(TextureKind.Cube, a[2], a[2], 1, a[3], a[4], a[5], a[6])
+                        : textureDescription(TextureKind.ThreeD, a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+                return desc ? this.create(op, a, { kind: ResourceKind.Texture, device, desc }) : 0n;
             }
             case 'CreateRenderTarget':
             case 'CreateDepthStencilSurface':
             case 'CreateOffscreenPlainSurface': {
-                const surfaceKind = op.name === 'CreateRenderTarget' ? 'target' : op.name === 'CreateDepthStencilSurface' ? 'depth' : 'memory';
-                if (a[2] <= 0 || a[3] <= 0 || (surfaceKind === 'target' && !renderTargetFormat(a[4])) ||
-                    (surfaceKind === 'memory' && a[4] !== 21 && a[4] !== 22)) return 0n;
-                return this.create(op, a, { kind: 'surface', surfaceKind, device, width: a[2], height: a[3], format: a[4],
-                    parent: 0n, level: 0, samples: surfaceKind !== 'memory' && a[5] > 1 ? 4 : 1 });
+                const surfaceKind = op.name === 'CreateRenderTarget' ? SurfaceKind.Target : op.name === 'CreateDepthStencilSurface' ? SurfaceKind.Depth : SurfaceKind.Memory;
+                if (a[2] <= 0 || a[3] <= 0 || (surfaceKind === SurfaceKind.Target && !renderTargetFormat(a[4])) ||
+                    (surfaceKind === SurfaceKind.Memory && a[4] !== 21 && a[4] !== 22)) {
+                    return 0n;
+                }
+                return this.create(op, a, {
+                    kind: ResourceKind.Surface, surfaceKind, device, width: a[2], height: a[3], format: a[4],
+                    parent: 0n, level: 0, samples: surfaceKind !== SurfaceKind.Memory && a[5] > 1 ? 4 : 1
+                });
             }
-            default: throw new Error('Unknown jagdx resource operation ' + op.name);
+            default:
+                throw new Error('Unknown jagdx resource operation ' + op.name);
         }
     }
 
     /** IDirect3DVertexBuffer9/IndexBuffer9::Lock returns a raw address or installs a tracked jagdx.GeometryBuffer view. */
     private lockBuffer(buffer: BufferMirror, offset: number, size: number, flags: number, out?: LockBufferStruct): bigint {
-        if (!offset && !size) size = buffer.size;
-        if (buffer.lock || offset < 0 || size <= 0 || offset + size > buffer.size) return 0n;
-        if (!buffer.shadow) buffer.shadow = memory.allocate(buffer.size);
+        if (!offset && !size) {
+            size = buffer.size;
+        }
+        if (buffer.lock || offset < 0 || size <= 0 || offset + size > buffer.size) {
+            return 0n;
+        }
+        if (!buffer.shadow) {
+            buffer.shadow = memory.allocate(buffer.size);
+        }
         let address = buffer.shadow + BigInt(offset);
         const readOnly = !!(flags & D3DLOCK_READONLY);
         if (readOnly) {
             const copy = memory.allocate(size);
-            if (!(flags & D3DLOCK_DISCARD)) memory.view(copy, size).set(memory.view(address, size));
+            if (!(flags & D3DLOCK_DISCARD)) {
+                memory.view(copy, size).set(memory.view(address, size));
+            }
             address = copy;
         } else if (!buffer.dynamic && (flags & D3DLOCK_DISCARD)) {
             memory.view(address, size).fill(0);
@@ -317,16 +414,21 @@ export class RenderClient {
                 out.geometryOffset = offset;
                 out.geometryWrites = buffer.writes;
             }
-        } else if (!readOnly) buffer.writes.addressExposed = true;
+        } else if (!readOnly) {
+            buffer.writes.addressExposed = true;
+        }
         return address;
     }
 
     /** IDirect3DVertexBuffer9/IndexBuffer9::Unlock publishes geometry writes in call order. Escaped addresses require the full locked range. */
     private unlockBuffer(handle: bigint, buffer: BufferMirror): void {
         const lock = buffer.lock;
-        if (!lock) return;
-        if (lock.readOnly) memory.free(lock.address);
-        else {
+        if (!lock) {
+            return;
+        }
+        if (lock.readOnly) {
+            memory.free(lock.address);
+        } else {
             const writes = buffer.writes, limit = lock.offset + lock.length;
             const first = writes.addressExposed ? lock.offset : Math.max(lock.offset, writes.first);
             const end = writes.addressExposed ? limit : Math.min(limit, writes.end);
@@ -342,17 +444,32 @@ export class RenderClient {
     /** IDirect3D{Vertex,Index}Buffer9 bulk transfers and raw-address locks share the persistent native-memory shadow. */
     private buffer(op: RenderOp, a: Args, buffer: BufferMirror): bigint | number | void {
         const offset = a[2], size = a[3];
-        if (op.name === 'Unlock') return this.unlockBuffer(a[1], buffer);
-        if (op.name === 'Lock') return this.lockBuffer(buffer, offset, size, a[4]);
-        if (offset < 0 || size < 0 || offset + size > buffer.size) return D3DERR_INVALIDCALL;
-        if (!size && op.name === 'Upload') return D3D_OK;
-        if (!memory.owns(Number(a[5]), size)) return D3DERR_INVALIDCALL;
-        if (!size) return D3D_OK;
-        if (!buffer.shadow) buffer.shadow = memory.allocate(buffer.size);
+        if (op.name === 'Unlock') {
+            return this.unlockBuffer(a[1], buffer);
+        }
+        if (op.name === 'Lock') {
+            return this.lockBuffer(buffer, offset, size, a[4]);
+        }
+        if (offset < 0 || size < 0 || offset + size > buffer.size) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (!size && op.name === 'Upload') {
+            return D3D_OK;
+        }
+        if (!memory.owns(Number(a[5]), size)) {
+            return D3DERR_INVALIDCALL;
+        }
+        if (!size) {
+            return D3D_OK;
+        }
+        if (!buffer.shadow) {
+            buffer.shadow = memory.allocate(buffer.size);
+        }
         const address = buffer.shadow + BigInt(offset);
         const shadow = memory.view(address, size), external = memory.view(a[5], size);
-        if (op.download) external.set(shadow);
-        else {
+        if (op.download) {
+            external.set(shadow);
+        } else {
             shadow.set(external);
             this.writer.send(op, 0, a, shadow);
             buffer.writes.published(offset, offset + size);
@@ -361,17 +478,19 @@ export class RenderClient {
     }
 
     /** IDirect3D{Surface,Texture,CubeTexture,VolumeTexture} Upload and Download respect every caller row pitch. */
-    private pixels(op: RenderOp, a: Args, r: Extract<Resource, {kind: 'surface' | 'texture'}>): number {
+    private pixels(op: RenderOp, a: Args, r: Extract<Resource, { kind: ResourceKind.Surface | ResourceKind.Texture }>): number {
         let bytes: number, row: number, pitch: number;
-        if (r.kind === 'surface') {
+        if (r.kind === ResourceKind.Surface) {
             const x = a[2], y = a[3], w = a[4], h = a[5];
-            if (r.surfaceKind === 'depth' || !surfaceRectFits(r, x, y, w, h) ||
-                (!r.parent && r.format !== 21 && r.format !== 22)) return D3DERR_INVALIDCALL;
+            if (r.surfaceKind === SurfaceKind.Depth || !surfaceRectFits(r, x, y, w, h) ||
+                (!r.parent && r.format !== 21 && r.format !== 22)) {
+                return D3DERR_INVALIDCALL;
+            }
             row = w * textureFormat(r.format)!.bytes;
             pitch = a[6] || row;
             bytes = (h - 1) * pitch + row;
         } else {
-            const t = r.desc, cube = t.kind === 'cube', volume = t.kind === '3d';
+            const t = r.desc, cube = t.kind === TextureKind.Cube, volume = t.kind === TextureKind.ThreeD;
             const i = cube ? 3 : 2, j = volume ? i + 4 : i + 3;
             row = a[j] * t.format.bytes;
             pitch = a[volume ? j + 3 : j + 2] || row;
@@ -379,7 +498,9 @@ export class RenderClient {
                 a[j], a[j + 1], volume ? a[j + 2] : 1, pitch);
         }
         const address = a[a.length - 1];
-        if (bytes < 0 || pitch < row || !memory.owns(Number(address), bytes)) return D3DERR_INVALIDCALL;
+        if (bytes < 0 || pitch < row || !memory.owns(Number(address), bytes)) {
+            return D3DERR_INVALIDCALL;
+        }
         const data = memory.view(address, bytes);
         if (!op.download) {
             this.writer.send(op, 0, a, data);
@@ -394,8 +515,13 @@ export class RenderClient {
         const result = Atomics.load(ring.control, Control.Result);
         if (result === D3D_OK) {
             const pixels = new Uint8Array(this.reply, 0, bytes);
-            if (pitch === row) data.set(pixels);
-            else for (let at = 0; at < bytes; at += pitch) data.set(pixels.subarray(at, at + row), at);
+            if (pitch === row) {
+                data.set(pixels);
+            } else {
+                for (let at = 0; at < bytes; at += pitch) {
+                    data.set(pixels.subarray(at, at + row), at);
+                }
+            }
         }
         return result;
     }
@@ -424,7 +550,9 @@ export class RenderClient {
             case 'SetIndices':
                 return a => {
                     const d = this.resources.get(a[1]);
-                    if (d?.kind === 'device') d.indices = this.resources.has(a[2]) ? a[2] : 0n;
+                    if (d?.kind === ResourceKind.Device) {
+                        d.indices = this.resources.has(a[2]) ? a[2] : 0n;
+                    }
                     return submit(a);
                 };
             case 'DrawPrimitive':
@@ -432,12 +560,18 @@ export class RenderClient {
             case 'DrawIndexedPrimitive': case 'DrawIndexedPrimitiveIB': {
                 const explicit = op.name === 'DrawIndexedPrimitiveIB', i = explicit ? 3 : 2;
                 return a => {
-                    if (a[i] < 1 || a[i] > 6 || a[i + 4] < 0 || a[i + 5] < 0) return D3DERR_INVALIDCALL;
+                    if (a[i] < 1 || a[i] > 6 || a[i + 4] < 0 || a[i + 5] < 0) {
+                        return D3DERR_INVALIDCALL;
+                    }
                     if (explicit) {
-                        if (!this.resources.has(a[2])) return D3DERR_INVALIDCALL;
+                        if (!this.resources.has(a[2])) {
+                            return D3DERR_INVALIDCALL;
+                        }
                     } else {
                         const d = this.resources.get(a[1]);
-                        if (d?.kind !== 'device' || !d.indices) return D3DERR_INVALIDCALL;
+                        if (d?.kind !== ResourceKind.Device || !d.indices) {
+                            return D3DERR_INVALIDCALL;
+                        }
                     }
                     return submit(a);
                 };
@@ -449,21 +583,28 @@ export class RenderClient {
                 const wire = array ? op : renderOps.find(candidate => candidate.name === op.name && candidate.fields[2] === '[F')!;
                 return a => {
                     const count = a[4], size = count * 16;
-                    if (a[2] < 0 || count < 0 || a[2] + count > limit) return D3DERR_INVALIDCALL;
+                    if (a[2] < 0 || count < 0 || a[2] + count > limit) {
+                        return D3DERR_INVALIDCALL;
+                    }
                     let bytes: Uint8Array | null;
                     if (array) {
                         const values: Float32Array | null = a[3];
-                        if (!values) return D3DERR_INVALIDCALL;
+                        if (!values) {
+                            return D3DERR_INVALIDCALL;
+                        }
                         bytes = new Uint8Array(values.buffer, values.byteOffset, Math.min(size, values.byteLength));
                     } else {
                         bytes = memory.tryView(a[3], size);
-                        if (bytes === null) return D3DERR_INVALIDCALL;
+                        if (bytes === null) {
+                            return D3DERR_INVALIDCALL;
+                        }
                     }
                     this.writer.send(wire, 0, a, bytes);
                     return D3D_OK;
                 };
             }
-            default: return a => this.call(op, a);
+            default:
+                return a => this.call(op, a);
         }
     }
 
@@ -471,75 +612,110 @@ export class RenderClient {
     private call(op: RenderOp, a: Args): unknown {
         const h = a[1] as bigint;
         switch (op.name) {
-            case 'AddRef': this.writer.send(op, 0, a); return this.retain(h);
-            case 'Release': case 'Destroy': this.writer.send(op, 0, a); return this.drop(h);
-            case 'Issue': case 'IsSignaled': case 'TestCooperativeLevel': case 'BeginScene': case 'EndScene': return D3D_OK;
+            case 'AddRef':
+                this.writer.send(op, 0, a);
+                return this.retain(h);
+            case 'Release': case 'Destroy':
+                this.writer.send(op, 0, a);
+                return this.drop(h);
+            case 'Issue': case 'IsSignaled': case 'TestCooperativeLevel': case 'BeginScene': case 'EndScene':
+                return D3D_OK;
             case 'SetLight':
-                if (a[2] < 0 || !peerObject(a[3])) return D3DERR_INVALIDCALL;
+                if (a[2] < 0 || !peerObject(a[3])) {
+                    return D3DERR_INVALIDCALL;
+                }
                 break;
             case 'SetFVF':
-                if ((a[2] & 0xe) !== 0 && (a[2] & 0xe) !== 2) return D3DERR_INVALIDCALL;
+                if ((a[2] & 0xe) !== 0 && (a[2] & 0xe) !== 2) {
+                    return D3DERR_INVALIDCALL;
+                }
                 break;
             case 'LightEnable':
-                if (a[2] < 0 || a[2] >= 8) return false;
+                if (a[2] < 0 || a[2] >= 8) {
+                    return false;
+                }
                 this.writer.send(op, 0, a);
                 return true;
             case 'SetTransform': {
                 const m: Float32Array | null = a[3];
-                if (!m || m.length < 16) return D3DERR_INVALIDCALL;
+                if (!m || m.length < 16) {
+                    return D3DERR_INVALIDCALL;
+                }
                 this.writer.send(op, 0, a, new Uint8Array(m.buffer, m.byteOffset, 64));
                 return D3D_OK;
             }
             case 'SetRenderTarget': case 'SetDepthStencilSurface': {
                 const d = this.resources.get(h);
-                return d?.kind === 'device' ? this.setSurface(op, a, d) : D3DERR_INVALIDCALL;
+                return d?.kind === ResourceKind.Device ? this.setSurface(op, a, d) : D3DERR_INVALIDCALL;
             }
             case 'GetSurfaceLevel': {
                 const r = this.resources.get(h), level = a[2];
-                if (r?.kind !== 'texture' || level < 0 || level >= r.desc.levels) return 0n;
+                if (r?.kind !== ResourceKind.Texture || level < 0 || level >= r.desc.levels) {
+                    return 0n;
+                }
                 this.retain(h);
-                return this.create(op, a, { kind: 'surface', device: r.device, surfaceKind: 'target', parent: h, level, samples: 1,
-                    width: Math.max(1, r.desc.width >> level), height: Math.max(1, r.desc.height >> level), format: r.desc.format.d3d });
+                return this.create(op, a, {
+                    kind: ResourceKind.Surface, device: r.device, surfaceKind: SurfaceKind.Target, parent: h, level, samples: 1,
+                    width: Math.max(1, r.desc.width >> level), height: Math.max(1, r.desc.height >> level), format: r.desc.format.d3d
+                });
             }
             case 'Upload': case 'Download': case 'Lock': case 'Unlock': {
                 const r = this.resources.get(h);
-                if (r?.kind === 'buffer') return this.buffer(op, a, r);
-                if (r?.kind === 'texture' || r?.kind === 'surface') return this.pixels(op, a, r);
+                if (r?.kind === ResourceKind.Buffer) {
+                    return this.buffer(op, a, r);
+                }
+                if (r?.kind === ResourceKind.Texture || r?.kind === ResourceKind.Surface) {
+                    return this.pixels(op, a, r);
+                }
                 return op.name === 'Lock' ? 0n : D3DERR_INVALIDCALL;
             }
             case 'UpdateTexture': {
                 const src = this.resources.get(a[2]), dst = this.resources.get(a[3]);
-                if (src?.kind !== 'texture' || dst?.kind !== 'texture' || src.device !== h || dst.device !== h ||
-                    updateTextureLevel(src.desc, dst.desc) < 0) return D3DERR_INVALIDCALL;
+                if (src?.kind !== ResourceKind.Texture || dst?.kind !== ResourceKind.Texture || src.device !== h || dst.device !== h ||
+                    updateTextureLevel(src.desc, dst.desc) < 0) {
+                    return D3DERR_INVALIDCALL;
+                }
                 break;
             }
             case 'StretchRect': {
                 const src = this.resources.get(a[2]), dst = this.resources.get(a[7]);
-                if (src?.kind !== 'surface' || dst?.kind !== 'surface' || src.surfaceKind === 'depth' || dst.surfaceKind === 'depth' ||
-                    !surfaceRectFits(src, a[3], a[4], a[5], a[6]) || !surfaceRectFits(dst, a[8], a[9], a[10], a[11])) return D3DERR_INVALIDCALL;
-                if (src.surfaceKind === 'memory' || dst.surfaceKind === 'memory') {
-                    if (a[5] !== a[10] || a[6] !== a[11]) return D3DERR_INVALIDCALL;
+                if (src?.kind !== ResourceKind.Surface || dst?.kind !== ResourceKind.Surface || src.surfaceKind === SurfaceKind.Depth || dst.surfaceKind === SurfaceKind.Depth ||
+                    !surfaceRectFits(src, a[3], a[4], a[5], a[6]) || !surfaceRectFits(dst, a[8], a[9], a[10], a[11])) {
+                    return D3DERR_INVALIDCALL;
+                }
+                if (src.surfaceKind === SurfaceKind.Memory || dst.surfaceKind === SurfaceKind.Memory) {
+                    if (a[5] !== a[10] || a[6] !== a[11]) {
+                        return D3DERR_INVALIDCALL;
+                    }
                 } else {
                     // Window reads use its single-sample resolve. A texture level can have several different COM aliases.
-                    const samples = src.surfaceKind === 'window' ? 1 : src.samples;
+                    const samples = src.surfaceKind === SurfaceKind.Window ? 1 : src.samples;
                     const sameImage = src === dst || (src.parent && src.parent === dst.parent && src.level === dst.level) ||
-                        (src.surfaceKind === 'window' && dst.surfaceKind === 'window' && src.device === dst.device);
-                    if (sameImage && samples === dst.samples) return D3DERR_INVALIDCALL;
+                        (src.surfaceKind === SurfaceKind.Window && dst.surfaceKind === SurfaceKind.Window && src.device === dst.device);
+                    if (sameImage && samples === dst.samples) {
+                        return D3DERR_INVALIDCALL;
+                    }
                     if (samples > 1 && dst.samples > 1 && (a[5] !== src.width || a[6] !== src.height || a[10] !== dst.width ||
-                        a[11] !== dst.height || src.width !== dst.width || src.height !== dst.height || (src.format === 113) !== (dst.format === 113))) return D3DERR_INVALIDCALL;
+                        a[11] !== dst.height || src.width !== dst.width || src.height !== dst.height || (src.format === 113) !== (dst.format === 113))) {
+                        return D3DERR_INVALIDCALL;
+                    }
                 }
                 break;
             }
             case 'Present':
-                if (this.resources.get(h)?.kind !== 'chain') return D3DERR_INVALIDCALL;
+                if (this.resources.get(h)?.kind !== ResourceKind.Chain) {
+                    return D3DERR_INVALIDCALL;
+                }
                 this.writer.present(op, a);
                 return D3D_OK;
             default: {
                 const r = this.resources.get(h);
-                if (r?.kind === 'device') return this.deviceResource(op, a, r);
-                if (r?.kind === 'chain' && op.name === 'GetBackBuffer' && !a[2] && !a[3]) {
+                if (r?.kind === ResourceKind.Device) {
+                    return this.deviceResource(op, a, r);
+                }
+                if (r?.kind === ResourceKind.Chain && op.name === 'GetBackBuffer' && !a[2] && !a[3]) {
                     const d = this.resources.get(r.device);
-                    return this.getSurface(op, a, r.additional || (d?.kind === 'device' ? d.back : 0n));
+                    return this.getSurface(op, a, r.additional || (d?.kind === ResourceKind.Device ? d.back : 0n));
                 }
                 return 0n;
             }
@@ -550,12 +726,14 @@ export class RenderClient {
 
     /** jagdx.IDirect3DDevice._CreateVertexDeclaration snapshots each Java int in the VertexElementCollection. */
     peerDeclaration(elements: readonly VertexElement[]): bigint {
-        return this.create(peerDeclarationOp, [], { kind: 'object' }, packVertexElements(elements));
+        return this.create(peerDeclarationOp, [], { kind: ResourceKind.Object }, packVertexElements(elements));
     }
 
     /** jagdx.IDirect3DDevice.SetLight copies the peer's D3DLIGHT9 before Java can change or release it. */
     peerLight(device: bigint, index: number, value: LightStruct | null): number {
-        if (!value || index < 0) return D3DERR_INVALIDCALL;
+        if (!value || index < 0) {
+            return D3DERR_INVALIDCALL;
+        }
         if (index < 8) {
             packLight(value, this.light);
             this.writer.send(peerLightOp, 0, [null, device, index, value.type], this.lightBytes);
@@ -566,32 +744,39 @@ export class RenderClient {
     /** jagdx.GeometryBuffer exposes the actual size and address assigned by the most recent successful buffer Lock. */
     peerBufferLock(handle: bigint): Lock | null {
         const r = this.resources.get(handle);
-        return r?.kind === 'buffer' ? r.lock : null;
+        return r?.kind === ResourceKind.Buffer ? r.lock : null;
     }
 
     /** jagdx.IDirect3DVertexBuffer/IndexBuffer.Lock(IIILjagdx/GeometryBuffer;)I writes into the applet's existing peer. */
     lockPeerBuffer(handle: bigint, offset: number, size: number, flags: number, out: LockBufferStruct | null): number {
         const buffer = this.resources.get(handle);
-        return buffer?.kind === 'buffer' && out && this.lockBuffer(buffer, offset, size, flags, out) ? D3D_OK : D3DERR_INVALIDCALL;
+        return buffer?.kind === ResourceKind.Buffer && out && this.lockBuffer(buffer, offset, size, flags, out) ? D3D_OK : D3DERR_INVALIDCALL;
     }
 
     /** jagdx.LockRect and LockBox give Java writable native memory for one texture face and mip. */
     lockPeerTexture(handle: bigint, face: number, level: number, x: number, y: number, z: number, width: number,
         height: number, depth: number, flags: number, out: LockBufferStruct | null): number {
         const r = this.resources.get(handle);
-        if (r?.kind !== 'texture' || !out) return D3DERR_INVALIDCALL;
+        if (r?.kind !== ResourceKind.Texture || !out) {
+            return D3DERR_INVALIDCALL;
+        }
         return lockTextureRegion(r.desc, r.locks ??= new Map(), face, level, x, y, z, width, height, depth, flags, out);
     }
 
     /** jagdx.UnlockRect and UnlockBox enqueue the packed PixelBuffer before its native allocation is freed. */
     unlockPeerTexture(handle: bigint, face: number, level: number): boolean {
         const r = this.resources.get(handle);
-        if (r?.kind !== 'texture' || !r.locks) return false;
+        if (r?.kind !== ResourceKind.Texture || !r.locks) {
+            return false;
+        }
         return unlockTextureRegion(r.locks, face, level, ({ x, y, z, width, height, depth, address }) => {
             switch (r.desc.kind) {
-                case 'cube': return this.pixels(this.uploads.get('jagdx/IDirect3DCubeTexture')!, [null, handle, face, level, x, y, width, height, 0, 0, address], r);
-                case '3d': return this.pixels(this.uploads.get('jagdx/IDirect3DVolumeTexture')!, [null, handle, level, x, y, z, width, height, depth, 0, 0, address], r);
-                case '2d': return this.pixels(this.uploads.get('jagdx/IDirect3DTexture')!, [null, handle, level, x, y, width, height, 0, 0, address], r);
+                case TextureKind.Cube:
+                    return this.pixels(this.uploads.get('jagdx/IDirect3DCubeTexture')!, [null, handle, face, level, x, y, width, height, 0, 0, address], r);
+                case TextureKind.ThreeD:
+                    return this.pixels(this.uploads.get('jagdx/IDirect3DVolumeTexture')!, [null, handle, level, x, y, z, width, height, depth, 0, 0, address], r);
+                case TextureKind.TwoD:
+                    return this.pixels(this.uploads.get('jagdx/IDirect3DTexture')!, [null, handle, level, x, y, width, height, 0, 0, address], r);
             }
         });
     }

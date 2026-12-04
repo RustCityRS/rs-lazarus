@@ -22,7 +22,7 @@ import re
 import sys
 from collections import defaultdict
 
-from common import WORK, read_tsv
+from common import WORK, read_tsv, view_class_name
 
 args = sys.argv[1:]
 cap = int(args[args.index("--cap") + 1]) if "--cap" in args else 140
@@ -34,12 +34,16 @@ if not revs:
 
 units = defaultdict(list)
 cls_names = {}
+view_names = {}
 for rev in revs:
     r = json.load(open(WORK / f"residue-{rev}.json", encoding="utf8"))
     merged = read_tsv(WORK / f"merged-{rev}.tsv")
     for k, c in merged.items():
         if k[0] == "class":
             cls_names[(rev, k[1])] = c[6]
+    view = WORK / f"view-{rev}.tsv"
+    if view.is_file():
+        view_names.update({(rev, k[1]): c[6] for k, c in read_tsv(view).items() if k[0] == "class"})
 
     def ident(cls):
         return cls_names.get((rev, cls), f"?{rev}:{cls}")
@@ -126,7 +130,8 @@ for n, (size, us) in enumerate(bins, 1):
             by_cls[it["key"][0]].append(it)
         for cls, lst in by_cls.items():
             name = cls_names.get((rev, cls), "")
-            lines.append(f"### {cls} = {name or '?'}   TS: view{rev}/src/{name or 'class_?'}.ts")
+            generated_name = view_names.get((rev, cls), name or view_class_name(cls))
+            lines.append(f"### {cls} = {name or '?'}   TS: view{rev}/src/{generated_name}.ts")
             for it in lst:
                 key, kind = it["key"], it["kind"]
                 ph = {"field": f"F_{key[1]}" if len(key) > 1 else "", "param": f"P{key[3]}" if len(key) > 3 else "",

@@ -21,7 +21,9 @@ export class DiskWriteBatch {
         const adjacent = this.length > 0 && id === this.lastId && position === this.nextPosition;
         const offset = this.length + (adjacent ? 0 : HEADER);
         const count = Math.min(bytes.length, this.bytes.length - offset);
-        if (count <= 0) return 0;
+        if (count <= 0) {
+            return 0;
+        }
         if (!adjacent) {
             this.lastHeader = this.length;
             this.view.setInt32(this.lastHeader, id, true);

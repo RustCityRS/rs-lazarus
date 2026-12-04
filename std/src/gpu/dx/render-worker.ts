@@ -1,4 +1,5 @@
-import { ensureWebGpuDevice } from '../index';
+import { RenderCommand, type RenderStart } from '../worker/connection';
+import { ensureWebGpuDevice } from '..';
 import { prepareWorkerReadback } from '../PixelReadback';
 import { transferredGlSurface } from '../WorkerGlCanvas';
 import { registerJniClass } from '../../jvm/jni';
@@ -9,7 +10,6 @@ import type Direct3DDevice from '../../natives/jagdx/Direct3DDevice';
 import { deviceContextSignature, FORGET_HANDLE, PAYLOAD_CHUNK, peerDeclarationOp, peerLightOp, renderOps, RESIZE, type RenderOp } from './render-abi';
 import { unpackLight, unpackVertexElements, type RenderMessage } from './render-protocol';
 import { Control, RenderRing } from './render-ring';
-import type { RenderStart } from '../worker/connection';
 import { D3D_OK, DeclarationResource, LightStruct, type GeometryResource, type SwapChainResource } from '../../natives/jagdx/resources';
 
 /** The Java fields read by the existing Direct3D bindings when invoked in this worker. */
@@ -38,109 +38,6 @@ export class RenderReplay {
     private scratchSize = 0;
     private chunks: Uint8Array | null = null;
     private readonly light = new LightStruct();
-
-    /** Replays the page's jagdx calls against this worker's own native heap, COM peers and WebGPU device. */
-    constructor(readonly ring: RenderRing, public reply: SharedArrayBuffer) {}
-
-    /** IDirect3D9::CreateDevice on the transferred drawable. Only a successfully realized device is exposed. */
-    attach(message: Extract<RenderMessage, { t: 'attach' }>): boolean {
-        const display = transferredGlSurface(message.canvas, message.sizes);
-        const { surface } = display;
-        try {
-            if (!surface.getContext('webgpu')) return false;
-            const create = jagdxBindings['jagdx/IDirect3D'].natives[deviceContextSignature];
-            const device = create(null, 0n, 0, 0, surface, 0, message.params && new PresentParameters(message.params)) as bigint;
-            if (!device) return false;
-            this.handles.set(message.id, device);
-            this.windowSurfaces(device, message.id + 1);
-            this.displays.set(message.id, display);
-            return true;
-        } finally {
-            if (!this.displays.has(message.id)) surface.dispose();
-        }
-    }
-
-    /** Names the new implicit color/depth surfaces after CreateDevice or Reset without taking a caller reference. */
-    private windowSurfaces(device: bigint, first: number): void {
-        const d = peerObject<Direct3DDevice>(device)!;
-        for (const depth of [false, true]) {
-            const h = d.windowSurface(depth);
-            this.handles.set(first + Number(depth), h);
-            release(h);
-        }
-    }
-
-    /** A worker-local direct buffer for pointer-based JNI arguments. Its address never crosses threads. */
-    private transferAddress(size: number, payload?: Uint8Array): bigint {
-        if (!this.scratch || size > this.scratchSize) {
-            if (this.scratch) memory.free(this.scratch);
-            this.scratchSize = Math.max(4096, size);
-            this.scratch = memory.allocate(this.scratchSize);
-        }
-        if (payload) memory.view(this.scratch, size).set(payload);
-        return this.scratch;
-    }
-
-    /** Resolves command handles and recreates typed arrays or pointers using the bytes copied at issue time. */
-    private invoke(op: RenderOp, at: number): void {
-        const ring = this.ring, words = ring.words;
-        const id = words[at + 2], size = words[at + 3], start = at + 4;
-        const args = this.arguments[op.code - 4];
-        let payload: Uint8Array | undefined;
-        if (size && !op.download) {
-            const offset = (start + op.fields.length) * 4;
-            payload = this.chunks ?? ring.bytes.subarray(offset, offset + size);
-        }
-        this.chunks = null;
-        if (op.geometryUpload) {
-            // IDirect3D{Vertex,Index}Buffer.Upload consumes the inline or reassembled bytes before the FIFO advances.
-            const buffer = peerObject<GeometryResource>(this.handles.get(words[start])!);
-            if (buffer && payload) buffer.device.updateBufferBytes(buffer, words[start + 1], payload);
-            return;
-        }
-        if (op === peerDeclarationOp) {
-            this.handles.set(id, createPeer(new DeclarationResource(unpackVertexElements(payload))));
-            return;
-        }
-        if (op === peerLightOp) {
-            const device = peerObject<Direct3DDevice>(this.handles.get(words[start])!)!;
-            unpackLight(this.light, words[start + 2], payload!);
-            device.setLight(words[start + 1], this.light);
-            return;
-        }
-        for (let i = 0; i < op.fields.length; i++) {
-            const slot = start + i;
-            switch (op.fields[i]) {
-                case 'J': args[i + 1] = this.handles.get(words[slot]) ?? 0n; break;
-                case 'F': args[i + 1] = ring.floats[slot]; break;
-                case 'Z': args[i + 1] = words[slot] !== 0; break;
-                case 'I': args[i + 1] = words[slot]; break;
-                case 'A': args[i + 1] = this.transferAddress(size, payload); break;
-                case '[B': args[i + 1] = payload && new Int8Array(payload.buffer, payload.byteOffset, size); break;
-                case '[F': args[i + 1] = payload ? new Float32Array(payload.buffer, payload.byteOffset, size / 4) : new Float32Array(0); break;
-                default: args[i + 1] = payload ? new PresentParameters(new Int32Array(payload.buffer, payload.byteOffset, size / 4)) : null;
-            }
-        }
-        const value = Reflect.apply(this.natives[op.code - 4], null, args);
-        if (op.download) {
-            if (value === D3D_OK) new Uint8Array(this.reply, 0, size).set(memory.view(this.scratch, size));
-            Atomics.store(ring.control, Control.Result, Number(value));
-            Atomics.store(ring.control, Control.ReplyDone, 1);
-        } else if (op.name === 'Reset') {
-            this.windowSurfaces(args[1], id);
-        } else if (id) {
-            if (!value) throw new Error('Could not create or reference ' + op.owner + '.' + op.name);
-            this.handles.set(id, value as bigint);
-            if (op.name === 'CreateAdditionalSwapChain') {
-                const back = peerObject<SwapChainResource>(value as bigint)!.getBackBuffer();
-                this.handles.set(id + 1, back);
-                release(back);
-            }
-        }
-        // Bytecode and matrices can reference an entire multi-record upload. Drop that view after the native returns.
-        if (payload) args.fill(null);
-    }
-
     /** Dispatches a record from the shared FIFO and identifies Present as a canvas task boundary. */
     readonly consume = (code: number, at: number): boolean => {
         const words = this.ring.words, id = words[at + 2];
@@ -170,6 +67,142 @@ export class RenderReplay {
         return false;
     };
 
+    /** Replays the page's jagdx calls against this worker's own native heap, COM peers and WebGPU device. */
+    constructor(readonly ring: RenderRing, public reply: SharedArrayBuffer) {
+    }
+
+    /** IDirect3D9::CreateDevice on the transferred drawable. Only a successfully realized device is exposed. */
+    attach(message: Extract<RenderMessage, { t: RenderCommand.Attach }>): boolean {
+        const display = transferredGlSurface(message.canvas, message.sizes);
+        const { surface } = display;
+        try {
+            if (!surface.getContext('webgpu')) {
+                return false;
+            }
+            const create = jagdxBindings['jagdx/IDirect3D'].natives[deviceContextSignature];
+            const device = create(null, 0n, 0, 0, surface, 0, message.params && new PresentParameters(message.params)) as bigint;
+            if (!device) {
+                return false;
+            }
+            this.handles.set(message.id, device);
+            this.windowSurfaces(device, message.id + 1);
+            this.displays.set(message.id, display);
+            return true;
+        } finally {
+            if (!this.displays.has(message.id)) {
+                surface.dispose();
+            }
+        }
+    }
+
+    /** Names the new implicit color/depth surfaces after CreateDevice or Reset without taking a caller reference. */
+    private windowSurfaces(device: bigint, first: number): void {
+        const d = peerObject<Direct3DDevice>(device)!;
+        for (const depth of [false, true]) {
+            const h = d.windowSurface(depth);
+            this.handles.set(first + Number(depth), h);
+            release(h);
+        }
+    }
+
+    /** A worker-local direct buffer for pointer-based JNI arguments. Its address never crosses threads. */
+    private transferAddress(size: number, payload?: Uint8Array): bigint {
+        if (!this.scratch || size > this.scratchSize) {
+            if (this.scratch) {
+                memory.free(this.scratch);
+            }
+            this.scratchSize = Math.max(4096, size);
+            this.scratch = memory.allocate(this.scratchSize);
+        }
+        if (payload) {
+            memory.view(this.scratch, size).set(payload);
+        }
+        return this.scratch;
+    }
+
+    /** Resolves command handles and recreates typed arrays or pointers using the bytes copied at issue time. */
+    private invoke(op: RenderOp, at: number): void {
+        const ring = this.ring, words = ring.words;
+        const id = words[at + 2], size = words[at + 3], start = at + 4;
+        const args = this.arguments[op.code - 4];
+        let payload: Uint8Array | undefined;
+        if (size && !op.download) {
+            const offset = (start + op.fields.length) * 4;
+            payload = this.chunks ?? ring.bytes.subarray(offset, offset + size);
+        }
+        this.chunks = null;
+        if (op.geometryUpload) {
+            // IDirect3D{Vertex,Index}Buffer.Upload consumes the inline or reassembled bytes before the FIFO advances.
+            const buffer = peerObject<GeometryResource>(this.handles.get(words[start])!);
+            if (buffer && payload) {
+                buffer.device.updateBufferBytes(buffer, words[start + 1], payload);
+            }
+            return;
+        }
+        if (op === peerDeclarationOp) {
+            this.handles.set(id, createPeer(new DeclarationResource(unpackVertexElements(payload))));
+            return;
+        }
+        if (op === peerLightOp) {
+            const device = peerObject<Direct3DDevice>(this.handles.get(words[start])!)!;
+            unpackLight(this.light, words[start + 2], payload!);
+            device.setLight(words[start + 1], this.light);
+            return;
+        }
+        for (let i = 0; i < op.fields.length; i++) {
+            const slot = start + i;
+            switch (op.fields[i]) {
+                case 'J':
+                    args[i + 1] = this.handles.get(words[slot]) ?? 0n;
+                    break;
+                case 'F':
+                    args[i + 1] = ring.floats[slot];
+                    break;
+                case 'Z':
+                    args[i + 1] = words[slot] !== 0;
+                    break;
+                case 'I':
+                    args[i + 1] = words[slot];
+                    break;
+                case 'A':
+                    args[i + 1] = this.transferAddress(size, payload);
+                    break;
+                case '[B':
+                    args[i + 1] = payload && new Int8Array(payload.buffer, payload.byteOffset, size);
+                    break;
+                case '[F':
+                    args[i + 1] = payload ? new Float32Array(payload.buffer, payload.byteOffset, size / 4) : new Float32Array(0);
+                    break;
+                default:
+                    args[i + 1] = payload ? new PresentParameters(new Int32Array(payload.buffer, payload.byteOffset, size / 4)) : null;
+            }
+        }
+        const value = Reflect.apply(this.natives[op.code - 4], null, args);
+        if (op.download) {
+            if (value === D3D_OK) {
+                new Uint8Array(this.reply, 0, size).set(memory.view(this.scratch, size));
+            }
+            Atomics.store(ring.control, Control.Result, Number(value));
+            Atomics.store(ring.control, Control.ReplyDone, 1);
+        } else if (op.name === 'Reset') {
+            this.windowSurfaces(args[1], id);
+        } else if (id) {
+            if (!value) {
+                throw new Error('Could not create or reference ' + op.owner + '.' + op.name);
+            }
+            this.handles.set(id, value as bigint);
+            if (op.name === 'CreateAdditionalSwapChain') {
+                const back = peerObject<SwapChainResource>(value as bigint)!.getBackBuffer();
+                this.handles.set(id + 1, back);
+                release(back);
+            }
+        }
+        // Bytecode and matrices can reference an entire multi-record upload. Drop that view after the native returns.
+        if (payload) {
+            args.fill(null);
+        }
+    }
+
     /** Runs the shared graphics FIFO until the worker fails or is terminated. */
     run(): Promise<void> {
         return this.ring.run(this.consume);
@@ -190,7 +223,7 @@ export async function runRenderWorker(start: RenderStart): Promise<void> {
     }
     self.onmessage = (event: MessageEvent<RenderMessage>) => {
         const message = event.data;
-        if (message.t === 'reply') {
+        if (message.t === RenderCommand.Reply) {
             replay.reply = message.buffer;
             Atomics.store(message.ack, 0, 1);
         } else {

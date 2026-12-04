@@ -30,14 +30,22 @@ export class GZIPInputStream {
     // Implements the java.util.zip.GZIPInputStream.read overloads above.
     read(b?: Int8Array | null, off = 0, len?: number): number {
         if (b === undefined) {
-            if (this.pos >= this.decoded.length) return -1;
+            if (this.pos >= this.decoded.length) {
+                return -1;
+            }
             return this.decoded[this.pos++] & 0xff;
         }
-        if (b === null) throw new TypeError('NullPointerException');
+        if (b === null) {
+            throw new TypeError('NullPointerException');
+        }
         const start = off | 0;
         const requested = len === undefined ? b.length - start : len | 0;
-        if (requested <= 0) return 0;
-        if (this.pos >= this.decoded.length) return -1;
+        if (requested <= 0) {
+            return 0;
+        }
+        if (this.pos >= this.decoded.length) {
+            return -1;
+        }
         const count = Math.min(requested, this.decoded.length - this.pos);
         for (let i = 0; i < count; i++) {
             b[start + i] = this.decoded[this.pos++];
@@ -51,7 +59,8 @@ export class GZIPInputStream {
     }
 
     // java.util.zip.GZIPInputStream.close()V
-    close(): void {}
+    close(): void {
+    }
 }
 
 function decompressGzipSync(raw: Uint8Array): Int8Array {

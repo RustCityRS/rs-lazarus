@@ -115,8 +115,12 @@ export default class Presenter {
     // are after a resize).
     ensureFront(width: number, height: number): GPUTexture {
         const f = this.front;
-        if (f !== null && f.width === width && f.height === height) return f;
-        if (f !== null) this.gpu.retire(f);
+        if (f !== null && f.width === width && f.height === height) {
+            return f;
+        }
+        if (f !== null) {
+            this.gpu.retire(f);
+        }
         this.binding = null;
         this.front = this.gpu.device.createTexture({
             label: 'gl-front',
@@ -134,7 +138,9 @@ export default class Presenter {
         this.presents++;
         const front = this.front;
         const context = this.surface.canvasContext();
-        if (front === null || context === null) return;
+        if (front === null || context === null) {
+            return;
+        }
         if (this.configured !== context) {
             context.configure({ device: this.gpu.device, format: this.gpu.canvasFormat, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT });
             this.configured = context;
@@ -186,7 +192,9 @@ export default class Presenter {
             });
             this.binding = binding = { front, pipeline, group };
         }
-        if (!encoder) this.gpu.endPass();
+        if (!encoder) {
+            this.gpu.endPass();
+        }
         const pass = (encoder ?? this.gpu.getEncoder()).beginRenderPass({
             label: 'gl-present',
             colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 1 }, storeOp: 'store' }]

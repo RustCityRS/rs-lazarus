@@ -58,7 +58,9 @@ export class BufferStorage {
 
     /** JNI GetDirectBufferAddress. Keep all existing views attached to the same native allocation. */
     pin(allocate: (source: Uint8Array) => () => Uint8Array): void {
-        if (this.nativeView) return;
+        if (this.nativeView) {
+            return;
+        }
         this.nativeView = allocate(this.byteView);
         this.refresh();
     }
@@ -71,13 +73,17 @@ export class BufferStorage {
 
     /** java.nio's bulk byte access to this allocation. */
     get bytes(): Uint8Array {
-        if (this.nativeView && this.byteView.buffer.byteLength === 0) this.refresh();
+        if (this.nativeView && this.byteView.buffer.byteLength === 0) {
+            this.refresh();
+        }
         return this.byteView;
     }
 
     /** java.nio's signed and endian-aware scalar access to this allocation. */
     get data(): DataView {
-        if (this.nativeView && this.byteView.buffer.byteLength === 0) this.refresh();
+        if (this.nativeView && this.byteView.buffer.byteLength === 0) {
+            this.refresh();
+        }
         return this.dataView;
     }
 }
@@ -86,34 +92,34 @@ export class BufferStorage {
 export default abstract class Buffer {
     // java.nio.Buffer.mark:I
     private markField: number = -1;
-
     // java.nio.Buffer.position:I
     private positionField: number = 0;
-
     // java.nio.Buffer.limit:I
     private limitField: number = 0;
-
     // java.nio.Buffer.capacity:I
     private readonly capacityField: number;
-
     readonly storage: BufferStorage;
-
-    /** java.nio.Buffer's view of its shared storage. */
-    protected get data(): DataView {
-        return this.storage.data;
-    }
 
     // java.nio.Buffer.<init>(IIIILjava/lang/foreign/MemorySegment;)V (the segment is always null here)
     protected constructor(mark: number, pos: number, lim: number, cap: number, data: DataView | BufferStorage) {
-        if (cap < 0) throw createCapacityException(cap);
+        if (cap < 0) {
+            throw createCapacityException(cap);
+        }
         this.storage = data instanceof BufferStorage ? data : new BufferStorage(data);
         this.capacityField = cap;
         this.limit(lim);
         this.position(pos);
         if (mark >= 0) {
-            if (mark > pos) throw new Error('IllegalArgumentException: mark > position: (' + mark + ' > ' + pos + ')');
+            if (mark > pos) {
+                throw new Error('IllegalArgumentException: mark > position: (' + mark + ' > ' + pos + ')');
+            }
             this.markField = mark;
         }
+    }
+
+    /** java.nio.Buffer's view of its shared storage. */
+    protected get data(): DataView {
+        return this.storage.data;
     }
 
     // java.nio.Buffer.capacity()I
@@ -123,40 +129,62 @@ export default abstract class Buffer {
 
     // java.nio.Buffer.position()I
     position(): number;
+
     // java.nio.Buffer.position(I)Ljava/nio/Buffer;
     position(newPosition: number): this;
+
     // Implements the java.nio.Buffer.position overloads above.
     position(newPosition?: number): number | this {
-        if (newPosition === undefined) return this.positionField;
-        if (newPosition > this.limitField || newPosition < 0) throw this.createPositionException(newPosition);
-        if (this.markField > newPosition) this.markField = -1;
+        if (newPosition === undefined) {
+            return this.positionField;
+        }
+        if (newPosition > this.limitField || newPosition < 0) {
+            throw this.createPositionException(newPosition);
+        }
+        if (this.markField > newPosition) {
+            this.markField = -1;
+        }
         this.positionField = newPosition;
         return this;
     }
 
     // java.nio.Buffer.createPositionException(I)Ljava/lang/IllegalArgumentException;
     private createPositionException(newPosition: number): Error {
-        if (newPosition > this.limitField) return new Error('IllegalArgumentException: newPosition > limit: (' + newPosition + ' > ' + this.limitField + ')');
+        if (newPosition > this.limitField) {
+            return new Error('IllegalArgumentException: newPosition > limit: (' + newPosition + ' > ' + this.limitField + ')');
+        }
         return new Error('IllegalArgumentException: newPosition < 0: (' + newPosition + ' < 0)');
     }
 
     // java.nio.Buffer.limit()I
     limit(): number;
+
     // java.nio.Buffer.limit(I)Ljava/nio/Buffer;
     limit(newLimit: number): this;
+
     // Implements the java.nio.Buffer.limit overloads above.
     limit(newLimit?: number): number | this {
-        if (newLimit === undefined) return this.limitField;
-        if (newLimit > this.capacityField || newLimit < 0) throw this.createLimitException(newLimit);
+        if (newLimit === undefined) {
+            return this.limitField;
+        }
+        if (newLimit > this.capacityField || newLimit < 0) {
+            throw this.createLimitException(newLimit);
+        }
         this.limitField = newLimit;
-        if (this.positionField > newLimit) this.positionField = newLimit;
-        if (this.markField > newLimit) this.markField = -1;
+        if (this.positionField > newLimit) {
+            this.positionField = newLimit;
+        }
+        if (this.markField > newLimit) {
+            this.markField = -1;
+        }
         return this;
     }
 
     // java.nio.Buffer.createLimitException(I)Ljava/lang/IllegalArgumentException;
     private createLimitException(newLimit: number): Error {
-        if (newLimit > this.capacityField) return new Error('IllegalArgumentException: newLimit > capacity: (' + newLimit + ' > ' + this.capacityField + ')');
+        if (newLimit > this.capacityField) {
+            return new Error('IllegalArgumentException: newLimit > capacity: (' + newLimit + ' > ' + this.capacityField + ')');
+        }
         return new Error('IllegalArgumentException: newLimit < 0: (' + newLimit + ' < 0)');
     }
 
@@ -169,7 +197,9 @@ export default abstract class Buffer {
     // java.nio.Buffer.reset()Ljava/nio/Buffer;
     reset(): this {
         const m = this.markField;
-        if (m < 0) throw new InvalidMarkException();
+        if (m < 0) {
+            throw new InvalidMarkException();
+        }
         this.positionField = m;
         return this;
     }
@@ -228,11 +258,15 @@ export default abstract class Buffer {
     protected nextGetIndex(nb?: number): number {
         const p = this.positionField;
         if (nb === undefined) {
-            if (p >= this.limitField) throw new BufferUnderflowException();
+            if (p >= this.limitField) {
+                throw new BufferUnderflowException();
+            }
             this.positionField = p + 1;
             return p;
         }
-        if (this.limitField - p < nb) throw new BufferUnderflowException();
+        if (this.limitField - p < nb) {
+            throw new BufferUnderflowException();
+        }
         this.positionField = p + nb;
         return p;
     }
@@ -242,11 +276,15 @@ export default abstract class Buffer {
     protected nextPutIndex(nb?: number): number {
         const p = this.positionField;
         if (nb === undefined) {
-            if (p >= this.limitField) throw new BufferOverflowException();
+            if (p >= this.limitField) {
+                throw new BufferOverflowException();
+            }
             this.positionField = p + 1;
             return p;
         }
-        if (this.limitField - p < nb) throw new BufferOverflowException();
+        if (this.limitField - p < nb) {
+            throw new BufferOverflowException();
+        }
         this.positionField = p + nb;
         return p;
     }
@@ -255,7 +293,9 @@ export default abstract class Buffer {
     // java.nio.Buffer.checkIndex(II)I: Preconditions.checkIndex(i, limit - nb + 1)
     protected checkIndex(i: number, nb?: number): number {
         const length = nb === undefined ? this.limitField : this.limitField - nb + 1;
-        if (i < 0 || i >= length) throw indexOutOfBounds();
+        if (i < 0 || i >= length) {
+            throw indexOutOfBounds();
+        }
         return i;
     }
 

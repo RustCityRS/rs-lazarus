@@ -1,5 +1,10 @@
 import { ObjectOps } from './object';
 
+const enum ResumeAction {
+    Next,
+    Throw,
+}
+
 /** A JVM call in a maybe_async method, including native bindings that may finish immediately. */
 export function* suspendOn<T>(value: T | Promise<T>): Generator<Promise<unknown>, T, unknown> {
     if (value instanceof Promise) return (yield value) as T;
@@ -21,15 +26,15 @@ export function runWithSuspension<T>(body: Generator<Promise<unknown>, T, unknow
 async function resume<T>(body: Generator<Promise<unknown>, T, unknown>, pending: Promise<unknown>, fiber: number): Promise<T> {
     for (;;) {
         let input: unknown;
-        let action: 'next' | 'throw' = 'next';
+        let action = ResumeAction.Next;
         try {
             input = await pending;
         } catch (error) {
             input = error;
-            action = 'throw';
+            action = ResumeAction.Throw;
         }
         ObjectOps.setFiber(fiber);
-        const step = body[action](input);
+        const step = action === ResumeAction.Next ? body.next(input) : body.throw(input);
         if (step.done) return step.value;
         pending = step.value;
     }

@@ -7,6 +7,25 @@
 import type { CursorImage } from '../java/awt/Cursor';
 import type { AwtInput } from './page-input';
 
+export const enum PageMessage {
+    Init,
+    State,
+    Input,
+    Flush,
+    AudioPort,
+    Cursor,
+    Title,
+    Fullscreen,
+    Open,
+    CanvasSize,
+    Visible,
+    Focus,
+    GlSurface,
+    Scaler,
+    ClipboardWrite,
+    SignlinkAudio,
+}
+
 /** What the page knows that the worker cannot ask for itself, kept current by the page. */
 export interface PageState {
     href: string;
@@ -36,7 +55,7 @@ export interface PageState {
 
 /** The page's first message to the worker: the canvases it draws on, transferred. */
 export interface PageInit {
-    t: 'init';
+    t: PageMessage.Init;
     state: PageState;
     /** the client's canvas (2D) */
     canvas: OffscreenCanvas;
@@ -47,10 +66,10 @@ export interface PageInit {
 }
 
 export type FromPage =
-    | { t: 'state'; state: Partial<PageState> }
-    | { t: 'input'; event: AwtInput }
-    | { t: 'flush' }
-    | { t: 'audio-port'; port: MessagePort };
+    | { t: PageMessage.State; state: Partial<PageState> }
+    | { t: PageMessage.Input; event: AwtInput }
+    | { t: PageMessage.Flush }
+    | { t: PageMessage.AudioPort; port: MessagePort };
 
 /** A java.awt.Cursor as plain data. */
 export interface CursorData {
@@ -60,25 +79,34 @@ export interface CursorData {
 }
 
 export type ToPage =
-    | { t: 'cursor'; cursor: CursorData | null }
-    | { t: 'title'; title: string }
-    | { t: 'fullscreen'; on: boolean }
-    | { t: 'open'; url: string; target: string }
-    | { t: 'canvas-size'; width: number; height: number }
-    | { t: 'visible'; on: boolean }
-    | { t: 'focus' }
-    | { t: 'gl-surface'; visible: boolean }
-    | { t: 'scaler'; gpu: boolean }
-    | { t: 'clipboard-write'; text: string }
-    | { t: 'signlink-audio'; cmd: SignlinkAudioCommand };
+    | { t: PageMessage.Cursor; cursor: CursorData | null }
+    | { t: PageMessage.Title; title: string }
+    | { t: PageMessage.Fullscreen; on: boolean }
+    | { t: PageMessage.Open; url: string; target: string }
+    | { t: PageMessage.CanvasSize; width: number; height: number }
+    | { t: PageMessage.Visible; on: boolean }
+    | { t: PageMessage.Focus }
+    | { t: PageMessage.GlSurface; visible: boolean }
+    | { t: PageMessage.Scaler; gpu: boolean }
+    | { t: PageMessage.ClipboardWrite; text: string }
+    | { t: PageMessage.SignlinkAudio; cmd: SignlinkAudioCommand };
+
+export const enum AudioCommand {
+    Init,
+    Midi,
+    MidiVolume,
+    MidiStop,
+    Wave,
+    WaveVolume,
+}
 
 export type SignlinkAudioCommand =
-    | { kind: 'init'; soundfonts: readonly string[] }
-    | { kind: 'midi'; bytes: Uint8Array; vol: number; fade: boolean }
-    | { kind: 'midi-volume'; vol: number }
-    | { kind: 'midi-stop'; fade: boolean }
-    | { kind: 'wave'; bytes: Uint8Array; vol: number }
-    | { kind: 'wave-volume'; vol: number };
+    | { kind: AudioCommand.Init; soundfonts: readonly string[] }
+    | { kind: AudioCommand.Midi; bytes: Uint8Array; vol: number; fade: boolean }
+    | { kind: AudioCommand.MidiVolume; vol: number }
+    | { kind: AudioCommand.MidiStop; fade: boolean }
+    | { kind: AudioCommand.Wave; bytes: Uint8Array; vol: number }
+    | { kind: AudioCommand.WaveVolume; vol: number };
 
 export interface PageLink {
     readonly state: PageState;
@@ -88,7 +116,7 @@ export interface PageLink {
 }
 
 let current: PageLink | null = null;
-const handlers = new Map<string, Set<(m: FromPage) => void>>();
+const handlers = new Map<FromPage['t'], Set<(m: FromPage) => void>>();
 
 /** The page's link when this client runs in a worker, else null. */
 export function pageLink(): PageLink | null {
@@ -115,8 +143,8 @@ export function connectPage(port: { postMessage(m: unknown, t?: Transferable[]):
         },
     };
     current = link;
-    link.on('state', (m) => Object.assign(state, m.state));
-    link.on('input', (m) => {
+    link.on(PageMessage.State, (m) => Object.assign(state, m.state));
+    link.on(PageMessage.Input, (m) => {
         for (const target of inputTargets) target.$input(m.event);
     });
     return link;

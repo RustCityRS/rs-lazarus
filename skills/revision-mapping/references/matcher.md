@@ -115,6 +115,9 @@ rate estimates the error rate.
 
 ## Pins (§pins)
 
+Use `-<TAB>T_CLASS` to leave a target class unpaired or `S_CLASS<TAB>-` to leave a source
+class unpaired. These pins control class pairing. Scattered statics still match independently.
+
 When the class scores cannot be trusted (weak scores, a source class from a subsystem the target
 lacks, look-alike tables), settle the pairs by evidence and pin them:
 

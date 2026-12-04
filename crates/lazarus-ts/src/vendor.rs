@@ -72,6 +72,7 @@ pub fn vendor_runtime_std(
     for entry in [
         "boot.ts",
         "page.ts",
+        "$classpath.ts",
         "$reflection.ts",
         "$jni.ts",
         "$resources.ts",
@@ -1502,6 +1503,10 @@ fn build_tinymidipcm(
     res
 }
 
+fn relative_specifier(path: &str) -> bool {
+    matches!(path, "." | "..") || path.starts_with("./") || path.starts_with("../")
+}
+
 fn extract_relative_specifiers(ts_source: &str) -> Vec<String> {
     let mut specs = Vec::new();
     for line in ts_source.lines() {
@@ -1511,7 +1516,7 @@ fn extract_relative_specifiers(ts_source: &str) -> Vec<String> {
             if let Some(idx) = rest.find("path=") {
                 let after = &rest[idx + 5..];
                 if let Some(s) = extract_quoted(after)
-                    && (s.starts_with("./") || s.starts_with("../"))
+                    && relative_specifier(&s)
                 {
                     specs.push(s);
                 }
@@ -1523,7 +1528,7 @@ fn extract_relative_specifiers(ts_source: &str) -> Vec<String> {
         while let Some(pos) = cursor.find("from ") {
             let after = cursor[pos + 5..].trim_start();
             if let Some(s) = extract_quoted(after)
-                && (s.starts_with("./") || s.starts_with("../"))
+                && relative_specifier(&s)
             {
                 specs.push(s);
             }
@@ -1534,7 +1539,7 @@ fn extract_relative_specifiers(ts_source: &str) -> Vec<String> {
             let after = after.trim_start();
             if (after.starts_with('\'') || after.starts_with('"'))
                 && let Some(s) = extract_quoted(after)
-                && (s.starts_with("./") || s.starts_with("../"))
+                && relative_specifier(&s)
             {
                 specs.push(s);
             }
@@ -1565,7 +1570,11 @@ fn resolve_runtime_module(rt_src: &Path, from_dir: &Path, spec: &str) -> Option<
         return Some(with_ts);
     }
     // 3. Directory barrel `index.ts`
-    let with_index = format!("{joined}/index.ts");
+    let with_index = if joined.is_empty() {
+        "index.ts".to_owned()
+    } else {
+        format!("{joined}/index.ts")
+    };
     if rt_src.join(&with_index).is_file() {
         return Some(with_index);
     }
@@ -1587,4 +1596,28 @@ fn normalize_rel_path(path: &Path) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_directory_only_imports_when_vendoring_runtime_modules() {
+        let rt_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/src");
+        let imports = extract_relative_specifiers(
+            "import { ObjectOps } from '.';\nimport { ensureWebGpuDevice } from '..';",
+        );
+        assert_eq!(imports, [".", ".."]);
+        for (from, spec, expected) in [
+            ("jvm", ".", "jvm/index.ts"),
+            ("gpu/gl", "..", "gpu/index.ts"),
+            ("jvm", "..", "index.ts"),
+        ] {
+            assert_eq!(
+                resolve_runtime_module(&rt_src, Path::new(from), spec).as_deref(),
+                Some(expected),
+            );
+        }
+    }
 }

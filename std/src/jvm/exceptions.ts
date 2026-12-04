@@ -1,6 +1,8 @@
 // Java exception runtime helpers & cast checks.
+import { ClassCastException } from '../java/lang/ClassCastException';
 import { Error as JavaError } from '../java/lang/Error';
 import { Exception } from '../java/lang/Exception';
+import { NullPointerException } from '../java/lang/NullPointerException';
 import { RuntimeException } from '../java/lang/RuntimeException';
 import { Throwable } from '../java/lang/Throwable';
 
@@ -26,7 +28,7 @@ export function isJavaRuntimeException(error: unknown): error is RuntimeExceptio
 export function checkCast<T>(value: unknown, ctor: abstract new (...args: never[]) => T): T | null {
     if (value === null || value === undefined) return null;
     if (!(value instanceof ctor)) {
-        throw new TypeError(`ClassCastException: cannot cast to ${ctor.name}`);
+        throw new ClassCastException(`cannot cast to ${ctor.name}`);
     }
     return value;
 }
@@ -34,7 +36,7 @@ export function checkCast<T>(value: unknown, ctor: abstract new (...args: never[
 export function checkCastString(value: unknown): string | null {
     if (value === null || value === undefined) return null;
     if (typeof value !== 'string') {
-        throw new TypeError('ClassCastException: expected java.lang.String');
+        throw new ClassCastException('expected java.lang.String');
     }
     return value;
 }
@@ -45,6 +47,13 @@ export const ThrowableOps = {
     // java.lang.Throwable.printStackTrace(Ljava/io/PrintStream;)V
     // java.lang.Throwable.printStackTrace(Ljava/io/PrintWriter;)V
     printStackTrace(ex: unknown, out?: unknown): void {
+        if (ex instanceof Throwable) {
+            ex.printStackTrace(out);
+            return;
+        }
+        if (ex == null) {
+            throw new NullPointerException();
+        }
         const text =
             ex instanceof Error
                 ? ex.stack || (ex.message ? `${ex.name}: ${ex.message}` : ex.name)

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
-import { AppletTuneBridge } from '../src/web/audio';
-import type { SignlinkAudioCommand } from '../src/web/page-link';
+import { AppletTuneBridge } from '../src';
+import { AudioCommand, type SignlinkAudioCommand } from '../src/web/page-link';
 
 // browsers have DecompressionStream; this Bun may not
 if (typeof DecompressionStream === 'undefined') {
@@ -59,7 +59,7 @@ function start(page: ReturnType<typeof applet>) {
         (cmd) => sent.push(cmd),
     );
     bridge.start();
-    const played = () => sent.flatMap((c) => (c.kind === 'midi' ? [c.bytes[4]] : c.kind === 'midi-stop' ? ['stop'] : []));
+    const played = () => sent.flatMap((c) => (c.kind === AudioCommand.Midi ? [c.bytes[4]] : c.kind === AudioCommand.MidiStop ? ['stop'] : []));
     return { bridge, played };
 }
 

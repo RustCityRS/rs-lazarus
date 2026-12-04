@@ -25,8 +25,12 @@ export class RenderWriter extends CommandWriter {
             return;
         }
         // Reset replaces device state. Creating or remapping a COM alias can change the object a handle names.
-        if (result !== 0 || op.name === 'Reset' || op.binding !== undefined) this.device = undefined;
-        if (op.name === 'SetFVF') this.bound[DeviceBinding.Declaration] = undefined;
+        if (result !== 0 || op.name === 'Reset' || op.binding !== undefined) {
+            this.device = undefined;
+        }
+        if (op.name === 'SetFVF') {
+            this.bound[DeviceBinding.Declaration] = undefined;
+        }
         this.writeCall(op, result, args, payload, downloadBytes);
     }
 
@@ -44,7 +48,9 @@ export class RenderWriter extends CommandWriter {
             this.device = device;
         }
         const handle: bigint = args[stream ? 3 : 2];
-        if (this.bound[slot] === handle && (!stream || (this.offsets[slot] === args[4] && this.strides[slot] === args[5]))) return;
+        if (this.bound[slot] === handle && (!stream || (this.offsets[slot] === args[4] && this.strides[slot] === args[5]))) {
+            return;
+        }
 
         this.writeCall(op, 0, args);
         this.bound[slot] = handle;
@@ -77,7 +83,9 @@ export class RenderWriter extends CommandWriter {
             const field = floats[i];
             ring.floats[start + field] = args[field + 1];
         }
-        if (payload && !chunks) ring.bytes.set(payload, (at + header) * 4);
+        if (payload && !chunks) {
+            ring.bytes.set(payload, (at + header) * 4);
+        }
         this.finish(words);
     }
 

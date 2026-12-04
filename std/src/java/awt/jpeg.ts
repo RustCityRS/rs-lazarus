@@ -19,7 +19,8 @@ export interface DecodedJpeg {
 }
 
 /** Data this decoder cannot read: Java's JPEG reader reports it as an IIOException. */
-export class JpegError extends Error {}
+export class JpegError extends Error {
+}
 
 const ZIGZAG = new Int32Array([
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
@@ -95,10 +96,12 @@ class BitReader {
     private bits = 0;
     private atMarker = false;
 
+    // Creates the entropy bit reader for the JPEG fallback used by javax.imageio.ImageIO.
     constructor(
         private readonly data: Uint8Array,
         private pos: number,
-    ) {}
+    ) {
+    }
 
     /** At least 25 bits buffered. 0xFF 0x00 is a stuffed 0xFF byte. */
     private fill(): void {
@@ -108,41 +111,58 @@ class BitReader {
             if (!this.atMarker && this.pos < data.length) {
                 byte = data[this.pos];
                 if (byte === 0xff) {
-                    if (data[this.pos + 1] === 0) this.pos += 2;
-                    else {
+                    if (data[this.pos + 1] === 0) {
+                        this.pos += 2;
+                    } else {
                         this.atMarker = true;
                         byte = 0;
                     }
-                } else this.pos++;
+                } else {
+                    this.pos++;
+                }
             }
             this.buffer = (this.buffer << 8) | byte;
             this.bits += 8;
         }
     }
 
+    // Reads a JPEG entropy bit, accounting for byte stuffing.
     bit(): number {
-        if (this.bits === 0) this.fill();
+        if (this.bits === 0) {
+            this.fill();
+        }
         return (this.buffer >>> --this.bits) & 1;
     }
 
     /** The next n bits (0..16) as an unsigned value. */
     receive(n: number): number {
-        if (n === 0) return 0;
-        if (this.bits < n) this.fill();
+        if (n === 0) {
+            return 0;
+        }
+        if (this.bits < n) {
+            this.fill();
+        }
         this.bits -= n;
         return (this.buffer >>> this.bits) & ((1 << n) - 1);
     }
 
     /** T.81 F.2.2.1 EXTEND: n bits of a signed difference or coefficient. */
     receiveExtend(n: number): number {
-        if (n === 0) return 0;
-        if (n > 16) throw new JpegError('Corrupt JPEG data: bad Huffman code');
+        if (n === 0) {
+            return 0;
+        }
+        if (n > 16) {
+            throw new JpegError('Corrupt JPEG data: bad Huffman code');
+        }
         const v = this.receive(n);
         return v < 1 << (n - 1) ? v - (1 << n) + 1 : v;
     }
 
+    // Reads a Huffman code from the JPEG entropy stream.
     decode(table: Huffman): number {
-        if (this.bits < 16) this.fill();
+        if (this.bits < 16) {
+            this.fill();
+        }
         const entry = table.lookup[(this.buffer >>> (this.bits - LOOKAHEAD)) & ((1 << LOOKAHEAD) - 1)];
         if (entry !== 0) {
             this.bits -= entry >> 8;
@@ -166,7 +186,9 @@ class BitReader {
         this.atMarker = false;
         const data = this.data;
         for (let p = this.pos; p + 1 < data.length; p++) {
-            if (data[p] !== 0xff) continue;
+            if (data[p] !== 0xff) {
+                continue;
+            }
             const marker = data[p + 1];
             if (marker >= 0xd0 && marker <= 0xd7) {
                 this.pos = p + 2;
@@ -188,7 +210,9 @@ class BitReader {
         let p = this.pos;
         while (p + 1 < data.length) {
             const marker = data[p + 1];
-            if (data[p] === 0xff && marker !== 0 && marker !== 0xff && !(marker >= 0xd0 && marker <= 0xd7)) break;
+            if (data[p] === 0xff && marker !== 0 && marker !== 0xff && !(marker >= 0xd0 && marker <= 0xd7)) {
+                break;
+            }
             p++;
         }
         return p;

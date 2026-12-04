@@ -11,7 +11,9 @@ export class Stack<T = unknown> extends Vector<T> {
 
     // java.util.Stack.pop()Ljava/lang/Object;
     pop(): T | null {
-        if (this.isEmpty()) throw new EmptyStackException();
+        if (this.isEmpty()) {
+            throw new EmptyStackException();
+        }
         this.version++;
         return this.items.pop()!;
     }

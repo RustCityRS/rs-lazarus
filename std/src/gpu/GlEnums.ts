@@ -182,7 +182,12 @@ export class GlUnsupported extends Error {
     }
 }
 
+export const enum DriverBatch {
+    H2 = 2,
+    H3 = 3,
+}
+
 // Rendering entry points not implemented by the WebGPU GL driver.
-export function notYet(batch: 'H2' | 'H3', what: string): GlUnsupported {
-    return new GlUnsupported(batch + ': ' + what + ' is not implemented in driver v1');
+export function notYet(batch: DriverBatch, what: string): GlUnsupported {
+    return new GlUnsupported('H' + batch + ': ' + what + ' is not implemented in driver v1');
 }

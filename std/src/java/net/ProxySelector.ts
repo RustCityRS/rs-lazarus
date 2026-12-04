@@ -21,7 +21,9 @@ export class ProxySelector {
 
     // java.net.ProxySelector.select(Ljava/net/URI;)Ljava/util/List;
     select(uri: URI | null): List {
-        if (uri === null) throw new TypeError('IllegalArgumentException: URI can\'t be null.');
+        if (uri === null) {
+            throw new TypeError('IllegalArgumentException: URI can\'t be null.');
+        }
         const result = new ArrayList();
         result.add(Proxy.NO_PROXY);
         return result;

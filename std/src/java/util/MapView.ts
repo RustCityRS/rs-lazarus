@@ -11,7 +11,8 @@ import type { Set } from './Set';
 // Mutable java.util.Map$Entry used by java.util.HashMap and java.util.Hashtable.
 export class Entry<K, V> implements Map_Entry<K, V> {
     // Stores the key and value backing a java.util.Map$Entry.
-    constructor(readonly key: K | null, public value: V | null) {}
+    constructor(readonly key: K | null, public value: V | null) {
+    }
 
     // java.util.Map$Entry.getKey()Ljava/lang/Object;
     getKey(): K | null {
@@ -32,9 +33,15 @@ export class Entry<K, V> implements Map_Entry<K, V> {
 
     // java.util.Map$Entry.equals(Ljava/lang/Object;)Z
     equals(other: unknown): boolean {
-        if (other === this) return true;
-        if (typeof other !== 'object' || other === null || !('getKey' in other) || !('getValue' in other)) return false;
-        if (typeof other.getKey !== 'function' || typeof other.getValue !== 'function') return false;
+        if (other === this) {
+            return true;
+        }
+        if (typeof other !== 'object' || other === null || !('getKey' in other) || !('getValue' in other)) {
+            return false;
+        }
+        if (typeof other.getKey !== 'function' || typeof other.getValue !== 'function') {
+            return false;
+        }
         const key = other.getKey();
         const value = other.getValue();
         return (this.key === key || (this.key != null && ObjectOps.equals(this.key, key))) &&

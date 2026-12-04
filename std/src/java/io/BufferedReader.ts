@@ -1,28 +1,112 @@
 import { Reader } from './Reader';
+import { IOException } from './IOException';
+import { IllegalArgumentException } from '../lang/IllegalArgumentException';
+import { NullPointerException } from '../lang/NullPointerException';
 
 // java.io.BufferedReader
 export class BufferedReader extends Reader {
-    // java.io.BufferedReader.in:Ljava/io/Reader;
-    private readonly reader: Reader | null;
+    private buffer = new Uint16Array(8192);
+    private pos = 0;
+    private end = 0;
+    private marked = -1;
+    private readAhead = 0;
+    private skipLF = false;
+    private markedSkipLF = false;
 
     // java.io.BufferedReader.<init>(Ljava/io/Reader;)V
-    constructor(reader: Reader | null) {
+    constructor(private input: Reader | null) {
         super();
-        this.reader = reader;
+        if (!input) {
+            throw new NullPointerException();
+        }
     }
 
-    // Reader dispatch for java.io.BufferedReader.readLine()Ljava/lang/String;
-    override readLineInternal(): string | null {
-        return this.reader ? this.reader.readLineInternal() : null;
+    // Refills java.io.BufferedReader and reads one buffered unit before newline handling.
+    private nextUnit(): number {
+        if (!this.input) {
+            throw new IOException('Stream closed');
+        }
+        if (this.pos < this.end) {
+            return this.buffer[this.pos++];
+        }
+        if (this.marked >= 0 && this.pos - this.marked < this.readAhead) {
+            this.buffer.copyWithin(0, this.marked, this.end);
+            this.pos -= this.marked;
+            this.marked = 0;
+            if (this.pos === this.buffer.length) {
+                const grown = new Uint16Array(Math.min(this.readAhead, this.pos * 2));
+                grown.set(this.buffer);
+                this.buffer = grown;
+            }
+        } else {
+            this.marked = -1;
+            this.pos = 0;
+        }
+        this.end = this.pos;
+        const n = this.input.read(this.buffer, this.pos, this.buffer.length - this.pos);
+        if (n < 0) {
+            return -1;
+        }
+        this.end += n;
+        return this.buffer[this.pos++];
+    }
+
+    // java.io.BufferedReader.read()I
+    protected override readUnit(): number {
+        let ch = this.nextUnit();
+        if (this.skipLF && ch === 10) {
+            ch = this.nextUnit();
+        }
+        this.skipLF = false;
+        return ch;
     }
 
     // java.io.BufferedReader.readLine()Ljava/lang/String;
     readLine(): string | null {
-        return this.readLineInternal();
+        let line = '';
+        for (;;) {
+            const c = this.readUnit();
+            if (c < 0) {
+                return line || null;
+            }
+            if (c === 10 || c === 13) {
+                this.skipLF = c === 13;
+                return line;
+            }
+            line += String.fromCharCode(c);
+        }
+    }
+
+    // java.io.BufferedReader.markSupported()Z
+    override markSupported(): boolean {
+        return true;
+    }
+
+    // java.io.BufferedReader.mark(I)V
+    override mark(limit: number): void {
+        if (limit < 0) {
+            throw new IllegalArgumentException();
+        }
+        if (!this.input) {
+            throw new IOException('Stream closed');
+        }
+        this.marked = this.pos;
+        this.readAhead = limit;
+        this.markedSkipLF = this.skipLF;
+    }
+
+    // java.io.BufferedReader.reset()V
+    override reset(): void {
+        if (!this.input || this.marked < 0) {
+            throw new IOException('Mark invalid');
+        }
+        this.pos = this.marked;
+        this.skipLF = this.markedSkipLF;
     }
 
     // java.io.BufferedReader.close()V
     override close(): void {
-        this.reader?.close();
+        this.input?.close();
+        this.input = null;
     }
 }

@@ -19,22 +19,35 @@ function vertexCoordinatesMatch(view: DataView, i: number): boolean {
 
 export class ShadowGridImage {
     // null denotes the one common index mesh. Vertices need only their exact height bits.
-    private constructor(private readonly heights: number | Uint32Array | null) {}
+    private constructor(private readonly heights: number | Uint32Array | null) {
+    }
 
     static capture(source: Uint8Array): ShadowGridImage | undefined {
-        if (source.length !== 1536 && source.length !== 1620) return;
+        if (source.length !== 1536 && source.length !== 1620) {
+            return;
+        }
         const view = new DataView(source.buffer, source.byteOffset, source.length);
         if (source.length === 1536) {
-            for (let i = 0; i < 384; i++) if (view.getUint32(i * 4, true) !== indexWord(i)) return;
+            for (let i = 0; i < 384; i++) {
+                if (view.getUint32(i * 4, true) !== indexWord(i)) {
+                    return;
+                }
+            }
             return new ShadowGridImage(null);
         }
         const first = view.getUint32(12, true);
         let heights: Uint32Array | undefined;
         for (let i = 0; i < 81; i++) {
-            if (!vertexCoordinatesMatch(view, i)) return;
+            if (!vertexCoordinatesMatch(view, i)) {
+                return;
+            }
             const height = view.getUint32(i * 20 + 12, true);
-            if (height !== first && heights === undefined) heights = new Uint32Array(81).fill(first);
-            if (heights) heights[i] = height;
+            if (height !== first && heights === undefined) {
+                heights = new Uint32Array(81).fill(first);
+            }
+            if (heights) {
+                heights[i] = height;
+            }
         }
         return new ShadowGridImage(heights ?? first);
     }
@@ -46,11 +59,17 @@ export class ShadowGridImage {
     matches(source: Uint8Array): boolean {
         const view = new DataView(source.buffer, source.byteOffset, source.length);
         if (this.heights === null) {
-            for (let i = 0; i < 384; i++) if (view.getUint32(i * 4, true) !== indexWord(i)) return false;
+            for (let i = 0; i < 384; i++) {
+                if (view.getUint32(i * 4, true) !== indexWord(i)) {
+                    return false;
+                }
+            }
         } else {
             for (let i = 0; i < 81; i++) {
                 const height = typeof this.heights === 'number' ? this.heights : this.heights[i];
-                if (!vertexCoordinatesMatch(view, i) || view.getUint32(i * 20 + 12, true) !== height) return false;
+                if (!vertexCoordinatesMatch(view, i) || view.getUint32(i * 20 + 12, true) !== height) {
+                    return false;
+                }
             }
         }
         return true;
@@ -60,7 +79,9 @@ export class ShadowGridImage {
         if (this.heights === null) {
             const bytes = new Uint8Array(1536),
                 view = new DataView(bytes.buffer);
-            for (let i = 0; i < 384; i++) view.setUint32(i * 4, indexWord(i), true);
+            for (let i = 0; i < 384; i++) {
+                view.setUint32(i * 4, indexWord(i), true);
+            }
             return bytes;
         }
         const bytes = new Uint8Array(1620),

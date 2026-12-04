@@ -3,9 +3,20 @@ import { RenderRing } from './ring';
 declare const LAZARUS_RENDER_WORKER: string | undefined;
 declare const LAZARUS_RENDER_APIS: number;
 
+export const enum RenderCommand {
+    Start,
+    Attach,
+    Reply,
+}
+
+export const enum RenderBackend {
+    OpenGL = 1,
+    DirectX = 2,
+}
+
 export interface RenderStart {
-    t: 'start';
-    backend: 'gl' | 'jagdx';
+    t: RenderCommand.Start;
+    backend: RenderBackend;
     commands: SharedArrayBuffer;
     reply: SharedArrayBuffer;
 }
@@ -17,11 +28,11 @@ export interface RenderConnection {
 }
 
 /** The first message to the embedded worker selects the renderer and supplies its shared FIFO. */
-export function listenForRenderer(backends: Partial<Record<RenderStart['backend'], (start: RenderStart) => Promise<void>>>): void {
+export function listenForRenderer(backends: Partial<Record<RenderBackend, (start: RenderStart) => Promise<void>>>): void {
     self.onmessage = (event: MessageEvent<RenderStart>) => {
         const message = event.data;
         const start = backends[message.backend];
-        if (message.t !== 'start' || !start) {
+        if (message.t !== RenderCommand.Start || !start) {
             self.postMessage(false);
             return;
         }
@@ -31,8 +42,8 @@ export function listenForRenderer(backends: Partial<Record<RenderStart['backend'
 }
 
 /** A dedicated WebGPU renderer requires a transferable canvas and a shared command FIFO. */
-export function renderWorkerAvailable(backend: RenderStart['backend']): boolean {
-    if (typeof LAZARUS_RENDER_APIS !== 'number' || !(LAZARUS_RENDER_APIS & (backend === 'gl' ? 1 : 2)) ||
+export function renderWorkerAvailable(backend: RenderBackend): boolean {
+    if (typeof LAZARUS_RENDER_APIS !== 'number' || !(LAZARUS_RENDER_APIS & backend) ||
         typeof LAZARUS_RENDER_WORKER !== 'string' || typeof window === 'undefined' || !globalThis.crossOriginIsolated ||
         typeof SharedArrayBuffer === 'undefined' || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof HTMLCanvasElement === 'undefined' ||
         typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function' || typeof Atomics.waitAsync !== 'function') {
@@ -42,7 +53,7 @@ export function renderWorkerAvailable(backend: RenderStart['backend']): boolean 
 }
 
 /** Acquires worker WebGPU asynchronously at library load, before Java needs synchronous device creation. */
-export async function connectRenderer(backend: RenderStart['backend']): Promise<RenderConnection | null> {
+export async function connectRenderer(backend: RenderBackend): Promise<RenderConnection | null> {
     if (!renderWorkerAvailable(backend)) return null;
     const url = URL.createObjectURL(new Blob([LAZARUS_RENDER_WORKER!], { type: 'text/javascript' }));
     let worker: Worker | undefined;
@@ -55,7 +66,7 @@ export async function connectRenderer(backend: RenderStart['backend']): Promise<
             const timer = setTimeout(() => resolve(false), 15000);
             renderer.onmessage = event => { clearTimeout(timer); resolve(event.data === true); };
             renderer.onerror = event => { clearTimeout(timer); reject(new Error(event.message)); };
-            renderer.postMessage({ t: 'start', backend, commands: ring.shared, reply } satisfies RenderStart);
+            renderer.postMessage({ t: RenderCommand.Start, backend, commands: ring.shared, reply } satisfies RenderStart);
         });
         if (!ready) { worker.terminate(); return null; }
         worker.onmessage = null;
@@ -79,7 +90,7 @@ export function growRenderReply(worker: Worker, ring: RenderRing, reply: SharedA
     }
     const buffer = new SharedArrayBuffer(size);
     const ack = new Int32Array(new SharedArrayBuffer(4));
-    worker.postMessage({ t: 'reply', buffer, ack });
+    worker.postMessage({ t: RenderCommand.Reply, buffer, ack });
     ring.waitFor(() => Atomics.load(ack, 0) !== 0);
     return buffer;
 }

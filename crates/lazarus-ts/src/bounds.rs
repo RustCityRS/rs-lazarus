@@ -10,6 +10,7 @@
 //! - `NonNeg(i)`: `i >= 0`
 //! - `Len(a, n)`: `a.length == n` (from `a = new T[n]`)
 //! - `Same(x, y)`: `x == y` (from `x = y` or `x == y`)
+//! - `Initialized(C)`: a preceding static access already ran the first-use check for `C`
 //!
 //! A fact is dropped as soon as anything it mentions may change: a local, temp or stack register
 //! when assigned; a field when any object's field of that name is written; every field after a
@@ -23,8 +24,9 @@
 //! the helpers. Nodes are identified by address, so anything the emitter rebuilds (a clone) just
 //! keeps its checked helper.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::fields::FieldKey;
 use lazarus_cfg::StructuredStmt;
 use lazarus_classfile::MemberRef;
 use lazarus_ir::{
@@ -43,9 +45,20 @@ pub struct SafeAccesses {
     array_temps: HashSet<u32>,
     /// casts (`IrExpr::CheckCast`) that cannot fail
     casts: HashSet<*const IrExpr>,
+    /// Static accesses reached after this owner's first-use check on every path.
+    initialized_exprs: HashSet<*const IrExpr>,
+    initialized_stmts: HashSet<*const IrStmt>,
 }
 
 impl SafeAccesses {
+    pub fn initialized_expr(&self, e: &IrExpr) -> bool {
+        self.initialized_exprs.contains(&(e as *const IrExpr))
+    }
+
+    pub fn initialized_stmt(&self, s: &IrStmt) -> bool {
+        self.initialized_stmts.contains(&(s as *const IrStmt))
+    }
+
     pub fn load(&self, e: &IrExpr) -> bool {
         self.loads.contains(&(e as *const IrExpr))
     }
@@ -78,6 +91,7 @@ pub fn find_safe_accesses(
     body: &[StructuredStmt],
     this_class: &str,
     lazy_classes: &BTreeSet<String>,
+    field_lengths: &HashMap<FieldKey, i32>,
 ) -> SafeAccesses {
     let mut a = Analyzer {
         env: Env {
@@ -85,6 +99,7 @@ pub fn find_safe_accesses(
             lazy: lazy_classes,
         },
         safe: SafeAccesses::default(),
+        field_lengths,
         log: Vec::new(),
     };
     a.block(body, Facts::default());
@@ -133,6 +148,14 @@ fn field_id(f: &MemberRef) -> Box<(String, String, String)> {
 }
 
 impl Key {
+    /// The size of every non-null array ever assigned to this field.
+    fn field_length(&self, lengths: &HashMap<FieldKey, i32>) -> Option<i32> {
+        match self {
+            Key::Static(f) | Key::Field(_, f) => lengths.get(f.as_ref()).copied(),
+            _ => None,
+        }
+    }
+
     fn hit_by(&self, w: &Write) -> bool {
         match self {
             Key::Int(_) | Key::This => false,
@@ -217,6 +240,7 @@ fn key_of(e: &IrExpr) -> Option<Key> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Fact {
+    Initialized(String),
     Ok(Key, Key),
     Lt(Key, Key),
     NonNeg(Key),
@@ -229,6 +253,7 @@ enum Fact {
 impl Fact {
     fn hit_by(&self, w: &Write) -> bool {
         match self {
+            Fact::Initialized(_) => false,
             Fact::NonNeg(a) | Fact::Is(a, _) => a.hit_by(w),
             Fact::Ok(a, b) | Fact::Lt(a, b) | Fact::Len(a, b) | Fact::Same(a, b) => {
                 a.hit_by(w) || b.hit_by(w)
@@ -339,8 +364,13 @@ impl Facts {
     }
 
     /// `i < a.length`
-    fn below(&self, i: &Key, a: &Key) -> bool {
+    fn below(&self, i: &Key, a: &Key, field_lengths: &HashMap<FieldKey, i32>) -> bool {
         for a in self.class(a) {
+            if let Some(n) = a.field_length(field_lengths)
+                && self.lt_value(i, &Key::Int(n))
+            {
+                return true;
+            }
             let len = Key::Len(Box::new(a.clone()));
             for i2 in self.class(i) {
                 if self.0.contains(&Fact::Ok(a.clone(), i2.clone()))
@@ -362,10 +392,6 @@ impl Facts {
             }
         }
         false
-    }
-
-    fn safe(&self, a: &Key, i: &Key) -> bool {
-        self.nonneg(i, 0) && self.below(i, a)
     }
 }
 
@@ -848,11 +874,32 @@ struct ValueInfo {
 struct Analyzer<'a> {
     env: Env<'a>,
     safe: SafeAccesses,
+    field_lengths: &'a HashMap<FieldKey, i32>,
     /// every write so far, in evaluation order
     log: Vec<Write>,
 }
 
 impl Analyzer<'_> {
+    // Only seed from a read the emitted statement must perform. An expression nested
+    // in an argument, for example, may disappear when a dummy argument is dropped.
+    fn learn_static_read(&self, e: &IrExpr, f: &mut Facts) {
+        if let IrExpr::GetStatic { field, .. } = e
+            && self.env.runs_init(&field.owner)
+        {
+            f.add(Fact::Initialized(field.owner.clone()));
+        }
+    }
+
+    fn static_access(&mut self, e: &IrExpr, field: &MemberRef, f: &mut Facts) {
+        if self.env.runs_init(&field.owner) {
+            if f.0.contains(&Fact::Initialized(field.owner.clone())) {
+                self.safe.initialized_exprs.insert(e);
+            } else {
+                self.kill(Write::Call, f);
+            }
+        }
+    }
+
     fn kill(&mut self, w: Write, f: &mut Facts) {
         f.kill(&w);
         self.log.push(w);
@@ -881,7 +928,7 @@ impl Analyzer<'_> {
         if self.killed_since(a_mark, &a) || self.killed_since(i_mark, &i) {
             return;
         }
-        if f.safe(&a, &i) {
+        if f.nonneg(&i, 0) && f.below(&i, &a, self.field_lengths) {
             match site {
                 Site::Load(e) => self.safe.loads.insert(e as *const IrExpr),
                 Site::Store(s) => self.safe.stores.insert(s as *const IrStmt),
@@ -935,11 +982,7 @@ impl Analyzer<'_> {
             | IrExpr::GetField { receiver: x, .. }
             | IrExpr::NewArray { length: x, .. }
             | IrExpr::InstanceOf { expr: x, .. } => self.expr(x, f),
-            IrExpr::GetStatic { field, .. } => {
-                if self.env.runs_init(&field.owner) {
-                    self.kill(Write::Call, f);
-                }
-            }
+            IrExpr::GetStatic { field, .. } => self.static_access(e, field, f),
             IrExpr::Invoke { receiver, args, .. } => {
                 if let Some(r) = receiver {
                     self.expr(r, f);
@@ -972,9 +1015,7 @@ impl Analyzer<'_> {
                 self.kill(Write::Field(field.name.clone()), f);
             }
             IrExpr::PostIncStatic { field, .. } => {
-                if self.env.runs_init(&field.owner) {
-                    self.kill(Write::Call, f);
-                }
+                self.static_access(e, field, f);
                 self.kill(Write::Static(field.name.clone()), f);
             }
             IrExpr::PostIncLocal { var, .. } => self.kill(Write::Local(*var), f),
@@ -1077,7 +1118,10 @@ impl Analyzer<'_> {
             IrExpr::NewArray { length, .. } => key_of(length),
             IrExpr::ArrayInit { elements, .. } => i32::try_from(elements.len()).ok().map(Key::Int),
             IrExpr::MultiANewArray { dims, .. } => dims.first().and_then(key_of),
-            _ => None,
+            _ => key
+                .as_ref()
+                .and_then(|k| k.field_length(self.field_lengths))
+                .map(Key::Int),
         };
         ValueInfo {
             key,
@@ -1135,6 +1179,7 @@ impl Analyzer<'_> {
     fn assign(&mut self, target: Key, w: Write, value: &IrExpr, f: &mut Facts) {
         let start = self.log.len();
         self.expr(value, f);
+        self.learn_static_read(value, f);
         let info = self.fresh_value_info(start, value, f);
         self.kill(w.clone(), f);
         self.learn(target, &w, info, f);
@@ -1159,6 +1204,8 @@ impl Analyzer<'_> {
             } => {
                 let a_mark = self.log.len();
                 self.expr(array, f);
+                // The store must evaluate its array before its index and value.
+                self.learn_static_read(array, f);
                 let i_mark = self.log.len();
                 self.expr(index, f);
                 self.expr(value, f);
@@ -1188,7 +1235,13 @@ impl Analyzer<'_> {
             IrStmt::PutStatic { field, value } => {
                 // the emitted code runs the owner's initializer before the value
                 if self.env.runs_init(&field.owner) {
-                    self.kill(Write::Call, f);
+                    let initialized = Fact::Initialized(field.owner.clone());
+                    if f.0.contains(&initialized) {
+                        self.safe.initialized_stmts.insert(s);
+                    } else {
+                        self.kill(Write::Call, f);
+                        f.add(initialized);
+                    }
                 }
                 let start = self.log.len();
                 self.expr(value, f);
@@ -1528,7 +1581,7 @@ mod tests {
         }
     }
     fn analyse(body: &[StructuredStmt]) -> SafeAccesses {
-        find_safe_accesses(body, "M", &BTreeSet::new())
+        find_safe_accesses(body, "M", &BTreeSet::new(), &HashMap::new())
     }
     /// The stores of a body, in order, and whether each is safe.
     fn stores(body: &[StructuredStmt]) -> Vec<bool> {
@@ -1748,6 +1801,88 @@ mod tests {
     }
 
     #[test]
+    fn fixed_field_length_follows_the_array_into_a_loop() {
+        let table = IrExpr::GetStatic {
+            field: field("table"),
+            ty: arr(4).ty(),
+        };
+        let body = vec![
+            StructuredStmt::Ir(IrStmt::AssignLocal {
+                dst: arr_local(4),
+                value: table.clone(),
+            }),
+            call(),
+            for_up(1, c(4), vec![store(arr(4), int(1), c(0))]),
+            store(table.clone(), c(4), c(0)),
+            store(table, c(-1), c(0)),
+            store(this_field("unknown"), c(0), c(0)),
+        ];
+        let lengths = [(("M".into(), "table".into(), "[I".into()), 4)].into();
+        let safe = find_safe_accesses(&body, "M", &BTreeSet::new(), &lengths);
+        let mut stores = Vec::new();
+        walk_block(&body, 0, &mut |node, _| {
+            if let Node::Stmt(s @ IrStmt::ArrayStore { .. }) = node {
+                stores.push(safe.store(s));
+            }
+        });
+        assert_eq!(stores, [true, false, false, false]);
+    }
+
+    #[test]
+    fn static_stores_require_initialization_on_every_incoming_path() {
+        let write = |owner| {
+            StructuredStmt::Ir(IrStmt::PutStatic {
+                field: int_field(owner, "count", "I"),
+                value: c(0),
+            })
+        };
+        let table = || IrExpr::GetStatic {
+            field: int_field("L", "table", "[I"),
+            ty: arr(4).ty(),
+        };
+        let body = vec![
+            StructuredStmt::If {
+                cond: ne0(int(1)),
+                then_body: vec![write("L")],
+                else_body: vec![],
+            },
+            for_up(1, int(2), vec![store(table(), int(1), c(0)), write("L")]),
+            store(table(), c(0), c(0)),
+            call(),
+            store(table(), c(1), c(0)),
+            write("L"),
+            StructuredStmt::Ir(set(
+                2,
+                IrExpr::GetStatic {
+                    field: int_field("Other", "count", "I"),
+                    ty: IrType::Int,
+                },
+            )),
+            write("Other"),
+        ];
+        let safe = find_safe_accesses(
+            &body,
+            "M",
+            &["L".into(), "Other".into()].into(),
+            &HashMap::new(),
+        );
+        let mut guards_elided = Vec::new();
+        walk_block(&body, 0, &mut |node, _| match node {
+            Node::Stmt(s @ IrStmt::PutStatic { .. }) => {
+                guards_elided.push(safe.initialized_stmt(s))
+            }
+            Node::Expr(e @ IrExpr::GetStatic { .. }) => {
+                guards_elided.push(safe.initialized_expr(e))
+            }
+            _ => {}
+        });
+        assert_eq!(
+            guards_elided,
+            [false, false, true, false, true, true, false, true]
+        );
+    }
+
+    #[test]
     fn a_count_down_from_the_length_is_safe() {
         // for (i = a.length - 1; i >= 0; i--) a[i] = 0;
         let body = vec![StructuredStmt::For {
@@ -1945,7 +2080,7 @@ mod tests {
             else_body: vec![],
         }];
         for body in [assigned, compared] {
-            let safe = find_safe_accesses(&body, "M", &lazy);
+            let safe = find_safe_accesses(&body, "M", &lazy, &HashMap::new());
             let mut out = Vec::new();
             walk_block(&body, 0, &mut |n, _| {
                 if let Node::Stmt(s @ IrStmt::ArrayStore { .. }) = n {

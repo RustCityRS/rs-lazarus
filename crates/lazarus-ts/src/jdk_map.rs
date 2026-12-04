@@ -17,35 +17,7 @@ pub fn jdk_module_subpath(internal_name: &str) -> String {
     internal_name.replace('$', "_")
 }
 
-/// Returns true when a Java simple class name collides with an ES global that emitted TypeScript
-/// code references directly by bare name (e.g. `Number(...)`, `Error`, `Array<T>`, `Math.imul`,
-/// `Promise<T>`). Browser DOM globals like `URL`, `Image`, `Font`, `File`, `Boolean`, `Date`,
-/// `Window`, `Event` are safely shadowed inside ES modules without any alias unless an internal
-/// decompiled class in the project also uses that name!
-pub fn is_emitted_js_global(simple_name: &str) -> bool {
-    matches!(
-        simple_name,
-        "Array"
-            | "BigInt"
-            | "Error"
-            | "Math"
-            | "Number"
-            | "Object"
-            | "Promise"
-            | "String"
-            | "Int8Array"
-            | "Int16Array"
-            | "Int32Array"
-            | "Uint8Array"
-            | "Uint16Array"
-            | "Float32Array"
-            | "Float64Array"
-            | "BigInt64Array"
-            | "ObjectOps"
-            | "StringOps"
-            | "ThrowableOps"
-    )
-}
+pub use lazarus_mapping::is_emitted_js_global;
 
 /// Qualifies a colliding JDK class name using its capitalized parent package segment
 /// (e.g. `java/io/File` -> `IoFile`, `java/lang/Number` -> `LangNumber`,
@@ -95,36 +67,54 @@ pub fn jdk_ts_symbol(internal_name: &str, occupied: &HashSet<String>) -> String 
 
 /// Returns true if the given JDK class is modeled as a TypeScript `interface` rather than a `class`.
 pub fn is_jdk_interface(internal_name: &str) -> bool {
+    is_jdk_runtime_interface(internal_name)
+        || matches!(
+            internal_name,
+            "java/lang/Runnable"
+                | "java/lang/management/GarbageCollectorMXBean"
+                | "java/lang/annotation/Annotation"
+                | "java/lang/CharSequence"
+                | "java/lang/Iterable"
+                | "java/util/concurrent/BlockingQueue"
+                | "java/util/concurrent/Callable"
+                | "java/util/concurrent/ThreadFactory"
+                | "java/util/concurrent/ExecutorService"
+                | "java/util/concurrent/ScheduledExecutorService"
+                | "java/security/PrivilegedAction"
+                | "java/security/spec/ECField"
+                | "java/util/Comparator"
+                | "java/util/Iterator"
+                | "java/util/ListIterator"
+                | "java/util/Enumeration"
+                | "java/util/Collection"
+                | "java/util/List"
+                | "java/util/Set"
+                | "java/util/Map"
+                | "java/util/Map$Entry"
+                | "java/util/Queue"
+                | "java/awt/Shape"
+                | "java/awt/datatransfer/Transferable"
+                | "java/awt/event/ActionListener"
+                | "java/awt/event/FocusListener"
+                | "java/awt/event/KeyListener"
+                | "java/awt/event/MouseListener"
+                | "java/awt/event/MouseMotionListener"
+                | "java/awt/event/MouseWheelListener"
+                | "java/awt/event/WindowListener"
+                | "java/awt/image/ImageConsumer"
+                | "java/awt/image/ImageObserver"
+                | "java/awt/image/ImageProducer"
+        )
+}
+
+/// Interfaces whose runtime modules export a nominal JVM interface token for casts.
+pub fn is_jdk_runtime_interface(name: &str) -> bool {
     matches!(
-        internal_name,
-        "java/lang/Runnable"
-            | "java/lang/management/GarbageCollectorMXBean"
-            | "java/lang/annotation/Annotation"
-            | "java/lang/Comparable"
-            | "java/lang/CharSequence"
-            | "java/lang/Iterable"
-            | "java/util/Comparator"
-            | "java/util/Iterator"
-            | "java/util/ListIterator"
-            | "java/util/Enumeration"
-            | "java/util/Collection"
-            | "java/util/List"
-            | "java/util/Set"
-            | "java/util/Map"
-            | "java/util/Map$Entry"
-            | "java/util/Queue"
-            | "java/awt/Shape"
-            | "java/awt/datatransfer/Transferable"
-            | "java/awt/event/ActionListener"
-            | "java/awt/event/FocusListener"
-            | "java/awt/event/KeyListener"
-            | "java/awt/event/MouseListener"
-            | "java/awt/event/MouseMotionListener"
-            | "java/awt/event/MouseWheelListener"
-            | "java/awt/event/WindowListener"
-            | "java/awt/image/ImageConsumer"
-            | "java/awt/image/ImageObserver"
-            | "java/awt/image/ImageProducer"
+        name,
+        "java/lang/Comparable"
+            | "java/util/concurrent/Future"
+            | "java/security/interfaces/ECPrivateKey"
+            | "java/security/interfaces/ECPublicKey"
     )
 }
 

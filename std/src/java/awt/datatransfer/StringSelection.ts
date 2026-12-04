@@ -11,6 +11,11 @@ export class StringSelection implements Transferable {
         this.data = data;
     }
 
+    // java.awt.datatransfer.StringSelection.isDataFlavorSupported(Ljava/awt/datatransfer/DataFlavor;)Z
+    isDataFlavorSupported(flavor: DataFlavor | null): boolean {
+        return flavor?.getMimeType() === DataFlavor.stringFlavor.getMimeType();
+    }
+
     // java.awt.datatransfer.StringSelection.getTransferData(Ljava/awt/datatransfer/DataFlavor;)Ljava/lang/Object;
     getTransferData(flavor: DataFlavor | null): unknown {
         if (flavor === DataFlavor.stringFlavor) {

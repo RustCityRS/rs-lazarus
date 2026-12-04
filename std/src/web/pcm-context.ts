@@ -59,8 +59,9 @@ export class PcmContext {
      */
     constructor(
         private readonly sendPort: (port: MessagePort) => void,
-        private readonly onRunning: (ctx: AudioContext) => void = () => {},
-    ) {}
+        private readonly onRunning: (ctx: AudioContext) => void = () => { },
+    ) {
+    }
 
     get context(): AudioContext | null {
         return this.ctx;
@@ -69,7 +70,9 @@ export class PcmContext {
     start(): void {
         const page = window as AudioWindow;
         const pageCtor = page.AudioContext ?? page.webkitAudioContext;
-        if (!pageCtor || this.started) return;
+        if (!pageCtor || this.started) {
+            return;
+        }
         this.started = true;
         let audioCtor: typeof AudioContext | undefined = pageCtor;
         let processorName: string | undefined;
@@ -87,11 +90,13 @@ export class PcmContext {
             if (ctx === null) {
                 ctx = new audioCtor();
                 this.ctx = ctx;
-                if (processorName) void this.connectWorklet(ctx, processorName);
+                if (processorName) {
+                    void this.connectWorklet(ctx, processorName);
+                }
             }
             const c = ctx;
             if (c.state === 'suspended') {
-                void c.resume().then(() => this.onRunning(c)).catch(() => {});
+                void c.resume().then(() => this.onRunning(c)).catch(() => { });
             } else {
                 this.onRunning(c);
             }
@@ -99,31 +104,41 @@ export class PcmContext {
         const activation = (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation;
         const gesture = () => {
             // a touch-down, for one, is not yet a gesture that lets audio start
-            if (activation === undefined || activation.hasBeenActive) open();
+            if (activation === undefined || activation.hasBeenActive) {
+                open();
+            }
         };
         window.addEventListener('pointerdown', gesture, { passive: true });
         window.addEventListener('pointerup', gesture, { passive: true });
         window.addEventListener('keydown', gesture, { passive: true });
         window.addEventListener('touchend', gesture, { passive: true });
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden && this.ctx !== null) open();
+            if (!document.hidden && this.ctx !== null) {
+                open();
+            }
         });
         if (pcmWorkletSupported()) {
             audioCtor = undefined;
             preparePcmOwner(pageCtor, (ctor, name) => {
                 audioCtor = ctor;
                 processorName = name;
-                if (requested) open();
+                if (requested) {
+                    open();
+                }
             });
         }
         void soundAllowed().then((allowed) => {
-            if (allowed) open();
+            if (allowed) {
+                open();
+            }
         });
     }
 
     /** AudioWorkletNode uses the same registration name as the SourceDataLine processor in the module. */
     private async connectWorklet(ctx: AudioContext, name: string): Promise<void> {
-        if (ctx.audioWorklet === undefined) return;
+        if (ctx.audioWorklet === undefined) {
+            return;
+        }
         const url = URL.createObjectURL(new Blob([pcmWorkletSource(name)], { type: 'text/javascript' }));
         try {
             await ctx.audioWorklet.addModule(url);

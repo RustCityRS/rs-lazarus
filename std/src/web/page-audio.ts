@@ -23,7 +23,9 @@ export class PageAudio {
         if (this.signlink === null) {
             this.signlink = new SignlinkAudioPlayer();
             const ctx = this.pcm.context;
-            if (ctx !== null) this.signlink.setContext(ctx);
+            if (ctx !== null) {
+                this.signlink.setContext(ctx);
+            }
         }
         this.signlink.handle(cmd);
     }

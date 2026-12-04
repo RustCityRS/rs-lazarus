@@ -58,3 +58,36 @@ export function floatCompareG(a: number, b: number): number {
     if (Number.isNaN(a) || Number.isNaN(b)) return 1;
     return a < b ? -1 : a > b ? 1 : 0;
 }
+
+// java.lang.Float.compare(FF)I
+// java.lang.Double.compare(DD)I
+export function compareFloatingPoint(a: number, b: number): number {
+    if (a < b) {
+        return -1;
+    }
+    if (a > b) {
+        return 1;
+    }
+    if (Object.is(a, b)) {
+        return 0;
+    }
+    if (a === b) {
+        return Object.is(a, -0) ? -1 : 1;
+    }
+    return Number.isNaN(a) ? 1 : -1;
+}
+
+// java.lang.Math.abs(J)J
+export function longAbs(value: bigint): bigint {
+    return value < 0n ? BigInt.asIntN(64, -value) : value;
+}
+
+// java.lang.Math.min(JJ)J
+export function longMin(a: bigint, b: bigint): bigint {
+    return a < b ? a : b;
+}
+
+// java.lang.Math.max(JJ)J
+export function longMax(a: bigint, b: bigint): bigint {
+    return a > b ? a : b;
+}

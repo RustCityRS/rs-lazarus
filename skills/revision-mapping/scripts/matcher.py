@@ -6,8 +6,8 @@ Writes OUT_PREFIX.tsv (rows for T, mapping format) and OUT_PREFIX.match.json (th
 method correspondences with scores, plus what stayed unmatched).
 
 PINS.tsv settles class pairs the scores get wrong, one `S_CLASS<TAB>T_CLASS` per line (# comments
-allowed). S_CLASS is S's obfuscated name or its mapped name (full path or simple name); `-` for
-S_CLASS keeps T_CLASS unpaired.
+allowed). S_CLASS is S's obfuscated name or its mapped name (full path or simple name).
+Use `-<TAB>T_CLASS` or `S_CLASS<TAB>-` to leave that class unpaired.
 """
 import json, sys, re, time
 from collections import defaultdict, Counter
@@ -108,9 +108,9 @@ class Matcher:
     def __init__(self, S, T, s_rows, pins=()):
         self.S, self.T = Side(S), Side(T)
         self.s_rows = s_rows
-        # pinned class pairs (S -> T) and T classes that must stay unpaired
-        self.pins = {a: b for a, b in pins if a != "-"}
-        self.unpaired = {b for a, b in pins if a == "-"}
+        self.pins = {a: b for a, b in pins if a != "-" and b != "-"}
+        self.unpaired_s = {a for a, b in pins if b == "-"}
+        self.unpaired_t = {b for a, b in pins if a == "-"}
         self.cls = {}      # S class -> T class
         self.fld = {}      # S field key -> T field key
         self.mth = {}      # S method key -> T method key
@@ -191,14 +191,16 @@ class Matcher:
         return inter / tot if tot else 1.0
 
     def match_classes(self, rounds=3):
-        fixed = {n for n in self.S.internal if not is_obf(n.split("/")[-1]) and n not in self.pins}
-        for n in fixed:
-            if n in self.T.internal:
-                self.cls[n] = n
-        self.cls.update(self.pins)
+        reserved_t = set(self.pins.values()) | self.unpaired_t
+        fixed = {n: n for n in (self.S.internal & self.T.internal) - self.unpaired_s - reserved_t
+                 if ("/" in n or not is_obf(n)) and n not in self.pins}
+        fixed.update(self.pins)
+        self.cls.update(fixed)
+        used_t = set(fixed.values()) | self.unpaired_t
         for _ in range(rounds):
-            sfe = {n: self.class_features(self.S, n, self.s_type) for n in self.S.internal}
-            tfe = {n: self.class_features(self.T, n, self.t_type) for n in self.T.internal}
+            sfe = {n: self.class_features(self.S, n, self.s_type)
+                   for n in self.S.internal - self.unpaired_s - fixed.keys()}
+            tfe = {n: self.class_features(self.T, n, self.t_type) for n in self.T.internal - used_t - self.t_real}
             # matched instance members vote for their owners
             cv = defaultdict(Counter)
             for a, b in list(self.mth.items()) + list(self.fld.items()):
@@ -211,7 +213,7 @@ class Matcher:
                 nsm, nsf = sum(sm.values()), sum(sf.values())
                 s_if = bool(self.S.jar["classes"][sn]["access"] & 0x200)
                 for tn, (tsup, tf, tm, ts, ti) in tfe.items():
-                    if tn in self.t_real or s_if != bool(self.T.jar["classes"][tn]["access"] & 0x200):
+                    if s_if != bool(self.T.jar["classes"][tn]["access"] & 0x200):
                         continue
                     ntm, ntf = sum(tm.values()), sum(tf.values())
                     if not cv[sn][tn] and (ntm > 3 * nsm + 4 or nsm > 3 * ntm + 4 or ntf > 3 * nsf + 4 or nsf > 3 * ntf + 4):
@@ -222,16 +224,12 @@ class Matcher:
                         sc += 4.0 * cv[sn][tn] / tot
                     pairs.append((sc, sn, tn))
             pairs.sort(reverse=True)
-            new, used_t = dict(self.pins), set(self.pins.values()) | self.unpaired
-            for n in fixed:
-                if n in self.T.internal:
-                    new[n] = n
-                    used_t.add(n)
+            new, assigned_t = dict(fixed), set(used_t)
             for sc, sn, tn in pairs:
-                if sn in new or tn in used_t or sc < 4.8:
+                if sn in new or tn in assigned_t or sc < 4.8:
                     continue
                 new[sn] = tn
-                used_t.add(tn)
+                assigned_t.add(tn)
                 self.score[("class", sn)] = sc
             self.cls = new
 
@@ -380,6 +378,8 @@ class Matcher:
         for tk, tm in T["methods"].items():
             if tk in self.t_dead or tk[0] in self.t_real:
                 continue
+            if not is_obf(tk[1]) and tk[1] not in ("<init>", "<clinit>"):
+                continue
             if tm["static"]:
                 ps, r = param_types(tk[2])
                 t_static[(r[:1], len(ps))].append(tk)
@@ -390,7 +390,7 @@ class Matcher:
                 # JDK-named: same name in the matched class
                 tc = self.cls.get(sk[0])
                 tk = (tc, sk[1], self.s_type(sk[2]))
-                if tk in T["methods"]:
+                if tk in T["methods"] and tk not in self.t_dead:
                     cands.append((10.0, sk, tk))
                 continue
             if sm["static"]:
@@ -491,7 +491,9 @@ class Matcher:
                         fv[x][y] += 1
                 elif so.startswith("Invoke"):
                     x, y = self.S.resolve_method(*sa), self.T.resolve_method(*ta)
-                    if x and y and y[0] not in self.t_real:
+                    if x and y and y[0] not in self.t_real and (
+                        x[1] == y[1] or (is_obf(x[1]) and is_obf(y[1]))
+                    ):
                         mv[x][y] += 1
         return fv, mv
 
@@ -631,7 +633,10 @@ class Matcher:
             k = (r[1], r[2], r[3])
             if k in self.mth:
                 t = self.mth[k]
-                out.append([r[0], t[0], t[1], t[2], "", "", r[6], r[7]])
+                if r[0] == "method" and not is_obf(t[1]) and t[1] not in ("<init>", "<clinit>") and r[6] != t[1]:
+                    out.append(["method", *t, "", "", t[1], "original name from the target jar"])
+                else:
+                    out.append([r[0], *t, "", "", r[6], r[7]])
             else:
                 unplaced.append(r)
         # params and locals
@@ -831,23 +836,37 @@ def write_tsv(path, rows):
             fh.write("\t".join(r) + "\n")
 
 
-def load_pins(path, S, rows):
-    """PINS.tsv lines -> [(S class or '-', T class)], S given by obfuscated or mapped name."""
+def load_pins(path, S, T, rows):
+    """PINS.tsv lines -> [(S class or '-', T class or '-')]."""
     by_name = {}
     for r in rows:
         if r[0] == "class" and r[6]:
             by_name.setdefault(r[6], r[1])
             by_name.setdefault(r[6].split("/")[-1], r[1])
     pins = []
+    pinned_s, pinned_t = {}, {}
     for n, line in enumerate(open(path, encoding="utf8").read().splitlines(), 1):
         line = line.split("#")[0].strip()
         if not line:
             continue
-        a, b = line.split()[:2]   # tabs or spaces: class names have neither
+        pair = line.split()
+        if len(pair) != 2 or pair == ["-", "-"]:
+            sys.exit(f"{path}:{n}: expected a class pair or a class and '-'")
+        a, b = pair
         if a != "-" and a not in S["classes"]:
             if a not in by_name:
                 sys.exit(f"{path}:{n}: no S class {a!r}")
             a = by_name[a]
+        if b != "-" and b not in T["classes"]:
+            sys.exit(f"{path}:{n}: no T class {b!r}")
+        if a != "-" and a in pinned_s and pinned_s[a] != b:
+            sys.exit(f"{path}:{n}: conflicting pins for S class {a!r}")
+        if b != "-" and b in pinned_t and pinned_t[b] != a:
+            sys.exit(f"{path}:{n}: conflicting pins for T class {b!r}")
+        if a != "-":
+            pinned_s[a] = b
+        if b != "-":
+            pinned_t[b] = a
         pins.append((a, b))
     return pins
 
@@ -856,10 +875,7 @@ def main():
     s_json, s_tsv, t_json, out = sys.argv[1:5]
     S, T = load_jar(s_json), load_jar(t_json)
     rows = load_tsv(s_tsv)
-    pins = load_pins(sys.argv[sys.argv.index("--pins") + 1], S, rows) if "--pins" in sys.argv else ()
-    for a, b in pins:
-        if b not in T["classes"]:
-            sys.exit(f"pins: no T class {b!r}")
+    pins = load_pins(sys.argv[sys.argv.index("--pins") + 1], S, T, rows) if "--pins" in sys.argv else ()
     m = Matcher(S, T, rows, pins)
     m.run()
     final, unplaced = m.transfer()

@@ -24,7 +24,9 @@ export class WeakReference extends Reference {
     $jdkInit(referent: unknown = null, _queue?: ReferenceQueue | null): void {
         this.weakRef = null;
         this.fallbackRef = null;
-        if (referent === null || referent === undefined) return;
+        if (referent === null || referent === undefined) {
+            return;
+        }
         if (HAS_WEAK_REF && isWeakRefTarget(referent)) {
             this.weakRef = new WeakRef(referent);
         } else {
@@ -36,7 +38,9 @@ export class WeakReference extends Reference {
     override get(): unknown {
         if (this.weakRef !== null) {
             const deref = this.weakRef.deref();
-            if (deref !== undefined) return deref;
+            if (deref !== undefined) {
+                return deref;
+            }
             this.weakRef = null;
             return null;
         }

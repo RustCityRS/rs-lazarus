@@ -11,7 +11,8 @@ export class JFileChooser {
     private acceptAll = true;
 
     // javax.swing.JFileChooser.<init>(Ljava/lang/String;)V
-    constructor(private readonly directory: string | null) {}
+    constructor(private readonly directory: string | null) {
+    }
 
     // javax.swing.JFileChooser.setAcceptAllFileFilterUsed(Z)V
     setAcceptAllFileFilterUsed(allowed: boolean): void {
@@ -41,10 +42,16 @@ export class JFileChooser {
     // javax.swing.JFileChooser.showOpenDialog(Ljava/awt/Component;)I
     showOpenDialog(_parent: Component | null): number {
         const path = typeof window === 'undefined' ? null : window.prompt(this.title, this.directory ?? '');
-        if (!path) return 1;
+        if (!path) {
+            return 1;
+        }
         const file = new File(path);
-        if (!file.exists() || (this.mode === 1 && !file.isDirectory()) || (this.mode === 0 && file.isDirectory())) return 1;
-        if (!this.acceptAll && this.filter && !this.filter.accept(file)) return 1;
+        if (!file.exists() || (this.mode === 1 && !file.isDirectory()) || (this.mode === 0 && file.isDirectory())) {
+            return 1;
+        }
+        if (!this.acceptAll && this.filter && !this.filter.accept(file)) {
+            return 1;
+        }
         this.selected = file;
         return 0;
     }

@@ -22,7 +22,9 @@ test('java.util.Random nextInt matches Java 8 after construction and reseeding',
 
 test('java.util.Random.next returns the requested high bits of successive seeds', () => {
     class Bits extends Random {
-        draw(bits: number): number { return this.next(bits); }
+        draw(bits: number): number {
+            return this.next(bits);
+        }
     }
     const random = new Bits(0n);
     expect([1, 16, 31, 32, 2, 24, 8, 30].map(bits => random.draw(bits))).toEqual([

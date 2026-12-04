@@ -55,6 +55,7 @@ fn run(fields: &[(&str, &str, bool)], methods: Vec<IrMethod>) -> Generics {
         &internal,
         &BTreeSet::new(),
         &HashMap::new(),
+        &BTreeSet::new(),
     )
 }
 
@@ -281,6 +282,7 @@ fn external_interface_dispatch_can_supply_other_lists_and_retain_returned_iterat
         &internal,
         &BTreeSet::new(),
         &HashMap::new(),
+        &BTreeSet::new(),
     );
     assert_eq!(g.field_arg("H", "saved", COLLECTION_DESC), None);
     assert_eq!(g.field_arg("H", "outgoing", LIST_DESC), None);

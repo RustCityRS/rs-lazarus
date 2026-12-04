@@ -11,7 +11,9 @@ export class Unsafe {
 
     // sun.misc.Unsafe.allocateMemory(J)J
     allocateMemory(size: bigint): bigint {
-        if (size < 0n || size > 0x7fffffffn) throw new RangeError('Invalid allocation size');
+        if (size < 0n || size > 0x7fffffffn) {
+            throw new RangeError('Invalid allocation size');
+        }
         return size === 0n ? 0n : allocate(Number(size));
     }
 
@@ -46,11 +48,15 @@ export class Unsafe {
 
     /** Counted sun.misc.Unsafe.putFloat(JF)V stores at base + (long)(i * 4), in JVM order. */
     putFloatArray(base: bigint, values: Float32Array): void {
-        if (values.length === 0) return;
+        if (values.length === 0) {
+            return;
+        }
         const at = Number(base);
         if (values.byteLength <= 0x80000000 && owns(at, values.byteLength)) {
             const memory = scalarView(at, 4);
-            for (let i = 0; i < values.length; i++) memory.setFloat32(at + i * 4, values[i], true);
+            for (let i = 0; i < values.length; i++) {
+                memory.setFloat32(at + i * 4, values[i], true);
+            }
             return;
         }
         // The original may cross allocations, wrap its signed int offset or fail after writing a prefix.

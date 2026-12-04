@@ -24,23 +24,39 @@ export class HashSet<T = unknown> implements Set<T> {
         const it = requireNonNull(requireNonNull(source).iterator());
         let changed = false;
         while (it.hasNext()) {
-            if (this.add(it.next())) changed = true;
+            if (this.add(it.next())) {
+                changed = true;
+            }
         }
         return changed;
     }
 
     // java.util.HashSet.clear()V
-    clear(): void { this.map.clear(); }
+    clear(): void {
+        this.map.clear();
+    }
     // java.util.HashSet.contains(Ljava/lang/Object;)Z
-    contains(value: unknown): boolean { return this.map.containsKey(value); }
+    contains(value: unknown): boolean {
+        return this.map.containsKey(value);
+    }
     // java.util.HashSet.remove(Ljava/lang/Object;)Z
-    remove(value: unknown): boolean { return this.map.remove(value) !== null; }
+    remove(value: unknown): boolean {
+        return this.map.remove(value) !== null;
+    }
     // java.util.HashSet.size()I
-    size(): number { return this.map.size(); }
+    size(): number {
+        return this.map.size();
+    }
     // java.util.HashSet.isEmpty()Z
-    isEmpty(): boolean { return this.map.size() === 0; }
+    isEmpty(): boolean {
+        return this.map.size() === 0;
+    }
     // java.util.HashSet.iterator()Ljava/util/Iterator;
-    iterator(): Iterator<T> { return this.map.keySet().iterator(); }
+    iterator(): Iterator<T> {
+        return this.map.keySet().iterator();
+    }
     // java.util.AbstractCollection.toArray()[Ljava/lang/Object;
-    toArray(): Array<T | null> { return this.map.keySet().toArray(); }
+    toArray(): Array<T | null> {
+        return this.map.keySet().toArray();
+    }
 }

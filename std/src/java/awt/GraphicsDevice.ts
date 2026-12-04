@@ -1,5 +1,5 @@
 import { getPrimaryHostCanvas, setSuppressFocusLostUntil } from '../../web/awt-host';
-import { pageLink } from '../../web/page-link';
+import { PageMessage, pageLink } from '../../web/page-link';
 import { DisplayMode } from './DisplayMode';
 import type { Window } from './Window';
 
@@ -53,22 +53,30 @@ export class GraphicsDevice {
     // java.awt.GraphicsDevice.isFullScreenSupported()Z
     isFullScreenSupported(): boolean {
         const page = pageLink();
-        if (page !== null) return page.state.fullscreenEnabled;
+        if (page !== null) {
+            return page.state.fullscreenEnabled;
+        }
         return typeof document !== 'undefined' && document.fullscreenEnabled !== false;
     }
 
     /** In a worker: the page's fullscreen changes, as the page reports them (see the constructor). */
     private watchPage(): void {
         const link = pageLink();
-        if (link === null || this.watchingPage) return;
+        if (link === null || this.watchingPage) {
+            return;
+        }
         this.watchingPage = true;
         let was = link.state.fullscreen;
-        link.on('state', () => {
+        link.on(PageMessage.State, () => {
             const now = link.state.fullscreen;
-            if (now === was) return;
+            if (now === was) {
+                return;
+            }
             was = now;
             if (now) {
-                if (this.fullScreenWindow !== null) this.browserFullscreenEntered = true;
+                if (this.fullScreenWindow !== null) {
+                    this.browserFullscreenEntered = true;
+                }
             } else if (this.browserFullscreenEntered && this.fullScreenWindow !== null) {
                 this.browserFullscreenEntered = false;
                 this.fullScreenWindow.$notifyChildrenFocusLost();
@@ -101,7 +109,9 @@ export class GraphicsDevice {
 
     // java.awt.GraphicsDevice.setFullScreenWindow(Ljava/awt/Window;)V
     setFullScreenWindow(win: Window | null): void {
-        if (win === this.fullScreenWindow) return;
+        if (win === this.fullScreenWindow) {
+            return;
+        }
         this.fullScreenWindow = win;
         const link = pageLink();
         if (link !== null) {
@@ -112,7 +122,7 @@ export class GraphicsDevice {
                 win.$bindHostCanvas(getPrimaryHostCanvas());
                 win.$setLogicalSize(this.mode.getWidth(), this.mode.getHeight());
             }
-            link.post({ t: 'fullscreen', on: win !== null });
+            link.post({ t: PageMessage.Fullscreen, on: win !== null });
             return;
         }
         if (win !== null) {
@@ -151,7 +161,7 @@ export class GraphicsDevice {
                 typeof document.exitFullscreen === 'function'
             ) {
                 try {
-                    void document.exitFullscreen().catch(() => {});
+                    void document.exitFullscreen().catch(() => { });
                 } catch {
                     // ignore
                 }

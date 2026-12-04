@@ -1,13 +1,11 @@
 import { requireNonNull } from '../jvm';
 import { GLX as E, GlUnsupported } from './GlEnums';
 import GlState, { ServerFlag, transformPoint } from './GlState';
-import { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
-import type GpuDevice from './GpuDevice';
+import { type default as GpuDevice, COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
 import { glBoxToRect, glLogicalBoxToRect } from './SurfaceTargets';
 import TextureBindingCache from './TextureBindingCache';
 import type { TextureObject } from './TextureObject';
-import type WebGpuGL from './WebGpuGL';
-import type { WebGpuGLHost } from './WebGpuGL';
+import type { default as WebGpuGL, WebGpuGLHost } from './WebGpuGL';
 import { glslImmediateShader, immediateShader, type ImmediateStage } from './shaders/immediateShader';
 
 
@@ -192,10 +190,14 @@ export default class ImmediateRenderer {
      * so successive ones share a pipeline and DrawPass joins them into one draw.
      */
     drawSolid(gl: WebGpuGL, host: WebGpuGLHost, mode: number, clip: Float64Array, count: number, colour: Float32Array): void {
-        if (this.mode !== null) throw new GlUnsupported('solid draw inside glBegin');
+        if (this.mode !== null) {
+            throw new GlUnsupported('solid draw inside glBegin');
+        }
         if (count * STRIDE > this.vertices.length) {
             let size = this.vertices.length;
-            while (size < count * STRIDE) size *= 2;
+            while (size < count * STRIDE) {
+                size *= 2;
+            }
             this.vertices = new Float32Array(size);
             this.quadBytes = new Uint8Array(this.vertices.buffer, 0, 6 * STRIDE * 4);
         }
@@ -215,7 +217,9 @@ export default class ImmediateRenderer {
             out[o + 5] = g;
             out[o + 6] = b;
             out[o + 7] = a;
-            for (let k = 8; k < STRIDE; k++) out[o + k] = 0;
+            for (let k = 8; k < STRIDE; k++) {
+                out[o + k] = 0;
+            }
         }
         this.mode = mode;
         this.vertexCount = count;
@@ -228,7 +232,9 @@ export default class ImmediateRenderer {
     }
 
     vertex(x: number, y: number, state: GlState, z = 0): void {
-        if (this.mode === null) return; // glVertex outside a primitive has unspecified output; no primitives form.
+        if (this.mode === null) {
+            return;
+        } // glVertex outside a primitive has unspecified output; no primitives form.
         this.point[0] = x;
         this.point[1] = y;
         this.point[2] = z;
@@ -266,10 +272,14 @@ export default class ImmediateRenderer {
                     const generated = this.generatedCoord;
                     generated.set(coord);
                     for (let axis = 0; axis < 4; axis++) {
-                        if (!enabled[axis]) continue;
+                        if (!enabled[axis]) {
+                            continue;
+                        }
                         const gen = textureUnit.gen[axis];
                         const eye = gen.mode === E.GL_EYE_LINEAR;
-                        if (!eye && gen.mode !== E.GL_OBJECT_LINEAR) throw new GlUnsupported('immediate texgen mode ' + gen.mode);
+                        if (!eye && gen.mode !== E.GL_OBJECT_LINEAR) {
+                            throw new GlUnsupported('immediate texgen mode ' + gen.mode);
+                        }
                         const point = eye ? this.eyePosition : this.point;
                         const plane = eye ? gen.eyePlane : gen.objectPlane;
                         generated[axis] = plane[0] * point[0] + plane[1] * point[1] + plane[2] * point[2] + plane[3] * point[3];
@@ -303,8 +313,12 @@ export default class ImmediateRenderer {
         const vertices = this.vertexCount;
         const quads = mode === E.GL_QUADS;
         const triList = mode === E.GL_TRIANGLES;
-        if (vertices < (quads ? 4 : mode === E.GL_TRIANGLE_FAN || triList ? 3 : 2)) return;
-        if (host === null) throw new Error('WebGpuGL: immediate draw requires a drawable');
+        if (vertices < (quads ? 4 : mode === E.GL_TRIANGLE_FAN || triList ? 3 : 2)) {
+            return;
+        }
+        if (host === null) {
+            throw new Error('WebGpuGL: immediate draw requires a drawable');
+        }
         const state = gl.state,
             targets = host.targets(),
             gpu = host.gpu,
@@ -348,11 +362,15 @@ export default class ImmediateRenderer {
         const rect = useUiLayer
             ? glBoxToRect(x0, y0, x1 - x0, y1 - y0, targets.logicalWidth, targets.logicalHeight, this.clipRect, targets.bottomUp)
             : glLogicalBoxToRect(x0, y0, x1 - x0, y1 - y0, targets.scaleX, targets.scaleY, targets.width, targets.height, this.clipRect, targets.bottomUp);
-        if (!rect) return;
+        if (!rect) {
+            return;
+        }
         const { x: clipX, y: clipY, width: clipWidth, height: clipHeight } = rect;
         const triangles = quads || mode === E.GL_TRIANGLE_FAN || triList;
         const cull = triangles && (flags & ServerFlag.Cull) !== 0;
-        if (cull && state.cullFaceMode === E.GL_FRONT_AND_BACK) return;
+        if (cull && state.cullFaceMode === E.GL_FRONT_AND_BACK) {
+            return;
+        }
         const cullMode: GPUCullMode = cull ? (state.cullFaceMode === E.GL_BACK ? 'back' : 'front') : 'none';
         const stages = this.stages,
             resources = this.resources,
@@ -362,17 +380,24 @@ export default class ImmediateRenderer {
         // Slots 11/12 describe unit 0; 13/14 describe unit 1. Absent texture units have no shader stage.
         signature[11] = signature[12] = signature[13] = signature[14] = undefined;
         const programSamplers = program === null ? null : program.samplers();
-        if (programSamplers !== null && programSamplers.some(s => s.unit > 1 || gl.glslTexture(s.unit, s.target) === null)) return;
+        if (programSamplers !== null && programSamplers.some(s => s.unit > 1 || gl.glslTexture(s.unit, s.target) === null)) {
+            return;
+        }
         const unitLimit = this.untextured ? 0 : Math.min(2, state.unitCount);
         for (let unit = 0; unit < unitLimit; unit++) {
             let texture: TextureObject | null;
-            if (programSamplers === null) texture = gl.effectiveTexture(unit);
-            else {
+            if (programSamplers === null) {
+                texture = gl.effectiveTexture(unit);
+            } else {
                 const sampler = programSamplers.find(s => s.unit === unit);
                 texture = sampler === undefined ? null : gl.glslTexture(unit, sampler.target);
             }
-            if (!texture) continue;
-            if (texture.target !== E.GL_TEXTURE_2D && texture.target !== E.GL_TEXTURE_3D && texture.target !== E.GL_TEXTURE_CUBE_MAP) throw new GlUnsupported('immediate texture target ' + texture.target);
+            if (!texture) {
+                continue;
+            }
+            if (texture.target !== E.GL_TEXTURE_2D && texture.target !== E.GL_TEXTURE_3D && texture.target !== E.GL_TEXTURE_CUBE_MAP) {
+                throw new GlUnsupported('immediate texture target ' + texture.target);
+            }
             const format = texture.level0Base || requireNonNull(texture.baseImage()).base;
             const dimension = texture.viewDimension() as '2d' | '3d' | 'cube';
             const stage = (this.stageSlots[unit] ??= { unit, format, env: state.units[unit].env, clampUv: false, dimension });
@@ -393,8 +418,12 @@ export default class ImmediateRenderer {
             stageCount++;
         }
         // Resized only when the count changes: glyph after glyph uses the same.
-        if (stages.length !== stageCount) stages.length = stageCount;
-        if (resources.length !== stageCount * 2) resources.length = stageCount * 2;
+        if (stages.length !== stageCount) {
+            stages.length = stageCount;
+        }
+        if (resources.length !== stageCount * 2) {
+            resources.length = stageCount * 2;
+        }
         const solid = stageCount === 0 && program === null;
         const uploadStride = solid ? SOLID_STRIDE : STRIDE;
         const depthCompare = depthTest ? depthComparisons[state.depthFunc - E.GL_NEVER] : 'always';
@@ -424,7 +453,9 @@ export default class ImmediateRenderer {
                 th = targets.height;
             for (let src = 0; src < vertices * STRIDE; src += STRIDE) {
                 const w = input[src + 3];
-                if (!(w > 0)) continue;
+                if (!(w > 0)) {
+                    continue;
+                }
                 input[src] = ((2 * Math.round(((input[src] / w + 1) * tw) / 2)) / tw - 1) * w;
                 input[src + 1] = (1 - (2 * Math.round(((1 - input[src + 1] / w) * th) / 2)) / th) * w;
             }
@@ -443,10 +474,18 @@ export default class ImmediateRenderer {
                 const b = i * STRIDE;
                 const u = input[b + 8],
                     v = input[b + 9];
-                if (u < minU) minU = u;
-                if (u > maxU) maxU = u;
-                if (v < minV) minV = v;
-                if (v > maxV) maxV = v;
+                if (u < minU) {
+                    minU = u;
+                }
+                if (u > maxU) {
+                    maxU = u;
+                }
+                if (v < minV) {
+                    minV = v;
+                }
+                if (v > maxV) {
+                    maxV = v;
+                }
             }
             if (maxU - minU > 1e-6 && maxV - minV > 1e-6 && minU >= -1e-3 && maxU <= 1.001 && minV >= -1e-3 && maxV <= 1.001) {
                 clampUv = true;
@@ -484,11 +523,17 @@ export default class ImmediateRenderer {
         let cached: PipelineState | undefined;
         let hit = -1;
         for (let k = 0; k < recentPipelines.length && hit < 0; k++) {
-            if (recentPipelines[k] === undefined) break;
+            if (recentPipelines[k] === undefined) {
+                break;
+            }
             const recent = recentSignatures[k];
             let same = recent.length === signature.length;
-            for (let i = 0; same && i < signature.length; i++) same = signature[i] === recent[i];
-            if (same) hit = k;
+            for (let i = 0; same && i < signature.length; i++) {
+                same = signature[i] === recent[i];
+            }
+            if (same) {
+                hit = k;
+            }
         }
         if (hit >= 0) {
             cached = recentPipelines[hit];
@@ -507,7 +552,9 @@ export default class ImmediateRenderer {
             cached = this.pipelines.get(key);
             if (!cached) {
                 let layoutKey = '';
-                for (let i = 0; i < stageCount; i++) layoutKey += stages[i].unit + (stages[i].dimension ?? '2d');
+                for (let i = 0; i < stageCount; i++) {
+                    layoutKey += stages[i].unit + (stages[i].dimension ?? '2d');
+                }
                 const opaqueUi = useUiLayer && !blending;
                 const code = program !== null ? glslImmediateShader(test => program.fragmentShader(test), alpha, state.alphaRef) : immediateShader(stages, alpha, state.alphaRef, targetFormat === 'rgba16float' || targetFormat === 'rgba32float', opaqueUi);
                 const module = gpu.device.createShaderModule({ label: program !== null ? 'gl-immediate-glsl' : 'gl-immediate', code });
@@ -515,9 +562,9 @@ export default class ImmediateRenderer {
                 const blendState: GPUBlendState | undefined = blending
                     ? useUiLayer
                         ? {
-                              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-                              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
-                          }
+                            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+                            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
+                        }
                         : { color: colorBlend, alpha: { srcFactor: blendFactors[state.blendSrcAlpha], dstFactor: blendFactors[state.blendDstAlpha] } }
                     : undefined;
                 let textureLayout: GPUBindGroupLayout | null = null;
@@ -579,7 +626,9 @@ export default class ImmediateRenderer {
             const last = recentPipelines.length - 1;
             const recent = recentSignatures[last];
             recent.length = signature.length;
-            for (let i = 0; i < signature.length; i++) recent[i] = signature[i];
+            for (let i = 0; i < signature.length; i++) {
+                recent[i] = signature[i];
+            }
             for (let k = last; k > 0; k--) {
                 recentSignatures[k] = recentSignatures[k - 1];
                 recentPipelines[k] = recentPipelines[k - 1];
@@ -587,18 +636,28 @@ export default class ImmediateRenderer {
             recentSignatures[0] = recent;
             recentPipelines[0] = cached;
         }
-        if (cached === undefined) throw new Error('WebGpuGL: no immediate pipeline');
-        if (cached.textureLayout !== null) this.bindings.syncGpu(gpu);
+        if (cached === undefined) {
+            throw new Error('WebGpuGL: no immediate pipeline');
+        }
+        if (cached.textureLayout !== null) {
+            this.bindings.syncGpu(gpu);
+        }
         const group = cached.textureLayout === null ? null : this.bindings.get(gpu.device, cached.textureLayout, stages, resources as (GPUTexture | GPUSampler)[]);
         // Release the draw's GPU references while keeping the array's slots for the next glyph.
-        for (let i = 0; i < resources.length; i++) resources[i] = undefined;
+        for (let i = 0; i < resources.length; i++) {
+            resources[i] = undefined;
+        }
         const count = quads ? (vertices >> 2) * 6 : triList ? vertices - (vertices % 3) : triangles ? (vertices - 2) * 3 : mode === E.GL_LINE_LOOP ? vertices * 2 : vertices - (vertices % 2);
         let bytes: Uint8Array<ArrayBuffer>;
         if (!solid && !triList && triangles && vertices === 4) {
             // Sprites and glyphs arrive as 0,1,2,3. Expand to 0,1,2,0,2,3 in place (plain loops: a
             // copyWithin call costs more than these few values).
-            for (let i = 0; i < 2 * STRIDE; i++) input[4 * STRIDE + i] = input[2 * STRIDE + i];
-            for (let i = 0; i < STRIDE; i++) input[3 * STRIDE + i] = input[i];
+            for (let i = 0; i < 2 * STRIDE; i++) {
+                input[4 * STRIDE + i] = input[2 * STRIDE + i];
+            }
+            for (let i = 0; i < STRIDE; i++) {
+                input[3 * STRIDE + i] = input[i];
+            }
             bytes = this.quadBytes;
         } else {
             const data = count <= 8 ? this.outline : new Float32Array(count * uploadStride);
@@ -606,7 +665,9 @@ export default class ImmediateRenderer {
                 const v = quads ? ((i / 6) | 0) * 4 + QUAD_ORDER[i % 6] : triList ? i : triangles ? (i % 3 === 0 ? 0 : ((i / 3) | 0) + (i % 3)) : mode === E.GL_LINE_LOOP ? (((i + 1) / 2) | 0) % vertices : i;
                 const src = v * STRIDE;
                 const dst = i * uploadStride;
-                for (let c = 0; c < uploadStride; c++) data[dst + c] = input[src + c];
+                for (let c = 0; c < uploadStride; c++) {
+                    data[dst + c] = input[src + c];
+                }
             }
             bytes = count <= 8 ? (solid ? this.solidBytes : this.outlineBytes)[count] : new Uint8Array(data.buffer);
         }
@@ -614,9 +675,13 @@ export default class ImmediateRenderer {
             offset = this.uploadOffset;
         const pass = useUiLayer ? targets.uiCurrentPass() : targets.currentPass();
         // IndexedRenderer keeps the pipeline and bindings it set on a pass, the UI layer's included: they change here.
-        if (targets.passEpoch !== undefined) targets.passEpoch++;
+        if (targets.passEpoch !== undefined) {
+            targets.passEpoch++;
+        }
         pass.setPipeline(cached.pipeline);
-        if (group) pass.setBindGroup(0, group);
+        if (group) {
+            pass.setBindGroup(0, group);
+        }
         if (uniforms && cached.uniformLayout && cached.uniformGroups) {
             // glUniform applies to subsequent draws. Snapshot the bytes before a later glUniform can change them.
             const slot = gpu.uniform(uniforms);
@@ -630,7 +695,9 @@ export default class ImmediateRenderer {
             }
             pass.setBindGroup(1, uniformGroup, slot.offset);
         }
-        if (blending) pass.setBlendConstant(state);
+        if (blending) {
+            pass.setBlendConstant(state);
+        }
         pass.setViewport(0, 0, useUiLayer ? lw : targets.width, useUiLayer ? lh : targets.height, Math.min(state.depthNear, state.depthFar), Math.max(state.depthNear, state.depthFar));
         pass.setScissorRect(clipX, clipY, clipWidth, clipHeight);
         pass.drawImmediate(buffer, offset, bytes.byteLength, count);
@@ -663,8 +730,11 @@ export default class ImmediateRenderer {
 
     dispose(gpu: GpuDevice | undefined): void {
         for (const buffer of this.chunks) {
-            if (gpu) gpu.retire(buffer);
-            else buffer.destroy();
+            if (gpu) {
+                gpu.retire(buffer);
+            } else {
+                buffer.destroy();
+            }
         }
         this.chunks = [];
         this.bindings.dispose();
@@ -674,7 +744,9 @@ export default class ImmediateRenderer {
         this.pipelines.clear();
         this.textureLayouts.clear();
         this.recentPipelines.fill(undefined);
-        for (const recent of this.recentSignatures) recent.length = 0;
+        for (const recent of this.recentSignatures) {
+            recent.length = 0;
+        }
         this.unitFormats.fill(undefined);
         this.unitDimensions.fill(undefined);
         this.resources.length = 0;

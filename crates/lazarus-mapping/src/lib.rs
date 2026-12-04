@@ -3,7 +3,7 @@ pub mod tsv;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lazarus_classfile::ClassFile;
-use lazarus_hierarchy::is_js_ts_reserved;
+use lazarus_hierarchy::{is_fire_and_forget_method, is_js_ts_reserved};
 use serde::{Deserialize, Serialize};
 
 pub use tsv::{
@@ -54,6 +54,9 @@ pub struct ResolvedMethod {
     /// True for `static` methods (used to detect static members that hide a superclass static).
     #[serde(default)]
     pub is_static: bool,
+    /// Callers can continue before this method returns. Keep this flag when relocating statics.
+    #[serde(default)]
+    pub fire_and_forget: bool,
     pub param_names: BTreeMap<u16, String>,
     pub local_names: BTreeMap<u16, String>,
     /// Every `local` mapping row as `(slot, start, name)`: one per variable, whereas
@@ -103,7 +106,34 @@ impl NameResolver {
                 .insert(cf.this_class.clone(), cf.interfaces.clone());
         }
 
-        // 1. Resolve class names (deterministic sorted order)
+        // 1. Resolve class names (deterministic sorted order). Reserve explicit class and
+        // relocation names before choosing symbols for packaged classes from the bytecode.
+        let mut reserved_paths: HashSet<String> = mappings
+            .classes
+            .values()
+            .map(|cm| cm.mapped_name.as_str())
+            .filter(|path| !path.is_empty())
+            .map(sanitize_class_path)
+            .collect();
+        let mut reserved_symbols: HashSet<String> = reserved_paths
+            .iter()
+            .map(|path| path.rsplit('/').next().unwrap_or(path).to_owned())
+            .collect();
+        for target in mappings.classes.values().flat_map(|cm| {
+            cm.fields
+                .values()
+                .filter_map(|fm| fm.target_class.as_deref())
+                .chain(
+                    cm.methods
+                        .values()
+                        .filter_map(|mm| mm.target_class.as_deref()),
+                )
+        }) {
+            if !class_by_name.contains_key(target) {
+                let path = sanitize_class_path(target);
+                reserved_symbols.insert(path.rsplit('/').next().unwrap_or(&path).to_owned());
+            }
+        }
         let mut next_class_id = 1usize;
         let mut used_class_paths: HashSet<String> = HashSet::new();
         for cf in classes {
@@ -114,8 +144,12 @@ impl NameResolver {
                 .map(|cm| cm.mapped_name.clone())
                 .filter(|s| !s.is_empty());
 
+            let preserved = raw_mapped.is_none() && obf.contains('/');
             let mapped_path = match raw_mapped {
                 Some(path) => sanitize_class_path(&path),
+                None if preserved => {
+                    deduplicate_path(sanitize_class_path(obf), &mut reserved_paths)
+                }
                 None => {
                     let id = next_class_id;
                     next_class_id += 1;
@@ -130,7 +164,15 @@ impl NameResolver {
                 .unwrap_or(&mapped_path)
                 .to_string();
             // Escape internal classes that would shadow core runtime helper objects.
-            if is_runtime_shim_ident(&ts_name) {
+            if preserved {
+                if reserved_symbols.contains(&ts_name) || is_emitted_js_global(&ts_name) {
+                    let package = mapped_path.rsplit('/').nth(1).unwrap_or("Package");
+                    ts_name =
+                        deduplicate_path(format!("{package}_{ts_name}"), &mut reserved_symbols);
+                } else {
+                    reserved_symbols.insert(ts_name.clone());
+                }
+            } else if is_runtime_shim_ident(&ts_name) {
                 ts_name.push('$');
             }
 
@@ -145,10 +187,35 @@ impl NameResolver {
             );
         }
 
-        // 2. Resolve fields (avoid colliding with inherited fields of different types or static/instance clashes)
+        // 2. Resolve fields. A packaged class can hide an inherited Java field, which
+        // needs a distinct name because JS reads both fields from the same object.
         let mut next_field_id = 1usize;
         let mut used_field_names_per_class: HashMap<String, HashSet<String>> = HashMap::new();
         for cf in classes {
+            let preserve_fields = cf.this_class.contains('/');
+            let mut inherited_fields = HashSet::new();
+            if preserve_fields {
+                for ancestor in resolver.all_ancestors(&cf.this_class) {
+                    if is_jdk_throwable(&ancestor) {
+                        inherited_fields
+                            .extend(["cause", "message", "name", "stack"].map(str::to_owned));
+                    }
+                    let Some(parent) = class_by_name.get(ancestor.as_str()) else {
+                        continue;
+                    };
+                    for field in &parent.fields {
+                        let mapped_name = mappings.classes.get(&ancestor).and_then(|cm| {
+                            cm.fields
+                                .get(&(field.name.clone(), field.descriptor.clone()))
+                        });
+                        if let Some(fm) = mapped_name.filter(|fm| !fm.mapped_name.is_empty()) {
+                            inherited_fields.insert(sanitize_member_ident(&fm.mapped_name));
+                        } else if ancestor.contains('/') {
+                            inherited_fields.insert(sanitize_member_ident(&field.name));
+                        }
+                    }
+                }
+            }
             let used = used_field_names_per_class
                 .entry(cf.this_class.clone())
                 .or_default();
@@ -167,6 +234,20 @@ impl NameResolver {
 
                 let base = match raw_mapped {
                     Some(name) => sanitize_member_ident(&name),
+                    None if preserve_fields => {
+                        let name = sanitize_member_ident(&f.name);
+                        if inherited_fields.contains(&name)
+                            || (f.access_flags.is_static()
+                                && matches!(
+                                    name.as_str(),
+                                    "name" | "length" | "arguments" | "caller"
+                                ))
+                        {
+                            format!("{name}_{}", resolver.classes[&cf.this_class].ts_name)
+                        } else {
+                            name
+                        }
+                    }
                     None => {
                         let id = next_field_id;
                         next_field_id += 1;
@@ -237,13 +318,51 @@ impl NameResolver {
             groups.entry(root).or_default().push(key.clone());
         }
 
+        // An inherited JDK implementation can satisfy a newly introduced interface without a
+        // declaration in the implementing class (for example, ArrayList.size()).
+        let mut inherited_jdk_groups = HashSet::new();
+        let interfaces: HashMap<_, _> = classes
+            .iter()
+            .filter(|cf| cf.access_flags.is_interface())
+            .map(|cf| (&cf.this_class, cf))
+            .collect();
+        for cf in classes
+            .iter()
+            .filter(|cf| !cf.interfaces.is_empty() && !cf.access_flags.is_interface())
+        {
+            let supers = resolver.superclass_chain(&cf.this_class);
+            let Some(jdk) = supers
+                .iter()
+                .find(|s| s.starts_with("java/") && *s != "java/lang/Object")
+            else {
+                continue;
+            };
+            for ancestor in resolver.all_ancestors(&cf.this_class) {
+                let Some(interface) = interfaces.get(&ancestor) else {
+                    continue;
+                };
+                for m in &interface.methods {
+                    if is_known_jdk_superclass_method(jdk, &m.name, &m.descriptor)
+                        && let Some(&idx) = virtual_index.get(&(
+                            ancestor.clone(),
+                            m.name.clone(),
+                            m.descriptor.clone(),
+                        ))
+                    {
+                        inherited_jdk_groups.insert(dsu_find(&mut dsu, idx));
+                    }
+                }
+            }
+        }
+
         // Assign one name per virtual group
         let mut group_name: HashMap<usize, (String, bool)> = HashMap::new();
+        let mut preserve_groups = Vec::new();
         let mut next_method_id = 1usize;
 
         for (root, members) in &groups {
             // Check if ANY member in the group overrides a JDK superclass/interface method
-            let mut jdk_override = false;
+            let mut jdk_override = inherited_jdk_groups.contains(root);
             for (cls, name, desc) in members {
                 if resolver.overrides_jdk_method(cls, name, desc) {
                     jdk_override = true;
@@ -252,8 +371,18 @@ impl NameResolver {
             }
 
             if jdk_override {
-                let (_, orig_name, _) = &members[0];
-                group_name.insert(*root, (orig_name.clone(), true));
+                let (_, orig_name, desc) = &members[0];
+                let name = match (orig_name.as_str(), desc.as_str()) {
+                    ("read", "()I") => "readByteValue",
+                    ("read", "([B)I") => "readBytes",
+                    ("read", "([BII)I") => "readRange",
+                    ("write", "(I)V") => "writeByteValue",
+                    ("write", "([B)V") => "writeBytes",
+                    ("write", "([BII)V") => "writeRange",
+                    ("add", "(ILjava/lang/Object;)V") => "addAt",
+                    _ => orig_name,
+                };
+                group_name.insert(*root, (name.to_string(), true));
                 continue;
             }
 
@@ -269,6 +398,13 @@ impl NameResolver {
 
             let chosen = match mapped {
                 Some(name) => sanitize_member_ident(&name),
+                None if members
+                    .iter()
+                    .any(|(owner, name, _)| keeps_method_name(owner, name)) =>
+                {
+                    preserve_groups.push(*root);
+                    continue;
+                }
                 None => {
                     let id = next_method_id;
                     next_method_id += 1;
@@ -279,6 +415,88 @@ impl NameResolver {
         }
 
         // 4. Resolve every method across all classes
+        // A Java interface method keeps its runtime name. Reserve it before assigning user
+        // mappings so a helper named "clear" cannot overwrite Collection.clear (or recurse).
+        let mut runtime_names: HashMap<&str, HashSet<String>> = HashMap::new();
+        for (root, members) in &groups {
+            if let Some((name, true)) = group_name.get(root) {
+                for (owner, _, _) in members {
+                    runtime_names.entry(owner).or_default().insert(name.clone());
+                }
+            }
+        }
+        for (root, members) in &groups {
+            let Some((name, jdk)) = group_name.get_mut(root) else {
+                continue;
+            };
+            if !*jdk
+                && members.iter().any(|(c, _, _)| {
+                    runtime_names
+                        .get(c.as_str())
+                        .is_some_and(|names| names.contains(name))
+                })
+            {
+                let mut reserved = members
+                    .iter()
+                    .filter_map(|(c, _, _)| runtime_names.get(c.as_str()))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                *name = deduplicate_member(name.clone(), &members[0].2, &mut reserved);
+            }
+        }
+
+        // Keep overloads distinct in any class that can see both methods. Allocate each
+        // virtual name once so every override and its interface share the same symbol.
+        let mut visible_in: HashMap<String, Vec<&str>> = HashMap::new();
+        for cf in classes {
+            let owner = cf.this_class.as_str();
+            for ancestor in resolver.all_ancestors(owner) {
+                visible_in.entry(ancestor).or_default().push(owner);
+            }
+            visible_in.entry(owner.to_owned()).or_default().push(owner);
+        }
+        let mut visible_names: HashMap<&str, HashSet<String>> = HashMap::new();
+        let mut reserve = |owner: &str, name: &str| {
+            for &scope in &visible_in[owner] {
+                visible_names
+                    .entry(scope)
+                    .or_default()
+                    .insert(name.to_owned());
+            }
+        };
+        for (owner, fields) in &used_field_names_per_class {
+            for field in fields {
+                reserve(owner, field);
+            }
+        }
+        for (root, (name, _)) in &group_name {
+            for (owner, _, _) in &groups[root] {
+                reserve(owner, name);
+            }
+        }
+        for cf in classes {
+            if let Some(cm) = mappings.classes.get(&cf.this_class) {
+                for mm in cm.methods.values().filter(|m| !m.mapped_name.is_empty()) {
+                    reserve(&cf.this_class, &sanitize_member_ident(&mm.mapped_name));
+                }
+            }
+        }
+        for root in preserve_groups {
+            let members = &groups[&root];
+            let (_, name, desc) = &members[0];
+            let scopes = members
+                .iter()
+                .flat_map(|(owner, _, _)| visible_in[owner].iter().copied());
+            let name = allocate_visible_name(
+                sanitize_member_ident(name),
+                desc,
+                scopes,
+                &mut visible_names,
+            );
+            group_name.insert(root, (name, false));
+        }
+
         let mut used_method_names_per_class: HashMap<String, HashSet<String>> = HashMap::new();
         for cf in classes {
             let used = used_method_names_per_class
@@ -341,6 +559,23 @@ impl NameResolver {
                         .filter(|s| !s.is_empty())
                     {
                         Some(name) => sanitize_member_ident(&name),
+                        None if keeps_method_name(&cf.this_class, &m.name) => {
+                            let mut name = sanitize_member_ident(&m.name);
+                            if m.access_flags.is_static()
+                                && matches!(
+                                    name.as_str(),
+                                    "name" | "length" | "arguments" | "caller"
+                                )
+                            {
+                                name.push('$');
+                            }
+                            allocate_visible_name(
+                                name,
+                                &m.descriptor,
+                                visible_in[&cf.this_class].iter().copied(),
+                                &mut visible_names,
+                            )
+                        }
                         None => {
                             let id = next_method_id;
                             next_method_id += 1;
@@ -378,6 +613,11 @@ impl NameResolver {
                         is_override,
                         is_jdk_override,
                         is_static: m.access_flags.is_static(),
+                        fire_and_forget: is_fire_and_forget_method(
+                            &cf.this_class,
+                            &m.name,
+                            &m.descriptor,
+                        ),
                         param_names,
                         local_names,
                         local_webs,
@@ -409,6 +649,12 @@ impl NameResolver {
         let key = (owner.to_string(), name.to_string(), desc.to_string());
         if let Some(rm) = self.methods.get(&key) {
             return Some(rm);
+        }
+        // Class method resolution searches every superclass before choosing an interface method.
+        for sup in self.superclass_chain(owner) {
+            if let Some(method) = self.methods.get(&(sup, name.to_owned(), desc.to_owned())) {
+                return Some(method);
+            }
         }
         for anc in self.all_ancestors(owner) {
             let akey = (anc, name.to_string(), desc.to_string());
@@ -540,6 +786,10 @@ fn is_virtual_method(m: &lazarus_classfile::MethodInfo) -> bool {
         && m.name != "<clinit>"
 }
 
+fn keeps_method_name(owner: &str, name: &str) -> bool {
+    owner.contains('/') || name.len() > 3
+}
+
 fn is_java_object_method(name: &str, desc: &str) -> bool {
     matches!(
         (name, desc),
@@ -551,7 +801,18 @@ fn is_java_object_method(name: &str, desc: &str) -> bool {
     )
 }
 
+fn is_jdk_throwable(name: &str) -> bool {
+    name.starts_with("java/")
+        && (name.ends_with("Exception") || name.ends_with("Error") || name == "java/lang/Throwable")
+}
+
 fn is_known_jdk_superclass_method(sup: &str, name: &str, desc: &str) -> bool {
+    if is_jdk_throwable(sup) {
+        return matches!(
+            (name, desc),
+            ("getCause", "()Ljava/lang/Throwable;") | ("getMessage", "()Ljava/lang/String;")
+        );
+    }
     match sup {
         "javax/swing/filechooser/FileFilter" => matches!(
             (name, desc),
@@ -592,7 +853,25 @@ fn is_known_jdk_superclass_method(sup: &str, name: &str, desc: &str) -> bool {
                 | ("show", "()V")
                 | ("toFront", "()V")
         ),
+        "java/util/ArrayList" | "java/util/AbstractList" | "java/util/LinkedList" => {
+            matches!(
+                (name, desc),
+                ("size", "()I")
+                    | ("clear", "()V")
+                    | ("add", "(Ljava/lang/Object;)Z" | "(ILjava/lang/Object;)V")
+                    | ("set", "(ILjava/lang/Object;)Ljava/lang/Object;")
+            ) || name == "get"
+                && desc
+                    .strip_prefix("(I)")
+                    .is_some_and(|ret| ret.starts_with(['L', '[']))
+        }
         "java/lang/Thread" => matches!((name, desc), ("run", "()V") | ("start", "()V")),
+        "java/net/Socket" | "javax/net/ssl/SSLSocket" => matches!(
+            (name, desc),
+            ("close", "()V")
+                | ("getInputStream", "()Ljava/io/InputStream;")
+                | ("getOutputStream", "()Ljava/io/OutputStream;")
+        ),
         "java/io/InputStream" => matches!(
             (name, desc),
             ("read", "()I")
@@ -618,6 +897,18 @@ fn is_known_jdk_method(anc: &str, name: &str, desc: &str) -> bool {
         return true;
     }
     match anc {
+        "java/util/concurrent/Callable" => (name, desc) == ("call", "()Ljava/lang/Object;"),
+        "java/util/concurrent/ThreadFactory" => {
+            (name, desc) == ("newThread", "(Ljava/lang/Runnable;)Ljava/lang/Thread;")
+        }
+        "java/security/PrivilegedAction" => (name, desc) == ("run", "()Ljava/lang/Object;"),
+        "javax/net/ssl/SSLSession" => {
+            (name, desc) == ("getPeerCertificates", "()[Ljava/security/cert/Certificate;")
+        }
+        "java/util/Enumeration" => matches!(
+            (name, desc),
+            ("hasMoreElements", "()Z") | ("nextElement", "()Ljava/lang/Object;")
+        ),
         "java/lang/Iterable" => (name, desc) == ("iterator", "()Ljava/util/Iterator;"),
         "java/util/Iterator" => matches!(
             (name, desc),
@@ -625,7 +916,10 @@ fn is_known_jdk_method(anc: &str, name: &str, desc: &str) -> bool {
         ),
         "java/util/Collection" => matches!(
             (name, desc),
-            ("iterator", "()Ljava/util/Iterator;")
+            ("clear", "()V")
+                | ("iterator", "()Ljava/util/Iterator;")
+                | ("contains" | "add", "(Ljava/lang/Object;)Z")
+                | ("addAll", "(Ljava/util/Collection;)Z")
                 | ("toArray", "()[Ljava/lang/Object;")
                 | ("size", "()I")
         ),
@@ -719,6 +1013,30 @@ fn is_runtime_shim_ident(s: &str) -> bool {
     matches!(s, "ObjectOps" | "StringOps" | "ThrowableOps")
 }
 
+/// Names the TypeScript emitter uses directly for JavaScript globals and runtime helpers.
+pub fn is_emitted_js_global(name: &str) -> bool {
+    is_runtime_shim_ident(name)
+        || matches!(
+            name,
+            "Array"
+                | "BigInt"
+                | "Error"
+                | "Math"
+                | "Number"
+                | "Object"
+                | "Promise"
+                | "String"
+                | "Int8Array"
+                | "Int16Array"
+                | "Int32Array"
+                | "Uint8Array"
+                | "Uint16Array"
+                | "Float32Array"
+                | "Float64Array"
+                | "BigInt64Array"
+        )
+}
+
 fn sanitize_class_path(raw: &str) -> String {
     raw.split('/')
         .map(sanitize_member_ident)
@@ -757,6 +1075,25 @@ fn deduplicate_member(base: String, descriptor: &str, used: &mut HashSet<String>
         }
         n += 1;
     }
+}
+
+fn allocate_visible_name<'a>(
+    base: String,
+    descriptor: &str,
+    scopes: impl Iterator<Item = &'a str> + Clone,
+    names: &mut HashMap<&'a str, HashSet<String>>,
+) -> String {
+    let mut used = scopes
+        .clone()
+        .filter_map(|scope| names.get(scope))
+        .flatten()
+        .cloned()
+        .collect();
+    let name = deduplicate_member(base, descriptor, &mut used);
+    for scope in scopes {
+        names.entry(scope).or_default().insert(name.clone());
+    }
+    name
 }
 
 fn short_descriptor_tag(desc: &str) -> String {
@@ -824,6 +1161,80 @@ mod tests {
             signature: None,
             inner_classes: vec![],
         }
+    }
+
+    #[test]
+    fn packaged_classes_keep_paths_even_when_symbols_collide() {
+        let first = dummy_class("first/Certificate", None, vec![], vec![]);
+        let second = dummy_class("second/Certificate", None, vec![], vec![]);
+        let app = dummy_class("a", None, vec![], vec![]);
+        let mut mappings = MappingSet::empty();
+        mappings.classes.insert(
+            "a".to_owned(),
+            ClassMapping {
+                mapped_name: "client/Certificate".to_owned(),
+                ..Default::default()
+            },
+        );
+        let resolver = NameResolver::build(&[first, second, app], &mappings);
+        assert_eq!(resolver.classes["a"].ts_name, "Certificate");
+        assert_eq!(
+            resolver.classes["first/Certificate"].mapped_path,
+            "first/Certificate"
+        );
+        assert_eq!(
+            resolver.classes["first/Certificate"].ts_name,
+            "first_Certificate"
+        );
+        assert_eq!(
+            resolver.classes["second/Certificate"].mapped_path,
+            "second/Certificate"
+        );
+        assert_eq!(
+            resolver.classes["second/Certificate"].ts_name,
+            "second_Certificate"
+        );
+    }
+
+    #[test]
+    fn original_member_names_respect_overrides_overloads_and_field_hiding() {
+        let mut base = dummy_class("pkg/Base", None, vec![], vec![("decode", "(I)I")]);
+        base.fields[0].name = "value".to_owned();
+        let mut child = dummy_class(
+            "pkg/Child",
+            Some("pkg/Base"),
+            vec![],
+            vec![("decode", "(I)I"), ("decode", "(B)I")],
+        );
+        child.fields[0].name = "value".to_owned();
+        let resolver = NameResolver::build(&[base, child], &MappingSet::empty());
+        let base_method = resolver
+            .resolve_method("pkg/Base", "decode", "(I)I")
+            .unwrap();
+        let override_method = resolver
+            .resolve_method("pkg/Child", "decode", "(I)I")
+            .unwrap();
+        let overload = resolver
+            .resolve_method("pkg/Child", "decode", "(B)I")
+            .unwrap();
+        assert_eq!(base_method.ts_name, "decode");
+        assert_eq!(override_method.ts_name, base_method.ts_name);
+        assert!(override_method.is_override);
+        assert_ne!(overload.ts_name, override_method.ts_name);
+        assert_eq!(
+            resolver
+                .resolve_field("pkg/Base", "value", "I")
+                .unwrap()
+                .ts_name,
+            "value"
+        );
+        assert_ne!(
+            resolver
+                .resolve_field("pkg/Child", "value", "I")
+                .unwrap()
+                .ts_name,
+            "value"
+        );
     }
 
     #[test]

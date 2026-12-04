@@ -8,9 +8,8 @@ import GpuDevice, { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
 import { blendFactors, depthComparisons } from './ImmediateRenderer';
 import { glBoxToRect, glLogicalBoxToRect } from './SurfaceTargets';
 import type DrawPass from './DrawPass';
-import type WebGpuGL from './WebGpuGL';
+import type { default as WebGpuGL, WebGpuGLHost } from './WebGpuGL';
 import type { BufferObject } from './BufferObject';
-import type { WebGpuGLHost } from './WebGpuGL';
 import { indexedShader, type IndexedStage, MODEL_TRANSFORMS_PER_PAGE } from './shaders/indexedShader';
 import TextureBindingCache from './TextureBindingCache';
 import { loginMaterial, loginPipelinePairs, loginVertexLayouts } from './LoginPipelines';
@@ -62,14 +61,18 @@ class DrawIndexRange {
             } else {
                 const data = requireNonNull(this.data);
                 const view = new DataView(data.buffer, data.byteOffset + this.firstByte, this.count * this.indexBytes);
-                for (let i = 0; i < this.count; i++) this.largest = Math.max(this.largest, this.indexBytes === 2 ? view.getUint16(i * 2, true) : view.getUint32(i * 4, true));
+                for (let i = 0; i < this.count; i++) {
+                    this.largest = Math.max(this.largest, this.indexBytes === 2 ? view.getUint16(i * 2, true) : view.getUint32(i * 4, true));
+                }
             }
         }
         return this.largest;
     }
 
     highestVertex(): number {
-        if (this.firstVertex !== undefined) return this.firstVertex + this.count - 1;
+        if (this.firstVertex !== undefined) {
+            return this.firstVertex + this.count - 1;
+        }
         return Math.max(0, this.highest() + this.baseVertex);
     }
 }
@@ -308,7 +311,9 @@ class DrawUniforms {
     computeHash(): number {
         const w = this.words;
         let h = (w[0] ^ w[5] ^ w[10] ^ w[12] ^ w[13] ^ w[14] ^ w[100] ^ w[101] ^ w[102] ^ w[103]) | 0;
-        if (w.length > BASE_FLOATS) h = (h ^ w[BASE_FLOATS] ^ w[BASE_FLOATS + 4]) | 0;
+        if (w.length > BASE_FLOATS) {
+            h = (h ^ w[BASE_FLOATS] ^ w[BASE_FLOATS + 4]) | 0;
+        }
         return h;
     }
 
@@ -318,7 +323,9 @@ class DrawUniforms {
         const words = this.words,
             uploaded = this.slotWords[slot];
         for (let i = 0; i < length; i += 4) {
-            if (words[i] !== uploaded[i] || words[i + 1] !== uploaded[i + 1] || words[i + 2] !== uploaded[i + 2] || words[i + 3] !== uploaded[i + 3]) return false;
+            if (words[i] !== uploaded[i] || words[i + 1] !== uploaded[i + 1] || words[i + 2] !== uploaded[i + 2] || words[i + 3] !== uploaded[i + 3]) {
+                return false;
+            }
         }
         return true;
     }
@@ -329,7 +336,9 @@ class DrawUniforms {
         this.slotCursor = 0;
         this.activeSlot = -1;
         this.fullInitialized = false;
-        for (let i = 0; i < UNIFORM_SLOTS; i++) this.slotSlices[i] = undefined;
+        for (let i = 0; i < UNIFORM_SLOTS; i++) {
+            this.slotSlices[i] = undefined;
+        }
         this.inputs = undefined;
         this.registers = undefined;
         this.layout = undefined;
@@ -648,7 +657,9 @@ export default class IndexedRenderer {
     private lastScH = -1;
 
     private uniformLayout(device: GPUDevice, block: DrawUniforms): GPUBindGroupLayout {
-        if (block.layout) return block.layout;
+        if (block.layout) {
+            return block.layout;
+        }
         const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
         const entries: GPUBindGroupLayoutEntry[] = [
             { binding: 0, visibility, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: block.values.byteLength } }
@@ -664,11 +675,15 @@ export default class IndexedRenderer {
     private transformFor(gpu: GpuDevice, s: GlState, normal: boolean): Slice {
         const version = s.modelviewVersion;
         const slice = this.transformSlice;
-        if (slice !== undefined && this.transformEpoch === gpu.epoch && this.transformVersion === version && (this.transformHasNormal || !normal)) return slice;
+        if (slice !== undefined && this.transformEpoch === gpu.epoch && this.transformVersion === version && (this.transformHasNormal || !normal)) {
+            return slice;
+        }
         const t = this.transform;
         t.set(s.modelview, 0);
         // without normals the shader does not use the second matrix
-        if (normal) normalMatrix(s, t, 16);
+        if (normal) {
+            normalMatrix(s, t, 16);
+        }
         this.transformSlice = this.upload(gpu, this.transformBytes, Math.max(TRANSFORM_BYTES, gpu.uniformOffsetAlignment), slice);
         this.transformVersion = version;
         this.transformEpoch = gpu.epoch;
@@ -706,11 +721,12 @@ export default class IndexedRenderer {
         let textureLayout = this.textureLayouts.get(layoutKey);
         if (!textureLayout) {
             const entries: GPUBindGroupLayoutEntry[] = [];
-            for (const t of stages)
+            for (const t of stages) {
                 entries.push(
                     { binding: t.unit * 2, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: t.dimension } },
                     { binding: t.unit * 2 + 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
                 );
+            }
             textureLayout = device.createBindGroupLayout({ entries });
             this.textureLayouts.set(layoutKey, textureLayout);
         }
@@ -746,23 +762,33 @@ export default class IndexedRenderer {
         const fields = uniformInputs(s, slots, stages, program);
         const key = JSON.stringify(fields);
         const inputs = this.uniformInputs.get(key) ?? fields;
-        if (inputs === fields) this.uniformInputs.set(key, fields);
+        if (inputs === fields) {
+            this.uniformInputs.set(key, fields);
+        }
         return { descriptor, textureLayout, inputs };
     }
 
     // Run after makeCurrent returns. A single asynchronous compilation is in flight at a time. Every
     // actual draw can still compile synchronously if it arrives before its captured variant is ready.
     prewarm(gpu: GpuDevice, sampleCount: number, alphaBits: number): Promise<void> {
-        if (this.warming) return this.warming;
+        if (this.warming) {
+            return this.warming;
+        }
         const generation = this.generation;
         const active = () => generation === this.generation && !gpu.lost;
         this.warming = new Promise<void>(resolve => setTimeout(resolve, 0)).then(async () => {
-            if (!active() || typeof gpu.device.createRenderPipelineAsync !== 'function') return;
+            if (!active() || typeof gpu.device.createRenderPipelineAsync !== 'function') {
+                return;
+            }
             let shared = prewarmedPipelines.get(gpu.device);
-            if (!shared) prewarmedPipelines.set(gpu.device, shared = new Map());
+            if (!shared) {
+                prewarmedPipelines.set(gpu.device, shared = new Map());
+            }
             const materials = new Map<number, ReturnType<typeof loginMaterial>>();
             for (const [geometry, material] of loginPipelinePairs) {
-                if (!active()) return;
+                if (!active()) {
+                    return;
+                }
                 let spec = materials.get(material);
                 if (!spec) {
                     spec = loginMaterial(material);
@@ -771,11 +797,15 @@ export default class IndexedRenderer {
                 const { state, stages } = spec,
                     layouts = loginVertexLayouts[geometry];
                 const { variants, slots } = capturedInput(layouts, this.formats);
-                if (state.isEnabled(E.GL_VERTEX_PROGRAM_ARB)) continue;
+                if (state.isEnabled(E.GL_VERTEX_PROGRAM_ARB)) {
+                    continue;
+                }
                 const choice = pipelineChoice(variants, state, stages, this.combinerIds, null, sampleCount, alphaBits);
                 const key = [geometry, material, sampleCount, Number(alphaBits !== 0)].join('/');
                 if (choice.pipeline) {
-                    if (!shared.has(key)) shared.set(key, Promise.resolve(choice.pipeline));
+                    if (!shared.has(key)) {
+                        shared.set(key, Promise.resolve(choice.pipeline));
+                    }
                     continue;
                 }
                 let pending = shared.get(key);
@@ -787,11 +817,15 @@ export default class IndexedRenderer {
                         shared.set(key, pending);
                     }
                     const pipeline = await pending;
-                    if (!active()) return;
+                    if (!active()) {
+                        return;
+                    }
                     choice.pipeline ??= pipeline;
                 } catch {
                     // Leave a rejected variant to the normal draw-time creation path.
-                    if (shared.get(key) === pending) shared.delete(key);
+                    if (shared.get(key) === pending) {
+                        shared.delete(key);
+                    }
                 }
             }
         });
@@ -834,7 +868,9 @@ export default class IndexedRenderer {
         const bytesPerValue = p.componentBytes;
         const stride = p.stride || p.size * bytesPerValue;
         const offset = p.offset + (nio ? p.clientPosition * bufferElementSize(nio) : 0);
-        if (!stored && !nio) throw new GlUnsupported('indexed vertex attribute ' + loc + ' has no backing store');
+        if (!stored && !nio) {
+            throw new GlUnsupported('indexed vertex attribute ' + loc + ' has no backing store');
+        }
         const format = p.directFormat;
         if (offset & 3 || stride & 3 || format === undefined) {
             const data = stored?.data ?? bufferByteView(requireNonNull(nio), 0, requireNonNull(nio).capacity());
@@ -954,17 +990,23 @@ export default class IndexedRenderer {
             this.drawElements(gl, host, count, firstVertex, elemByteOffset, clientIndices, indexBytes, topology, baseVertex, overrideElement);
         } catch (error) {
             clearVertexHandles(this.workInput);
-            if (this.lastInput) clearVertexHandles(this.lastInput);
+            if (this.lastInput) {
+                clearVertexHandles(this.lastInput);
+            }
             this.lastInput = undefined;
             throw error;
         } finally {
-            if (this.clientBuffers.size !== 0) this.clientBuffers.clear();
+            if (this.clientBuffers.size !== 0) {
+                this.clientBuffers.clear();
+            }
             this.indexRange.data = undefined;
             this.indexRange.element = undefined;
             // Keep the backing array's capacity between draws. A cached group holds weak keys;
             // no strong reference to a deleted texture should survive a successful or failed draw.
             const resources = this.drawTextures;
-            for (let i = 0; i < resources.length; i++) resources[i] = undefined;
+            for (let i = 0; i < resources.length; i++) {
+                resources[i] = undefined;
+            }
         }
     }
 
@@ -978,11 +1020,19 @@ export default class IndexedRenderer {
 
     private resolveVertexInput(gl: WebGpuGL, gpu: GpuDevice, pointers: ArrayPointer[], data: Uint8Array | undefined, firstByte: number, count: number, indexBytes: number, element?: BufferObject, firstVertex?: number, baseVertex = 0): VertexInput {
         let active = 0;
-        for (let i = 0; i < pointers.length; i++) if (pointers[i].enabled) active |= 1 << i;
+        for (let i = 0; i < pointers.length; i++) {
+            if (pointers[i].enabled) {
+                active |= 1 << i;
+            }
+        }
         let slots = this.slotLists[active];
         if (slots === undefined) {
             slots = [];
-            for (let i = 0; i < pointers.length; i++) if (active & (1 << i)) slots.push(i);
+            for (let i = 0; i < pointers.length; i++) {
+                if (active & (1 << i)) {
+                    slots.push(i);
+                }
+            }
             this.slotLists[active] = slots;
         }
         const previous = this.lastInput;
@@ -997,17 +1047,23 @@ export default class IndexedRenderer {
                 const attr = plan.attributes[i];
                 const binding = plan.buffers[plan.bindingOf[i]];
                 const format = pointer.directFormat;
-                if (pointer.client !== null || pointer.buffer !== pointers[binding.firstSlot].buffer || pointer.offset !== attr.offset || (pointer.stride || attr.bytes) !== attr.stride || format !== attr.format) break;
+                if (pointer.client !== null || pointer.buffer !== pointers[binding.firstSlot].buffer || pointer.offset !== attr.offset || (pointer.stride || attr.bytes) !== attr.stride || format !== attr.format) {
+                    break;
+                }
             }
             if (i === slots.length) {
-                if (previous && previous !== plan) clearVertexHandles(previous);
+                if (previous && previous !== plan) {
+                    clearVertexHandles(previous);
+                }
                 this.lastInput = plan;
                 const singleBinding = plan.bufferCount === 1;
                 for (i = 0; i < plan.bufferCount; i++) {
                     const binding = plan.buffers[i];
                     const name = pointers[binding.firstSlot].buffer;
                     const stored = gl.getBuffer(name);
-                    if (!stored) throw new GlUnsupported('indexed vertex attribute ' + binding.firstSlot + ' has no backing store');
+                    if (!stored) {
+                        throw new GlUnsupported('indexed vertex attribute ' + binding.firstSlot + ' has no backing store');
+                    }
                     const align = singleBinding && binding.stride > 4 && binding.stride <= 64 ? binding.stride : 4;
                     const slice = (this.bufferSlice = gl.realizeBufferSlice(stored, this.bufferSlice, align));
                     binding.name = name;
@@ -1026,13 +1082,17 @@ export default class IndexedRenderer {
         this.indexRange.set(data, firstByte, count, element, indexBytes, firstVertex, baseVertex);
         for (let i = 0; i < slots.length; i++) {
             const p = pointers[slots[i]];
-            if (p.client && gl.getBuffer(p.buffer) === undefined) includeClientPointer(this.clientBuffers, p.client, p, this.indexRange.highestVertex());
+            if (p.client && gl.getBuffer(p.buffer) === undefined) {
+                includeClientPointer(this.clientBuffers, p.client, p, this.indexRange.highestVertex());
+            }
         }
         for (let i = 0; i < slots.length; i++) {
             const slot = slots[i];
             const a = this.attribute(gl, gpu, pointers[slot], slot, input.attributes[i]);
             input.attributes[i] = a;
-            if (a.name === undefined) allVbo = false;
+            if (a.name === undefined) {
+                allVbo = false;
+            }
             if (unchanged && previous) {
                 const old = previous.attributes[i];
                 const binding = previous.buffers[previous.bindingOf[i]];
@@ -1044,12 +1104,16 @@ export default class IndexedRenderer {
             input = previous;
         } else {
             updateVertexInput(input, previous, this.formats, active);
-            if (previous) clearVertexHandles(previous);
+            if (previous) {
+                clearVertexHandles(previous);
+            }
             if (allVbo) {
                 this.workInput = plan ?? emptyVertexInput();
                 this.vertexInputs[cacheSlot] = input;
                 // Only the active bindings own handles. The cached attributes are descriptors.
-                for (let i = 0; i < slots.length; i++) input.attributes[i].buffer = null;
+                for (let i = 0; i < slots.length; i++) {
+                    input.attributes[i].buffer = null;
+                }
             } else {
                 this.workInput = this.clientInput;
                 this.clientInput = input;
@@ -1078,10 +1142,16 @@ export default class IndexedRenderer {
             gpu = host.gpu,
             target = host.targets();
         const flags = s.enabled.mask;
-        if (flags & ServerFlag.FragmentProgram) throw new GlUnsupported('indexed ARB fragment program');
+        if (flags & ServerFlag.FragmentProgram) {
+            throw new GlUnsupported('indexed ARB fragment program');
+        }
         const program = gl.translatedProgram();
-        if (program === undefined) return;
-        if (flags & ServerFlag.Cull && s.cullFaceMode === E.GL_FRONT_AND_BACK) return;
+        if (program === undefined) {
+            return;
+        }
+        if (flags & ServerFlag.Cull && s.cullFaceMode === E.GL_FRONT_AND_BACK) {
+            return;
+        }
         const v = s.viewport,
             x = v[0],
             y = v[1],
@@ -1108,7 +1178,9 @@ export default class IndexedRenderer {
         const rect = ui
             ? glBoxToRect(x0, y0, x1 - x0, y1 - y0, target.logicalWidth, target.logicalHeight, this.clipRect, target.bottomUp)
             : glLogicalBoxToRect(x0, y0, x1 - x0, y1 - y0, target.scaleX, target.scaleY, target.width, target.height, this.clipRect, target.bottomUp);
-        if (!rect) return;
+        if (!rect) {
+            return;
+        }
         const clipX = rect.x,
             clipY = rect.y,
             clipWidth = rect.width,
@@ -1122,9 +1194,13 @@ export default class IndexedRenderer {
         const indexLength = count * indexBytes;
         const useElementOffset = firstVertex < 0 && clientIndices === undefined;
         if (useElementOffset) {
-            if (!element) throw new GlUnsupported('indexed draw offset without an element buffer');
+            if (!element) {
+                throw new GlUnsupported('indexed draw offset without an element buffer');
+            }
             const offset = elemByteOffset;
-            if (!Number.isSafeInteger(offset) || offset < 0 || offset + indexLength > element.byteLength) throw new RangeError('indexed draw exceeds element store');
+            if (!Number.isSafeInteger(offset) || offset < 0 || offset + indexLength > element.byteLength) {
+                throw new RangeError('indexed draw exceeds element store');
+            }
             firstByte = offset;
             if ((offset & (indexBytes - 1)) === 0) {
                 const slice = (this.bufferSlice = gl.realizeBufferSlice(element, this.bufferSlice));
@@ -1136,14 +1212,20 @@ export default class IndexedRenderer {
                 indexOffset = uploaded.offset;
             }
         } else if (firstVertex < 0) {
-            if (clientIndices === null || clientIndices === undefined) throw new GlUnsupported('indexed draw without client index storage');
+            if (clientIndices === null || clientIndices === undefined) {
+                throw new GlUnsupported('indexed draw without client index storage');
+            }
             if (clientIndices instanceof Uint8Array) {
-                if (clientIndices.byteLength < indexLength) throw new RangeError('indexed draw exceeds element store');
+                if (clientIndices.byteLength < indexLength) {
+                    throw new RangeError('indexed draw exceeds element store');
+                }
                 data = clientIndices.byteLength === indexLength ? clientIndices : clientIndices.subarray(0, indexLength);
             } else {
                 const start = clientIndices.position();
                 const available = bufferByteView(clientIndices, start, clientIndices.limit());
-                if (available.byteLength < indexLength) throw new RangeError('indexed draw exceeds element store');
+                if (available.byteLength < indexLength) {
+                    throw new RangeError('indexed draw exceeds element store');
+                }
                 data = available.subarray(0, indexLength);
             }
             const uploaded = (this.indexSlice = this.upload(gpu, data, 4, this.indexSlice));
@@ -1160,7 +1242,9 @@ export default class IndexedRenderer {
             let linked = this.programPointers.get(attributes);
             if (!linked) {
                 linked = fixed.slice();
-                for (const [slot, index] of attributes) linked[slot] = s.genericArrays[index];
+                for (const [slot, index] of attributes) {
+                    linked[slot] = s.genericArrays[index];
+                }
                 this.programPointers.set(attributes, linked);
             }
             pointers = linked;
@@ -1174,7 +1258,9 @@ export default class IndexedRenderer {
         const samplers = program?.fragment?.samplers;
         for (let i = 0; i < unitLimit; i++) {
             const tex = samplers === undefined ? gl.effectiveTexture(i) : gl.samplerTexture(i, samplers.get(i));
-            if (!tex) continue;
+            if (!tex) {
+                continue;
+            }
             const dimension = tex.viewDim as IndexedStage['dimension'];
             const format = tex.level0Base || requireNonNull(tex.baseImage()).base;
             let stage = this.stageByUnit[i];
@@ -1196,7 +1282,9 @@ export default class IndexedRenderer {
         if (stages === undefined) {
             stages = [];
             for (let unit = 0; unit < this.stageByUnit.length; unit++) {
-                if (stageMask & (1 << unit)) stages.push(this.stageByUnit[unit]);
+                if (stageMask & (1 << unit)) {
+                    stages.push(this.stageByUnit[unit]);
+                }
             }
             this.stagesByMask[stageMask] = stages;
         }
@@ -1206,14 +1294,21 @@ export default class IndexedRenderer {
                 : this.resolveVertexInput(gl, gpu, pointers, data, firstByte, count, indexBytes, useElementOffset && elemByteOffset >= 0 ? element : undefined, firstVertex >= 0 ? firstVertex : undefined, baseVertex);
         const slots = input.slots;
         let variants = ui || target.format === COLOR_FORMAT ? input.variants : variant(input.variants, target.format);
-        if (ui) variants = variant(variants, -192);
-        else if (!target.hasDepth) variants = variant(variants, -193);
+        if (ui) {
+            variants = variant(variants, -192);
+        } else if (!target.hasDepth) {
+            variants = variant(variants, -193);
+        }
         const sampleCount = ui ? 1 : target.sampleCount,
             alphaBits = ui ? 8 : target.alphaBits;
         if (program !== null) {
             // The program, and the texture coordinate set each Direct3D fixed-function stage reads.
             let key = program.key;
-            if (program.vertex.direct3D) for (const stage of stages) key += ',' + s.units[stage.unit].coordinateIndex;
+            if (program.vertex.direct3D) {
+                for (const stage of stages) {
+                    key += ',' + s.units[stage.unit].coordinateIndex;
+                }
+            }
             variants = variant(variants, key);
         }
         const strip = topology === 'line-strip' || topology === 'triangle-strip';
@@ -1234,8 +1329,9 @@ export default class IndexedRenderer {
                 blocks.set(floats, uniforms);
             }
             block = uniforms;
+        } else if (flags & ServerFlag.Lighting) {
+            block = this.lit;
         }
-        else if (flags & ServerFlag.Lighting) block = this.lit;
         const size = block.values.byteLength;
         let cached = choice.pipeline;
         if (!cached) {
@@ -1328,7 +1424,9 @@ export default class IndexedRenderer {
         let group = block.lastGroupBuffer === uniform.buffer && block.lastTransformBuffer === transformBuffer ? block.lastGroup : block.groups.get(uniform.buffer)?.get(transformBuffer);
         if (!group) {
             const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniform.buffer, size } }];
-            if (transform) entries.push({ binding: 1, resource: { buffer: transform.buffer, size: block.transformBindingBytes } });
+            if (transform) {
+                entries.push({ binding: 1, resource: { buffer: transform.buffer, size: block.transformBindingBytes } });
+            }
             group = device.createBindGroup({ layout: this.uniformLayout(device, block), entries });
             let byTransform = block.groups.get(uniform.buffer);
             if (byTransform === undefined) {
@@ -1371,8 +1469,11 @@ export default class IndexedRenderer {
             this.lastGroup0 = textureGroup;
         }
         if (this.lastGroup1 !== group || this.lastUniformOffset !== uniform.offset || this.lastTransformOffset !== transformOffset) {
-            if (transform) pass.setBindGroupOffsets(1, group, uniform.offset, transformOffset);
-            else pass.setBindGroup(1, group, uniform.offset);
+            if (transform) {
+                pass.setBindGroupOffsets(1, group, uniform.offset, transformOffset);
+            } else {
+                pass.setBindGroup(1, group, uniform.offset);
+            }
             this.lastGroup1 = group;
             this.lastUniformOffset = uniform.offset;
             this.lastTransformOffset = transformOffset;
@@ -1383,7 +1484,9 @@ export default class IndexedRenderer {
         if (bufferCount === 1) {
             const b0 = input.buffers[0];
             const vb0 = b0.buffer;
-            if (vb0 === null) throw new Error('WebGpuGL: missing vertex buffer');
+            if (vb0 === null) {
+                throw new Error('WebGpuGL: missing vertex buffer');
+            }
             let vb0Off = b0.offset;
             if (vb0Off !== 0 && b0.stride > 0 && vb0Off % b0.stride === 0) {
                 const delta = vb0Off / b0.stride;
@@ -1409,7 +1512,9 @@ export default class IndexedRenderer {
         } else if (bufferCount === 2) {
             const b0 = input.buffers[0];
             const vb0 = b0.buffer;
-            if (vb0 === null) throw new Error('WebGpuGL: missing vertex buffer');
+            if (vb0 === null) {
+                throw new Error('WebGpuGL: missing vertex buffer');
+            }
             if (this.lastVb0 !== vb0 || this.lastVb0Offset !== b0.offset) {
                 pass.setVertexBuffer(0, vb0, b0.offset);
                 this.lastVb0 = vb0;
@@ -1417,7 +1522,9 @@ export default class IndexedRenderer {
             }
             const b1 = input.buffers[1];
             const vb1 = b1.buffer;
-            if (vb1 === null) throw new Error('WebGpuGL: missing vertex buffer');
+            if (vb1 === null) {
+                throw new Error('WebGpuGL: missing vertex buffer');
+            }
             if (this.lastVb1 !== vb1 || this.lastVb1Offset !== b1.offset) {
                 pass.setVertexBuffer(1, vb1, b1.offset);
                 this.lastVb1 = vb1;
@@ -1427,7 +1534,9 @@ export default class IndexedRenderer {
             for (let i = 0; i < bufferCount; i++) {
                 const bi = input.buffers[i];
                 const vbi = bi.buffer;
-                if (vbi === null) throw new Error('WebGpuGL: missing vertex buffer');
+                if (vbi === null) {
+                    throw new Error('WebGpuGL: missing vertex buffer');
+                }
                 pass.setVertexBuffer(i, vbi, bi.offset);
             }
             this.lastVb0 = undefined;
@@ -1435,7 +1544,9 @@ export default class IndexedRenderer {
         }
         const vpW = ui ? target.logicalWidth : target.width,
             vpH = ui ? target.logicalHeight : target.height;
-        if (flags & ServerFlag.Blend) pass.setBlendConstant(s);
+        if (flags & ServerFlag.Blend) {
+            pass.setBlendConstant(s);
+        }
         pass.setViewport(0, 0, vpW, vpH, Math.min(s.depthNear, s.depthFar), Math.max(s.depthNear, s.depthFar));
         if (this.lastScX !== clipX || this.lastScY !== clipY || this.lastScW !== clipWidth || this.lastScH !== clipHeight) {
             pass.setScissorRect(clipX, clipY, clipWidth, clipHeight);
@@ -1447,7 +1558,9 @@ export default class IndexedRenderer {
         if (drawFirstVertex >= 0) {
             pass.draw(count, drawFirstVertex, firstInstance);
         } else {
-            if (indexBuffer === undefined) throw new Error('WebGpuGL: missing index buffer');
+            if (indexBuffer === undefined) {
+                throw new Error('WebGpuGL: missing index buffer');
+            }
             const fmt: GPUIndexFormat = indexBytes === 2 ? 'uint16' : 'uint32';
             if (this.lastIb !== indexBuffer || this.lastIbFormat !== fmt) {
                 pass.setIndexBuffer(indexBuffer, fmt);
@@ -1462,8 +1575,11 @@ export default class IndexedRenderer {
         this.generation++;
         this.warming = undefined;
         for (const buffer of this.chunks) {
-            if (gpu) gpu.retire(buffer);
-            else buffer.destroy();
+            if (gpu) {
+                gpu.retire(buffer);
+            } else {
+                buffer.destroy();
+            }
         }
         this.chunks.length = 0;
         this.bufferSlice = undefined;

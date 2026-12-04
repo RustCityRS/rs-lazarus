@@ -13,7 +13,7 @@ export class Method extends AccessibleObject {
     private readonly impl?: MethodHook;
 
     // Builds the browser reflection handle for a method supplied by java.lang.Class.
-    constructor(declaringClass: string, name: string, impl?: MethodHook, private readonly descriptor = '()V') {
+    constructor(declaringClass: string, name: string, impl?: MethodHook, private readonly descriptor = '()V', private readonly modifiers = 0) {
         super();
         this.declaringClass = declaringClass;
         this.name = name;
@@ -29,7 +29,7 @@ export class Method extends AccessibleObject {
     private type(descriptor: string): Class {
         const primitives: Record<string, string> = { V: 'void', Z: 'boolean', B: 'byte', C: 'char', S: 'short', I: 'int', J: 'long', F: 'float', D: 'double' };
         const name = descriptor.startsWith('L') ? descriptor.slice(1, -1) : descriptor;
-        return Class.forName(primitives[name] ?? name.replaceAll('/', '.'));
+        return Class.literal(primitives[name] ?? name.replaceAll('/', '.'));
     }
 
     // java.lang.reflect.Method.getParameterTypes()[Ljava/lang/Class;
@@ -61,6 +61,6 @@ export class Method extends AccessibleObject {
 
     // java.lang.reflect.Method.getModifiers()I
     getModifiers(): number {
-        return 0;
+        return this.modifiers;
     }
 }

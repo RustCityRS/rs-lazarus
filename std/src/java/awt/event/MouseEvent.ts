@@ -43,5 +43,6 @@ export class MouseEvent extends InputEvent {
     }
 
     // java.awt.event.InputEvent.consume()V
-    consume(): void {}
+    consume(): void {
+    }
 }

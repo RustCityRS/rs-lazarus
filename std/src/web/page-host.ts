@@ -4,13 +4,13 @@
 // for GL rendering, and a surface the 2D canvas is upscaled into on the GPU. The worker side is
 // `bootApplet` in `host.ts`; `page-link.ts` lists the messages between them.
 
+import { type FromPage, PageMessage, type PageInit, type PageState, type ToPage } from './page-link';
 import { Cursor } from '../java/awt/Cursor';
 import { setSuppressFocusLostUntil } from './awt-host';
 import { applyCanvasCursor, cursorImageUrl, refreshCanvasCursor, trackCanvasCursor } from './canvas-cursor';
 import { exposeRenderWorkerStatus } from '../gpu/worker/status';
 import { PageAudio } from './page-audio';
 import { attachPageInput } from './page-input';
-import type { FromPage, PageInit, PageState, ToPage } from './page-link';
 import { deviceBackingSize, fitCanvasCss, snapToDevicePixels } from './scaler';
 
 export interface PageHostConfig {
@@ -93,7 +93,7 @@ export function startPageHost(config: PageHostConfig): Worker {
     layout();
 
     const init: PageInit = {
-        t: 'init',
+        t: PageMessage.Init,
         state: readState(),
         canvas: canvas.transferControlToOffscreen(),
         glSurface: glSurface.transferControlToOffscreen(),
@@ -104,7 +104,7 @@ export function startPageHost(config: PageHostConfig): Worker {
     worker.postMessage(init, [init.canvas, init.glSurface, init.scalerSurface]);
     worker.addEventListener('error', (e) => console.error('[lazarus] client worker failed:', e.message || e));
 
-    const sendState = (): void => send({ t: 'state', state: readState() });
+    const sendState = (): void => send({ t: PageMessage.State, state: readState() });
     window.addEventListener('resize', () => {
         layout();
         sendState();
@@ -118,18 +118,18 @@ export function startPageHost(config: PageHostConfig): Worker {
     attachPageInput(
         canvas,
         {
-            input: (event) => send({ t: 'input', event }),
+            input: (event) => send({ t: PageMessage.Input, event }),
             // whether the client listens is only known in the worker; the canvas is the whole game
             wantsWheel: () => true,
         },
         () => size,
     );
 
-    const audio = new PageAudio((port) => send({ t: 'audio-port', port }, [port]));
+    const audio = new PageAudio((port) => send({ t: PageMessage.AudioPort, port }, [port]));
     audio.start();
 
     // Writes are made durable when the page may be going away.
-    const flush = () => send({ t: 'flush' });
+    const flush = () => send({ t: PageMessage.Flush });
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) flush();
@@ -139,7 +139,7 @@ export function startPageHost(config: PageHostConfig): Worker {
     worker.addEventListener('message', (e: MessageEvent<ToPage>) => {
         const m = e.data;
         switch (m.t) {
-            case 'cursor': {
+            case PageMessage.Cursor: {
                 let cursor: Cursor | null = null;
                 if (m.cursor !== null) {
                     let { css, image } = m.cursor;
@@ -153,13 +153,13 @@ export function startPageHost(config: PageHostConfig): Worker {
                 applyCanvasCursor(canvas, cursor, size);
                 return;
             }
-            case 'clipboard-write':
+            case PageMessage.ClipboardWrite:
                 navigator.clipboard?.writeText(m.text).catch(() => {});
                 return;
-            case 'title':
+            case PageMessage.Title:
                 document.title = m.title;
                 return;
-            case 'fullscreen':
+            case PageMessage.Fullscreen:
                 if (m.on) {
                     setSuppressFocusLostUntil(performance.now() + 1000);
                     const target = document.documentElement;
@@ -170,29 +170,29 @@ export function startPageHost(config: PageHostConfig): Worker {
                     void document.exitFullscreen().catch(() => {});
                 }
                 return;
-            case 'open':
+            case PageMessage.Open:
                 window.open(m.url, m.target);
                 return;
-            case 'canvas-size':
+            case PageMessage.CanvasSize:
                 size.width = m.width;
                 size.height = m.height;
                 layout();
                 refreshCanvasCursor(canvas);
                 sendState();
                 return;
-            case 'visible':
+            case PageMessage.Visible:
                 canvas.hidden = !m.on;
                 return;
-            case 'focus':
+            case PageMessage.Focus:
                 canvas.focus();
                 return;
-            case 'gl-surface':
+            case PageMessage.GlSurface:
                 glSurface.style.display = m.visible ? 'block' : 'none';
                 return;
-            case 'scaler':
+            case PageMessage.Scaler:
                 scalerSurface.style.display = m.gpu ? 'block' : 'none';
                 return;
-            case 'signlink-audio':
+            case PageMessage.SignlinkAudio:
                 audio.signlinkCommand(m.cmd);
                 return;
         }

@@ -1,4 +1,4 @@
-import { pageLink } from '../../web/page-link';
+import { PageMessage, pageLink } from '../../web/page-link';
 import { Window } from './Window';
 
 // java.awt.Frame
@@ -14,14 +14,22 @@ export class Frame extends Window {
 
     // java.awt.Frame.setTitle(Ljava/lang/String;)V
     setTitle(title: string | null): void {
-        if (!title) return;
-        if (typeof document !== 'undefined') document.title = title;
-        else pageLink()?.post({ t: 'title', title });
+        if (!title) {
+            return;
+        }
+        if (typeof document !== 'undefined') {
+            document.title = title;
+        } else {
+            pageLink()?.post({ t: PageMessage.Title, title });
+        }
     }
     // java.awt.Frame.setResizable(Z)V
-    setResizable(_resizable: boolean): void {}
+    setResizable(_resizable: boolean): void {
+    }
     // java.awt.Frame.setUndecorated(Z)V
-    setUndecorated(_undecorated: boolean): void {}
+    setUndecorated(_undecorated: boolean): void {
+    }
     // java.awt.Component.enableInputMethods(Z)V
-    enableInputMethods(_enable: boolean): void {}
+    enableInputMethods(_enable: boolean): void {
+    }
 }

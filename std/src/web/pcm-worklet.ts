@@ -5,16 +5,24 @@
 // output, resampling linearly, and regularly tells the client how far each line has played, which
 // paces the client's writes.
 
+export const enum PcmMessage {
+    Open,
+    Pcm,
+    Flush,
+    Close,
+    Played,
+}
+
 /** Messages from the client to the worklet. */
 export type ToPcmWorklet =
-    | { t: 'open'; id: number; rate: number }
-    | { t: 'pcm'; id: number; frames: Float32Array }
-    | { t: 'flush'; id: number }
-    | { t: 'close'; id: number };
+    | { t: PcmMessage.Open; id: number; rate: number }
+    | { t: PcmMessage.Pcm; id: number; frames: Float32Array }
+    | { t: PcmMessage.Flush; id: number }
+    | { t: PcmMessage.Close; id: number };
 
 /** From the worklet: frames of line `id` played so far (`played`), at audio time `time` seconds. */
 export interface FromPcmWorklet {
-    t: 'played';
+    t: PcmMessage.Played;
     lines: { id: number; played: number }[];
     time: number;
 }
@@ -42,14 +50,14 @@ class LazarusPcm extends AudioWorkletProcessor {
         };
     }
     onLine(m) {
-        if (m.t === 'open') {
+        if (m.t === ${PcmMessage.Open}) {
             if (!this.lines.has(m.id)) {
                 this.lines.set(m.id, {
                     rate: m.rate, ring: new Float32Array(RING_FRAMES * 2), written: 0, pos: 0,
                     gain: 0, skipTo: -1, lastL: 0, lastR: 0,
                 });
             }
-        } else if (m.t === 'pcm') {
+        } else if (m.t === ${PcmMessage.Pcm}) {
             const line = this.lines.get(m.id);
             if (!line) return;
             const f = m.frames;
@@ -62,11 +70,11 @@ class LazarusPcm extends AudioWorkletProcessor {
                 line.ring[at + 1] = f[(i << 1) + 1];
             }
             line.written += n;
-        } else if (m.t === 'flush') {
+        } else if (m.t === ${PcmMessage.Flush}) {
             // what is queued fades out, then is skipped; what comes after plays from there
             const line = this.lines.get(m.id);
             if (line) line.skipTo = line.written;
-        } else if (m.t === 'close') {
+        } else if (m.t === ${PcmMessage.Close}) {
             const line = this.lines.get(m.id);
             if (line) {
                 this.lines.delete(m.id);
@@ -135,7 +143,7 @@ class LazarusPcm extends AudioWorkletProcessor {
             const lines = [];
             // flushed frames count as played, as the client's flush took them
             for (const [id, line] of this.lines) lines.push({ id, played: Math.max(Math.floor(line.pos), line.skipTo) });
-            this.link.postMessage({ t: 'played', lines, time: currentTime });
+            this.link.postMessage({ t: ${PcmMessage.Played}, lines, time: currentTime });
         }
         return true;
     }

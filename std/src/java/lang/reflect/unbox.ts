@@ -1,4 +1,4 @@
-// Only Number is imported: Boolean, Character and the numbers call Class.forName in their static
+// Only Number is imported: Boolean, Character and the numbers obtain class mirrors in their static
 // initialisers, and Class imports the reflection classes, so importing them here would be a
 // load-order cycle.
 import { Number as LangNumber } from '../Number';

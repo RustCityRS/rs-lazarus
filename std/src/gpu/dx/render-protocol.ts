@@ -1,10 +1,11 @@
+import { RenderCommand } from '../worker/connection';
 import { jniGetField, jniSetField } from '../../jvm/jni';
 import type { LightStruct, VertexElement } from '../../natives/jagdx/resources';
 
 /** Messages outside the jagdx FIFO carry newly shared memory or an OffscreenCanvas, once per allocation. */
 export type RenderMessage =
-    | { t: 'attach'; id: number; canvas: OffscreenCanvas; sizes: Int32Array; params: Int32Array | null; ack: Int32Array<SharedArrayBuffer> }
-    | { t: 'reply'; buffer: SharedArrayBuffer; ack: Int32Array<SharedArrayBuffer> };
+    | { t: RenderCommand.Attach; id: number; canvas: OffscreenCanvas; sizes: Int32Array; params: Int32Array | null; ack: Int32Array<SharedArrayBuffer> }
+    | { t: RenderCommand.Reply; buffer: SharedArrayBuffer; ack: Int32Array<SharedArrayBuffer> };
 
 /** D3DPRESENT_PARAMETERS fields consumed by jagdx's CreateDeviceContext, Reset and CreateAdditionalSwapChain. */
 export function presentParameters(params: object | null, width: number, height: number): Int32Array | null {

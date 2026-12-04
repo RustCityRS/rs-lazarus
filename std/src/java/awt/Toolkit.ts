@@ -6,7 +6,7 @@ import { BufferedImage } from './image/BufferedImage';
 import { fourComponentJpegSize } from './jpeg';
 import type { Point } from './Point';
 import { cursorImageUrl } from '../../web/canvas-cursor';
-import { ImageDecodeError, ImageWasm, isPng, type WasmImage } from '../../natives/image';
+import { ImageFormat, ImageDecodeError, ImageWasm, isPng, type WasmImage } from '../../natives/image';
 
 // java.awt.Toolkit
 export class Toolkit {
@@ -35,8 +35,12 @@ export class Toolkit {
     // java.awt.Toolkit.createCustomCursor(Ljava/awt/Image;Ljava/awt/Point;Ljava/lang/String;)Ljava/awt/Cursor;
     createCustomCursor(cursor: Image | null, hotSpot: Point | null, name: string | null): Cursor {
         const image = customCursorImage(cursor, hotSpot);
-        if (image === 'none') return new Cursor(name, 'none');
-        if (image === null) return new Cursor(name);
+        if (image === 'none') {
+            return new Cursor(name, 'none');
+        }
+        if (image === null) {
+            return new Cursor(name);
+        }
         return new Cursor(name, `url(${image.url}) ${image.hotX} ${image.hotY}, auto`, image);
     }
 
@@ -93,7 +97,9 @@ export class Toolkit {
             } finally {
                 bitmap.close();
             }
-        })().catch(() => { img.decodeFailed = true; });
+        })().catch(() => {
+            img.decodeFailed = true;
+        });
         return img;
     }
 }
@@ -101,7 +107,7 @@ export class Toolkit {
 /** A PNG or JPEG file as RGBA, or null to leave it to the other decoders (also when the module is not loaded). */
 function decodeWithWasm(bytes: Uint8Array): WasmImage | null {
     if (!ImageWasm.isLoaded()) return null;
-    const format = isPng(bytes) ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpeg' : null;
+    const format = isPng(bytes) ? ImageFormat.Png : bytes[0] === 0xff && bytes[1] === 0xd8 ? ImageFormat.Jpeg : null;
     if (format === null) return null;
     try {
         return ImageWasm.decode(bytes, format, true);

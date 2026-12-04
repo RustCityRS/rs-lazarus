@@ -13,7 +13,8 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
 
     // java.util.Hashtable.<init>()V
     // java.util.Hashtable.<init>(I)V
-    constructor(_initialCapacity?: number) {}
+    constructor(_initialCapacity?: number) {
+    }
 
     // java.util.Hashtable.get(Ljava/lang/Object;)Ljava/lang/Object;
     get(key: unknown): V | null {
@@ -23,7 +24,9 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
     // java.util.Hashtable.put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
     put(key: K | null, value: V | null): V | null {
         const entry = this.map.get(key);
-        if (entry) return entry.setValue(value) ?? null;
+        if (entry) {
+            return entry.setValue(value) ?? null;
+        }
         this.map.set(key, new Entry<K, V>(key, value));
         this.version++;
         return null;
@@ -31,14 +34,18 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
 
     // java.util.Hashtable.containsKey(Ljava/lang/Object;)Z
     containsKey(key: unknown): boolean {
-        if (key === null || key === undefined) throw new TypeError('NullPointerException');
+        if (key === null || key === undefined) {
+            throw new TypeError('NullPointerException');
+        }
         return this.map.has(key);
     }
 
     // java.util.Hashtable.remove(Ljava/lang/Object;)Ljava/lang/Object;
     remove(key: unknown): V | null {
         const prev = this.get(key);
-        if (this.map.delete(key)) this.version++;
+        if (this.map.delete(key)) {
+            this.version++;
+        }
         return prev;
     }
 
@@ -58,7 +65,9 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
     }
 
     // java.util.Hashtable.size()I
-    size(): number { return this.map.size; }
+    size(): number {
+        return this.map.size;
+    }
 
     // java.util.Hashtable.clear()V
     clear(): void {
@@ -66,6 +75,7 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
         this.version++;
     }
 
+    // Builds a backed collection view for java.util.Hashtable.
     private view<T>(select: (entry: Entry<K, V>) => T | null): JavaSet<T> {
         return mapView(this, () => [...this.map.values()], () => this.version, select);
     }
@@ -90,6 +100,7 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
         putAll(this, source);
     }
 
+    // Traverses java.util.Hashtable keys or values as a java.util.Enumeration.
     private enumerate<T>(select: (entry: Entry<K, V>) => T | null): Enumeration<T> {
         const snapshot = [...this.map.values()].map(select);
         let i = 0;
@@ -98,7 +109,9 @@ export class Hashtable<K = unknown, V = unknown> implements JavaMap<K, V> {
             hasMoreElements: () => i < snapshot.length,
             // java.util.Enumeration.nextElement()Ljava/lang/Object;
             nextElement: () => {
-                if (i >= snapshot.length) throw new RangeError('NoSuchElementException: Hashtable Enumerator');
+                if (i >= snapshot.length) {
+                    throw new RangeError('NoSuchElementException: Hashtable Enumerator');
+                }
                 return snapshot[i++];
             },
         };
