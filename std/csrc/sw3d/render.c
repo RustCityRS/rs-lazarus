@@ -3632,9 +3632,7 @@ enum { ROWS = 4 };
  */
 enum { CYLINDER_PARTS = 6 };
 
-typedef struct {
-    float row[ROWS][ROWS];
-} Transform;
+typedef Sw3dMatrix Transform;
 
 /**
  * The matrix a model is put through once the camera has had it.
@@ -3650,6 +3648,16 @@ typedef struct {
  */
 static Transform projectionMatrix(void) {
     const Projection *view = projection();
+    if (view->hasMatrix) {
+        /* 742 Rasterizer_n::SetViewport: the existing spans consume pixel offsets and a [0,1] depth. */
+        Transform matrix = view->matrix;
+        for (int row = 0; row < ROWS; row++) {
+            matrix.row[row][0] *= view->halfWidth;
+            matrix.row[row][1] *= view->halfHeight;
+            matrix.row[row][2] = (matrix.row[row][2] + matrix.row[row][3]) * 0.5f;
+        }
+        return matrix;
+    }
     float range = view->far - view->near;
 
     Transform matrix;
@@ -3739,6 +3747,62 @@ static void throughRows(const float *rows, float x, float y, float z, float *int
         into[lane] = x * rows[lane] + y * rows[ROWS + lane] + z * rows[2 * ROWS + lane]
             + rows[3 * ROWS + lane];
     }
+}
+
+/** 742 Rasterizer_n maps clipped [0,1] depth into the viewport's depth interval. */
+static inline float viewportDepth(const Projection *view, float normalized) {
+    return view->hasMatrix ? view->minDepth + normalized * (view->maxDepth - view->minDepth) : normalized;
+}
+
+/** 742 model::render clips against its matrix's near plane, including for an orthographic view. */
+static inline int beforeNear(const Projection *view, float clipZ, float w, int smaller) {
+    return view->hasMatrix ? w <= 0.0f || clipZ < 0.0f : smaller < 0 && w < view->near;
+}
+
+/** SSE cvttss2si gives INT_MIN for an unrepresentable screen coordinate, including W = 0. */
+static jint screenInt(float value) {
+    return value >= -2147483648.0f && value < 2147483648.0f ? (jint) value : INT32_MIN;
+}
+
+/** 742 model::render tests a vertical capsule against six world-space planes and returns its screen bounds. */
+static int visibleMatrixModel(void *model, const void *transform, const Transform *onto,
+        const Projection *view, jint *capsule, int *applyFog) {
+    int bounds[6];
+    modelBounds(model, bounds);
+    float radius = (float) modelRadius(model);
+    float ends[2][4];
+    for (int i = 0; i < 2; i++) {
+        matrixTransform(transform, 0.0f, (float) bounds[2 + i], 0.0f, ends[i]);
+    }
+    for (int plane = 0; plane < 6; plane++) {
+        const float *p = view->planes[plane];
+        float a = ends[0][0]*p[0] + ends[0][1]*p[1] + ends[0][2]*p[2] + p[3];
+        float b = ends[1][0]*p[0] + ends[1][1]*p[1] + ends[1][2]*p[2] + p[3];
+        if (a < -radius && b < -radius) return 0;
+    }
+    float screenX[2], depth[2];
+    for (int i = 0; i < 2; i++) {
+        float p[4];
+        throughRows(&onto->row[0][0], 0.0f, (float) bounds[2 + i], 0.0f, p);
+        depth[i] = viewportDepth(view, p[2] / p[3]);
+        if (capsule != NULL) {
+            screenX[i] = view->centreX + p[0] / p[3];
+            capsule[2 * i] = screenInt(screenX[i]);
+            capsule[2 * i + 1] = screenInt(view->centreY + p[1] / p[3]);
+        }
+    }
+    const Fog *fog = distanceFog();
+    *applyFog = fog->range > 0.0f && fmaxf(depth[0], depth[1]) > fog->from;
+    if (capsule == NULL) return 1;
+    int i = ends[0][2] > ends[1][2] ? 0 : 1;
+    const float *camera = matrixRows(cameraMatrix());
+    float edge[4];
+    matrixTransform(&view->worldToClip, ends[i][0] + radius * camera[0],
+        ends[i][1] + radius * camera[4], ends[i][2] + radius * camera[8], edge);
+    float edgeX = view->centreX + view->halfWidth * (edge[0] / edge[3]);
+    capsule[4] = screenInt(nearbyintf(fabsf(edgeX - screenX[i])));
+    capsule[5] = 1;
+    return 1;
 }
 
 /**
@@ -4048,9 +4112,25 @@ static void drawBillboard(const void *model, int which, const float *mv, int sma
         return;
     }
 
-    float inverse = 1.0f / (smaller < 0 ? depthZ : (float) smaller);
-    int cx = (int) ((((px + offsetX) * view->scaleX) * inverse) + view->centreX);
-    int cy = (int) ((((py + offsetY) * view->scaleY) * inverse) + view->centreY);
+    float inverse, depth;
+    int cx, cy;
+    if (view->hasMatrix) {
+        /* 742 model billboards face the camera and use the same projection as their parent face. */
+        float p[4];
+        matrixTransform(&view->matrix, px + offsetX, py + offsetY, depthZ, p);
+        if (p[3] <= 0.0f || p[2] < -p[3] || p[2] > p[3]) return;
+        inverse = 1.0f / p[3];
+        cx = (int) (view->centreX + view->halfWidth * (p[0] * inverse));
+        cy = (int) (view->centreY + view->halfHeight * (p[1] * inverse));
+        depth = viewportDepth(view, (p[2] * inverse + 1.0f) * 0.5f);
+    } else {
+        inverse = 1.0f / (smaller < 0 ? depthZ : (float) smaller);
+        cx = (int) ((((px + offsetX) * view->scaleX) * inverse) + view->centreX);
+        cy = (int) ((((py + offsetY) * view->scaleY) * inverse) + view->centreY);
+        depth = smaller < 0
+            ? ((depthZ * view->far) - (view->far * view->near)) / ((view->far - view->near) * depthZ)
+            : (depthZ - view->near) / (view->far - view->near);
+    }
     int hw = (int) ((((float) wide * scaleX) * view->scaleX) * inverse);
     int hh = (int) ((((float) high * scaleY) * view->scaleY) * inverse);
 
@@ -4062,10 +4142,6 @@ static void drawBillboard(const void *model, int which, const float *mv, int sma
     if (tex == NULL) {
         return;
     }
-
-    float depth = smaller < 0
-        ? ((depthZ * view->far) - (view->far * view->near)) / ((view->far - view->near) * depthZ)
-        : (depthZ - view->near) / (view->far - view->near);
 
     drawTextureOverRect(texturePixels(tex),
         cx - hw, cy - hh, hw * 2, hh * 2, depth,
@@ -4248,14 +4324,16 @@ static void renderModel(void *model, const void *matrix, jint *cylinder, int sma
     }
 
     const float *combinedRows = &combined.row[0][0];
-    if (wholeModelIsOut(model, combinedRows, smaller)) {
+    if (!view->hasMatrix && wholeModelIsOut(model, combinedRows, smaller)) {
         return;
     }
 
     Transform projector = pictureOf(smaller);
     Transform onto = after(combinedRows, &projector);
-
-    if (cylinder != NULL) {
+    int applyFog = 1;
+    if (view->hasMatrix) {
+        if (!visibleMatrixModel(model, matrix, &onto, view, cylinder, &applyFog)) return;
+    } else if (cylinder != NULL) {
         pickingCylinder(model, combinedRows, smaller, cylinder);
     }
 
@@ -4289,7 +4367,6 @@ static void renderModel(void *model, const void *matrix, jint *cylinder, int sma
     const Normal *vNormals = lights > 0 ? modelNormals(model) : NULL;
     const Normal *fNormals = lights > 0 ? modelFaceNormals(model) : NULL;
     int isUnder = underwater()->under;
-    float nearPlane = view->near;
 
 #ifdef __wasm_simd128__
     v128_t row0 = wasm_v128_load(onto.row[0]);
@@ -4315,13 +4392,13 @@ static void renderModel(void *model, const void *matrix, jint *cylinder, int sma
         Projected *landed = &projected[vertex];
         landed->away = away;
         float depth = signedAs(wasm_f32x4_extract_lane(div, 2), p2);
-        landed->depth = depth;
+        landed->depth = viewportDepth(view, depth);
         landed->fade = isUnder ? fadeAt(place, x, y, z) : 0.0f;
-        landed->visible = smaller >= 0 || away >= nearPlane;
+        landed->visible = !beforeNear(view, p2, away, smaller);
         if (landed->visible) {
             landed->x = wasm_f32x4_extract_lane(div, 0) + acrossFromClip;
             landed->y = wasm_f32x4_extract_lane(div, 1) + downFromClip;
-            landed->fogFade = fadedWithCache(depth, &fc);
+            landed->fogFade = applyFog ? fadedWithCache(landed->depth, &fc) : 0.0f;
         }
     }
 #else
@@ -4341,14 +4418,14 @@ static void renderModel(void *model, const void *matrix, jint *cylinder, int sma
         Projected *landed = &projected[vertex];
         landed->away = away;
         float depth = signedAs(point[2] / away, point[2]);
-        landed->depth = depth;
+        landed->depth = viewportDepth(view, depth);
         landed->fade = isUnder ? fadeAt(place, x, y, z) : 0.0f;
-        landed->visible = smaller >= 0 || away >= nearPlane;
+        landed->visible = !beforeNear(view, point[2], away, smaller);
 
         if (landed->visible) {
             landed->x = point[0] / away + acrossFromClip;
             landed->y = point[1] / away + downFromClip;
-            landed->fogFade = fadedWithCache(depth, &fc);
+            landed->fogFade = applyFog ? fadedWithCache(landed->depth, &fc) : 0.0f;
         }
     }
 #endif
@@ -5079,7 +5156,6 @@ static void renderGroundTileWith(const void *ground, int x, int z, int smaller,
         return;
     }
 
-    float nearPlane = view->near;
 #ifdef __wasm_simd128__
     v128_t row0 = wasm_v128_load(onto->row[0]);
     v128_t row1 = wasm_v128_load(onto->row[1]);
@@ -5122,7 +5198,7 @@ static void renderGroundTileWith(const void *ground, int x, int z, int smaller,
 
         Projected *landed = &projected[corner];
         float depth = signedAs(wasm_f32x4_extract_lane(div, 2), p2);
-        landed->depth = depth;
+        landed->depth = viewportDepth(view, depth);
 
 #ifndef SW3D_WASM
         float faded = fadedWithCache(depth, fc);
@@ -5130,14 +5206,14 @@ static void renderGroundTileWith(const void *ground, int x, int z, int smaller,
         if (faded > tally.fadedMost) tally.fadedMost = faded;
 #endif
 
-        landed->visible = smaller >= 0 || away >= nearPlane;
+        landed->visible = !beforeNear(view, p2, away, smaller);
         landed->away = away;
         landed->fade = 0.0f;
 
         if (landed->visible) {
             landed->x = wasm_f32x4_extract_lane(div, 0) + acrossFromClip;
             landed->y = wasm_f32x4_extract_lane(div, 1) + downFromClip;
-            landed->fogFade = fadedWithCache(depth, fc);
+            landed->fogFade = fadedWithCache(landed->depth, fc);
         }
 #else
         float point[ROWS];
@@ -5160,7 +5236,7 @@ static void renderGroundTileWith(const void *ground, int x, int z, int smaller,
 
         Projected *landed = &projected[corner];
         float depth = signedAs(p2 / away, p2);
-        landed->depth = depth;
+        landed->depth = viewportDepth(view, depth);
 
 #ifndef SW3D_WASM
         float faded = fadedWithCache(depth, fc);
@@ -5168,14 +5244,14 @@ static void renderGroundTileWith(const void *ground, int x, int z, int smaller,
         if (faded > tally.fadedMost) tally.fadedMost = faded;
 #endif
 
-        landed->visible = smaller >= 0 || away >= nearPlane;
+        landed->visible = !beforeNear(view, p2, away, smaller);
         landed->away = away;
         landed->fade = 0.0f;
 
         if (landed->visible) {
             landed->x = p0 / away + acrossFromClip;
             landed->y = p1 / away + downFromClip;
-            landed->fogFade = fadedWithCache(depth, fc);
+            landed->fogFade = fadedWithCache(landed->depth, fc);
         }
 #endif
     }
@@ -5390,6 +5466,14 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawModel(JNIEnv *env, jobject self, jlo
     if (!switchedOff("SW3D_NO_MODELS")) {
         drawModelFor(env, model, matrix, cylinder, THROUGH_THE_EYE);
     }
+}
+
+/** 742 Java_a_wa passes model::render its model-to-world matrix by value in a float array. */
+JNIEXPORT void JNICALL Java_sw3d_Worker_drawModelMatrix(JNIEnv *env, jobject self, jlong worker, jlong model,
+        jfloatArray matrix, jintArray cylinder, jint flags) {
+    Sw3dMatrix transform;
+    readSw3dMatrix(env, matrix, &transform);
+    Java_sw3d_Worker_drawModel(env, self, worker, model, (jlong) (intptr_t) &transform, cylinder, flags);
 }
 
 /**
@@ -5676,6 +5760,14 @@ JNIEXPORT jboolean JNICALL Java_sw3d_Worker_pickModel(JNIEnv *env, jobject self,
         x, y, quick == JNI_TRUE, -1) ? JNI_TRUE : JNI_FALSE;
 }
 
+/** 742 Java_a_ya supplies model::pixelat with the same matrix as a draw. */
+JNIEXPORT jboolean JNICALL Java_sw3d_Worker_pickModelMatrix(JNIEnv *env, jobject self, jlong worker, jlong model,
+        jint x, jint y, jfloatArray matrix, jboolean quick) {
+    Sw3dMatrix transform;
+    readSw3dMatrix(env, matrix, &transform);
+    return Java_sw3d_Worker_pickModel(env, self, worker, model, x, y, (jlong) (intptr_t) &transform, quick);
+}
+
 /**
  * Whether a point on the screen lands on the model, seen flat at the zoom the client gives.
  */
@@ -5942,6 +6034,14 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_transformParticleVertices(JNIEnv *env, j
     }
 }
 
+/** 742 Java_a_J passes model::getpslocations a Matrix4f array and writes into the caller's int array. */
+JNIEXPORT void JNICALL Java_sw3d_Worker_transformParticleVerticesMatrix(JNIEnv *env, jobject self, jlong worker,
+        jlong model, jintArray into, jfloatArray matrix) {
+    Sw3dMatrix transform;
+    readSw3dMatrix(env, matrix, &transform);
+    Java_sw3d_Worker_transformParticleVertices(env, self, worker, model, into, (jlong) (intptr_t) &transform);
+}
+
 /*
  * Particles.
  *
@@ -6097,6 +6197,7 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawParticles(JNIEnv *env, jobject self,
             if (!particleIsOn(across, down, depth, pw)) {
                 continue;
             }
+            depth = viewportDepth(view, depth);
 
             int wide = nearestWhole((float) (sizes[which] >> SIZE_PLACES)
                 * view->scaleX * nearness);

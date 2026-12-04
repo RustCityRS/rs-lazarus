@@ -175,6 +175,19 @@ JNIEXPORT void JNICALL Java_sw3d_Surface_present(JNIEnv *env, jobject self, jint
     }
 }
 
+/**
+ * 742 canvas::flip takes the AWT window bounds as well as the canvas-local destination.
+ * The browser already positions and clips the canvas in that window.
+ */
+JNIEXPORT void JNICALL Java_sw3d_Surface_presentWindow(JNIEnv *env, jobject self, jint x, jint y,
+        jint windowX, jint windowY, jint width, jint height, jint parentWidth, jint insetTop) {
+    (void) windowX;
+    (void) windowY;
+    (void) parentWidth;
+    (void) insetTop;
+    presentPart((Surface *) (intptr_t) nativeIdOf(env, self), 0, 0, width, height, x, y);
+}
+
 /*
  * One changed rectangle of the surface, shown at its own place offset by (dx, dy): the client
  * calls this as K(rect.x, rect.y, rect.width, rect.height, dx, dy). The macOS original ignores it

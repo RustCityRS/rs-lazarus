@@ -1006,6 +1006,18 @@ JNIEXPORT void JNICALL Java_sw3d_Sprite_drawRotatedMasked(JNIEnv *env, jobject s
         (const void *) (intptr_t) mask, across, down);
 }
 
+/** 742 Java_fa_FA uses colour operation 1 and selects opaque or alpha blending with its last flag. */
+JNIEXPORT void JNICALL Java_sw3d_Sprite_drawRotatedMaskedBlend(JNIEnv *env, jobject self, jlong handle,
+        jfloat x0, jfloat y0, jfloat x1, jfloat y1, jfloat x2, jfloat y2,
+        jint unused, jlong mask, jint across, jint down, jboolean opaque) {
+    (void) env;
+    (void) self;
+    (void) unused;
+    Corners corner = {x0, x1, x2, y0, y1, y2};
+    drawParallelogram((const Sprite *) (intptr_t) handle, corner, OP_KEEP, 0,
+        opaque ? BLEND_OPAQUE : BLEND_ALPHA, (const void *) (intptr_t) mask, across, down);
+}
+
 JNIEXPORT void JNICALL Java_sw3d_Sprite_draw(JNIEnv *env, jobject self, jlong handle, jint x, jint y,
                                  jint op, jint colour, jint mode) {
     (void) env;

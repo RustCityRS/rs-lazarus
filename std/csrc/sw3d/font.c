@@ -1,11 +1,9 @@
 /*
  * Fonts, and putting a letter on the buffer.
  *
- * There are two kinds and the client picks between them by whether a font is monospaced. A mono
- * font carries one byte per pixel saying only whether there is ink there, and the client gives the
- * colour every time it draws. A paletted font carries a byte per pixel that stands for one of the
- * colours the font came with, and the colour the client gives is used only for the shadow behind
- * the letter.
+ * A mono font has one byte per pixel indicating whether there is ink. An alpha font uses that
+ * byte as coverage. Both draw in the colour supplied by the client. A paletted font uses the
+ * byte as a palette index and takes the client's colour for shadows.
  *
  * A letter's own pixels are not stretched or blended into shape here. The client has already laid
  * out where every letter goes, so each one is put down where it is asked for and clipped there.
@@ -392,4 +390,54 @@ JNIEXPORT void JNICALL Java_sw3d_PalettedFont_dispose(JNIEnv *env, jobject self,
 
     fontFree(fontOf(env, self));
     setNativeId(env, self, 0);
+}
+
+/** 742 font_alpha::font_alpha stores the same four glyph metrics as font_mono and one coverage byte per pixel. */
+JNIEXPORT void JNICALL Java_sw3d_AlphaFont_create(JNIEnv *env, jobject self, jobject toolkit, jobject pool,
+        jobjectArray ink, jintArray width, jintArray height, jintArray across, jintArray down) {
+    Java_sw3d_MonoFont_create(env, self, toolkit, pool, ink, width, height, across, down);
+}
+
+/** 742 font_alpha::plotletter blends the two RGB values separately using coverage and 256 - coverage. */
+static void plotAlpha(const Letter *letter, int x, int y, uint32_t colour,
+        const void *mask, int across, int down) {
+    Placed placed;
+    if (!letter || !raster.pixels || !place(letter, x, y, &placed)) return;
+    for (int row = 0; row < placed.height; row++) {
+        int at = placed.top + row;
+        int left = placed.left;
+        int right = left + placed.width;
+        if (mask) {
+            int start, count;
+            if (!maskRun(mask, at, across + raster.clipLeft, down, &start, &count)) continue;
+            if (start > left) left = start;
+            if (start + count < right) right = start + count;
+        }
+        const unsigned char *ink = letter->ink + (size_t) (placed.fromTop + row) * letter->width + placed.fromLeft;
+        uint32_t *pixels = raster.pixels + (size_t) at * raster.width;
+        for (int col = left; col < right; col++) {
+            int coverage = ink[col - placed.left];
+            if (coverage) pixels[col] = scaled(colour, coverage) + scaled(pixels[col], 256 - coverage);
+        }
+    }
+}
+
+/** 742 Java_ea_UA draws the coverage glyph in the supplied RGB for both text and shadows. */
+JNIEXPORT void JNICALL Java_sw3d_AlphaFont_drawChar(JNIEnv *env, jobject self, jchar which,
+        jint x, jint y, jint colour, jboolean shadow) {
+    (void) shadow;
+    plotAlpha(letterOf(fontOf(env, self), which), x, y, (uint32_t) colour, NULL, 0, 0);
+}
+
+/** 742 Java_ea_P selects the clippingmask overload of font_alpha::plotletter. */
+JNIEXPORT void JNICALL Java_sw3d_AlphaFont_drawCharMasked(JNIEnv *env, jobject self, jchar which,
+        jint x, jint y, jint colour, jboolean shadow, jobject held, jint across, jint down) {
+    (void) shadow;
+    const void *mask = (const void *) (intptr_t) nativeIdOf(env, held);
+    if (mask) plotAlpha(letterOf(fontOf(env, self), which), x, y, (uint32_t) colour, mask, across, down);
+}
+
+/** 742 Java_ea_ma releases the glyph data owned by font_alpha. */
+JNIEXPORT void JNICALL Java_sw3d_AlphaFont_dispose(JNIEnv *env, jobject self, jboolean immediate) {
+    Java_sw3d_MonoFont_dispose(env, self, immediate);
 }

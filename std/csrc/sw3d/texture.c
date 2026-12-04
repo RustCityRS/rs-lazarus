@@ -6,7 +6,8 @@
  * what a texture worn by something the client has decided to draw arrives as before anyone has
  * asked for a single pixel of it. The two are kept apart because a texture with pixels costs
  * sixty four kilobytes and one without costs a few dozen bytes, and there is room for two hundred
- * of each.
+ * of each in the callback-based interface. Clients that register the entire material table up
+ * front keep a metrics entry per material and use the same two hundred slots for pixel data.
  *
  * Nothing hands a texture to the renderer. The renderer asks for one by the number the client
  * gave it, and when the toolkit has never been given that number it asks the client for it and
@@ -83,6 +84,9 @@ static struct {
 
     Texture withPixels[TEXTURE_SLOTS];
     TextureMetrics withoutPixels[TEXTURE_SLOTS];
+    /* texturecache::getmetrics in the material-table ABI indexes all definitions directly. */
+    TextureMetrics *materials;
+    int materialCount;
 
     Ordering pixelOrder;
     Ordering metricsOrder;
@@ -378,6 +382,10 @@ const TextureMetrics *textureMetricsFor(int texture) {
         return NULL;
     }
 
+    if (cache.materialCount >= 0) {
+        return cache.materials != NULL && texture < cache.materialCount ? &cache.materials[texture] : NULL;
+    }
+
     unsigned char slot = cache.pixelOrder.slotOf[texture];
     if (slot != NO_SLOT) {
         wantedNow(&cache.pixelOrder, slot);
@@ -425,21 +433,24 @@ void textureOffsets(const Texture *texture, float *u, float *v) {
  * The store is not counted against what the toolkit reports holding. The toolkit this replaces
  * takes it from the system directly rather than through anything that counts.
  */
-void textureCacheReady(JNIEnv *env, jobject client) {
+void textureCacheReady(JNIEnv *env, jobject client, int materialCount) {
     if (cache.store == NULL) {
         cache.store = calloc((size_t) TEXTURE_SLOTS * TEXTURE_SIZE * TEXTURE_SIZE,
                              sizeof(uint32_t));
         if (cache.store == NULL) {
             return;
         }
-
-        orderingReset(&cache.pixelOrder);
-        orderingReset(&cache.metricsOrder);
-
-        for (int slot = 0; slot < TEXTURE_SLOTS; slot++) {
-            cache.withPixels[slot].pixels = slotPixels(slot);
-        }
     }
+    orderingReset(&cache.pixelOrder);
+    orderingReset(&cache.metricsOrder);
+    cache.walkingCount = 0;
+    for (int slot = 0; slot < TEXTURE_SLOTS; slot++) {
+        cache.withPixels[slot].walking = 0;
+        cache.withPixels[slot].pixels = slotPixels(slot);
+    }
+    free(cache.materials);
+    cache.materialCount = materialCount;
+    cache.materials = materialCount > 0 ? calloc((size_t) materialCount, sizeof(TextureMetrics)) : NULL;
 
     (*env)->GetJavaVM(env, &cache.vm);
 
@@ -450,8 +461,18 @@ void textureCacheReady(JNIEnv *env, jobject client) {
 
     jclass owner = (*env)->GetObjectClass(env, client);
     cache.askForTexture = (*env)->GetMethodID(env, owner, "askForTexture", "(S)Z");
-    cache.askForMetrics = (*env)->GetMethodID(env, owner, "askForMetrics", "(S)Z");
+    cache.askForMetrics = materialCount < 0 ? (*env)->GetMethodID(env, owner, "askForMetrics", "(S)Z") : NULL;
     (*env)->DeleteLocalRef(env, owner);
+}
+
+/** Releases the tables and the toolkit's callback receiver, as in texturecache::~texturecache. */
+void textureCacheRelease(JNIEnv *env) {
+    if (cache.client != NULL) (*env)->DeleteGlobalRef(env, cache.client);
+    free(cache.materials);
+    free(cache.store);
+    cache.client = NULL;
+    cache.materials = NULL;
+    cache.store = NULL;
 }
 
 /** How long a sliding texture waits before it moves on by its speed once more. */
@@ -500,11 +521,17 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_describeTexture(JNIEnv *env, jobject se
         return;
     }
 
-    int slot = slotFor(&cache.metricsOrder, (unsigned short) texture);
-    if (slot < 0) {
-        return;
+    unsigned short id = (unsigned short) texture;
+    TextureMetrics *entry;
+    if (cache.materialCount >= 0) {
+        if (cache.materials == NULL || id >= cache.materialCount) return;
+        entry = &cache.materials[id];
+    } else {
+        int slot = slotFor(&cache.metricsOrder, id);
+        if (slot < 0) return;
+        entry = &cache.withoutPixels[slot];
     }
-    cache.withoutPixels[slot] = metricsFrom(averageColour, alphaBlendMode, effectType, effectParam1,
+    *entry = metricsFrom(averageColour, alphaBlendMode, effectType, effectParam1,
         effectParam2, small, alpha, brightness, speedU, speedV, disableable, skipFaces,
         unusedFlag, repeatsU, repeatsV, mipmap, hdr, transposed, colourOp);
 }

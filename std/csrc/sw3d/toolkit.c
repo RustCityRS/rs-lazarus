@@ -211,6 +211,9 @@ static Projection view;
 static float ambient;
 
 static jlong camera;
+static Sw3dMatrix cameraStorage;
+/* A late finalizer can arrive after the client has created another toolkit. */
+static unsigned int toolkitGeneration;
 
 const Projection *projection(void) {
     return &view;
@@ -307,7 +310,23 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_init(JNIEnv *env, jobject self, jobject
     (void) a2;
     (void) a3;
 
-    textureCacheReady(env, self);
+    view.hasMatrix = 0;
+    textureCacheReady(env, self, -1);
+    toolkitReady(env, self);
+    rasterUse(NULL, 0, 0);
+}
+
+/** 742 toolkit::toolkit takes the material count. Java registers their metrics immediately after construction. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_initMaterials(JNIEnv *env, jobject self, jobject textures,
+        jint count, jint unused) {
+    (void) textures;
+    (void) unused;
+    view.hasMatrix = 1;
+    view.minDepth = 0.0f;
+    view.maxDepth = 1.0f;
+    fog.range = 255.0f;
+    fog.colour = fogColourAsked = 0;
+    textureCacheReady(env, self, count);
     toolkitReady(env, self);
     rasterUse(NULL, 0, 0);
 }
@@ -324,6 +343,8 @@ void toolkitReady(JNIEnv *env, jobject self) {
         (*env)->DeleteGlobalRef(env, client);
     }
     client = (*env)->NewGlobalRef(env, self);
+    if (++toolkitGeneration == 0) ++toolkitGeneration;
+    setNativeId(env, self, toolkitGeneration);
 
     jclass owner = (*env)->GetObjectClass(env, self);
     buildShadow = (*env)->GetMethodID(env, owner, "buildShadow", "()Ljava/lang/Object;");
@@ -349,6 +370,88 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setCamera(JNIEnv *env, jobject self, jl
     (void) self;
 
     camera = matrix;
+}
+
+/** 742 toolkit::set_camera and set_projection both rebuild the world-space frustum planes. */
+static void updateFrustum(void) {
+    matrixCompose(&cameraStorage, &view.matrix, &view.worldToClip);
+    for (int plane = 0; plane < 6; plane++) {
+        float *p = view.planes[plane];
+        float sign = (plane & 1) ? -1.0f : 1.0f;
+        for (int row = 0; row < 4; row++) {
+            const float *r = view.worldToClip.row[row];
+            p[row] = r[3] + sign * r[plane / 2];
+        }
+        float length = sqrtf(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
+        if (length > 0.0f) {
+            for (int row = 0; row < 4; row++) p[row] /= length;
+        }
+    }
+}
+
+/** 742 toolkit::set_camera copies the matrix. Java reuses its float array for later calls. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setViewMatrix(JNIEnv *env, jobject self, jfloatArray matrix) {
+    (void) self;
+    readSw3dMatrix(env, matrix, &cameraStorage);
+    camera = (jlong) (intptr_t) &cameraStorage;
+    updateFrustum();
+}
+
+/** 742 Matrix_c::ExtractFrustumPlanes normalizes the near and far planes extracted from Z and W. */
+static float projectionPlaneDistance(const Sw3dMatrix *matrix, float sign) {
+    float x = matrix->row[0][3] + sign * matrix->row[0][2];
+    float y = matrix->row[1][3] + sign * matrix->row[1][2];
+    float z = matrix->row[2][3] + sign * matrix->row[2][2];
+    float w = matrix->row[3][3] + sign * matrix->row[3][2];
+    return w / sqrtf(x*x + y*y + z*z);
+}
+
+/** 742 toolkit::set_projection retains the complete matrix for perspective and orthographic draws. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setProjectionMatrix(JNIEnv *env, jobject self, jfloatArray matrix) {
+    (void) self;
+    readSw3dMatrix(env, matrix, &view.matrix);
+    updateFrustum();
+    view.near = -projectionPlaneDistance(&view.matrix, 1.0f);
+    view.far = projectionPlaneDistance(&view.matrix, -1.0f);
+    view.scaleX = view.halfWidth * view.matrix.row[0][0];
+    view.scaleY = view.halfHeight * view.matrix.row[1][1];
+    fogFromHere();
+}
+
+/** 742 Rasterizer_n::SetViewport maps normalized coordinates into the requested pixel rectangle. */
+static void setViewport(int x, int y, int width, int height) {
+    view.halfWidth = width * 0.5f;
+    view.halfHeight = height * 0.5f;
+    view.centreX = x + view.halfWidth;
+    view.centreY = y + view.halfHeight;
+    view.scaleX = view.halfWidth * view.matrix.row[0][0];
+    view.scaleY = view.halfHeight * view.matrix.row[1][1];
+    view.leftEdge = x - view.centreX;
+    view.topEdge = y - view.centreY;
+    view.rightEdge = view.halfWidth;
+    view.bottomEdge = view.halfHeight;
+}
+
+/** 742 Java_ja_A changes the viewport rectangle and retains its depth interval. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setViewport(JNIEnv *env, jobject self, jint x, jint y, jint w, jint h) {
+    (void) env;
+    (void) self;
+    setViewport(x, y, w, h);
+}
+
+/** 742 toolkit::resetviewport uses the current framebuffer's dimensions, including offscreen targets. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_resetViewport(JNIEnv *env, jobject self) {
+    (void) env;
+    (void) self;
+    setViewport(0, 0, raster.width, raster.height);
+}
+
+/** 742 Java_ja_GA changes only the depth interval in Rasterizer_n::Viewport_s. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setViewportDepthRange(JNIEnv *env, jobject self, jfloat min, jfloat max) {
+    (void) env;
+    (void) self;
+    view.minDepth = min;
+    view.maxDepth = max;
 }
 
 /**
@@ -400,6 +503,10 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setProjection(JNIEnv *env, jobject self
  * has said, and it does not complain when it has not.
  */
 void projectionMiddled(int width, int height) {
+    if (view.hasMatrix) {
+        setViewport(0, 0, width, height);
+        return;
+    }
     view.centreX = (float) (width >> 1);
     view.centreY = (float) (height >> 1);
 
@@ -654,11 +761,18 @@ static void fogSaid(void) {
 
 static void fogFromHere(void) {
     float begins = view.far - fog.range;
-    float between = (view.far - view.near) * begins;
-
-    fog.from = between == 0.0f
-        ? 1.0f
-        : (begins * view.far - view.far * view.near) / between;
+    if (view.hasMatrix) {
+        /* 742 toolkit::set_fog projects (0,0,far-range) and applies the current viewport. */
+        float z = begins * view.matrix.row[2][2] + view.matrix.row[3][2];
+        float w = begins * view.matrix.row[2][3] + view.matrix.row[3][3];
+        float ndc = z / w;
+        if (signbit(z)) ndc = -fabsf(ndc);
+        float half = (view.maxDepth - view.minDepth) * 0.5f;
+        fog.from = ndc * half + (view.minDepth + half);
+    } else {
+        float between = (view.far - view.near) * begins;
+        fog.from = between == 0.0f ? 1.0f : (begins * view.far - view.far * view.near) / between;
+    }
 
     float rest = 1.0f - fog.from;
     fog.overRest = rest == 0.0f ? 0.0f : 1.0f / rest;
@@ -938,7 +1052,7 @@ Pool *modelPoolInUse(void) {
  * Lets go of everything the toolkit holds. The client calls this when it is shutting down and
  * when it is changing which toolkit it draws through.
  */
-static void releaseEverything(void) {
+static void releaseEverything(JNIEnv *env) {
     free(raster.ownDepths);
     raster.ownDepths = NULL;
     raster.depths = NULL;
@@ -946,21 +1060,21 @@ static void releaseEverything(void) {
     rasterUse(NULL, 0, 0);
     camera = 0;
     modelPool = NULL;
+    memset(&view, 0, sizeof view);
+    textureCacheRelease(env);
+    if (client != NULL) (*env)->DeleteGlobalRef(env, client);
+    client = NULL;
+    buildShadow = NULL;
 }
 
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_releaseBuffers(JNIEnv *env, jobject self) {
-    (void) env;
-    (void) self;
-
-    releaseEverything();
+    if (nativeIdOf(env, self) == toolkitGeneration) releaseEverything(env);
+    setNativeId(env, self, 0);
 }
 
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_dispose(JNIEnv *env, jobject self, jboolean unused) {
-    (void) env;
-    (void) self;
     (void) unused;
-
-    releaseEverything();
+    Java_sw3d_Toolkit_releaseBuffers(env, self);
 }
 
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_setAmbientIntensity(JNIEnv *env, jobject self, jfloat globalAmbient) {
@@ -1033,6 +1147,12 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_clear(JNIEnv *env, jobject self, jint c
     }
 
     fillRect(0, 0, raster.width, raster.height, (uint32_t) colour, BLEND_OPAQUE);
+}
+
+/** 742 Java_ja_ba clears colour (bit 0) and depth (bit 1) independently. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_clearBuffers(JNIEnv *env, jobject self, jint flags, jint colour) {
+    if (flags & 1) Java_sw3d_Toolkit_clear(env, self, colour);
+    if (flags & 2) Java_sw3d_Toolkit_clearDepth(env, self);
 }
 
 static PointLight lights[POINT_LIGHTS];

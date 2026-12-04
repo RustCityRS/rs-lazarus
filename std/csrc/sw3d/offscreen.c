@@ -38,6 +38,19 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setRenderTarget(JNIEnv *env, jobject se
     projectionMiddled(width, height);
 }
 
+/** 742 toolkit::start_offscreen_render accepts either attachment alone and clears both pointers on unbind. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setAttachments(JNIEnv *env, jobject self, jlong sprite, jlong depth) {
+    if (sprite != 0) {
+        Java_sw3d_Toolkit_setRenderTarget(env, self, sprite, depth);
+        return;
+    }
+    void *buffer = (void *) (intptr_t) depth;
+    int width = buffer ? distanceBufferWidth(buffer) : raster.width;
+    int height = buffer ? distanceBufferHeight(buffer) : raster.height;
+    rasterBorrow(NULL, buffer ? distanceBufferRows(buffer) : NULL, width, height);
+    projectionMiddled(width, height);
+}
+
 /**
  * One rectangle copied a row at a time between the picture being drawn and a surface.
  *

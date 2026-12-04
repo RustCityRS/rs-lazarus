@@ -7,16 +7,24 @@ field	a	n	Lja;			toolkit	was f (a raw obfuscated name carried over from 647)
 field	a	nativeid	J			nativeid	
 field	a	r	Lko;			matrixBuffer	scratch float[16] filled from the Matrix argument before a native call
 method	a	J	(JJ[I[F)V			transformParticleVerticesNative	sw3d Worker.transformParticleVertices; ay is a never-called twin
+jni	a	J	(JJ[I[F)V			sw3d:Worker.transformParticleVerticesMatrix	
 method	a	JA	(J)V			claimNative	sw3d Worker.claim; the other (J)V natives f/ai/ap are never called
+jni	a	JA	(J)V			sw3d:Worker.claim	
 method	a	K	(JLra;IIIIIII)V			drawWideLineNative	sw3d Worker.drawWideLine; an is a never-called twin
+jni	a	K	(JLra;IIIIIII)V			sw3d:Worker.drawWideLine	
 method	a	P	(JJJIIIZ)V			mergeNormalsNative	sw3d Worker.mergeNormals; ao/ab/ae are never-called twins
+jni	a	P	(JJJIIIZ)V			sw3d:Worker.mergeNormals	
 method	a	R	(JZ)V			disposeNative	sw3d Worker.dispose; c/t/w are never-called twins
+jni	a	R	(JZ)V			sw3d:Worker.dispose	
 method	a	a	(Lqa;Lka;[II)V			drawModel	647 name; az/aq/ar are clones
 method	a	b	(JLra;[I[I[I[SI)V			drawParticlesNative	sw3d Worker.drawParticles; at/ah are never-called twins
+jni	a	b	(JLra;[I[I[I[SI)V			sw3d:Worker.drawParticles	
 method	a	d	()V			acquireThreadContext	claims the native worker for the calling thread (647 name)
 method	a	finalize	()V			finalize	
 method	a	ha	(JLra;II)V			createNative	sw3d Worker.create; called from the constructor
+jni	a	ha	(JLra;II)V			sw3d:Worker.create	
 method	a	i	(JJIIIIIII[[Z)V			drawMapNative	sw3d Worker.drawMap; bw/bc/bq are never-called twins
+jni	a	i	(JJIIIIIII[[Z)V			sw3d:Worker.drawMap	
 method	a	k	(Lh;BIZ)Lqa;			acquireModelSlot	copies the source into a pooled slot (or a fresh model when the slot is out of range); 647 name; e is a clone
 method	a	l	(Lxa;II)V			drawGroundTile	647 name; bp/bf/bs are clones
 method	a	ma	(Z)V			disposeResource	verify: reconciled across workers
@@ -27,14 +35,18 @@ method	a	r	(Lra;[I[I[I[SI)V			drawParticles	sw3d Worker.drawParticles (647 calle
 method	a	s	(Lqa;[ILka;)V			transformParticleVertices	where the vertices particles hang off end up under the matrix (sw3d Worker.transformParticleVertices; 647 called this wrapper drawModelProjected)
 method	a	u	(Lxa;IIIIIII[[Z)V			drawGroundRegion	647 name; bg is a clone
 method	a	v	(JJII)V			drawTileNative	sw3d Worker.drawTile; br/ba are never-called twins
+jni	a	v	(JJII)V			sw3d:Worker.drawTile	
 method	a	wa	(JJ[F[II)V			drawModelNative	sw3d Worker.drawModel; as/au are never-called twins
+jni	a	wa	(JJ[F[II)V			sw3d:Worker.drawModelMatrix	
 method	a	x	(Lqa;IILka;Z)Z			pickModel	647 name; ad/am are clones
 method	a	ya	(JJII[FZ)Z			pickModelNative	sw3d Worker.pickModel; aj/ac are never-called twins
+jni	a	ya	(JJII[FZ)Z			sw3d:Worker.pickModelMatrix	
 class	aa					jagex5/toolkit/sse/SseHardShadow	was Sw3dHeap: extends class_712 (the ModelShadow base, 647 r), SseToolkit.createModelShadow returns new aa; 647 ba SseHardShadow
 field	aa	nativeid	J			nativeid	
 method	aa	finalize	()V			finalize	
 method	aa	hd	()V			queueRelease	enqueues itself on NativeFinalizerQueue like finalize
 method	aa	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	aa	ma	(Z)V			sw3d:Shadow.dispose	
 class	aaa					jagex5/game/cutscene/EntityWalkPathEvent	cutscene event ENTITY_WALK_PATH (ordinal 11, id 12): moves a CutsceneEntity along a CutscenePath; dd.u builds it from the CutsceneEventType ordinal
 field	aaa	b	I			plane	start plane given to the entity (CutsceneEntity.d sets the plane, then teleports/npcMove)
 field	aaa	d	I			pathIndex	index into the cutscene path array (StaticGroup_4.F_r); path = list of (speed, x, z)
@@ -5048,9 +5060,13 @@ class	ba					jagex5/toolkit/sse/Sw3dHeap	647 ya: extends ToolkitNativeHeap, nati
 field	ba	nativeid	J			nativeid	native pointer (used by the native code)
 method	ba	finalize	()V			finalize	
 method	ba	ha	()V			clearNative	647 Pool.clear; SseToolkit calls it on every heap when it is disposed
+jni	ba	ha	()V			sw3d:Pool.clear	
 method	ba	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	ba	ma	(Z)V			sw3d:Pool.dispose	
 method	ba	sa	(Lja;I)V			createNative	647 Pool.create; called from the constructor
+jni	ba	sa	(Lja;I)V			sw3d:Pool.create	
 method	ba	u	()V			serviceNative	647 Pool.service; SseToolkit calls it once per frame over its heap list
+jni	ba	u	()V			sw3d:Pool.service	
 class	bb					jagex5/toolkit/gl/GLCubemapFaceAttachment	GLFrameBufferAttachment (bu) that attaches one face and mip level of a GLTextureCubemap (glFramebufferTexture2DEXT); made by GLTextureCubemap.af; texture twin of cd; was class_?
 field	bb	d	Lxc;			cubemap	
 field	bb	k	I			mipLevel	
@@ -6576,11 +6592,15 @@ method	e	qm	(Lem;Lrs;B)V			jagex5/game/script/ScriptRunner.ccIfNpcSetCustomRecol
 class	ea					jagex5/toolkit/sse/SseFontAlpha	was SseFontPaletted (wrong 647 match): this font keeps the sprite alphas (or index!=0 as 0/255) and has no palette; the palette font is ia
 field	ea	nativeid	J			nativeid	native pointer (used by the native code)
 method	ea	P	(CIIIZLta;II)V			drawCharMaskedNative	647 PalettedFont.drawCharMasked; Font.drawChar2 overrides forward here
+jni	ea	P	(CIIIZLta;II)V			sw3d:AlphaFont.drawCharMasked	
 method	ea	UA	(CIIIZ)V			drawChar	native; override of Font.drawChar (647 PalettedFont.drawChar)
+jni	ea	UA	(CIIIZ)V			sw3d:AlphaFont.drawChar	
 method	ea	finalize	()V			finalize	
 method	ea	m	(CIIIZLta;II)V			drawChar2	override of Font.drawChar2; forwards to drawCharMaskedNative
 method	ea	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	ea	ma	(Z)V			sw3d:AlphaFont.dispose	
 method	ea	n	(Lja;Lba;[[B[I[I[I[I)V			createNative	647 PalettedFont.create; called by the constructor
+jni	ea	n	(Lja;Lba;[[B[I[I[I[I)V			sw3d:AlphaFont.create	
 class	eb					jagex5/toolkit/x/CgEffectDefinition	decoded Cg effect file (version 4): name, parameter entries (ep), builtin parameter entries (ep) and program entries (et); CgEffect (ev) is built from it, ys.ma creates it
 field	eb	b	[Lep;			parameters	
 field	eb	js	I			Client.viewportTintPreviousRed	scattered static: previous red of the viewport tint (set with el.jg alpha in aah.k); read by the tint blend
@@ -7441,40 +7461,57 @@ method	f	zc	(Lrs;I)V			jagex5/game/script/ScriptRunner.invpow	CS2 command 614
 class	fa					jagex5/toolkit/sse/SseSprite	
 field	fa	n	Z			renderTarget	set only by the blank-sprite constructor; getTexture() hands the sprite out as a render-target texture when true, and the flag is passed to the native rotated-masked draw
 method	fa	F	(J[I)V			nativeGetPadding	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	F	(J[I)V			sw3d:Sprite.getPadding	
 method	fa	FA	(JFFFFFFIJIIZ)V			nativeDrawRotatedMasked	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	FA	(JFFFFFFIJIIZ)V			sw3d:Sprite.drawRotatedMaskedBlend	
 method	fa	GA	(J)I			nativeGetHeight	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	GA	(J)I			sw3d:Sprite.getHeight	
 method	fa	K	(Lja;IIIIZ)V			nativeCreateFromDrawn	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
 jni	fa	K	(Lja;IIIIZ)V			sw3d:Sprite.createFromDrawn	
 method	fa	M	(JZ)V			nativeDispose	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	M	(JZ)V			sw3d:Sprite.dispose	
 method	fa	RA	(Lja;[IIIIIZ)V			nativeCreateFromPixels	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	RA	(Lja;[IIIIIZ)V			sw3d:Sprite.createFromPixels	
 method	fa	U	(JIIII)V			nativeSetPadding	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	U	(JIIII)V			sw3d:Sprite.setPadding	
 method	fa	UA	(Lja;II)V			nativeCreateBlank	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	UA	(Lja;II)V			sw3d:Sprite.createBlank	
 method	fa	WA	(J)I			nativeGetFullWidth	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	WA	(J)I			sw3d:Sprite.getFullWidth	
 method	fa	Y	(JIIIII)V			nativeDraw	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	Y	(JIIIII)V			sw3d:Sprite.draw	
 method	fa	aa	(JIIIIIII)V			nativeDrawTiled	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	aa	(JIIIIIII)V			sw3d:Sprite.drawTiled	
 method	fa	ab	(FFFFFFILta;II)V			drawAffineMasked	
 method	fa	af	(IIIIIII)V			drawTiledTinted	
 method	fa	ak	(FFFFFFIIII)V			drawAffineTinted	
 method	fa	av	(IIIIIIII)V			blitScaledTinted	
 method	fa	ba	(J)I			nativeGetFullHeight	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	ba	(J)I			sw3d:Sprite.getFullHeight	
 method	fa	c	(III)V			getPixels	
 method	fa	d	()V			release	verify: reconciled across workers
 method	fa	da	(J)I			nativeGetWidth	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	da	(J)I			sw3d:Sprite.getWidth	
 method	fa	e	(JFFFFFFIIII)V			nativeDrawRotated	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	e	(JFFFFFFIIII)V			sw3d:Sprite.drawRotated	
 method	fa	ea	(JIIIIII)V			nativeCopyFromDrawn	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	ea	(JIIIIII)V			sw3d:Sprite.copyFromDrawn	
 method	fa	f	(IILta;II)V			drawMasked	
 method	fa	finalize	()V			finalize	
 method	fa	g	()I			getRenderWidth	
 method	fa	h	()I			getHeight	
 method	fa	ha	(JIIIIIIII)V			nativeDrawScaled	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	ha	(JIIIIIIII)V			sw3d:Sprite.drawScaled	
 method	fa	i	()Ldm;			getTexture	
 method	fa	j	(JIII)V			nativeTakeAlphaFromDrawn	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	j	(JIII)V			sw3d:Sprite.takeAlphaFromDrawn	
 method	fa	k	()I			getBufferHeight	dp family, see n; a/p clones are dead
 method	fa	l	(IIII)V			setPadding	
 method	fa	m	()I			getRenderHeight	
 method	fa	ma	(Z)V			disposeResource	verify: reconciled across workers
 method	fa	n	()I			getBufferWidth	dp family. NOT getWidth: SseSprite/GLSprite/XSprite also have Sprite.getWidth ()I, which a dp getWidth would clash with (fa.n = nativeGetWidth, same body as Sprite.getWidth fa.v); b/r clones are dead
 method	fa	o	(JIIJII)V			nativeDrawMasked	native; sw3d Sprite function of the same name in 647 (jni rows there); prefixed native to stay apart from the Java-side family names
+jni	fa	o	(JIIJII)V			sw3d:Sprite.drawMasked	
 method	fa	q	(IIIII)V			draw	
 method	fa	s	()V			release3	verify: reconciled across workers
 method	fa	t	(IIIIII)V			drawRegion	
@@ -8347,22 +8384,38 @@ field	h	nativeid	J			nativeid	native pointer used by the sw3d natives
 field	h	p	[Lcl;			effectors	ModelUnlit.effectors
 field	h	r	[Ldw;			emitters	ModelUnlit.emitters
 method	h	AA	()I			getMinZ	was HA (647 placeholder)
+jni	h	AA	()I			sw3d:Model.getMinZ	
 method	h	BA	(Lh;Lh;IZZ)V			nativeCopy	native: copies this model's native data into another (Sw3dHelper copy); 647 jni sw3d Model.copy
+jni	h	BA	(Lh;Lh;IZZ)V			sw3d:Model.copy	
 method	h	EA	(I)V			rotateZAxis	family name (qa)
+jni	h	EA	(I)V			sw3d:Model.rotateZ	
 method	h	IA	(B[B)V			nativeSetFaceAlpha	native behind setFaceAlpha an; dz/dd/dn/gv/gw are dead copies
 method	h	J	(JI[IIIIIZ)V			nativeAnimate2	native behind animate2 af (nativeid first); bu/bl call it too (dead copies)
+jni	h	J	(JI[IIIIIZ)V			sw3d:Model.animate	
 method	h	KA	(I)V			setFunctionMask	family name (qa)
+jni	h	KA	(I)V			sw3d:Model.narrowFunctions	
 method	h	N	()I			getRadiusCylinder	max sqrt(x^2+z^2) over vertices (+0.99); calculateBounds; name chosen by t22 for yk
+jni	h	N	()I			sw3d:Model.getCylinderRadius	
 method	h	PA	(IIII)V			setColorTransform	family name (qa); native
+jni	h	PA	(IIII)V			sw3d:Model.tint	
 method	h	Q	(I)V			setLightContrast	was LA in yl/yk (647 placeholder)
+jni	h	Q	(I)V			sw3d:Model.setContrast	
 method	h	RA	()I			getMinX	was V (647 placeholder)
+jni	h	RA	()I			sw3d:Model.getMinX	
 method	h	S	(I)V			rotateYAxisWithNormals	
+jni	h	S	(I)V			sw3d:Model.rotateYWithNormals	
 method	h	U	(Lja;Lba;II[I[I[I[I[SI[S[S[S[B[B[B[B[S[S[IB[SI[B[S[S[S[I[I[I[B[B[I[I[I[IIIIIII[I)V			nativeBuild	native: builds the sw3d model from the ModelUnlit arrays (called by the ModelUnlit constructor); 647 jni sw3d Model.build; fg/fa/fm are unreferenced copies
+jni	h	U	(Lja;Lba;II[I[I[I[I[SI[S[S[S[B[B[B[B[S[S[IB[SI[B[S[S[S[I[I[I[B[B[I[I[I[IIIIIII[I)V			sw3d:Model.build	
 method	h	W	(SS)V			retexture	family name (qa); native
+jni	h	W	(SS)V			sw3d:Model.retexture	
 method	h	X	(SS)V			recolour	qa.X swaps one face colour for another (SpotType/IfType/LocType model recolours); sw3d Model.recolour; was 647 placeholder ia; family name
+jni	h	X	(SS)V			sw3d:Model.recolour	
 method	h	YA	()I			getMinY	was fa (647 placeholder)
+jni	h	YA	()I			sw3d:Model.getMinY	
 method	h	Z	()I			getLightContrast	light contrast term; was da in yl (647 placeholder)
+jni	h	Z	()I			sw3d:Model.getContrast	
 method	h	aa	([FIZ)V			nativeTransformVertices	native: transforms the vertices by a float matrix (called by transformVertices); 647 jni sw3d Model.transformPieces; gj/gb are unreferenced copies
+jni	h	aa	([FIZ)V			sw3d:Model.transformPiecesMatrix	
 method	h	ab	()[Lcl;			getEffectors	family name (qa); returns the effectors field; ej/ez/eh are dead copies
 method	h	ae	(Lqa;IIIZ)V			merge	family name (qa); hands off to the thread context (Sw3dHelper.mergeModelNormals); aq/ar are dead copies
 method	h	af	(I[IIIIIZ)V			animate2	family name (qa); calls nativeAnimate2 with nativeid; bu/bl are dead copies
@@ -8377,37 +8430,59 @@ method	h	at	(Lka;IZ)V			transformVertices	647 ka.a(Loha;IZ)V transformVertices (
 method	h	aw	(IILka;ZI)Z			pick	647 ka.a(IILoha;ZI)Z pick (cp/cv are unreferenced copies)
 method	h	ay	(I)V			rotateYAxisPositions	
 method	h	ba	(Lja;)V			nativeCreate	native: creates the empty native model for the toolkit (called by the one-argument constructor)
+jni	h	ba	(Lja;)V			sw3d:Model.create	
 sync	h	bj	()V				lockForSkin of the other model implementation: as ModelLitImpl.lockForSkin
 method	h	br	(I)V			rotateXAxisPositions	
 method	h	c	()I			getAmbient	ambient lighting term; was WA in yl (647 placeholder)
+jni	h	c	()I			sw3d:Model.getAmbient	
 method	h	ch	()I			getRadiusXZ	
 method	h	e	(I[IIIIZI[I)V			animate2Masked	family name (qa); native
+jni	h	e	(I[IIIIZI[I)V			sw3d:Model.animatePieces	
 method	h	ea	()Z			beginAnimate	family name (qa); native
+jni	h	ea	()Z			sw3d:Model.beginAnimate	
 method	h	f	(I)V			rotateYAxis	family name from qa
+jni	h	f	(I)V			sw3d:Model.rotateY	
 method	h	finalize	()V			finalize	jar name; queues the native model for release; hd is a dead copy
 method	h	fp	([ILka;)V			transformParticleVertices	calls the thread context helper (Sw3dHelper.transformParticleVertices) with lightParamScratch; projectEmitters ak calls it, cr/cc/fx/gu are dead copies
 method	h	g	()V			lockForSkin	family name (qa); waits until inUse is clear when the toolkit has more than one model thread
 sync	h	g	()V				lockForSkin of the other model implementation: as ModelLitImpl.lockForSkin
 method	h	ga	(Lna;)Lna;			buildShadow	verify: reconciled across workers
+jni	h	ga	(Lna;)Lna;			sw3d:Model.getShadow	
 method	h	h	()V			unlockSkin	family name from qa
 method	h	ha	()I			getMaxZ	was G (647 placeholder)
+jni	h	ha	()I			sw3d:Model.getMaxZ	
 method	h	i	()Z			hasTranslucentFaces	returns hasAlphaFaces; was F (647 placeholder)
+jni	h	i	()Z			sw3d:Model.isTranslucent	
 method	h	ia	(III)V			translate	qa.ia moves the model by (x,y,z) (heightOffset in entities, LocType offsets); sw3d Model.translate; was 647 placeholder H; family name
+jni	h	ia	(III)V			sw3d:Model.translate	
 method	h	ka	()V			endAnimate	family name (qa); native
+jni	h	ka	()V			sw3d:Model.endAnimate	
 method	h	l	()V			buildRenderBuffers	647 ka.c()V buildRenderBuffers
 method	h	m	()I			getFunctionMask	flags the model was built with (ModelFunctionMask); was ua (647 placeholder)
+jni	h	m	()I			sw3d:Model.getFunctions	
 method	h	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	h	ma	(Z)V			sw3d:Model.dispose	
 method	h	n	()I			getRadius	max sqrt(x^2+y^2+z^2) over vertices; was ma in yl (647 placeholder)
+jni	h	n	()I			sw3d:Model.getSphereRadius	
 method	h	o	()I			getMaxY	was EA (647 placeholder)
+jni	h	o	()I			sw3d:Model.getMaxY	
 method	h	oa	(III)V			resize	family name (qa)
+jni	h	oa	(III)V			sw3d:Model.scale	
 method	h	p	(I)V			setAmbient	was C in yl (647 placeholder)
+jni	h	p	(I)V			sw3d:Model.setAmbient	
 method	h	pa	(IILxa;Lxa;III)V			hillSkew	family name (qa)
+jni	h	pa	(IILxa;Lxa;III)V			sw3d:Model.fitToGround	
 method	h	s	(BIZ)Lqa;			copy	family name (qa)
 method	h	t	(I)V			rotateXAxis	family name (qa)
+jni	h	t	(I)V			sw3d:Model.rotateX	
 method	h	u	()Z			isTextureAnimated	was r in yl (647 placeholder)
+jni	h	u	()Z			sw3d:Model.hasMovingTextures	
 method	h	w	(IIII)V			animateAll	family name (qa); native; ef/ca/ce are dead copies
+jni	h	w	(IIII)V			sw3d:Model.animateAll	
 method	h	wa	()V			mirror	
+jni	h	wa	()V			sw3d:Model.mirror	
 method	h	ya	()I			getMaxX	was RA (647 placeholder)
+jni	h	ya	()I			sw3d:Model.getMaxX	
 class	ha					jagex5/toolkit/x/XParticleRenderer	was jagex5/sound/DirectAudioSource: draws the particle render list (647 rt)
 field	ha	a	I			bucketBits	
 field	ha	b	Lin;			index	
@@ -8684,31 +8759,45 @@ class	i					jagex5/toolkit/sse/SseGroundRenderer
 field	i	o	Ltx;			swGroundLights	not in client-ts; name from the earlier OpenRS2/named-client reconciliation (candidate)
 field	i	p	Lja;			swGroundToolkit	not in client-ts; name from the earlier OpenRS2/named-client reconciliation (candidate)
 method	i	A	(IIIIII[I)V			nativeAddLight	native; 647 Ground.addLight
+jni	i	A	(IIIIII[I)V			sw3d:Ground.addLight	
 method	i	G	(Lja;Lba;II[[I[[IIII)V			nativeCreate	native; 647 Ground.create; called by the constructor
+jni	i	G	(Lja;Lba;II[[I[[IIII)V			sw3d:Ground.create	
 method	i	LA	(III)V			darkenCorner	native; 647 Ground.darkenCorner; family xa.LA
+jni	i	LA	(III)V			sw3d:Ground.darkenCorner	
 method	i	NA	(Lna;IIIIZ)V			removeModelShadow	native; 647 Ground.removeModelShadow; called by World3D.removeModelShadow; family xa.NA
+jni	i	NA	(Lna;IIIIZ)V			sw3d:Ground.removeModelShadow	
 method	i	SA	()V			finishTiles	native; 647 sw3d Ground.finishTiles; called by ClientBuild.buildGround; family xa.SA
+jni	i	SA	()V			sw3d:Ground.finishTiles	
 method	i	UA	(Lna;IIIIZ)V			addModelShadow	native; 647 Ground.addModelShadow; called by World3D.addModelShadow; family xa.UA
+jni	i	UA	(Lna;IIIIZ)V			sw3d:Ground.addModelShadow	
 method	i	a	(Lacy;[I)V			addGroundShadowLight	family xa.a (already named in xa)
 method	i	b	(IIIIIII[[Z)V			drawMinimapTiles	family xa.b (already named in xa)
 method	i	d	(III[[ZZI)V			drawTileRegion	family xa.d (already named in xa)
 method	i	finalize	()V			finalize	
 method	i	k	(II[I[I[I[I[I[I[I[I[I[I[ILdq;Z)V			defineTile	647 name; expands the faces and forwards to native addTile; family xa.k
 method	i	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	i	ma	(Z)V			sw3d:Ground.dispose	
 method	i	n	(II[I[I[I[I[I[I[I[ILdq;Z)V			addTile	forwards to native addTile with the three ints of dq; family xa.n (647 U)
 method	i	o	(Lna;IIIIZ)Z			shadowFitsInBuffer	647 name; always true here; family xa.o
 method	i	t	([F)V			nativeSetLightStrengths	native; 647 Ground.setLightStrengths
+jni	i	t	([F)V			sw3d:Ground.setLightStrengths	
 method	i	w	(IILna;)Lna;			getTileShadow	native; 647 Ground.getTileShadow; family xa.w
+jni	i	w	(IILna;)Lna;			sw3d:Ground.getTileShadow	
 method	i	ya	(II[I[I[I[I[I[I[I[IIIIZ)V			nativeAddTile	native; 647 Ground.addTile; prefixed native to stay apart from the family name addTile
+jni	i	ya	(II[I[I[I[I[I[I[I[IIIIZ)V			sw3d:Ground.addTile	
 class	ia					jagex5/toolkit/sse/SseFontPaletted	was SseMatrix (wrong 647 match): Font with a glyph palette, create takes 5 int arrays (647 n); ea has no palette
 field	ia	nativeid	J			nativeid	native font pointer (was coefficients from the matrix match)
 method	ia	EA	(Lja;Lba;[[B[I[I[I[I[I)V			nativeCreate	native; sw3d PalettedFont.create, called by the constructor
+jni	ia	EA	(Lja;Lba;[[B[I[I[I[I[I)V			sw3d:PalettedFont.create	
 method	ia	GA	(CIIIZLta;II)V			nativeDrawCharMasked	native; sw3d PalettedFont.drawCharMasked, called by drawChar2
+jni	ia	GA	(CIIIZLta;II)V			sw3d:PalettedFont.drawCharMasked	
 method	ia	UA	(CIIIZ)V			drawChar	native; override of Font.drawChar; sw3d PalettedFont.drawChar
+jni	ia	UA	(CIIIZ)V			sw3d:PalettedFont.drawChar	
 method	ia	finalize	()V			finalize	
 method	ia	hd	()V			queueRelease	queues the native font for release (same body as finalize); was reset from the matrix match
 method	ia	m	(CIIIZLta;II)V			drawChar2	override of Font.drawChar2; forwards to nativeDrawCharMasked
 method	ia	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	ia	ma	(Z)V			sw3d:PalettedFont.dispose	
 class	ib					jagex5/toolkit/PrimitiveType	was VarpType (wrong): draw primitive kind; D3DToolkit.primitiveTypeToD3D and GLXToolkit.drawArrays switch on id; 647 PrimitiveType
 field	ib	b	Lib;			jagex5/toolkit/PrimitiveType.TRIANGLES	id 0: GL 4 / D3DPT_TRIANGLELIST
 field	ib	d	Lib;			jagex5/toolkit/PrimitiveType.POINTS	id 2: GL_POINTS / D3DPT_POINTLIST
@@ -9150,33 +9239,56 @@ field	ja	bs	[I			jagex5/toolkit/sse/SseToolkit.boundsScratch
 field	ja	f	Lba;			bufferHeap	set by setBufferHeap, handed to model, floor and sprite creation
 field	ja	j	Z			disposed	set at the end of dispose; dispose returns early when set
 method	ja	A	(IIII)V			nativeSetProjection	native behind setProjection (ay/fk/fc set the viewport centre, then call it)
+jni	ja	A	(IIII)V			sw3d:Toolkit.setViewport	
 method	ja	AA	([F)V			nativeSetViewMatrix	native behind setCamera: passes the 16-float view matrix of the camera
+jni	ja	AA	([F)V			sw3d:Toolkit.setViewMatrix	
 method	ja	B	(IIIIII)V			fillRect	Toolkit family name (ra)
+jni	ja	B	(IIIIII)V			sw3d:Toolkit.fillRect	
 method	ja	CA	(IIIII)V			fillCircle	Toolkit family name (ra)
+jni	ja	CA	(IIIII)V			sw3d:Toolkit.fillCircle	
 method	ja	DA	(ILta;II)V			fillMask	override of the Toolkit method of this name
+jni	ja	DA	(ILta;II)V			sw3d:Toolkit.fillMask	
 method	ja	F	(S[ISIBBIZBBBBZZZZZBZZI)V			nativeUploadTexture	native, called by uploadMaterialTexture (SA); sw3d Toolkit.uploadTexture, same as 647 jni; prefixed native like the other native rows
+jni	ja	F	(S[ISIBBIZBBBBZZZZZBZZI)V			sw3d:Toolkit.uploadTexture	
 method	ja	G	(IIIII)V			P	Toolkit family name (ra)
+jni	ja	G	(IIIII)V			sw3d:Toolkit.drawVerticalLine	
 method	ja	GA	(FF)V			setDepthRange	Toolkit family name (ra)
+jni	ja	GA	(FF)V			sw3d:Toolkit.setViewportDepthRange	
 method	ja	IA	(F)V			setAmbientIntensity	override of the Toolkit method of this name
+jni	ja	IA	(F)V			sw3d:Toolkit.setAmbientIntensity	
 method	ja	J	(I)V			setShadowResolution	override of the Toolkit method of this name
+jni	ja	J	(I)V			sw3d:Toolkit.setShadowResolution	
 method	ja	JA	(IIII)V			nativeMoveWater	native behind moveWater (de and its copies pass the water plane x/y/z)
+jni	ja	JA	(IIII)V			sw3d:Toolkit.moveWater	
 method	ja	L	()V			resetClipping	Toolkit family name (ra)
+jni	ja	L	()V			sw3d:Toolkit.resetClipping	
 method	ja	M	(IIII)V			nativeEnterWater	native behind enterWater (dk and its copy pass the water plane x/y/z)
+jni	ja	M	(IIII)V			sw3d:Toolkit.enterWater	
 method	ja	N	(IIIIII[BII)V			Q	Toolkit family name (647 kept Q); native sw3d drawTileShape
+jni	ja	N	(IIIIII[BII)V			sw3d:Toolkit.drawTileShape	
 method	ja	O	()V			leaveWater	override of the Toolkit method of this name
+jni	ja	O	()V			sw3d:Toolkit.leaveWater	
 method	ja	PA	(Lza;)V			nativeSetSurface	native; called by SseCanvasRenderTarget bind/unbind; 647 jni sw3d Toolkit.setSurface
+jni	ja	PA	(Lza;)V			sw3d:Toolkit.setSurface	
 method	ja	Q	(I[I[F)V			nativeSetLights	native; called by setActiveLights (cy); 647 jni sw3d Toolkit.setLights
+jni	ja	Q	(I[I[F)V			sw3d:Toolkit.setLights	
 method	ja	R	(IIIIIILta;II)V			nativeDrawMaskedLine	native; called by drawMaskedLine (bm); 647 jni sw3d Toolkit.drawMaskedLine
+jni	ja	R	(IIIIIILta;II)V			sw3d:Toolkit.drawMaskedLine	
 method	ja	RA	(Z)V			setOpaqueRendering	override of the Toolkit method of this name
+jni	ja	RA	(Z)V			sw3d:Toolkit.setDepthWrite	
 method	ja	SA	(S)Z			uploadMaterialTexture	
 param	ja	SA	(S)Z	1		materialId	
 jni	ja	SA	(S)Z			sw3d:askForTexture(S)Z	
 method	ja	V	(SSIBBIZBBBBZZZZZBZZI)V			nativeDescribeTexture	native; called by the constructor; 647 jni sw3d Toolkit.describeTexture
+jni	ja	V	(SSIBBIZBBBBZZZZZBZZI)V			sw3d:Toolkit.describeTexture	
 method	ja	WA	()Ljava/lang/Object;			createBackBufferHelper	
 jni	ja	WA	()Ljava/lang/Object;			sw3d:buildShadow()Ljava/lang/Object;	
 method	ja	XA	(IIIII)V			U	Toolkit family name (ra)
+jni	ja	XA	(IIIII)V			sw3d:Toolkit.drawHorizontalLine	
 method	ja	Y	(I)V			nativeService	native; called by freeGpuResources (i); 647 jni sw3d Toolkit.service
+jni	ja	Y	(I)V			sw3d:Toolkit.service	
 method	ja	YA	(IIIIII)V			nativeDrawLine	native behind drawLine (bx); 647 jni sw3d Toolkit.drawLine (oa.wa)
+jni	ja	YA	(IIIIII)V			sw3d:Toolkit.drawLine	
 method	ja	ac	()V			resetProjection	Toolkit family name (ra)
 method	ja	ad	(III)Ldh;			createMultisampleDepthBuffer	verify: reconciled across workers
 method	ja	af	()Z			hasExtraDrawDistance	Toolkit family name (ra)
@@ -9193,6 +9305,7 @@ method	ja	av	()Z			supportsAntiAliasing	Toolkit family name (ra)
 method	ja	ax	()Z			supportsParticleTextures	Toolkit family name (ra)
 method	ja	ay	(IIII)V			setProjection	Toolkit family name (ra)
 method	ja	ba	(II)V			GA	Toolkit family name (ra)
+jni	ja	ba	(II)V			sw3d:Toolkit.clearBuffers	
 method	ja	bb	(IIIIZ)Lcy;			createSpriteRegion	override of the Toolkit method of this name
 method	ja	be	(Ldv;Z)Lcy;			createIndexedSprite	override of the Toolkit method of this name
 method	ja	bh	(IIIIIIIII)V			drawDashedLine	override of the Toolkit method of this name
@@ -9208,6 +9321,7 @@ method	ja	bx	(IIIIII)V			drawLine	Toolkit family name (ra)
 method	ja	by	(IIFIIFIIFIIII)V			drawGouraudTriangle	Toolkit family name (ra)
 method	ja	bz	([IIIIIZ)Lcy;			createSprite	Toolkit family name (ra); returns a new SseSprite
 method	ja	c	(III)V			setFog	override of the Toolkit method of this name
+jni	ja	c	(III)V			sw3d:Toolkit.setFog	
 method	ja	ca	(Lvd;[Lzk;Z)Ll;			createFont	override of the Toolkit method of this name
 method	ja	cb	(Ldo;Ldo;FLdo;)Ldo;			blendEnvironmentMaps	Toolkit family name (ra)
 method	ja	cc	(Lko;)V			setProjectionMatrix	override of the Toolkit method of this name
@@ -9231,7 +9345,9 @@ method	ja	cx	()Lko;			getProjectionMatrix	Toolkit family name (ra)
 method	ja	cy	(I[Lacy;)V			setActiveLights	override of the Toolkit method of this name
 method	ja	cz	()Z			enableBloom	override of the Toolkit method of this name
 method	ja	d	(JJ)V			nativeSetRenderTarget	native called by SseRenderTarget.bind; 647 sw3d Toolkit.setRenderTarget
+jni	ja	d	(JJ)V			sw3d:Toolkit.setAttachments	
 method	ja	da	()V			nativeReleaseBuffers	native; called by destroyToolkit (e) and dt/dv copies; 647 jni sw3d Toolkit.releaseBuffers (oa.FA)
+jni	ja	da	()V			sw3d:Toolkit.releaseBuffers	
 method	ja	dc	(Z)V			setRenderProfilingEnabled	override of the Toolkit method of this name
 method	ja	de	(ILdq;)V			moveWater	override of the Toolkit method of this name
 method	ja	df	()V			resolvePostProcessCapture	override of the Toolkit method of this name
@@ -9247,8 +9363,11 @@ method	ja	h	()V			collectGarbage
 method	ja	i	(I)V			freeGpuResources	Toolkit family name (ra)
 method	ja	j	()Z			supportsViewportResize	Toolkit family name (ra)
 method	ja	k	()V			nativeResetProjection	native; called by resetProjection (ac) after the viewport centre is reset (setProjection A(IIII) is its sized twin)
+jni	ja	k	()V			sw3d:Toolkit.resetViewport	
 method	ja	m	(IFFFFF)V			setSun	override of the Toolkit method of this name
+jni	ja	m	(IFFFFF)V			sw3d:Toolkit.setSun	
 method	ja	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	ja	ma	(Z)V			sw3d:Toolkit.dispose	
 method	ja	n	(Lv;)V			nativeSetPool	native behind setBufferHeap (bv); merged draft already has jni sw3d:Toolkit.setPool; 647 oa.va
 jni	ja	n	(Lv;)V			sw3d:Toolkit.setPool	
 method	ja	ne	(I)V			setRenderCoreCount	647 oa.h: sets the render core count and builds one Sw3dHelper per core
@@ -9257,16 +9376,22 @@ method	ja	nl	(II)Ldm;			createColourBuffer	non-multisample colour buffer (a spri
 method	ja	np	(I)V			bindThreadResource	647 oa.j: binds the calling thread to the Sw3dHelper at the index
 method	ja	nu	(Ldf;Z)V			packParticles	copies the particles of a ParticleRenderList into the scratch arrays (position, colour, size, material) for the thread context's particle draw; called by drawBillboardList (cp); oy/oo/ow/om are copies (oy also writes the plane flags)
 method	ja	o	(IIII)V			T	Toolkit family name (ra)
+jni	ja	o	(IIII)V			sw3d:Toolkit.narrowClipping	
 method	ja	q	(Lma;II)V			nativeInit	native; called once by the constructor with the texture source and its material count; 647 jni sw3d Toolkit.init (oa.MA)
+jni	ja	q	(Lma;II)V			sw3d:Toolkit.initMaterials	
 method	ja	qa	([I)V			K	Toolkit family name (ra)
+jni	ja	qa	([I)V			sw3d:Toolkit.getClipping	
 method	ja	r	(IIII)V			setClipping	Toolkit family name (ra); native, jni sw3d Toolkit.setClipping in 647
+jni	ja	r	(IIII)V			sw3d:Toolkit.setClipping	
 method	ja	s	()Lcz;			getDescriptor	Toolkit family name (ra)
 method	ja	t	()Z			supportsNativeHeap	Toolkit family name (ra)
 method	ja	u	(II)V			presentCanvas	Toolkit family name (ra)
 method	ja	v	()V			glFinish	Toolkit family name (ra)
 method	ja	w	()Z			isAccelerated	Toolkit family name (ra)
 method	ja	wa	([F)V			nativeSetProjectionMatrix	native behind setProjectionMatrix (cc): passes the 16 projection floats; sibling of nativeSetViewMatrix (AA)
+jni	ja	wa	([F)V			sw3d:Toolkit.setProjectionMatrix	
 method	ja	za	()I			getUsedMemory	Toolkit family name (ra)
+jni	ja	za	()I			sw3d:Toolkit.getUsedMemory	
 class	jaclib/hardware_info/HardwareInfo					jaclib/hardware_info/HardwareInfo	unobfuscated in the jar
 method	jaclib/hardware_info/HardwareInfo	getCPUInfo	()[I			jaclib/hardware_info/HardwareInfo.getCPUInfo	
 method	jaclib/hardware_info/HardwareInfo	getDXDiagDisplayDevicesProps	()[[Ljava/lang/String;			jaclib/hardware_info/HardwareInfo.getDXDiagDisplayDevicesProps	
@@ -12107,11 +12232,15 @@ method	lz	s	()V			release3	verify: reconciled across workers
 method	lz	x	()V			release2	verify: reconciled across workers
 class	m					jagex5/toolkit/sse/SseFontMono	
 method	m	MA	(CIIIZLta;II)V			nativeDrawCharMasked	647 MonoFont.drawCharMasked (called by drawChar2 and its twins)
+jni	m	MA	(CIIIZLta;II)V			sw3d:MonoFont.drawCharMasked	
 method	m	UA	(CIIIZ)V			drawChar	override of Font.drawChar (native)
+jni	m	UA	(CIIIZ)V			sw3d:MonoFont.drawChar	
 method	m	finalize	()V			finalize	
 method	m	m	(CIIIZLta;II)V			drawChar2	override of Font.drawChar2; calls the native
 method	m	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	m	ma	(Z)V			sw3d:MonoFont.dispose	
 method	m	n	(Lja;Lba;[[B[I[I[I[I)V			nativeCreate	647 MonoFont.create (called by the constructor)
+jni	m	n	(Lja;Lba;[[B[I[I[I[I)V			sw3d:MonoFont.create	
 class	ma					jagex5/dash3d/TextureProvider	
 method	ma	a	(IFIIZI)[I			getNormalTrans	
 method	ma	k	(ILpy;FIIZI)Z			isLoaded	TextureProvider.isLoaded (647 d.isLoaded; t53 ct.k)
@@ -13369,6 +13498,7 @@ field	o	k	Lja;			toolkit
 field	o	p	I			height	
 field	o	r	I			width	
 method	o	BA	(JJJIIIIIIZZ)V			nativeDrawRaster	native; sw3d RenderTarget.copyFromPicture (647 wa.X, drawRaster)
+jni	o	BA	(JJJIIIIIIZZ)V			sw3d:RenderTarget.copyToPicture	
 method	o	b	()V			dispose	
 method	o	c	()Z			isComplete	checked after attaching buffers (hw post-process setup throws when false)
 method	o	d	()I			getHeight	
@@ -13385,12 +13515,14 @@ field	oa	nativeid	J			nativeid	was peer; 647 xa keeps nativeid
 method	oa	d	()V			release	verify: reconciled across workers
 method	oa	finalize	()V			finalize	jar name
 method	oa	g	(II)V			createNative	native init(width,height) called from the constructor; l/o are dead copies
+jni	oa	g	(II)V			sw3d:DepthBuffer.create	
 method	oa	k	()I			getBufferHeight	dp family, see n; a/p clones are dead
 method	oa	ma	(Z)V			disposeResource	verify: reconciled across workers
 method	oa	n	()I			getBufferWidth	dp family. NOT getWidth: SseSprite/GLSprite/XSprite also have Sprite.getWidth ()I, which a dp getWidth would clash with (fa.n = nativeGetWidth, same body as Sprite.getWidth fa.v); b/r clones are dead
 method	oa	s	()V			release3	verify: reconciled across workers
 method	oa	x	()V			release2	verify: reconciled across workers
 method	oa	za	(JZ)V			disposeNative	native; only caller of the (JZ)V natives; e/h/u/v are dead copies
+jni	oa	za	(JZ)V			sw3d:DepthBuffer.dispose	
 class	ob					jagex5/client/RtKeyListener	
 method	ob	b	(B)Lor;			getNextEvent	
 param	ob	b	(B)Lor;	1		dummy	
@@ -18785,7 +18917,9 @@ field	wa	nativeid	J			nativeid
 method	wa	finalize	()V			finalize	
 method	wa	hd	()V			queueRelease	enqueues itself on NativeFinalizerQueue like finalize; ia.hd is queueRelease
 method	wa	l	(Lja;Lba;II[I[I)V			createNative	native constructor body (the n and k variants are never called); same role as ea.n createNative
+jni	wa	l	(Lja;Lba;II[I[I)V			sw3d:Mask.create	
 method	wa	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	wa	ma	(Z)V			sw3d:Mask.dispose	
 class	wb					jagex5/game/script/TriggerType	
 field	wb	n	I			field1	obfuscator junk field (call counter)
 class	wc					jagex5/game/config/vartype/VarClientStringList	
@@ -21734,6 +21868,7 @@ field	za	p	J			jagex5/toolkit/sse/SseCanvasRenderTarget.presentErrorStart	time o
 field	za	r	Z			jagex5/toolkit/sse/SseCanvasRenderTarget.presentErrorPending	set after a present failure, cleared by a successful present
 method	za	<clinit>	()V			<clinit>	
 method	za	H	(IIIIIIII)V			nativePresent	
+jni	za	H	(IIIIIIII)V			sw3d:Surface.presentWindow	
 method	za	b	()V			dispose	dr.b family: was release (t27), normalised to dispose
 method	za	c	(Ljava/lang/Exception;)V			handlePresentError	
 method	za	d	()I			getHeight	
@@ -21741,12 +21876,15 @@ method	za	finalize	()V			finalize
 method	za	j	(II)V			resize	
 method	za	k	()I			getWidth	
 method	za	ma	(Z)V			disposeResource	verify: reconciled across workers
+jni	za	ma	(Z)V			sw3d:Surface.dispose	
 method	za	n	(Lja;Ljava/awt/Canvas;II)V			nativeInit	
+jni	za	n	(Lja;Ljava/awt/Canvas;II)V			sw3d:Surface.create	
 method	za	p	()Z			unbind	
 method	za	q	(II)I			presentAt	overrides yc.q: finds the canvas offset in its frame and blits the pixels with native nativePresent; -1 on failure
 method	za	r	()Z			bind	
 method	za	w	()I			present	overrides yc.w: presentAt(0, 0)
 method	za	wa	(Ljava/awt/Canvas;II)V			nativeResize	
+jni	za	wa	(Ljava/awt/Canvas;II)V			sw3d:Surface.resize	
 class	zb					jagex5/game/cutscene/CutsceneCameraPathEvent	CutsceneEventType.CAMERA_PATH (ordinal 27): installs two cutscene camera paths and starts the CinematicCamera on them
 field	zb	b	I			positionSegment	g2: starting segment of the position path (CinematicCamera.positionSegment)
 field	zb	d	I			lookPath	g2: index of the look-at path

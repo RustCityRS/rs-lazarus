@@ -160,10 +160,11 @@ void fillRect(int x, int y, int width, int height, uint32_t colour, int mode);
  */
 uint32_t colourOf(int packed);
 
-/**
- * Where the client wants the middle of the picture, how wide a field it wants through it, and
- * how close and how far a thing may be before it is cut away.
- */
+/* Layout of sw3d's Matrix_c and the sixteen floats passed by the array-based JNI interface. */
+typedef struct { float row[4][4]; } Sw3dMatrix;
+void readSw3dMatrix(JNIEnv *env, jfloatArray array, Sw3dMatrix *into);
+
+/** The client viewport, projection and clipping planes. */
 typedef struct {
     float centreX;
     float centreY;
@@ -189,6 +190,13 @@ typedef struct {
     float rightEdge;
     float topEdge;
     float bottomEdge;
+    /* Rasterizer_n::Viewport_s plus the projection supplied by toolkit::set_projection. */
+    int hasMatrix;
+    Sw3dMatrix matrix;
+    Sw3dMatrix worldToClip;
+    float planes[6][4];
+    float halfWidth, halfHeight;
+    float minDepth, maxDepth;
 } Projection;
 
 const Projection *projection(void);
@@ -622,7 +630,9 @@ void drawTextureOverRect(const uint32_t *from, int x, int y, int wide, int high,
  * Makes room for every texture the client may hand over, and remembers the object to ask when it
  * has handed over none.
  */
-void textureCacheReady(JNIEnv *env, jobject client);
+void textureCacheReady(JNIEnv *env, jobject client, int materialCount);
+/** Releases the storage and callback reference owned by texturecache. */
+void textureCacheRelease(JNIEnv *env);
 
 /** Moves every texture that slides on to where it stands at this moment. */
 void textureCacheService(int time);

@@ -39,7 +39,8 @@ enum {
     MAY_CHANGE_ALPHA = 0x100,
     MAY_TURN_NORMALS_WHILE_ANIMATING = 0x200,
     MAY_RETEXTURE = 0x8000,
-    MAY_SHARE_LIGHT = 0x10000
+    MAY_SHARE_LIGHT = 0x10000,
+    MAY_TINT = 0x80000
 };
 
 /**
@@ -2236,6 +2237,25 @@ JNIEXPORT void JNICALL Java_sw3d_Model_recolour(JNIEnv *env, jobject self, jshor
     unlight(model);
 }
 
+/** 742 model::tint interpolates each specified component of the packed HSL towards its target. */
+JNIEXPORT void JNICALL Java_sw3d_Model_tint(JNIEnv *env, jobject self, jint hue, jint saturation,
+        jint lightness, jint weight) {
+    Model *model = modelOf(env, self);
+    if (model == NULL || !allowed(env, model, MAY_TINT) || model->faceColour == NULL) return;
+    short *colours = sbufEnsureUnique(model->faceColour);
+    if (colours == NULL) return;
+    model->faceColour = colours;
+    for (int i = 0; i < model->faceCount; i++) {
+        unsigned int packed = (unsigned short) colours[i];
+        int h = packed >> 10, s = (packed >> 7) & 7, l = packed & 127;
+        if (hue != -1) h += ((hue - h) * weight) >> 7;
+        if (saturation != -1) s += ((saturation - s) * weight) >> 7;
+        if (lightness != -1) l += ((lightness - l) * weight) >> 7;
+        colours[i] = (short) ((h << 10) | (s << 7) | l);
+    }
+    unlight(model);
+}
+
 /**
  * Turns the model about the upright axis.
  *
@@ -3084,6 +3104,14 @@ JNIEXPORT void JNICALL Java_sw3d_Model_transformPieces(JNIEnv *env, jobject self
             }
         }
     }
+}
+
+/** 742 Java_h_aa passes a float array to model::matrix_partialtransform. */
+JNIEXPORT void JNICALL Java_sw3d_Model_transformPiecesMatrix(JNIEnv *env, jobject self, jfloatArray matrix,
+        jint pieces, jboolean undo) {
+    Sw3dMatrix transform;
+    readSw3dMatrix(env, matrix, &transform);
+    Java_sw3d_Model_transformPieces(env, self, (jlong) (intptr_t) &transform, pieces, undo);
 }
 
 /**

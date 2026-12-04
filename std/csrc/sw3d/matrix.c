@@ -32,9 +32,12 @@ enum {
  */
 static const float STEP = (float) (2.0 * M_PI / TURN);
 
-typedef struct {
-    float row[ROWS][ROWS];
-} Matrix;
+typedef Sw3dMatrix Matrix;
+
+/** 742 JNI Matrix_c arguments are copies of Matrix4f.elements in Java array order. */
+void readSw3dMatrix(JNIEnv *env, jfloatArray array, Sw3dMatrix *into) {
+    (*env)->GetFloatArrayRegion(env, array, 0, 16, &into->row[0][0]);
+}
 
 static float sineTable[TURN];
 static float cosineTable[TURN];
