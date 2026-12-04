@@ -6,9 +6,8 @@
 // integer inverse DCT (jidctint.c), fancy upsampling of 2h1v and 2h2v chroma (jdsample.c) and
 // fixed-point YCbCr conversion (jdcolor.c).
 //
-// Jagex stores images with transparency (647's loading screens) as JPEGs whose four components are
-// YCbCr plus alpha, without an Adobe marker. Java reads them that way; a browser assumes CMYK and
-// paints them teal and pink (see Toolkit.createImage).
+// Jagex also stores YCbCr plus alpha in four-component JPEGs without an Adobe marker.
+// Toolkit's AWT decoder reports those through MediaTracker as an unsupported color conversion.
 
 export interface DecodedJpeg {
     readonly width: number;
@@ -30,37 +29,27 @@ const ZIGZAG = new Int32Array([
     63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63,
 ]);
 
-/** True for a JPEG with four components and no Adobe APP14 marker (Jagex's YCbCr + alpha). */
-export function isYccaJpeg(data: Uint8Array): boolean {
-    if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) return false;
-    let adobe = false;
+/** sun.awt.image.JPEGImageDecoder publishes the frame dimensions before its four-component RGB conversion fails. */
+export function fourComponentJpegSize(data: Uint8Array): { width: number; height: number } | null {
+    if (data[0] !== 0xff || data[1] !== 0xd8) return null;
     let i = 2;
     while (i + 4 <= data.length) {
-        if (data[i] !== 0xff) return false;
+        if (data[i] !== 0xff) return null;
         const marker = data[i + 1];
+        if (marker === 0xd9 || marker === 0xda) return null;
         if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0xff) {
             i += marker === 0xff ? 1 : 2;
             continue;
         }
         const len = (data[i + 2] << 8) | data[i + 3];
-        if (marker === 0xee) adobe = true;
+        if (len < 2 || i + 2 + len > data.length) return null;
         if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-            return !adobe && data[i + 9] === 4;
+            if (len !== 20 || data[i + 9] !== 4) return null;
+            return { width: (data[i + 7] << 8) | data[i + 8], height: (data[i + 5] << 8) | data[i + 6] };
         }
-        if (marker === 0xda) return false;
         i += 2 + len;
     }
-    return false;
-}
-
-/** Decodes Jagex's four-component YCbCr + alpha JPEGs; null for anything else or on corrupt data. */
-export function decodeYccaJpeg(data: Uint8Array): DecodedJpeg | null {
-    try {
-        const decoded = decodeJpeg(data);
-        return decoded.components === 4 ? decoded : null;
-    } catch {
-        return null;
-    }
+    return null;
 }
 
 const LOOKAHEAD = 9;

@@ -8,6 +8,7 @@ export class Image {
     imageData: ImageData | null = null;
     rgbaBytes: Uint8ClampedArray | null = null;
     decodePromise: Promise<void> | null = null;
+    decodeFailed = false;
     protected offscreenCtx: CanvasRenderingContext2D | null = null;
 
     // java.awt.Image.getWidth(Ljava/awt/image/ImageObserver;)I
@@ -54,7 +55,7 @@ export class Image {
     }
 
     prepare(_observer: ImageObserver | null): boolean {
-        return true;
+        return !this.decodeFailed && this.width >= 0 && this.height >= 0;
     }
 
     readImageData(

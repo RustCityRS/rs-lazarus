@@ -248,6 +248,9 @@ interface Pipeline {
     inputs: UniformInputs;
 }
 
+// Only the fixed loginPipelinePairs are shared across contexts. Textures, bindings and uniforms belong to each context.
+const prewarmedPipelines = new WeakMap<GPUDevice, Map<string, Promise<Pipeline>>>();
+
 const CHUNK_BYTES = 1024 * 1024;
 /** Alpha blending into the supersampled window's UI layer, which keeps premultiplied colour (as ImmediateRenderer's). */
 const UI_BLEND: GPUBlendState = {
@@ -693,7 +696,7 @@ export default class IndexedRenderer {
             depth = s.isEnabled(E.GL_DEPTH_TEST);
         // Meshes first seen as the camera turns often differ only in vertex stride and offsets.
         // Those require distinct pipelines but can share shader code, layouts and texture bindings.
-        const code = indexedShader(s, slots, stages, program, format === 'rgba16float', ui && !blend);
+        const code = indexedShader(s, slots, stages, program, format === 'rgba16float' || format === 'rgba32float', ui && !blend);
         let module = this.modules.get(code);
         if (!module) {
             module = device.createShaderModule({ label: 'gl-indexed', code });
@@ -755,6 +758,8 @@ export default class IndexedRenderer {
         const active = () => generation === this.generation && !gpu.lost;
         this.warming = new Promise<void>(resolve => setTimeout(resolve, 0)).then(async () => {
             if (!active() || typeof gpu.device.createRenderPipelineAsync !== 'function') return;
+            let shared = prewarmedPipelines.get(gpu.device);
+            if (!shared) prewarmedPipelines.set(gpu.device, shared = new Map());
             const materials = new Map<number, ReturnType<typeof loginMaterial>>();
             for (const [geometry, material] of loginPipelinePairs) {
                 if (!active()) return;
@@ -768,15 +773,25 @@ export default class IndexedRenderer {
                 const { variants, slots } = capturedInput(layouts, this.formats);
                 if (state.isEnabled(E.GL_VERTEX_PROGRAM_ARB)) continue;
                 const choice = pipelineChoice(variants, state, stages, this.combinerIds, null, sampleCount, alphaBits);
-                if (choice.pipeline) continue;
-                const block = state.isEnabled(E.GL_LIGHTING) ? this.lit : this.unlit;
+                const key = [geometry, material, sampleCount, Number(alphaBits !== 0)].join('/');
+                if (choice.pipeline) {
+                    if (!shared.has(key)) shared.set(key, Promise.resolve(choice.pipeline));
+                    continue;
+                }
+                let pending = shared.get(key);
                 try {
-                    const prepared = this.prepare(gpu.device, state, slots, stages, block, layouts, sampleCount, alphaBits, null);
-                    const value = await gpu.device.createRenderPipelineAsync(prepared.descriptor);
+                    if (!pending) {
+                        const block = state.isEnabled(E.GL_LIGHTING) ? this.lit : this.unlit;
+                        const { descriptor, textureLayout, inputs } = this.prepare(gpu.device, state, slots, stages, block, layouts, sampleCount, alphaBits, null);
+                        pending = gpu.device.createRenderPipelineAsync(descriptor).then(value => ({ value, textureLayout, inputs }));
+                        shared.set(key, pending);
+                    }
+                    const pipeline = await pending;
                     if (!active()) return;
-                    choice.pipeline ??= { value, textureLayout: prepared.textureLayout, inputs: prepared.inputs };
+                    choice.pipeline ??= pipeline;
                 } catch {
                     // Leave a rejected variant to the normal draw-time creation path.
+                    if (shared.get(key) === pending) shared.delete(key);
                 }
             }
         });
@@ -1190,7 +1205,7 @@ export default class IndexedRenderer {
                 ? this.lastInput
                 : this.resolveVertexInput(gl, gpu, pointers, data, firstByte, count, indexBytes, useElementOffset && elemByteOffset >= 0 ? element : undefined, firstVertex >= 0 ? firstVertex : undefined, baseVertex);
         const slots = input.slots;
-        let variants = ui || target.format === COLOR_FORMAT ? input.variants : variant(input.variants, -128);
+        let variants = ui || target.format === COLOR_FORMAT ? input.variants : variant(input.variants, target.format);
         if (ui) variants = variant(variants, -192);
         else if (!target.hasDepth) variants = variant(variants, -193);
         const sampleCount = ui ? 1 : target.sampleCount,

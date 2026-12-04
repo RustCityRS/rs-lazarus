@@ -3,7 +3,7 @@ import { Clipboard } from './datatransfer/Clipboard';
 import { EventQueue } from './EventQueue';
 import { Image } from './Image';
 import { BufferedImage } from './image/BufferedImage';
-import { decodeYccaJpeg, isYccaJpeg } from './jpeg';
+import { fourComponentJpegSize } from './jpeg';
 import type { Point } from './Point';
 import { cursorImageUrl } from '../../web/canvas-cursor';
 import { ImageDecodeError, ImageWasm, isPng, type WasmImage } from '../../natives/image';
@@ -43,11 +43,21 @@ export class Toolkit {
     // java.awt.Toolkit.createImage([B)Ljava/awt/Image;
     createImage(data: Int8Array | null): Image {
         const img = new Image();
-        if (!data || typeof Blob === 'undefined' || typeof createImageBitmap === 'undefined') {
+        img.width = img.height = -1;
+        if (!data) {
+            img.decodeFailed = true;
             return img;
         }
         const bytes = new Uint8Array(data.buffer, data.byteOffset, data.length);
-        // PNG and JPEG decode at once with libjpeg and zlib (image-decode.wasm), as in Java.
+        // AWT reports the dimensions even when it cannot convert the JPEG. Clients use
+        // MediaTracker's error to select the indexed loading sprites, including their padding.
+        const unsupported = fourComponentJpegSize(bytes);
+        if (unsupported) {
+            img.width = unsupported.width;
+            img.height = unsupported.height;
+            img.decodeFailed = true;
+            return img;
+        }
         const wasm = typeof ImageData === 'undefined' ? null : decodeWithWasm(bytes);
         if (wasm !== null) {
             const idata = new ImageData(new Uint8ClampedArray(wasm.data.buffer), wasm.width, wasm.height);
@@ -55,45 +65,35 @@ export class Toolkit {
             img.height = wasm.height;
             img.imageData = idata;
             img.rgbaBytes = idata.data;
-            img.decodePromise = Promise.resolve();
             return img;
         }
-        // Jagex's YCbCr + alpha JPEGs: a browser would decode them as CMYK (wrong colours).
-        if (isYccaJpeg(bytes)) {
-            const decoded = decodeYccaJpeg(bytes);
-            if (decoded !== null && typeof ImageData !== 'undefined') {
-                const idata = new ImageData(decoded.rgba, decoded.width, decoded.height);
-                img.width = decoded.width;
-                img.height = decoded.height;
-                img.imageData = idata;
-                img.rgbaBytes = idata.data;
-                img.decodePromise = Promise.resolve();
-                return img;
-            }
+        if (typeof Blob === 'undefined' || typeof createImageBitmap === 'undefined') {
+            img.decodeFailed = true;
+            return img;
         }
         const blob = new Blob([bytes.slice()]);
         img.decodePromise = (async () => {
             const bitmap = await createImageBitmap(blob);
-            img.width = bitmap.width;
-            img.height = bitmap.height;
-            const off =
-                typeof OffscreenCanvas !== 'undefined'
-                    ? new OffscreenCanvas(bitmap.width, bitmap.height)
-                    : document.createElement('canvas');
-            off.width = bitmap.width;
-            off.height = bitmap.height;
-            const ctx = off.getContext('2d') as
-                | CanvasRenderingContext2D
-                | OffscreenCanvasRenderingContext2D
-                | null;
-            if (ctx) {
+            try {
+                img.width = bitmap.width;
+                img.height = bitmap.height;
+                const off = typeof OffscreenCanvas !== 'undefined'
+                    ? new OffscreenCanvas(bitmap.width, bitmap.height) : document.createElement('canvas');
+                off.width = bitmap.width;
+                off.height = bitmap.height;
+                const ctx = off.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+                if (!ctx) {
+                    img.decodeFailed = true;
+                    return;
+                }
                 ctx.drawImage(bitmap, 0, 0);
                 const idata = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
                 img.imageData = idata;
                 img.rgbaBytes = idata.data;
+            } finally {
+                bitmap.close();
             }
-            bitmap.close();
-        })();
+        })().catch(() => { img.decodeFailed = true; });
         return img;
     }
 }

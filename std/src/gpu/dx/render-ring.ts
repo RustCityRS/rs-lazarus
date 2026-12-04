@@ -54,6 +54,7 @@ export class RenderWriter extends CommandWriter {
         }
     }
 
+    /** Encodes the jagdx native's scalar slots and snapshots its payload before publishing the record. */
     private writeCall(op: RenderOp, result: number, args: ArrayLike<any>, payload?: Uint8Array, downloadBytes = 0): void {
         const ring = this.ring;
         const size = payload?.length ?? downloadBytes;
@@ -61,20 +62,22 @@ export class RenderWriter extends CommandWriter {
         if (chunks) {
             this.sendChunks(payload);
         }
-        const fields = op.fields;
-        const words = CALL_HEADER + fields.length + (payload && !chunks ? Math.ceil(size / 4) : 0);
+        const header = CALL_HEADER + op.fields.length;
+        const words = header + (payload && !chunks ? Math.ceil(size / 4) : 0);
         const at = this.begin(op.code, words);
         ring.words[at + 2] = result;
         ring.words[at + 3] = size;
-        for (let i = 0; i < fields.length; i++) {
-            const slot = at + CALL_HEADER + i;
-            switch (fields[i]) {
-                case 'F': ring.floats[slot] = args[i + 1]; break;
-                case 'J': case 'I': case 'Z': ring.words[slot] = Number(args[i + 1]); break;
-                // Array, address and struct parameters are carried in the payload.
-            }
+        const start = at + CALL_HEADER;
+        const integers = op.wordFields, floats = op.floatFields;
+        for (let i = 0; i < integers.length; i++) {
+            const field = integers[i];
+            ring.words[start + field] = Number(args[field + 1]);
         }
-        if (payload && !chunks) ring.bytes.set(payload, (at + CALL_HEADER + fields.length) * 4);
+        for (let i = 0; i < floats.length; i++) {
+            const field = floats[i];
+            ring.floats[start + field] = args[field + 1];
+        }
+        if (payload && !chunks) ring.bytes.set(payload, (at + header) * 4);
         this.finish(words);
     }
 

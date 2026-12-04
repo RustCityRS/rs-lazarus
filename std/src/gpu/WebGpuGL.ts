@@ -25,7 +25,7 @@ import { glLogicalBoxToRect } from './SurfaceTargets';
 import type SurfaceTargets from './SurfaceTargets';
 import { transferPixels } from './PixelTransfer';
 import { captureSprite } from './SpriteCapture';
-import { baseFormat, bytesPerTexel, isFloatFormat, componentCount, convertPixels, cubeFaceIndex, isCubeFace, type LevelImage, TextureObject, unpackImage, unpackRgba16f } from './TextureObject';
+import { baseFormat, bytesPerTexel, isFloatFormat, componentCount, convertPixels, cubeFaceIndex, isCubeFace, type LevelImage, TextureObject, unpackImage, unpackFloatRgba } from './TextureObject';
 
 // WebGpuGL: the GL 1.3/2.1 compatibility-profile WebGPU driver backing the hardware toolkits (530 JOGL, 647 jaggl/jagdx).
 // Implements the GL interface of GlTypes.ts on WebGPU; it never makes draw decisions of its own and executes
@@ -444,6 +444,8 @@ export default class WebGpuGL implements GL {
         for (const t of this.textures.values()) t.destroy(retire);
         for (const t of this.defaultTextures.values()) t.destroy(retire);
         for (const b of this.buffers.values()) b.destroy(retire);
+        for (const fbo of this.framebuffers.values()) fbo.destroy(host?.gpu ?? null);
+        for (const rb of this.renderbuffers.values()) rb.destroy(host?.gpu ?? null);
         this.bufferList.length = 0;
         this.boundArrayBuffer = null;
         this.boundElementBuffer = null;
@@ -1833,7 +1835,7 @@ export default class WebGpuGL implements GL {
         if (pname === E.GL_TEXTURE_WIDTH) return img.width;
         if (pname === E.GL_TEXTURE_HEIGHT) return img.height;
         if (pname === E.GL_TEXTURE_DEPTH) return img.depth;
-        if (pname === E.GL_TEXTURE_INTERNAL_FORMAT) return img.internalFormat;
+        if (pname === E.GL_TEXTURE_INTERNAL_FORMAT) return img.requestedFormat ?? img.internalFormat;
         if (pname === E.GL_TEXTURE_BORDER) return img.border;
         if (pname === E.GL_TEXTURE_COMPRESSED) return Number(s3tcBlockBytes(img.internalFormat) !== 0);
         if (pname === E.GL_TEXTURE_COMPRESSED_IMAGE_SIZE) {
@@ -2482,6 +2484,13 @@ export default class WebGpuGL implements GL {
         this.emit(() => this.setBoundImage(cube ? E.GL_TEXTURE_CUBE_MAP : E.GL_TEXTURE_2D, cube ? cubeFaceIndex(target) : 0, level, image));
     }
 
+    /** GL_ARB_texture_float storage usable for linear sampling and framebuffer blending on this device. */
+    private textureStorageFormat(format: number): number {
+        if (format !== E.GL_RGBA32F_ARB) return format;
+        const features = this.host?.gpu.device.features;
+        return features?.has('float32-filterable') && features.has('float32-blendable') ? format : E.GL_RGBA16F;
+    }
+
     // A non-proxy image specification. The client bytes are unpacked now (pixel store current at the call), so a
     // compiled glTexImage keeps the image as it was when compiled, as GL does.
     private texImage(target: number, level: number, internalformat: number, width: number, height: number, depth: number, border: number, format: number, type: number, pixels: Buffer | null): void {
@@ -2510,9 +2519,10 @@ export default class WebGpuGL implements GL {
                 if (this.boundTexture(E.GL_TEXTURE_2D).updateResident2D(this.host.gpu, width, height, internalformat, stride, source)) return;
             }
         }
+        const storage = this.textureStorageFormat(internalformat);
         let data: Uint8Array<ArrayBuffer>;
         if (hdr) {
-            data = unpackRgba16f(source, width, height, depth, unpack, type);
+            data = unpackFloatRgba(source, width, height, depth, unpack, type, storage);
         } else if (source === null) {
             data = new Uint8Array(width * height * depth * bytesPerTexel(base, internalformat));
             if (base === E.GL_RGB) {
@@ -2521,7 +2531,7 @@ export default class WebGpuGL implements GL {
         } else {
             data = convertPixels(unpackImage(source, width, height, depth, components, unpack), format, base);
         }
-        const image: LevelImage = { width, height, depth, border, internalFormat: internalformat, base, data };
+        const image: LevelImage = { width, height, depth, border, internalFormat: storage, requestedFormat: storage === internalformat ? undefined : internalformat, base, data };
         const objTarget: TextureTarget = isCubeFace(target) ? E.GL_TEXTURE_CUBE_MAP : (target as TextureTarget);
         const face = isCubeFace(target) ? cubeFaceIndex(target) : 0;
         if (this.compiling === null) {
@@ -3055,7 +3065,7 @@ export default class WebGpuGL implements GL {
                 const width = Math.max(1, base.width >> level),
                     height = Math.max(1, base.height >> level),
                     depth = is3d ? Math.max(1, base.depth >> level) : 1;
-                texture.setImage(face, level, { width, height, depth, border: 0, internalFormat: base.internalFormat, base: base.base, data: new Uint8Array(width * height * depth * texel) });
+                texture.setImage(face, level, { width, height, depth, border: 0, internalFormat: base.internalFormat, requestedFormat: base.requestedFormat, base: base.base, data: new Uint8Array(width * height * depth * texel) });
             }
         }
         const gpu = this.requireHost().gpu;
@@ -3076,10 +3086,11 @@ export default class WebGpuGL implements GL {
                 this.state.setError(E.GL_INVALID_VALUE);
                 return;
             }
-            const data = new Uint8Array(width * height * bytesPerTexel(base, internalformat));
+            const storage = this.textureStorageFormat(internalformat);
+            const data = new Uint8Array(width * height * bytesPerTexel(base, storage));
             const objTarget: TextureTarget = isCubeFace(target) ? E.GL_TEXTURE_CUBE_MAP : (target as TextureTarget);
             const face = isCubeFace(target) ? cubeFaceIndex(target) : 0;
-            this.setBoundImage(objTarget, face, level, { width, height, depth: 1, border, internalFormat: internalformat, base, data });
+            this.setBoundImage(objTarget, face, level, { width, height, depth: 1, border, internalFormat: storage, requestedFormat: storage === internalformat ? undefined : internalformat, base, data });
             this.copyWindow(objTarget, face, level, 0, 0, x, y, width, height);
         });
     }
@@ -3256,8 +3267,9 @@ export default class WebGpuGL implements GL {
             if (scalarBytes > 1 && !hdr) return this.state.setError(E.GL_INVALID_OPERATION);
             // Matching formats already have the GPU layout, except GL_RGB which uses opaque RGBA storage.
             const converted = format === base && base !== E.GL_RGB ? packed : convertPixels(new Uint8Array(packed), format, base);
-            const texels = hdr && type !== E.GL_HALF_FLOAT
-                ? unpackRgba16f(converted, width, height, depth, { alignment: 1, rowLength: 0, skipRows: 0, skipPixels: 0 }, type) : converted;
+            const nativeType = image.internalFormat === E.GL_RGBA32F_ARB ? E.GL_FLOAT : E.GL_HALF_FLOAT;
+            const texels = hdr && type !== nativeType
+                ? unpackFloatRgba(converted, width, height, depth, { alignment: 1, rowLength: 0, skipRows: 0, skipPixels: 0 }, type, image.internalFormat) : converted;
             const error = texture.subImage(this.host?.gpu ?? null, face, level, x, y, z, width, height, depth, texels);
             if (error !== 0) this.state.setError(error);
         };

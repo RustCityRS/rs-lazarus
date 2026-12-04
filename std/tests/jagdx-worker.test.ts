@@ -47,6 +47,41 @@ test('jagdx handle commands link to the existing natives and distinguish address
     expect(typeof jagdxNative('jagdx/IDirect3DDevice', 'SetStreamSource', '(ILjagdx/IDirect3DVertexBuffer;II)I')).toBe('function');
 });
 
+test('jagdx encodes every native layout at the positions consumed by worker replay', () => {
+    const ring = new RenderRing(), writer = new RenderWriter(ring);
+    const payload = Uint8Array.of(0xff, 0, 7);
+    const indirect = { valueOf() { throw new Error('payload argument coerced to a word'); } };
+    for (const op of renderOps) {
+        const args = op.fields.map((field, i) => {
+            switch (field) {
+                case 'J': return 0x40000000n + BigInt(i);
+                case 'I': return -127 - i;
+                case 'Z': return true;
+                case 'F': return -0.25 - i;
+                default: return indirect;
+            }
+        });
+        writer.send(op, 0, [null, ...args], payload);
+    }
+    writer.flush();
+    let calls = 0;
+    ring.drain((code, at) => {
+        const op = renderOps[calls++];
+        expect(code).toBe(op.code);
+        for (const [i, field] of op.fields.entries()) {
+            const slot = at + 4 + i;
+            if (field === 'J') expect(ring.words[slot]).toBe(0x40000000 + i);
+            if (field === 'I') expect(ring.words[slot]).toBe(-127 - i);
+            if (field === 'Z') expect(ring.words[slot]).toBe(1);
+            if (field === 'F') expect(ring.floats[slot]).toBe(-0.25 - i);
+        }
+        const start = (at + 4 + op.fields.length) * 4;
+        expect(ring.bytes.subarray(start, start + payload.length)).toEqual(payload);
+        return false;
+    });
+    expect(calls).toBe(renderOps.length);
+});
+
 test('both jagdx shader constant ABIs snapshot the same register bits before worker replay', () => {
     const ring = new RenderRing(new SharedArrayBuffer(1024 + 512));
     const writer = new RenderWriter(ring), reply = new SharedArrayBuffer(64);

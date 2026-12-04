@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
+import { FramebufferObject, RenderbufferObject } from '../src/gpu/FramebufferObject';
 import { DIRECT3D_VERTEX_CONSTANT_BASE, direct3DProgram, translateDirect3DShader } from '../src/gpu/dx/Direct3DShader';
 import { GLX as GL } from '../src/gpu/GlEnums';
 import GpuDevice from '../src/gpu/GpuDevice';
@@ -7,10 +8,12 @@ import IndexedRenderer from '../src/gpu/IndexedRenderer';
 import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
 import { PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
 import WebGpuGL from '../src/gpu/WebGpuGL';
+import { WebGpuContext, WebGpuDrawable, WebGpuDrawableFactory } from '../src/gpu/WebGpuDrawableFactory';
 import ByteBuffer from '../src/java/nio/ByteBuffer';
 import { JniMethod, jniLoadFile } from '../src/jvm/jni';
 import { JaclibLibrary } from '../src/natives/jaclib';
 import { JagdxLibrary } from '../src/natives/jagdx';
+import Direct3DDevice from '../src/natives/jagdx/Direct3DDevice';
 import type { DeclarationResource, LightStruct } from '../src/natives/jagdx/resources';
 import * as memory from '../src/natives/memory';
 import { peerObject } from '../src/natives/peers';
@@ -262,4 +265,60 @@ test('742 half-float render textures retain signed HDR values across an upload a
     const bytes = new Uint8Array(16);
     gl.glGetTexImage(target, 0, GL.GL_RGBA, GL.GL_HALF_FLOAT, bytes);
     expect(Array.from(new Uint16Array(bytes.buffer))).toEqual([0x3c00, 0, 0, 0x3c00, ...half]);
+});
+
+test('jagdx uploads and downloads emissive A32B32G32R32F material rows at the caller pitch', () => {
+    const surface = { width: 2, height: 2 };
+    for (const nativeFloat of [true, false]) {
+        const device = { lost: new Promise(() => {}), features: new Set(nativeFloat ? ['float32-filterable', 'float32-blendable'] : []) };
+        const gpu = new GpuDevice(device as unknown as GPUDevice, 'bgra8unorm');
+        const drawable = new WebGpuDrawableFactory(FALLBACK_CAPS_PROFILE, { device: gpu }).getGLDrawable(surface, null, null) as WebGpuDrawable;
+        const context = drawable.createContext(null) as WebGpuContext;
+        const gl = context.driver();
+        gl.attach({ gpu, alphaBits: 8, targets: () => drawable.targets(gpu), front() { throw new Error('unexpected present'); } });
+        const d3d = new Direct3DDevice(drawable, context, gl);
+        const address = memory.allocate(48);
+        try {
+            const texture = d3d.createTexture('2d', 1, 2, 1, 1, 0, 116);
+            expect(texture).not.toBeNull();
+            const bytes = memory.view(address, 48);
+            const floats = new Float32Array(bytes.buffer, bytes.byteOffset, 12);
+            floats.set([4.0001, -2, 0.5, 1], 0);
+            floats.set([3, -1, 0.25, 1], 6);
+            expect(d3d.transferTexture(texture!, true, 0, 0, 0, 0, 0, 1, 2, 1, 24, address)).toBe(0);
+            bytes.fill(0xa5);
+            expect(d3d.transferTexture(texture!, false, 0, 0, 0, 0, 0, 1, 2, 1, 24, address)).toBe(0);
+            expect(Array.from(floats.subarray(0, 4))).toEqual([nativeFloat ? Math.fround(4.0001) : 4, -2, 0.5, 1]);
+            expect(Array.from(floats.subarray(6, 10))).toEqual([3, -1, 0.25, 1]);
+            expect(bytes.subarray(16, 24).every(b => b === 0xa5)).toBe(true);
+            expect(gl.texLevelParameter(GL.GL_TEXTURE_2D, 0, GL.GL_TEXTURE_INTERNAL_FORMAT)).toBe(GL.GL_RGBA32F_ARB);
+        } finally {
+            memory.free(address);
+            d3d.dispose();
+        }
+    }
+});
+
+test('destroying a drawable releases framebuffer storage still owned by its context exactly once', () => {
+    const drawable = new WebGpuDrawableFactory(FALLBACK_CAPS_PROFILE).getGLDrawable({ width: 8, height: 8 }, null, null);
+    const context = drawable.createContext(null) as WebGpuContext;
+    const gl = context.driver();
+    const frames = new Int32Array(2), buffers = new Int32Array(2);
+    const destroyFrame = spyOn(FramebufferObject.prototype, 'destroy');
+    const destroyBuffer = spyOn(RenderbufferObject.prototype, 'destroy');
+    try {
+        gl.glGenFramebuffersEXT(2, frames, 0);
+        gl.glGenRenderbuffersEXT(2, buffers, 0);
+        gl.glDeleteFramebuffersEXT(1, frames, 0);
+        gl.glDeleteRenderbuffersEXT(1, buffers, 0);
+        expect(destroyFrame).toHaveBeenCalledTimes(1);
+        expect(destroyBuffer).toHaveBeenCalledTimes(1);
+        context.destroy();
+        context.destroy();
+        expect(destroyFrame).toHaveBeenCalledTimes(2);
+        expect(destroyBuffer).toHaveBeenCalledTimes(2);
+    } finally {
+        destroyFrame.mockRestore();
+        destroyBuffer.mockRestore();
+    }
 });

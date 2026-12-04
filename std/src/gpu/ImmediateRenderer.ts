@@ -472,7 +472,8 @@ export default class ImmediateRenderer {
         signature[18] = blending && state.blendDstAlpha;
         signature[5] = useUiLayer ? 'ui' : targets.hasDepth ? depthCompare : 'color';
         signature[6] = useUiLayer ? false : depthWrite;
-        signature[7] = sampleCount + (targetFormat === COLOR_FORMAT ? 0 : 8);
+        signature[7] = sampleCount;
+        signature[19] = targetFormat;
         signature[8] = (useUiLayer ? 8 : targets.alphaBits) * 16 + state.colorMask;
         signature[9] = alpha;
         signature[10] = alpha === E.GL_NEVER || alpha === E.GL_ALWAYS ? 0 : state.alphaRef;
@@ -508,7 +509,7 @@ export default class ImmediateRenderer {
                 let layoutKey = '';
                 for (let i = 0; i < stageCount; i++) layoutKey += stages[i].unit + (stages[i].dimension ?? '2d');
                 const opaqueUi = useUiLayer && !blending;
-                const code = program !== null ? glslImmediateShader(test => program.fragmentShader(test), alpha, state.alphaRef) : immediateShader(stages, alpha, state.alphaRef, targetFormat === 'rgba16float', opaqueUi);
+                const code = program !== null ? glslImmediateShader(test => program.fragmentShader(test), alpha, state.alphaRef) : immediateShader(stages, alpha, state.alphaRef, targetFormat === 'rgba16float' || targetFormat === 'rgba32float', opaqueUi);
                 const module = gpu.device.createShaderModule({ label: program !== null ? 'gl-immediate-glsl' : 'gl-immediate', code });
                 const colorBlend: GPUBlendComponent = { srcFactor: blendFactors[state.blendSrc], dstFactor: blendFactors[state.blendDst], operation: 'add' };
                 const blendState: GPUBlendState | undefined = blending

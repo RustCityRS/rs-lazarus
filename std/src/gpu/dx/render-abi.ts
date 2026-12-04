@@ -18,6 +18,9 @@ export interface RenderOp {
     readonly descriptor: string;
     /** J is a COM handle. A is a native address whose bytes travel with the call. */
     readonly fields: readonly string[];
+    /** Inline scalar positions in the jagdx record. Arrays, structs and addresses use the payload. */
+    readonly wordFields: readonly number[];
+    readonly floatFields: readonly number[];
     readonly binding?: DeviceBinding;
     readonly download: boolean;
     readonly geometryUpload: boolean;
@@ -37,7 +40,10 @@ function method(owner: string, signature: string, peerFields?: string[]): Render
     if (name === 'CreateVertexDeclaration') fields[1] = 'A';
     const geometryUpload = name === 'Upload' && (owner === 'IDirect3DVertexBuffer' || owner === 'IDirect3DIndexBuffer');
     const binding = owner === 'IDirect3DDevice' ? deviceBindings[name] : undefined;
-    const op = { code: renderOps.length + 4, owner: 'jagdx/' + owner, name, descriptor, fields, binding, download: name === 'Download', geometryUpload };
+    const wordFields = fields.flatMap((f, i) => f === 'J' || f === 'I' || f === 'Z' ? [i] : []);
+    const floatFields = fields.flatMap((f, i) => f === 'F' ? [i] : []);
+    const op = { code: renderOps.length + 4, owner: 'jagdx/' + owner, name, descriptor, fields, wordFields, floatFields,
+        binding, download: name === 'Download', geometryUpload };
     renderOps.push(op);
     return op;
 }

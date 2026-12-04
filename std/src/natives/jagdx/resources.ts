@@ -41,6 +41,7 @@ const TEXTURE_FORMATS = new Map<number, TextureFormat>([
     [21, { d3d: 21, bytes: 4, internal: GL_RGBA, format: GL_BGRA }],
     [22, { d3d: 22, bytes: 4, internal: GL_RGB, format: GL_BGRA }],
     [113, { d3d: 113, bytes: 8, internal: 0x881a, format: GL_RGBA, type: 0x140b }], // A16B16G16R16F
+    [116, { d3d: 116, bytes: 16, internal: 0x8814, format: GL_RGBA, type: 0x1406 }], // A32B32G32R32F
     [28, { d3d: 28, bytes: 1, internal: GL_ALPHA, format: GL_ALPHA }],
     [50, { d3d: 50, bytes: 1, internal: GL_LUMINANCE, format: GL_LUMINANCE }],
     [51, { d3d: 51, bytes: 2, internal: GL_LUMINANCE_ALPHA, format: GL_LUMINANCE_ALPHA }],

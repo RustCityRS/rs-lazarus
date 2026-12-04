@@ -47,7 +47,8 @@ export function packTextureImage(img: Omit<LevelImage, 'data'>, data: Uint8Array
             let dst = start + z * slice + y * stride;
             for (let x = 0; x < img.width; x++, src += srcBytes, dst += pixel) {
                 if (floats) {
-                    for (let c = 0; c < 4; c++) rgba[c] = floats.getFloat16(src + 2 * c, true);
+                    for (let c = 0; c < 4; c++) rgba[c] = img.internalFormat === E.GL_RGBA32F_ARB
+                        ? floats.getFloat32(src + 4 * c, true) : floats.getFloat16(src + 2 * c, true);
                 } else {
                     const rgb = img.base === E.GL_RGB || img.base === E.GL_RGBA;
                     rgba[0] = img.base === E.GL_ALPHA ? 0 : data[src] / 255;

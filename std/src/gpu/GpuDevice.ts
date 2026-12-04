@@ -158,7 +158,9 @@ export default class GpuDevice {
         if (gpu === null || gpu === undefined) return null;
         const adapter = await gpu.requestAdapter(options);
         if (adapter === null) return null;
-        const device = await adapter.requestDevice();
+        // GL float textures can be filtered and attached to a framebuffer with blending enabled.
+        const floatFeatures: GPUFeatureName[] = ['float32-filterable', 'float32-blendable'];
+        const device = await adapter.requestDevice({ requiredFeatures: floatFeatures.every(f => adapter.features.has(f)) ? floatFeatures : [] });
         let format: GPUTextureFormat = 'bgra8unorm';
         try {
             format = gpu.getPreferredCanvasFormat();

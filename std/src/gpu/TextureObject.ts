@@ -26,7 +26,8 @@ export interface LevelImage {
     readonly height: number;
     readonly depth: number;
     readonly border: number;
-    readonly internalFormat: number; // as passed
+    readonly internalFormat: number; // storage format
+    readonly requestedFormat?: number; // GL_TEXTURE_INTERNAL_FORMAT when the device uses a fallback
     readonly base: BaseFormat;
     readonly data: Uint8Array<ArrayBuffer>; // tightly packed GPU texels (bytesPerTexel(base, internalFormat) bytes per texel)
 }
@@ -80,21 +81,22 @@ export function componentCount(format: number): number {
     }
 }
 
-// GL_ARB_texture_float's 32-bit format is stored at half precision: WebGPU filters and blends rgba32float only with
-// optional features.
+// GL_ARB_texture_float sized RGBA formats.
 export function isFloatFormat(internalFormat: number): boolean {
     return internalFormat === E.GL_RGBA16F || internalFormat === E.GL_RGBA32F_ARB;
 }
 
 export function bytesPerTexel(base: BaseFormat, internalFormat: number = base): number {
-    if (isFloatFormat(internalFormat)) return 8;
+    if (internalFormat === E.GL_RGBA32F_ARB) return 16;
+    if (internalFormat === E.GL_RGBA16F) return 8;
     if (base === E.GL_RGBA || base === E.GL_RGB) return 4;
     if (base === E.GL_LUMINANCE_ALPHA) return 2;
     return 1;
 }
 
 export function gpuFormat(base: BaseFormat, internalFormat: number = base): GPUTextureFormat {
-    if (isFloatFormat(internalFormat)) return 'rgba16float';
+    if (internalFormat === E.GL_RGBA32F_ARB) return 'rgba32float';
+    if (internalFormat === E.GL_RGBA16F) return 'rgba16float';
     if (base === E.GL_RGBA || base === E.GL_RGB) return 'rgba8unorm';
     if (base === E.GL_LUMINANCE_ALPHA) return 'rg8unorm';
     return 'r8unorm';
@@ -136,6 +138,20 @@ export function unpackImage(src: Uint8Array, width: number, height: number, dept
         }
     }
     return out;
+}
+
+/** GL_ARB_texture_float RGBA storage for glTexImage and glTexSubImage. */
+export function unpackFloatRgba(src: Uint8Array | null, width: number, height: number, depth: number, unpack: UnpackState, type: number, internalFormat: number): Uint8Array<ArrayBuffer> {
+    if (internalFormat === E.GL_RGBA16F) return unpackRgba16f(src, width, height, depth, unpack, type);
+    if (src !== null && type === E.GL_FLOAT) return unpackImage(src, width, height, depth, 16, unpack);
+    const values = new Float32Array(width * height * depth * 4);
+    if (src !== null) {
+        const half = type === E.GL_HALF_FLOAT;
+        const data = unpackImage(src, width, height, depth, half ? 8 : 4, unpack, true);
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        for (let i = 0; i < values.length; i++) values[i] = half ? view.getFloat16(i * 2, true) : data[i] / 255;
+    }
+    return new Uint8Array(values.buffer);
 }
 
 // GL_ARB_texture_float and GL_ARB_half_float_pixel: preserve half-float uploads and convert other RGBA inputs.
@@ -445,7 +461,7 @@ export class TextureObject {
             h = Math.max(1, h >> 1);
             d = Math.max(1, d >> 1);
             const img = levels.get(n);
-            if (img === undefined || img.width !== w || img.height !== h || img.depth !== d || img.internalFormat !== base.internalFormat || img.border !== base.border) break;
+            if (img === undefined || img.width !== w || img.height !== h || img.depth !== d || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) break;
             n++;
         }
         return n;
@@ -463,7 +479,7 @@ export class TextureObject {
         const needed = isMipmapFilter(this.minFilter) ? TextureObject.chainLength(base.width, base.height, base.depth) : 1;
         for (let face = 0; face < this.images.length; face++) {
             const img = face === 0 ? base : this.images[face].get(0);
-            if (img === undefined || img.width !== base.width || img.height !== base.height || img.internalFormat !== base.internalFormat || img.border !== base.border) return false;
+            if (img === undefined || img.width !== base.width || img.height !== base.height || img.internalFormat !== base.internalFormat || img.requestedFormat !== base.requestedFormat || img.border !== base.border) return false;
             if (this.target === E.GL_TEXTURE_CUBE_MAP && img.width !== img.height) return false;
             if (this.consistentLevels(face) < needed) return false;
         }

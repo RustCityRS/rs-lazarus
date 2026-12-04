@@ -15,7 +15,7 @@ export class MediaTracker {
 
     // java.awt.MediaTracker.isErrorAny()Z
     isErrorAny(): boolean {
-        return false;
+        return this.images.some(image => image.decodeFailed);
     }
 
     // java.awt.MediaTracker.waitForAll()V
