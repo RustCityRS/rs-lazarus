@@ -7836,6 +7836,7 @@ fn emit_class(
                 inline_decl_temps: HashSet::new(),
                 declared_inline_temps: HashSet::new(),
                 non_null_elem_arrays: HashSet::new(),
+                stored_arrays: HashSet::new(),
                 used_stack_regs: BTreeSet::new(),
                 stack_reg_alias: HashMap::new(),
                 ex_reg_read_outside_catches: false,
@@ -9243,6 +9244,8 @@ struct MethodEmitCtx<'a> {
     declared_inline_temps: HashSet<u32>,
     /// Single-def local object arrays unconditionally populated with non-null elements in a `for` loop.
     non_null_elem_arrays: HashSet<LocalVar>,
+    /// Locals some array store writes an element into.
+    stored_arrays: HashSet<LocalVar>,
     /// Stack registers referenced anywhere in the structured method body.
     used_stack_regs: BTreeSet<StackReg>,
     /// Stack registers read under another name: a catch body's exception register reads as the
@@ -10065,6 +10068,7 @@ impl<'a> MethodEmitCtx<'a> {
                 .collect();
             self.scope = scope::analyze(structured, &candidates, &unassigned);
             self.inline_decl_temps = find_inline_temps(structured);
+            self.stored_arrays = stored_arrays(structured);
             self.non_null_elem_arrays = find_non_null_elem_local_arrays(
                 structured,
                 self.non_null_sigs,
@@ -11519,6 +11523,16 @@ impl<'a> MethodEmitCtx<'a> {
                         );
                         let ts_ty = self.place_ts(place.clone(), &target_ty, ts_ty);
                         format!("(null as {ts_ty})")
+                    } else if let IrExpr::ArrayInit { elem, elements } = value
+                        && !needs_annot
+                        && matches!(elem, ArrayElemType::Ref(_) | ArrayElemType::Array(_))
+                        && elements.iter().any(|e| !matches!(e, IrExpr::Null))
+                        && !self.stored_arrays.contains(dst)
+                    {
+                        // `[a, b]` without `as Array<T>`: TypeScript types it from its elements,
+                        // which suits every use but a store of some other element into it
+                        let v = self.emit_array_init(elem, elements)?;
+                        self.place_value(&place, value, v)
                     } else {
                         let v = if needs_annot {
                             self.emit_contextual_expr(value, &target_ty)?
@@ -13482,6 +13496,12 @@ impl<'a> MethodEmitCtx<'a> {
         {
             return self.emit_array_init(elem, elements);
         }
+        // anything is assignable to `unknown`: `[a, b]` needs no `as Array<T>` there
+        if let (IrExpr::ArrayInit { elem, elements }, IrType::Ref(cls)) = (expr, target)
+            && cls == "java/lang/Object"
+        {
+            return self.emit_array_init(elem, elements);
+        }
         self.emit_expr_as_ir_type(expr, target)
     }
 
@@ -14623,6 +14643,64 @@ fn expr_is_statically_nn(
         }
         _ => false,
     }
+}
+
+/// Locals an array store writes an element into.
+fn stored_arrays(stmts: &[StructuredStmt]) -> HashSet<LocalVar> {
+    fn ir(st: &IrStmt, out: &mut HashSet<LocalVar>) {
+        if let IrStmt::ArrayStore {
+            array: IrExpr::Local(lv, _),
+            ..
+        } = st
+        {
+            out.insert(*lv);
+        }
+    }
+    fn walk(stmts: &[StructuredStmt], out: &mut HashSet<LocalVar>) {
+        for s in stmts {
+            match s {
+                StructuredStmt::Ir(st) => ir(st, out),
+                StructuredStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    walk(then_body, out);
+                    walk(else_body, out);
+                }
+                StructuredStmt::For {
+                    init, step, body, ..
+                } => {
+                    for st in init.iter().chain(step) {
+                        ir(st, out);
+                    }
+                    walk(body, out);
+                }
+                StructuredStmt::While { body, .. }
+                | StructuredStmt::DoWhile { body, .. }
+                | StructuredStmt::Loop { body } => walk(body, out),
+                StructuredStmt::Labeled { body, .. } => {
+                    walk(std::slice::from_ref(body.as_ref()), out)
+                }
+                StructuredStmt::Switch { cases, default, .. } => {
+                    for (_, b) in cases {
+                        walk(b, out);
+                    }
+                    walk(default, out);
+                }
+                StructuredStmt::TryCatch { try_body, catches } => {
+                    walk(try_body, out);
+                    for c in catches {
+                        walk(&c.body, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    walk(stmts, &mut out);
+    out
 }
 
 fn collect_nullable_array_stores(
