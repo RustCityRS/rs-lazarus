@@ -7833,6 +7833,7 @@ fn emit_class(
                 temp_types: BTreeMap::new(),
                 non_null: NonNullState::default(),
                 scope: scope::Scoping::default(),
+                tail_returns: HashSet::new(),
                 inline_decl_temps: HashSet::new(),
                 declared_inline_temps: HashSet::new(),
                 non_null_elem_arrays: HashSet::new(),
@@ -9239,6 +9240,8 @@ struct MethodEmitCtx<'a> {
     non_null: NonNullState,
     /// Non-param locals declared where they are assigned, not at the top of the method.
     scope: scope::Scoping,
+    /// The `return;`s left unwritten: see [`returns_at_the_end`].
+    tail_returns: HashSet<*const StructuredStmt>,
     /// Single-def temps declared inline at assignment (`const $tN = ...;`).
     inline_decl_temps: HashSet<u32>,
     declared_inline_temps: HashSet<u32>,
@@ -10067,6 +10070,8 @@ impl<'a> MethodEmitCtx<'a> {
                 })
                 .collect();
             self.scope = scope::analyze(structured, &candidates, &unassigned);
+            self.tail_returns = HashSet::new();
+            returns_at_the_end(structured, &mut self.tail_returns);
             self.inline_decl_temps = find_inline_temps(structured);
             self.stored_arrays = stored_arrays(structured);
             self.non_null_elem_arrays = find_non_null_elem_local_arrays(
@@ -10354,6 +10359,9 @@ impl<'a> MethodEmitCtx<'a> {
         indent: usize,
         out: &mut String,
     ) -> Result<()> {
+        if self.tail_returns.contains(&(st as *const _)) {
+            return Ok(());
+        }
         let pad = "    ".repeat(indent);
         // locals assigned on every path through this statement before any later use reads them
         for lv in self.scope.bare_before(st).to_vec() {
@@ -10991,6 +10999,14 @@ impl<'a> MethodEmitCtx<'a> {
         }
     }
 
+    /// `body` without a closing `return;` left unwritten (`tail_returns`).
+    fn shown<'b>(&self, body: &'b [StructuredStmt]) -> &'b [StructuredStmt] {
+        match body {
+            [rest @ .., last] if self.tail_returns.contains(&(last as *const _)) => rest,
+            all => all,
+        }
+    }
+
     fn emit_try_catch(
         &mut self,
         try_body: &[StructuredStmt],
@@ -11040,7 +11056,7 @@ impl<'a> MethodEmitCtx<'a> {
         {
             let body = strip_discarded_ex_stmt(&catches[0].body, ex_reg);
             let ex_live_after = shared_exception && !stmts_always_exit(body);
-            if body.is_empty() && !ex_live_after {
+            if self.shown(body).is_empty() && !ex_live_after {
                 if self.tracks_fiber {
                     self.imports.use_jvm_val("ObjectOps");
                     let _ = writeln!(out, "{pad}}} catch {{");
@@ -11105,12 +11121,12 @@ impl<'a> MethodEmitCtx<'a> {
             self.imports.use_jvm_val("ObjectOps");
             let _ = writeln!(out, "{pad}    ObjectOps.setFiber($fiber);");
         }
-        // Typed catches that all do nothing: rethrow what none of them takes.
-        if !shared_exception
-            && catches
-                .iter()
-                .all(|c| strip_discarded_ex_stmt(&c.body, ex_reg).is_empty())
-        {
+        // Typed catches that all do nothing: rethrow what none of them takes. (One that only
+        // returns leaves no exception for a later read of the shared register.)
+        if catches.iter().all(|c| {
+            let body = strip_discarded_ex_stmt(&c.body, ex_reg);
+            self.shown(body).is_empty() && (!shared_exception || stmts_always_exit(body))
+        }) {
             let conds: Vec<String> = catches
                 .iter()
                 .map(|c| self.emit_catch_match(c.catch_type.as_deref()))
@@ -13814,6 +13830,49 @@ impl<'a> MethodEmitCtx<'a> {
     }
 }
 
+/// The bare `return;`s that only leave where the method ends anyway, which the emitter leaves
+/// out as it does the method's own closing `return;`: the last statement of a `try`, a `catch`
+/// or an `if` arm that is itself the last thing the method does (`try { ... } catch (e) {
+/// log(); return; }`). Not in a `finally`, where `return;` also drops the exception in flight,
+/// and not where it is all an `if` arm holds. The statements keep them, so what reads them
+/// still sees a body that leaves (a caught exception is not live after such a `catch`).
+fn returns_at_the_end(stmts: &[StructuredStmt], out: &mut HashSet<*const StructuredStmt>) {
+    fn ending(body: &[StructuredStmt], keep_alone: bool, out: &mut HashSet<*const StructuredStmt>) {
+        if let Some(last @ StructuredStmt::Return(None)) = body.last()
+            && !(keep_alone && body.len() == 1)
+        {
+            out.insert(last);
+        }
+        returns_at_the_end(body, out);
+    }
+    let Some(last) = stmts
+        .iter()
+        .rev()
+        .find(|s| !matches!(s, StructuredStmt::Return(None)))
+    else {
+        return;
+    };
+    match last {
+        StructuredStmt::TryCatch { try_body, catches } => {
+            ending(try_body, false, out);
+            for c in catches {
+                if c.catch_type.as_deref() != Some(lazarus_cfg::FINALLY_CATCH) {
+                    ending(&c.body, false, out);
+                }
+            }
+        }
+        StructuredStmt::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            ending(then_body, true, out);
+            ending(else_body, true, out);
+        }
+        _ => {}
+    }
+}
+
 /// The counter and amount of a `for` step `i = (i + 32) | 0` whose test bounds `i` on the side it
 /// moves (`i <= 384`, `i < n`; `i >= 0` going down): the step is written `i += 32`, without
 /// `| 0`, as a `+ 1` step is written `i++`. A constant bound must leave room for the last step.
@@ -16372,6 +16431,124 @@ mod step_tests {
                 step(BinOp::IAdd, 32)
             ),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod tail_return_tests {
+    use super::*;
+
+    fn work(slot: u16) -> StructuredStmt {
+        StructuredStmt::Ir(IrStmt::AssignLocal {
+            dst: LocalVar {
+                slot,
+                bucket: TypeBucket::Int,
+            },
+            value: IrExpr::IntConst(1),
+        })
+    }
+
+    fn attempt(
+        try_body: Vec<StructuredStmt>,
+        catch_type: Option<&str>,
+        handler: Vec<StructuredStmt>,
+    ) -> StructuredStmt {
+        StructuredStmt::TryCatch {
+            try_body,
+            catches: vec![StructuredCatch {
+                catch_type: catch_type.map(str::to_string),
+                body: handler,
+            }],
+        }
+    }
+
+    /// The statement paths (`t` try body, `c` catch, `i`/`e` if arms, numbers for positions)
+    /// of the returns left unwritten.
+    fn unwritten(stmts: &[StructuredStmt]) -> Vec<String> {
+        let mut set = HashSet::new();
+        returns_at_the_end(stmts, &mut set);
+        let mut found = Vec::new();
+        fn walk(
+            stmts: &[StructuredStmt],
+            path: &str,
+            set: &HashSet<*const StructuredStmt>,
+            found: &mut Vec<String>,
+        ) {
+            for (i, s) in stmts.iter().enumerate() {
+                let here = format!("{path}{i}");
+                if set.contains(&(s as *const _)) {
+                    found.push(here.clone());
+                }
+                match s {
+                    StructuredStmt::TryCatch { try_body, catches } => {
+                        walk(try_body, &format!("{here}t"), set, found);
+                        for c in catches {
+                            walk(&c.body, &format!("{here}c"), set, found);
+                        }
+                    }
+                    StructuredStmt::If {
+                        then_body,
+                        else_body,
+                        ..
+                    } => {
+                        walk(then_body, &format!("{here}i"), set, found);
+                        walk(else_body, &format!("{here}e"), set, found);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk(stmts, "", &set, &mut found);
+        found
+    }
+
+    #[test]
+    fn a_return_that_only_reaches_the_end_of_the_method_goes_unwritten() {
+        let ret = || StructuredStmt::Return(None);
+        // try { a; return; } catch { b; return; } return;  (the last is the emitter's own)
+        assert_eq!(
+            unwritten(&[
+                attempt(vec![work(1), ret()], None, vec![work(2), ret()]),
+                ret()
+            ]),
+            ["0t1", "0c1"]
+        );
+        // a catch that only returns does nothing
+        assert_eq!(
+            unwritten(&[attempt(vec![work(1)], None, vec![ret()])]),
+            ["0c0"]
+        );
+        // something after the `try`: its returns skip it
+        assert!(
+            unwritten(&[
+                attempt(vec![work(1), ret()], None, vec![work(2), ret()]),
+                work(3)
+            ])
+            .is_empty()
+        );
+        // a `finally` that returns drops the exception in flight
+        assert_eq!(
+            unwritten(&[attempt(
+                vec![work(1), ret()],
+                Some(lazarus_cfg::FINALLY_CATCH),
+                vec![work(2), ret()]
+            )]),
+            ["0t1"]
+        );
+        // `if (c) { return; } else { b; return; }`: an arm holding only `return;` keeps it
+        let cond = IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::IntConst(0),
+            rhs: IrExpr::IntConst(0),
+        };
+        assert_eq!(
+            unwritten(&[StructuredStmt::If {
+                cond,
+                then_body: vec![ret()],
+                else_body: vec![work(2), ret()],
+            }]),
+            ["0e1"]
         );
     }
 }
