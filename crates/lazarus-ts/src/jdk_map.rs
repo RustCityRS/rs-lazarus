@@ -103,6 +103,9 @@ pub fn is_jdk_interface(internal_name: &str) -> bool {
                 | "java/awt/image/ImageConsumer"
                 | "java/awt/image/ImageObserver"
                 | "java/awt/image/ImageProducer"
+                | "javax/sound/midi/Receiver"
+                | "javax/sound/midi/Sequencer"
+                | "javax/sound/midi/Transmitter"
         )
 }
 

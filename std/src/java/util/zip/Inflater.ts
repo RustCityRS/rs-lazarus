@@ -1,6 +1,7 @@
 import { requireNonNull } from '../../../jvm';
 import { InflateWasm } from '../../../natives/inflate';
 import { IOException } from '../../io/IOException';
+import { DataFormatException } from './DataFormatException';
 
 // java.util.zip.Inflater
 // Backed by InflateWasm (js5-inflate.wasm) for both raw DEFLATE (nowrap = true) and zlib streams.
@@ -42,7 +43,7 @@ export class Inflater {
         if (InflateWasm.isLoaded()) {
             const written = InflateWasm.inflateRaw(this.src, inOff, inLen, out, dstOff, dstLen);
             if (written < 0) {
-                throw new IOException('DataFormatException: corrupt DEFLATE stream');
+                throw new DataFormatException('corrupt DEFLATE stream');
             }
             this.srcLen = 0;
             return written | 0;

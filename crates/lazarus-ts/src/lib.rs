@@ -363,6 +363,7 @@ pub fn emit_project(
             &mut lifted_by_class,
             &hierarchy,
         ));
+        decode_jagstring_literals(classes, &mut lifted_by_class);
     }
     let (mut async_methods, mut monitor_methods, mut maybe_async, _forced_sync) =
         compute_async_methods_from_ir(classes, &lifted_by_class, mappings, &resolver);
@@ -7876,10 +7877,33 @@ fn emit_class(
                     }
                     let count = parse_method_descriptor(&m.descriptor).ok()?.params.len();
                     let dropped = dropped_params.get(&mkey);
-                    let args: Vec<String> = (0..count)
-                        .filter(|i| !dropped.is_some_and(|d| d.contains(i)))
-                        .map(|i| format!("a[{i}] as never"))
-                        .collect();
+                    let unused_defaults = match ctor_plan {
+                        Some(ClassCtorPlan::SingleNative {
+                            ctor_desc,
+                            folded,
+                            defaults,
+                            ..
+                        }) if ctor_desc == &m.descriptor
+                            || folded.iter().any(|d| d == &m.descriptor) =>
+                        {
+                            Some(defaults.as_slice())
+                        }
+                        _ => None,
+                    };
+                    let mut kept_pos = 0usize;
+                    let mut args: Vec<String> = Vec::new();
+                    for i in 0..count {
+                        if dropped.is_some_and(|d| d.contains(&i)) {
+                            continue;
+                        }
+                        let is_unused = unused_defaults
+                            .and_then(|ds| ds.get(kept_pos))
+                            .is_some_and(|d| matches!(d, Some(CtorDefault::Unused)));
+                        kept_pos += 1;
+                        if !is_unused {
+                            args.push(format!("a[{i}] as never"));
+                        }
+                    }
                     let call = if ctor_plan.is_some_and(|p| p.supports_native_ctor(&m.descriptor)) {
                         format!("new {}({})", rc.ts_name, args.join(", "))
                     } else {
@@ -7892,7 +7916,7 @@ fn emit_class(
                             args.join(", ")
                         )
                     };
-                    let param = if count == 0 { "_a" } else { "a" };
+                    let param = if args.is_empty() { "_a" } else { "a" };
                     Some(format!(
                         "[{}, ({param}: unknown[]) => {call}]",
                         quote_ts_string(&m.descriptor)
@@ -11479,100 +11503,7 @@ impl<'a> MethodEmitCtx<'a> {
                 self.non_null = before;
                 Ok(())
             }
-            StructuredStmt::For {
-                init,
-                cond,
-                step,
-                body,
-            } => {
-                let loop_local = self.scope.loop_local(init.as_deref());
-                if let Some(fill) = self.array_fills.recognize(st)
-                    && loop_local == Some(fill.index)
-                {
-                    return self.emit_array_fill(fill, indent, out);
-                }
-                if let Some(copy) = unsafe_copy::float_copy(st)
-                    && loop_local == Some(copy.index)
-                {
-                    let src = self.emit_expr(copy.source)?;
-                    let recv = self.emit_receiver(copy.receiver, "sun/misc/Unsafe")?;
-                    let base = self.emit_expr(copy.address)?;
-                    // The JVM evaluates the array length before touching the receiver or its native address.
-                    let _ = writeln!(
-                        out,
-                        "{pad}if ({src}!.length !== 0) {recv}.putFloatArray({base}, {src}!);"
-                    );
-                    return Ok(());
-                }
-                // a variable living past the loop, declared by its assignment here
-                let declares = init
-                    .as_deref()
-                    .is_some_and(|st| self.scope.declares(st).is_some());
-                let init_s = match init {
-                    Some(st) if declares => {
-                        self.emit_ir_stmt(st, indent, out)?;
-                        String::new()
-                    }
-                    Some(st) => {
-                        let raw = self.emit_ir_stmt_inline(st)?;
-                        if let Some(dst) = loop_local {
-                            // TypeScript infers a `let` from its initializer *after* narrowing,
-                            // so `let x = a.next` under `a.next !== null` would reject a later
-                            // `x = x.next`; reference locals carry their declared type.
-                            let ty = self.local_type(dst);
-                            let name = self.local_name(dst);
-                            let prefix = format!("{name} = ");
-                            match (&ty, raw.strip_prefix(&prefix)) {
-                                (IrType::Ref(_) | IrType::Array(_), Some(rhs)) => {
-                                    let ts_ty = ir_type_to_ts(
-                                        &ty,
-                                        self.resolver,
-                                        self.internal_classes,
-                                        self.imports,
-                                    );
-                                    let ts_ty = self.place_ts(
-                                        generics::Loc::Local(self.method_key(), dst),
-                                        &ty,
-                                        ts_ty,
-                                    );
-                                    format!("let {name}: {ts_ty} = {rhs}")
-                                }
-                                _ => format!("let {raw}"),
-                            }
-                        } else {
-                            raw
-                        }
-                    }
-                    None => String::new(),
-                };
-                if let Some(st) = step {
-                    invalidate_non_null_in_ir(st, &mut self.non_null);
-                }
-                invalidate_non_null_in_stmts(body, &mut self.non_null);
-                let before = self.non_null.clone();
-                let c = self.emit_cond(cond)?;
-                let step_s = match step {
-                    Some(st) => match counting_step(cond, st) {
-                        Some((lv, by))
-                            if by != 1 && by != -1 && !self.address_locals.contains(&lv) =>
-                        {
-                            let (sign, by) = if by < 0 { ('-', -by) } else { ('+', by) };
-                            format!("{} {sign}= {by}", self.local_name(lv))
-                        }
-                        _ => self.emit_ir_stmt_inline(st)?,
-                    },
-                    None => String::new(),
-                };
-                let _ = writeln!(out, "{pad}for ({init_s}; {c}; {step_s}) {{");
-                self.non_null = before.clone();
-                self.non_null.apply_cond_facts(cond, true);
-                for s in body {
-                    self.emit_structured_stmt(s, indent + 1, out)?;
-                }
-                let _ = writeln!(out, "{pad}}}");
-                self.non_null = before;
-                Ok(())
-            }
+            StructuredStmt::For { .. } => self.emit_for_stmt(st, &[], indent, out),
             StructuredStmt::DoWhile { body, cond } => {
                 invalidate_non_null_in_stmts(body, &mut self.non_null);
                 let before = self.non_null.clone();
@@ -11653,8 +11584,24 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(())
             }
             StructuredStmt::Labeled { label, body } => {
-                let _ = writeln!(out, "{pad}$L{label}:");
-                self.emit_structured_stmt(body, indent, out)
+                let mut labels = vec![*label];
+                let mut cur = body.as_ref();
+                while let StructuredStmt::Labeled {
+                    label: inner,
+                    body: inner_body,
+                } = cur
+                {
+                    labels.push(*inner);
+                    cur = inner_body.as_ref();
+                }
+                if matches!(cur, StructuredStmt::For { .. }) {
+                    self.emit_for_stmt(cur, &labels, indent, out)
+                } else {
+                    for l in labels {
+                        let _ = writeln!(out, "{pad}$L{l}:");
+                    }
+                    self.emit_structured_stmt(cur, indent, out)
+                }
             }
             StructuredStmt::Break => {
                 let _ = writeln!(out, "{pad}break;");
@@ -11782,6 +11729,116 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn emit_for_stmt(
+        &mut self,
+        st: &StructuredStmt,
+        labels: &[u32],
+        indent: usize,
+        out: &mut String,
+    ) -> Result<()> {
+        let StructuredStmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } = st
+        else {
+            unreachable!();
+        };
+        let pad = "    ".repeat(indent);
+        let loop_local = self.scope.loop_local(init.as_deref());
+        if labels.is_empty() {
+            if let Some(fill) = self.array_fills.recognize(st)
+                && loop_local == Some(fill.index)
+            {
+                return self.emit_array_fill(fill, indent, out);
+            }
+            if let Some(copy) = unsafe_copy::float_copy(st)
+                && loop_local == Some(copy.index)
+            {
+                let src = self.emit_expr(copy.source)?;
+                let recv = self.emit_receiver(copy.receiver, "sun/misc/Unsafe")?;
+                let base = self.emit_expr(copy.address)?;
+                // The JVM evaluates the array length before touching the receiver or its native address.
+                let _ = writeln!(
+                    out,
+                    "{pad}if ({src}!.length !== 0) {recv}.putFloatArray({base}, {src}!);"
+                );
+                return Ok(());
+            }
+        }
+        // a variable living past the loop, declared by its assignment here; must precede any
+        // loop label since JS/TS forbids labeling a lexical `let` declaration.
+        let declares = init
+            .as_deref()
+            .is_some_and(|st| self.scope.declares(st).is_some());
+        let init_s = match init {
+            Some(st) if declares => {
+                self.emit_ir_stmt(st, indent, out)?;
+                String::new()
+            }
+            Some(st) => {
+                let raw = self.emit_ir_stmt_inline(st)?;
+                if let Some(dst) = loop_local {
+                    // TypeScript infers a `let` from its initializer *after* narrowing,
+                    // so `let x = a.next` under `a.next !== null` would reject a later
+                    // `x = x.next`; reference locals carry their declared type.
+                    let ty = self.local_type(dst);
+                    let name = self.local_name(dst);
+                    let prefix = format!("{name} = ");
+                    match (&ty, raw.strip_prefix(&prefix)) {
+                        (IrType::Ref(_) | IrType::Array(_), Some(rhs)) => {
+                            let ts_ty = ir_type_to_ts(
+                                &ty,
+                                self.resolver,
+                                self.internal_classes,
+                                self.imports,
+                            );
+                            let ts_ty = self.place_ts(
+                                generics::Loc::Local(self.method_key(), dst),
+                                &ty,
+                                ts_ty,
+                            );
+                            format!("let {name}: {ts_ty} = {rhs}")
+                        }
+                        _ => format!("let {raw}"),
+                    }
+                } else {
+                    raw
+                }
+            }
+            None => String::new(),
+        };
+        if let Some(st) = step {
+            invalidate_non_null_in_ir(st, &mut self.non_null);
+        }
+        invalidate_non_null_in_stmts(body, &mut self.non_null);
+        let before = self.non_null.clone();
+        let c = self.emit_cond(cond)?;
+        let step_s = match step {
+            Some(st) => match counting_step(cond, st) {
+                Some((lv, by)) if by != 1 && by != -1 && !self.address_locals.contains(&lv) => {
+                    let (sign, by) = if by < 0 { ('-', -by) } else { ('+', by) };
+                    format!("{} {sign}= {by}", self.local_name(lv))
+                }
+                _ => self.emit_ir_stmt_inline(st)?,
+            },
+            None => String::new(),
+        };
+        for &l in labels {
+            let _ = writeln!(out, "{pad}$L{l}:");
+        }
+        let _ = writeln!(out, "{pad}for ({init_s}; {c}; {step_s}) {{");
+        self.non_null = before.clone();
+        self.non_null.apply_cond_facts(cond, true);
+        for s in body {
+            self.emit_structured_stmt(s, indent + 1, out)?;
+        }
+        let _ = writeln!(out, "{pad}}}");
+        self.non_null = before;
+        Ok(())
     }
 
     /// Gives the temps (`$tN`) and stack registers (`$sN_x`) still left in a method names drawn

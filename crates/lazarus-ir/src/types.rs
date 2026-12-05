@@ -292,6 +292,16 @@ impl ClassHierarchy {
             ("java/lang/NoClassDefFoundError", "java/lang/LinkageError"),
             ("java/lang/Throwable", "java/lang/Object"),
             ("java/util/GregorianCalendar", "java/util/Calendar"),
+            ("java/util/zip/GZIPInputStream", "java/io/InputStream"),
+            ("java/util/zip/DataFormatException", "java/lang/Exception"),
+            (
+                "javax/sound/midi/InvalidMidiDataException",
+                "java/lang/Exception",
+            ),
+            (
+                "javax/sound/midi/ShortMessage",
+                "javax/sound/midi/MidiMessage",
+            ),
         ];
         for (sub, sup) in jdk_edges {
             hierarchy

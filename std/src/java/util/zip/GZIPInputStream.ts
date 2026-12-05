@@ -1,18 +1,21 @@
 import { InflateWasm } from '../../../natives/inflate';
 import { ByteArrayInputStream } from '../../io/ByteArrayInputStream';
-import type { InputStream } from '../../io/InputStream';
+import { InputStream } from '../../io/InputStream';
 import { IOException } from '../../io/IOException';
+import { IndexOutOfBoundsException } from '../../lang/IndexOutOfBoundsException';
+import { NullPointerException } from '../../lang/NullPointerException';
 
 // java.util.zip.GZIPInputStream
 // Synchronous RFC 1952 GZIP reader backed by InflateWasm.
-export class GZIPInputStream {
+export class GZIPInputStream extends InputStream {
     private readonly decoded: Int8Array;
     private pos = 0;
 
     // java.util.zip.GZIPInputStream.<init>(Ljava/io/InputStream;I)V
     constructor(input: InputStream | null, _size?: number) {
+        super();
         if (input === null) {
-            throw new TypeError('NullPointerException');
+            throw new NullPointerException();
         }
         if (!(input instanceof ByteArrayInputStream)) {
             throw new IOException('GZIPInputStream only supports ByteArrayInputStream');
@@ -22,25 +25,37 @@ export class GZIPInputStream {
     }
 
     // java.util.zip.GZIPInputStream.read()I
-    read(): number;
     // java.util.zip.GZIPInputStream.read([B)I
-    read(b: Int8Array | null): number;
     // java.util.zip.GZIPInputStream.read([BII)I
-    read(b: Int8Array | null, off: number, len: number): number;
-    // Implements the java.util.zip.GZIPInputStream.read overloads above.
-    read(b?: Int8Array | null, off = 0, len?: number): number {
+    override read(b?: Int8Array | null, off = 0, len?: number): number {
         if (b === undefined) {
-            if (this.pos >= this.decoded.length) {
-                return -1;
-            }
-            return this.decoded[this.pos++] & 0xff;
+            return this.readByteValue();
         }
         if (b === null) {
-            throw new TypeError('NullPointerException');
+            throw new NullPointerException();
+        }
+        return this.readRange(b, off, len ?? b.length - (off | 0));
+    }
+
+    // java.util.zip.GZIPInputStream.read()I
+    override readByteValue(): number {
+        if (this.pos >= this.decoded.length) {
+            return -1;
+        }
+        return this.decoded[this.pos++] & 0xff;
+    }
+
+    // java.util.zip.GZIPInputStream.read([BII)I
+    override readRange(b: Int8Array | null, off: number, len: number): number {
+        if (b === null) {
+            throw new NullPointerException();
         }
         const start = off | 0;
-        const requested = len === undefined ? b.length - start : len | 0;
-        if (requested <= 0) {
+        const requested = len | 0;
+        if (start < 0 || requested < 0 || start > b.length - requested) {
+            throw new IndexOutOfBoundsException();
+        }
+        if (requested === 0) {
             return 0;
         }
         if (this.pos >= this.decoded.length) {
@@ -54,12 +69,12 @@ export class GZIPInputStream {
     }
 
     // java.util.zip.GZIPInputStream.available()I
-    available(): number {
+    override available(): number {
         return this.pos < this.decoded.length ? 1 : 0;
     }
 
     // java.util.zip.GZIPInputStream.close()V
-    close(): void {
+    override close(): void {
     }
 }
 

@@ -2353,20 +2353,7 @@ fn eval_call_arg_range(
     temp_ranges: &HashMap<u32, IntDomain>,
     hierarchy: &ClassHierarchy,
 ) -> Option<IntDomain> {
-    match e {
-        IrExpr::Temp(id, _) => temp_ranges.get(id).cloned(),
-        IrExpr::BinOp { op, lhs, rhs, .. } => {
-            let l = eval_call_arg_range(lhs, caller_ranges, const_fields, temp_ranges, hierarchy)?;
-            let r = eval_call_arg_range(rhs, caller_ranges, const_fields, temp_ranges, hierarchy)?;
-            eval_binop_domain(*op, &l, &r)
-        }
-        IrExpr::UnOp { op, operand, .. } => {
-            let v =
-                eval_call_arg_range(operand, caller_ranges, const_fields, temp_ranges, hierarchy)?;
-            eval_unop_domain(*op, &v)
-        }
-        _ => eval_range_int(e, caller_ranges, const_fields, hierarchy),
-    }
+    eval_range_int_with_temps(e, caller_ranges, const_fields, Some(temp_ranges), hierarchy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3277,9 +3264,20 @@ fn eval_range_int(
     const_fields: &HashMap<StaticFieldKey, i32>,
     hierarchy: &ClassHierarchy,
 ) -> Option<IntDomain> {
+    eval_range_int_with_temps(e, ranges, const_fields, None, hierarchy)
+}
+
+fn eval_range_int_with_temps(
+    e: &IrExpr,
+    ranges: &HashMap<LocalVar, IntDomain>,
+    const_fields: &HashMap<StaticFieldKey, i32>,
+    temp_ranges: Option<&HashMap<u32, IntDomain>>,
+    hierarchy: &ClassHierarchy,
+) -> Option<IntDomain> {
     match e {
         IrExpr::IntConst(v) => Some(IntDomain::singleton(*v)),
         IrExpr::Local(lv, _) => ranges.get(lv).cloned(),
+        IrExpr::Temp(id, _) => temp_ranges.and_then(|t| t.get(id).cloned()),
         // getstatic was resolved during lifting. A superclass can declare a different constant
         // with this same name and descriptor.
         IrExpr::GetStatic { field, .. } => const_fields
@@ -3301,14 +3299,45 @@ fn eval_range_int(
         )
         .map(IntDomain::singleton),
         IrExpr::UnOp { op, operand, .. } => {
-            let v = eval_range_int(operand, ranges, const_fields, hierarchy)?;
+            let v =
+                eval_range_int_with_temps(operand, ranges, const_fields, temp_ranges, hierarchy)?;
             eval_unop_domain(*op, &v)
         }
         IrExpr::BinOp { op, lhs, rhs, .. } => {
-            let l = eval_range_int(lhs, ranges, const_fields, hierarchy)?;
-            let r = eval_range_int(rhs, ranges, const_fields, hierarchy)?;
+            let l = eval_range_int_with_temps(lhs, ranges, const_fields, temp_ranges, hierarchy)?;
+            let r = eval_range_int_with_temps(rhs, ranges, const_fields, temp_ranges, hierarchy)?;
             eval_binop_domain(*op, &l, &r)
         }
+        IrExpr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+            ..
+        } => match eval_range_cond_with_temps(cond, ranges, const_fields, temp_ranges, hierarchy) {
+            Some(true) => {
+                eval_range_int_with_temps(then_expr, ranges, const_fields, temp_ranges, hierarchy)
+            }
+            Some(false) => {
+                eval_range_int_with_temps(else_expr, ranges, const_fields, temp_ranges, hierarchy)
+            }
+            None => {
+                let t = eval_range_int_with_temps(
+                    then_expr,
+                    ranges,
+                    const_fields,
+                    temp_ranges,
+                    hierarchy,
+                )?;
+                let f = eval_range_int_with_temps(
+                    else_expr,
+                    ranges,
+                    const_fields,
+                    temp_ranges,
+                    hierarchy,
+                )?;
+                Some(t.union(&f))
+            }
+        },
         _ => None,
     }
 }
@@ -3319,10 +3348,22 @@ fn eval_range_cond(
     const_fields: &HashMap<StaticFieldKey, i32>,
     hierarchy: &ClassHierarchy,
 ) -> Option<bool> {
+    eval_range_cond_with_temps(cond, ranges, const_fields, None, hierarchy)
+}
+
+fn eval_range_cond_with_temps(
+    cond: &IrCondition,
+    ranges: &HashMap<LocalVar, IntDomain>,
+    const_fields: &HashMap<StaticFieldKey, i32>,
+    temp_ranges: Option<&HashMap<u32, IntDomain>>,
+    hierarchy: &ClassHierarchy,
+) -> Option<bool> {
     match cond {
         IrCondition::IntCmp { op, lhs, rhs } => {
-            let l_dom = eval_range_int(lhs, ranges, const_fields, hierarchy)?;
-            let r_dom = eval_range_int(rhs, ranges, const_fields, hierarchy)?;
+            let l_dom =
+                eval_range_int_with_temps(lhs, ranges, const_fields, temp_ranges, hierarchy)?;
+            let r_dom =
+                eval_range_int_with_temps(rhs, ranges, const_fields, temp_ranges, hierarchy)?;
             if let (IntDomain::Values(ls), IntDomain::Values(rs)) = (&l_dom, &r_dom)
                 && ls.len().saturating_mul(rs.len()) <= 4096
             {
@@ -3416,8 +3457,8 @@ fn eval_range_cond(
             }
         }
         IrCondition::And(a, b) => {
-            let ea = eval_range_cond(a, ranges, const_fields, hierarchy);
-            let eb = eval_range_cond(b, ranges, const_fields, hierarchy);
+            let ea = eval_range_cond_with_temps(a, ranges, const_fields, temp_ranges, hierarchy);
+            let eb = eval_range_cond_with_temps(b, ranges, const_fields, temp_ranges, hierarchy);
             match (ea, eb) {
                 (Some(false), _) => Some(false),
                 (Some(true), Some(v)) => Some(v),
@@ -3425,8 +3466,8 @@ fn eval_range_cond(
             }
         }
         IrCondition::Or(a, b) => {
-            let ea = eval_range_cond(a, ranges, const_fields, hierarchy);
-            let eb = eval_range_cond(b, ranges, const_fields, hierarchy);
+            let ea = eval_range_cond_with_temps(a, ranges, const_fields, temp_ranges, hierarchy);
+            let eb = eval_range_cond_with_temps(b, ranges, const_fields, temp_ranges, hierarchy);
             match (ea, eb) {
                 (Some(true), _) => Some(true),
                 (Some(false), Some(v)) => Some(v),
@@ -12480,8 +12521,8 @@ fn detect_jagstring_decoder(
     let (obj_local, new_obj_expr) = obj_local?;
     let bytes_field = bytes_field?;
 
-    // Find the escape-decoding `ArrayStore`: `(byte)(((b1 - lo) * base) + (b2 - off))`
-    let mut formula: Option<(LocalVar, i32, i32, LocalVar, i32)> = None;
+    // Find the escape-decoding `ArrayStore`: `(byte)(b1 * base + b2 + const_sum)`
+    let mut formula: Option<(LocalVar, i32, LocalVar, i32, Option<i32>)> = None;
     let mut has_unescaped_store = false;
     let mut len_field: Option<lazarus_classfile::MemberRef> = None;
 
@@ -12519,7 +12560,7 @@ fn detect_jagstring_decoder(
         }
     }
 
-    let (b1_lv, lo, base, b2_lv, off) = formula?;
+    let (b1_lv, base, b2_lv, const_sum, hint_lo) = formula?;
     if b1_lv == b2_lv {
         return None;
     }
@@ -12553,26 +12594,53 @@ fn detect_jagstring_decoder(
     }
 
     // Extract range bounds (`lo..=hi`) and `skip_nul` check on `b1_lv`
-    let mut has_lo = false;
-    let mut hi: Option<i32> = None;
+    let mut bounds: Vec<(bool, i32)> = Vec::new();
     let mut skip_nul = false;
     for b in &m.blocks {
         if let IrTerminator::CondBranch { cond, .. } = &b.terminator {
-            inspect_jagstring_bounds_cond(cond, b1_lv, lo, &mut has_lo, &mut hi, &mut skip_nul);
+            inspect_jagstring_bounds_cond(cond, b1_lv, &mut bounds, &mut skip_nul);
         }
     }
-    let hi = hi?;
-    if !has_lo || hi < lo || hi >= 128 {
+    bounds.sort_by_key(|&(_, c)| c);
+    bounds.dedup();
+    if bounds.len() < 2 {
+        return None;
+    }
+    let (lo_ge_lt, lo_raw) = bounds[0];
+    let (hi_ge_lt, hi_raw) = *bounds.last()?;
+    let lo = if lo_ge_lt { lo_raw } else { lo_raw + 1 };
+    let hi = if hi_ge_lt { hi_raw - 1 } else { hi_raw };
+    if lo < 1 || hi < lo || hi >= 128 {
+        return None;
+    }
+    if let Some(hlo) = hint_lo
+        && hlo != lo
+    {
+        return None;
+    }
+    let off = const_sum.wrapping_add(lo.wrapping_mul(base)).wrapping_neg();
+    if !(0..128).contains(&off) {
         return None;
     }
 
-    // Verify exit block does not reference any loop-local variable other than `obj_local`
+    // Verify exit block does not reference any loop-local variable (only `obj_local` or parameters)
+    let param_lvs: HashSet<LocalVar> = m
+        .params
+        .iter()
+        .map(|p| LocalVar {
+            slot: p.slot,
+            bucket: p.ir_type.bucket(),
+        })
+        .collect();
     let mut exit_locals = HashSet::new();
     for s in &exit_block.stmts {
         collect_locals_in_stmt(s, &mut exit_locals);
     }
     collect_locals_in_term(&exit_block.terminator, &mut exit_locals);
-    if exit_locals.iter().any(|lv| *lv != obj_local) {
+    if exit_locals
+        .iter()
+        .any(|lv| *lv != obj_local && !param_lvs.contains(lv))
+    {
         return None;
     }
 
@@ -12627,7 +12695,7 @@ fn extract_local_minus_const(e: &IrExpr) -> Option<(LocalVar, i32)> {
     }
 }
 
-fn extract_mul_b1_minus_lo(e: &IrExpr) -> Option<(LocalVar, i32, i32)> {
+fn extract_mul_b1_term(e: &IrExpr) -> Option<(LocalVar, i32, Option<i32>)> {
     let IrExpr::BinOp {
         op: crate::types::BinOp::IMul,
         lhs: ml,
@@ -12637,23 +12705,59 @@ fn extract_mul_b1_minus_lo(e: &IrExpr) -> Option<(LocalVar, i32, i32)> {
     else {
         return None;
     };
-    for (c_side, sub_side) in [(ml.as_ref(), mr.as_ref()), (mr.as_ref(), ml.as_ref())] {
+    for (c_side, var_side) in [(ml.as_ref(), mr.as_ref()), (mr.as_ref(), ml.as_ref())] {
         let IrExpr::IntConst(base) = c_side else {
             continue;
         };
         if !(16..=128).contains(base) {
             continue;
         }
-        if let Some((b1_lv, lo)) = extract_local_minus_const(sub_side)
+        if let Some((b1_lv, lo)) = extract_local_minus_const(var_side)
             && (0..128).contains(&lo)
         {
-            return Some((b1_lv, lo, *base));
+            return Some((b1_lv, *base, Some(lo)));
+        }
+        if let IrExpr::Local(b1_lv, _) = var_side {
+            return Some((*b1_lv, *base, None));
         }
     }
     None
 }
 
-fn extract_jagstring_escape_formula(e: &IrExpr) -> Option<(LocalVar, i32, i32, LocalVar, i32)> {
+fn flatten_additive_terms<'a>(e: &'a IrExpr, sign: i32, out: &mut Vec<(i32, &'a IrExpr)>) {
+    match e {
+        IrExpr::BinOp {
+            op: crate::types::BinOp::IAdd,
+            lhs,
+            rhs,
+            ..
+        } => {
+            flatten_additive_terms(lhs, sign, out);
+            flatten_additive_terms(rhs, sign, out);
+        }
+        IrExpr::BinOp {
+            op: crate::types::BinOp::ISub,
+            lhs,
+            rhs,
+            ..
+        } => {
+            flatten_additive_terms(lhs, sign, out);
+            flatten_additive_terms(rhs, -sign, out);
+        }
+        _ => out.push((sign, e)),
+    }
+}
+
+/// Extracts `(b1_lv, base, b2_lv, const_sum, hint_lo)` from any additive parenthesization or
+/// distributed form of `(b1 - lo) * base + (b2 - off)`, such as:
+/// - `((b1 - lo) * base) + (b2 - off)`
+/// - `(b2 + (base * (b1 - lo))) - off`
+/// - `((b1 - lo) * base - off) + b2`
+/// - `(b1 * base) - (lo * base) + b2 - off`
+/// - `(b1 * base) + b2 - (lo * base + off)`
+fn extract_jagstring_escape_formula(
+    e: &IrExpr,
+) -> Option<(LocalVar, i32, LocalVar, i32, Option<i32>)> {
     let inner = match e {
         IrExpr::UnOp {
             op: crate::types::UnOp::I2B,
@@ -12662,81 +12766,56 @@ fn extract_jagstring_escape_formula(e: &IrExpr) -> Option<(LocalVar, i32, i32, L
         } => operand.as_ref(),
         other => other,
     };
-    // Pattern A: `((b1 - lo) * base) + (b2 - off)`
-    if let IrExpr::BinOp {
-        op: crate::types::BinOp::IAdd,
-        lhs,
-        rhs,
-        ..
-    } = inner
-    {
-        for (mul_side, off_side) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
-            if let Some((b1_lv, lo, base)) = extract_mul_b1_minus_lo(mul_side)
-                && let Some((b2_lv, off)) = extract_local_minus_const(off_side)
-                && (0..128).contains(&off)
-            {
-                return Some((b1_lv, lo, base, b2_lv, off));
+    let mut terms = Vec::new();
+    flatten_additive_terms(inner, 1, &mut terms);
+
+    let mut mul_term: Option<(LocalVar, i32, Option<i32>)> = None;
+    let mut b2_lv: Option<LocalVar> = None;
+    let mut const_sum: i32 = 0;
+
+    for (sign, term) in terms {
+        match term {
+            IrExpr::IntConst(c) => {
+                const_sum = const_sum.wrapping_add(sign.wrapping_mul(*c));
             }
-        }
-    }
-    // Pattern B: `(b2 + (base * (b1 - lo))) - off` (or `+ (-off)`)
-    let (sum_expr, off) = match inner {
-        IrExpr::BinOp {
-            op: crate::types::BinOp::ISub,
-            lhs,
-            rhs,
-            ..
-        } => {
-            if let IrExpr::IntConst(off) = rhs.as_ref() {
-                (lhs.as_ref(), *off)
-            } else {
-                return None;
+            IrExpr::Local(lv, _) if sign == 1 => {
+                if b2_lv.is_some() {
+                    return None;
+                }
+                b2_lv = Some(*lv);
             }
-        }
-        IrExpr::BinOp {
-            op: crate::types::BinOp::IAdd,
-            lhs,
-            rhs,
-            ..
-        } => match (lhs.as_ref(), rhs.as_ref()) {
-            (sum, IrExpr::IntConst(c)) | (IrExpr::IntConst(c), sum) => (sum, c.wrapping_neg()),
+            IrExpr::BinOp {
+                op: crate::types::BinOp::IMul,
+                ..
+            } if sign == 1 => {
+                if mul_term.is_some() {
+                    return None;
+                }
+                let (b1, base, hint_lo) = extract_mul_b1_term(term)?;
+                if let Some(lo) = hint_lo {
+                    const_sum = const_sum.wrapping_sub(lo.wrapping_mul(base));
+                }
+                mul_term = Some((b1, base, hint_lo));
+            }
             _ => return None,
-        },
-        _ => return None,
-    };
-    if !(0..128).contains(&off) {
-        return None;
-    }
-    if let IrExpr::BinOp {
-        op: crate::types::BinOp::IAdd,
-        lhs,
-        rhs,
-        ..
-    } = sum_expr
-    {
-        for (mul_side, b2_side) in [(lhs.as_ref(), rhs.as_ref()), (rhs.as_ref(), lhs.as_ref())] {
-            if let Some((b1_lv, lo, base)) = extract_mul_b1_minus_lo(mul_side)
-                && let IrExpr::Local(b2_lv, _) = b2_side
-            {
-                return Some((b1_lv, lo, base, *b2_lv, off));
-            }
         }
     }
-    None
+
+    let (b1_lv, base, hint_lo) = mul_term?;
+    let b2_lv = b2_lv?;
+    Some((b1_lv, base, b2_lv, const_sum, hint_lo))
 }
 
 fn inspect_jagstring_bounds_cond(
     cond: &IrCondition,
     b1_lv: LocalVar,
-    lo: i32,
-    has_lo: &mut bool,
-    hi: &mut Option<i32>,
+    bounds: &mut Vec<(bool, i32)>,
     skip_nul: &mut bool,
 ) {
     match cond {
         IrCondition::And(a, b) | IrCondition::Or(a, b) => {
-            inspect_jagstring_bounds_cond(a, b1_lv, lo, has_lo, hi, skip_nul);
-            inspect_jagstring_bounds_cond(b, b1_lv, lo, has_lo, hi, skip_nul);
+            inspect_jagstring_bounds_cond(a, b1_lv, bounds, skip_nul);
+            inspect_jagstring_bounds_cond(b, b1_lv, bounds, skip_nul);
         }
         IrCondition::IntCmp { op, lhs, rhs } => {
             let (cmp_op, c) = match (lhs, rhs) {
@@ -12746,10 +12825,8 @@ fn inspect_jagstring_bounds_cond(
             };
             match cmp_op {
                 CmpOp::Eq | CmpOp::Ne if c == 0 => *skip_nul = true,
-                CmpOp::Ge | CmpOp::Lt if c == lo => *has_lo = true,
-                CmpOp::Gt | CmpOp::Le if c == lo - 1 => *has_lo = true,
-                CmpOp::Le | CmpOp::Gt if c >= lo && c < 128 => *hi = Some(c),
-                CmpOp::Lt | CmpOp::Ge if c > lo && c <= 128 => *hi = Some(c - 1),
+                CmpOp::Ge | CmpOp::Lt if (1..=128).contains(&c) => bounds.push((true, c)),
+                CmpOp::Gt | CmpOp::Le if (0..128).contains(&c) => bounds.push((false, c)),
                 _ => {}
             }
         }
