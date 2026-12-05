@@ -7,6 +7,10 @@ const CHAR_CHUNK_SIZE = 8192;
 
 // java.lang.String
 export const StringOps = {
+    // java.lang.String.concat(Ljava/lang/String;)Ljava/lang/String;
+    concat(text: string | null, suffix: string | null): string {
+        return requireNonNull(text) + requireNonNull(suffix);
+    },
     // java.lang.String.hashCode()I
     hashCode(text: string | null): number {
         const value = requireNonNull(text);

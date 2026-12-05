@@ -1,4 +1,5 @@
 import type BrowserGlCanvas from '../BrowserGlCanvas';
+import { GLX as E } from '../GlEnums';
 import { GLContext, type GLDrawable, type GLCapabilities } from '../GlTypes';
 import WebGpuGL from '../WebGpuGL';
 import { GlControl, glOps, type OpenGlDriver } from './render-abi';
@@ -9,6 +10,10 @@ import { RenderBackend, RenderCommand, connectRenderer, growRenderReply, renderW
 export type { GlReplay } from './render-worker';
 
 type OverlayFor = (target: object) => BrowserGlCanvas | null;
+
+// Any of these may change the top modelview matrix, including transforms replayed by a display list.
+const modelviewChanges = new Set(['glLoadIdentity', 'glLoadMatrixf', 'glMultMatrixf', 'glOrtho',
+    'glPopMatrix', 'glRotatef', 'glScalef', 'glTranslatef', 'glCallList']);
 
 /** glGenBuffersARB(I[II)V. WebGpuGL hands out consecutive names per context and creates storage at bind time. */
 function queuedBufferNames(code: number, context: number, writer: GlCommandWriter): OpenGlDriver['glGenBuffersARB'] {
@@ -37,11 +42,66 @@ function queuedBufferNames(code: number, context: number, writer: GlCommandWrite
 export function queuedGlDriver(context: number, writer: GlCommandWriter, syncSize?: () => void): OpenGlDriver {
     const driver = Object.create(null);
     const arrays = new GlClientArrays(context, writer);
+    const uniforms = new Map<bigint, Map<string, number>>();
+    const modelview = new Float32Array(16);
+    let modelviewKnown = false;
     for (const op of glOps) {
         if (typeof (WebGpuGL.prototype as unknown as Record<string, unknown>)[op.name] !== 'function') continue;
         const byteArg = op.name === 'glBufferDataARBBytes' ? 2 : op.name === 'glBufferSubDataARBBytes' ? 3 : 0;
         if (op.name === 'glGenBuffersARB') {
             driver[op.name] = queuedBufferNames(op.code, context, writer);
+        } else if (op.name === 'glCreateProgramObjectARB') {
+            driver[op.name] = function () {
+                const program = writer.call(op.code, context, arguments, true) as bigint;
+                if (program !== 0n) {
+                    uniforms.set(program, new Map());
+                }
+                return program;
+            };
+        } else if (op.name === 'glGetUniformLocationARB') {
+            driver[op.name] = function (program: bigint, name: string) {
+                const locations = uniforms.get(program);
+                const cached = locations?.get(name);
+                if (cached !== undefined) {
+                    writer.ring.check();
+                    return cached;
+                }
+                const location = writer.call(op.code, context, arguments, true) as number;
+                // A negative result can also signal GL_INVALID_OPERATION on an unlinked program.
+                if (location >= 0) {
+                    locations?.set(name, location);
+                }
+                return location;
+            };
+        } else if (op.name === 'glLinkProgramARB' || op.name === 'glDeleteObjectARB') {
+            driver[op.name] = function (handle: bigint) {
+                writer.call(op.code, context, arguments);
+                // A deleted current program can still answer queries until unbound. Leave those to replay.
+                if (op.name === 'glLinkProgramARB') {
+                    uniforms.get(handle)?.clear();
+                } else {
+                    uniforms.delete(handle);
+                }
+            };
+        } else if (op.name === 'glGetFloatv') {
+            driver[op.name] = function (pname: number, dest: unknown, offset: number) {
+                if (pname !== E.GL_MODELVIEW_MATRIX || !(dest instanceof Float32Array) ||
+                    !Number.isInteger(offset) || offset < 0 || offset + 16 > dest.length) {
+                    return writer.call(op.code, context, arguments, true);
+                }
+                if (!modelviewKnown) {
+                    writer.call(op.code, context, [pname, modelview, 0], true);
+                    modelviewKnown = true;
+                } else {
+                    writer.ring.check();
+                }
+                dest.set(modelview, offset);
+            };
+        } else if (modelviewChanges.has(op.name)) {
+            driver[op.name] = function () {
+                modelviewKnown = false;
+                return writer.call(op.code, context, arguments);
+            };
         } else if (op.name === 'glProgramLocalParameter4fvARB') {
             driver[op.name] = function () {
                 const params = arguments[2], offset = arguments[3];

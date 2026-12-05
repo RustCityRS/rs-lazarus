@@ -10,7 +10,7 @@ import SurfaceTargets from '../src/gpu/SurfaceTargets';
 import { SamplerDimension, PROGRAM_REGISTER_FLOATS } from '../src/gpu/TranslatedProgram';
 import WebGpuGL from '../src/gpu/WebGpuGL';
 import ByteBuffer from '../src/java/nio/ByteBuffer';
-import { JniMethod, jniLoadFile } from '../src/jvm/jni';
+import { JniMethod, jniLoadFile, registerJniClass } from '../src/jvm/jni';
 import { JaclibLibrary } from '../src/natives/jaclib';
 import { JagdxLibrary } from '../src/natives/jagdx';
 import Direct3DDevice from '../src/natives/jagdx/Direct3DDevice';
@@ -23,6 +23,36 @@ import { Unsafe } from '../src/sun/misc/Unsafe';
 function shader(...words: number[]) {
     return translateDirect3DShader(new Uint8Array(Uint32Array.from([...words, 0xffff]).buffer));
 }
+
+test('jagdx reports scissor support across the client D3DCAPS layouts', async () => {
+    class PeerCaps {
+        scissor = 0;
+    }
+    class HandleCaps {
+        pixelVersion = 0;
+    }
+    class ExtendedHandleCaps extends HandleCaps {
+        scissor = 0;
+    }
+    registerJniClass(PeerCaps, 'jagdx/D3DCAPS', { fields: { 'RasterCaps:I': 'scissor' } });
+    registerJniClass(HandleCaps, 'jagdx/D3DCAPS', { fields: { 'PixelShaderVersion:I': 'pixelVersion' } });
+    registerJniClass(ExtendedHandleCaps, 'jagdx/D3DCAPS', { fields: { 'RasterCaps:I': 'scissor' } });
+    await JagdxLibrary.load();
+    jniLoadFile('jagdx.dll');
+    const peerQuery = new JniMethod('jagdx/IDirect3D', '_GetDeviceCaps', '(IILjagdx/D3DCAPS;)I');
+    const handleQuery = new JniMethod('jagdx/IDirect3D', 'GetDeviceCaps', '(JIILjagdx/D3DCAPS;)I');
+    const peer = new PeerCaps();
+    const handle = new HandleCaps();
+    const extended = new ExtendedHandleCaps();
+    expect(peerQuery.call({}, 0, 1, peer)).toBe(0);
+    expect(handleQuery.call(null, 1n, 0, 1, handle)).toBe(0);
+    expect(handleQuery.call(null, 1n, 0, 1, extended)).toBe(0);
+    expect(peer.scissor & 0x1000000).toBe(0x1000000);
+    expect(extended.scissor).toBe(peer.scissor);
+    expect(extended.pixelVersion).toBe(0xffff0200 | 0);
+    expect(handle.pixelVersion).toBe(extended.pixelVersion);
+    expect(handle).not.toHaveProperty('scissor');
+});
 
 test('D3D shader constants retain their values across linked layouts and indirect addressing', () => {
     const vertex = shader(0xfffe0200, 0x02000001, 0xc00f0000, 0xa0e40002); // mov oPos, c2
@@ -96,11 +126,14 @@ test('Unsafe graphic-buffer writes preserve unaligned values, allocation bounds 
         unsafe.putByte(base, 0x80);
         unsafe.putShort(base + 1n, 0x1234);
         unsafe.putInt(base + 3n, 0x12345678);
+        expect(unsafe.getInt(base + 3n)).toBe(0x12345678);
         unsafe.putFloat(base + 7n, -1.5);
         expect(Array.from(memory.view(base, 11))).toEqual([128, 52, 18, 120, 86, 52, 18, 0, 0, 192, 191]);
         expect(() => unsafe.putInt(base + 13n, 1)).toThrow(RangeError);
         memory.nativeMemory().grow(1);
         unsafe.putInt(base + 12n, 0x01020304);
+        expect(unsafe.getInt(Number(base) + 12)).toBe(0x01020304);
+        expect(() => unsafe.getInt(base + 13n)).toThrow(RangeError);
         expect(Array.from(memory.view(base + 12n, 4))).toEqual([4, 3, 2, 1]);
     } finally {
         memory.free(base);
@@ -149,6 +182,27 @@ test('742 bloom submits a triangle whose only vertex stream is TEXCOORD0', () =>
     } finally {
         draw.mockRestore();
         indexed.mockRestore();
+    }
+});
+
+test('jaclib copies native geometry between addresses, including overlapping buffer slices', async () => {
+    await JaclibLibrary.load();
+    jniLoadFile('jaclib.dll');
+    const copy = new JniMethod('jaclib/memory/heap/NativeHeap', 'copy', '(JJI)V');
+    const heap = {};
+    const source = memory.allocate(4);
+    const destination = memory.allocate(6);
+    try {
+        memory.view(source, 4).set([10, 20, 30, 40]);
+        memory.view(destination, 6).fill(0xab);
+        copy.call(heap, destination + 1n, source, 4);
+        expect([...memory.view(destination, 6)]).toEqual([0xab, 10, 20, 30, 40, 0xab]);
+        copy.call(heap, destination + 2n, destination + 1n, 3);
+        expect([...memory.view(destination, 6)]).toEqual([0xab, 10, 10, 20, 30, 0xab]);
+        copy.call(heap, 0n, 0n, 0);
+    } finally {
+        memory.free(destination);
+        memory.free(source);
     }
 });
 
@@ -320,6 +374,73 @@ test('destroying a drawable releases framebuffer storage still owned by its cont
     } finally {
         destroyFrame.mockRestore();
         destroyBuffer.mockRestore();
+    }
+});
+
+test('in-place post-processing copies the latest colour after each pass and retires replaced scratch storage', () => {
+    const events: string[] = [];
+    const retired: GPUTexture[] = [];
+    const copies: GPUTexture[] = [];
+    const images: GPUTextureDescriptor[] = [];
+    let attachment: GPUTexture;
+    const encoder = {
+        beginRenderPass() {
+            events.push('begin');
+            return { draw() {}, end() { events.push('end'); } };
+        },
+        copyTextureToTexture(from: GPUTexelCopyTextureInfo, to: GPUTexelCopyTextureInfo, extent: GPUExtent3DDict) {
+            expect(from.texture).toBe(attachment);
+            expect(to.texture).not.toBe(attachment);
+            expect(from.mipLevel).toBe(to.mipLevel);
+            events.push(`copy ${from.mipLevel} ${extent.width}x${extent.height}x${extent.depthOrArrayLayers}`);
+            copies.push(to.texture);
+        },
+        finish() {},
+    };
+    const gpu = new GpuDevice({
+        lost: new Promise(() => {}),
+        createCommandEncoder: () => encoder,
+        createTexture(descriptor: GPUTextureDescriptor) {
+            images.push(descriptor);
+            const texture = { destroy() { retired.push(texture as GPUTexture); } };
+            return texture;
+        },
+        queue: { submit() {} },
+    } as unknown as GPUDevice, 'bgra8unorm');
+    const targets = new SurfaceTargets(gpu, 1, 8, 'rgba16float');
+    const attach = () => {
+        attachment = {
+            width: 8, height: 4, depthOrArrayLayers: 6, dimension: '2d',
+            mipLevelCount: 2, format: 'rgba16float', sampleCount: 1,
+        } as GPUTexture;
+        targets.adoptAttachments(attachment, {} as GPUTextureView, null, null, 8, 4);
+        return attachment;
+    };
+
+    const addUsage = typeof GPUTextureUsage === 'undefined';
+    if (addUsage) Object.defineProperty(globalThis, 'GPUTextureUsage', { configurable: true, value: { COPY_DST: 2, TEXTURE_BINDING: 4 } });
+    try {
+        const scene = attach();
+        expect(targets.colorForSampling(true)).toBe(scene);
+        expect(images).toHaveLength(0);
+        targets.currentPass().draw(3);
+        const first = targets.colorForSampling(false);
+        targets.currentPass().draw(3);
+        expect(targets.colorForSampling(false)).toBe(first);
+        expect(events).toEqual(['begin', 'end', 'copy 0 8x4x6', 'copy 1 4x2x6', 'begin', 'end', 'copy 0 8x4x6', 'copy 1 4x2x6']);
+        expect(copies.every(copy => copy === first)).toBe(true);
+        expect(images).toHaveLength(1);
+        expect(images[0]).toMatchObject({ size: [8, 4, 6], mipLevelCount: 2, format: 'rgba16float' });
+
+        attach();
+        const second = targets.colorForSampling(false);
+        expect(second).not.toBe(first);
+        targets.dispose();
+        expect(retired).toHaveLength(0);
+        gpu.submit();
+        expect(retired).toEqual([first, second]);
+    } finally {
+        if (addUsage) Reflect.deleteProperty(globalThis, 'GPUTextureUsage');
     }
 });
 

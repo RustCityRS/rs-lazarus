@@ -94,8 +94,8 @@ export class Arrays {
     // java.util.Arrays.sort([Ljava/lang/Object;Ljava/util/Comparator;)V
     // java.util.Arrays.sort([Ljava/lang/Object;II)V
     // java.util.Arrays.sort([Ljava/lang/Object;IILjava/util/Comparator;)V
-    static sort(values: Int32Array | BigInt64Array | unknown[] | null, first?: number | Comparator | null,
-        to?: number, comparator?: Comparator | null): void {
+    static sort<T>(values: Int32Array | BigInt64Array | Array<T | null> | null,
+        first?: number | Comparator<T> | null, to?: number, comparator?: Comparator<T> | null): void {
         const a = requireNonNull(values);
         const from = typeof first === 'number' ? first : 0;
         const end = to ?? a.length;
@@ -105,7 +105,7 @@ export class Arrays {
             return;
         }
         const cmp = typeof first === 'object' ? first : comparator;
-        const order = (x: unknown, y: unknown) => compare(x, y, cmp);
+        const order = (x: T | null, y: T | null) => compare(x, y, cmp);
         if (from === 0 && end === a.length) {
             a.sort(order);
         } else {
@@ -114,6 +114,26 @@ export class Arrays {
                 a[from + i] = sorted[i];
             }
         }
+    }
+
+    // java.util.Arrays.sort([Ljava/lang/Object;Ljava/util/Comparator;)V with a typed bridge target.
+    static sortBy<T, C extends Comparator<T>>(
+        values: Array<T | null> | null, comparator: C,
+        method: (this: C, left: T | null, right: T | null) => number,
+        accepts: (value: T) => boolean,
+    ): void {
+        const array = requireNonNull(values);
+        if (array.length < 2) return;
+        // Java reference arrays are plain JS arrays. Validate each element once. On a
+        // mismatch, run the erased comparator so it throws at the original comparison.
+        for (let i = 0; i < array.length; i++) {
+            const value = array[i];
+            if (value !== null && !accepts(value)) {
+                Arrays.sort(array, comparator);
+                return;
+            }
+        }
+        array.sort(method.bind(comparator));
     }
 }
 

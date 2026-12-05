@@ -122,6 +122,9 @@ class Matcher:
         # never match candidates
         self.t_dead = uncalled_methods(T["classes"])
         print(f"T methods never called (left out of matching): {len(self.t_dead)}", flush=True)
+        self.s_dead = uncalled_methods(S["classes"])
+        if self.s_dead:
+            print(f"S methods never called (left out of matching): {len(self.s_dead)}", flush=True)
         # T classes with real names S lacks (bundled libraries: org/bouncycastle, org/json, ...; any
         # class in a package, even DSA or Mac) are not obfuscated code: they pair with nothing, and
         # their members neither
@@ -165,8 +168,8 @@ class Matcher:
         sup = c["super"]
         sup = typer("L" + sup + ";") if sup else "-"
         # instance members only: the obfuscator scatters statics differently in every build, and
-        # the T side's uncalled leftovers say nothing either
-        dead = self.t_dead if side is self.T else set()
+        # uncalled leftovers say nothing either
+        dead = self.t_dead if side is self.T else self.s_dead
         f = Counter((fl["static"], typer(fl["desc"])) for fl in c["fields"] if not (fl["static"] and self.scattered))
         m = Counter()
         strings = set()
@@ -369,8 +372,8 @@ class Matcher:
     def match_methods(self, threshold=0.5):
         S, T = self.S.jar, self.T.jar
         inv_c = self.inv_cls
-        stoks = {k: self.tokens("S", m) for k, m in S["methods"].items()}
-        ttoks = {k: self.tokens("T", m) for k, m in T["methods"].items()}
+        stoks = {k: self.tokens("S", m) for k, m in S["methods"].items() if k not in self.s_dead}
+        ttoks = {k: self.tokens("T", m) for k, m in T["methods"].items() if k not in self.t_dead}
         cands = []
         t_by_owner = defaultdict(list)
         t_static = defaultdict(list)   # (return shape, param count) -> static methods
@@ -386,6 +389,8 @@ class Matcher:
             else:
                 t_by_owner[tk[0]].append(tk)
         for sk, sm in S["methods"].items():
+            if sk in self.s_dead:
+                continue
             if not is_obf(sk[1]) and sk[1] not in ("<init>", "<clinit>"):
                 # JDK-named: same name in the matched class
                 tc = self.cls.get(sk[0])
@@ -543,6 +548,7 @@ class Matcher:
 
     def run(self):
         self.match_classes()
+        print(f"[init] classes={len(self.cls)}", flush=True)
         for it in range(3):
             self.match_methods(threshold=0.55 if it == 0 else 0.45)
             fv, mv = self.vote_members()
@@ -551,6 +557,7 @@ class Matcher:
             # method votes only fill in methods the descriptor/body pass left out
             self.assign_votes(mv, self.mth, "method")
             self.match_classes(rounds=1)
+            print(f"[round {it+1}/3] classes={len(self.cls)} methods={len(self.mth)} fields={len(self.fld)}", flush=True)
         # final pass keeping votes
         saved = dict(self.mth)
         self.match_methods(threshold=0.45)
@@ -562,6 +569,7 @@ class Matcher:
         self.assign_votes(mv, self.mth, "method")
         self.fields_by_order()
         self.vote_members()  # refresh alignments
+        print(f"[final] classes={len(self.cls)} methods={len(self.mth)} fields={len(self.fld)}", flush=True)
 
     # ---------- transfer ----------
     @staticmethod

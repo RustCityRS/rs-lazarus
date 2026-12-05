@@ -1,13 +1,11 @@
 import { GLX as E } from '../GlEnums';
 import type GlState from '../GlState';
-import type { TranslatedProgram } from '../TranslatedProgram';
+import { samplerBindings, type TranslatedProgram } from '../TranslatedProgram';
 import { expandFormat, fragmentOperations } from './immediateShader';
 import type { IndexedStage } from './indexedShader';
 
 // An indexed draw under a translated program (TranslatedProgram.ts): the program's vertex stage, then its
 // fragment stage or else the fixed-function texture environment, then fog and the alpha test.
-
-const VIEW: Record<string, string> = { '2d': 'texture_2d<f32>', '3d': 'texture_3d<f32>', cube: 'texture_cube<f32>' };
 
 /** The fog factor GL's fog mode makes of a fog coordinate `c` (a distance). */
 function glFogFactor(s: GlState, c: string): string {
@@ -47,8 +45,7 @@ export function translatedIndexedShader(s: GlState, slots: number[], stages: Ind
             // GL base internal formats and D3D9 A8/L8/A8L8 expand the stored WebGPU channels on every shader sample.
             const format = stages.find(stage => stage.unit === unit)?.format ?? E.GL_RGBA;
             bindings += 'fn sampleColor' + unit + '(raw: vec4f) -> vec4f { return ' + expandFormat('raw', format) + '; }\n';
-            bindings += '@group(0) @binding(' + 2 * unit + ') var texture' + unit + ': ' + VIEW[dimension] + ';\n';
-            bindings += '@group(0) @binding(' + (2 * unit + 1) + ') var sampler' + unit + ': sampler;\n';
+            bindings += samplerBindings(unit, dimension);
         }
         fragment = program.fragment.body + fixed.alpha + '\n';
     } else {

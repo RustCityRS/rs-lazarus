@@ -504,7 +504,8 @@ export const enum ServerFlag {
     Scissor = 128,
     Light0 = 256,
     VertexProgram = 65536,
-    FragmentProgram = 131072
+    FragmentProgram = 131072,
+    AlphaToCoverage = 262144
 }
 
 const serverFlags = new Map<number, number>([
@@ -520,8 +521,9 @@ const serverFlags = new Map<number, number>([
 for (let i = 0; i < LIGHT_COUNT; i++) serverFlags.set(E.GL_LIGHT0 + i, ServerFlag.Light0 << i);
 serverFlags.set(E.GL_VERTEX_PROGRAM_ARB, ServerFlag.VertexProgram);
 serverFlags.set(E.GL_FRAGMENT_PROGRAM_ARB, ServerFlag.FragmentProgram);
-// GL_MULTISAMPLE has no shader-state bit: the immediate renderer reads it (ImmediateRenderer.end).
+// GL_MULTISAMPLE only affects rasterization and sample coverage.
 serverFlags.set(E.GL_MULTISAMPLE, 0);
+serverFlags.set(E.GL_SAMPLE_ALPHA_TO_COVERAGE, ServerFlag.AlphaToCoverage);
 serverFlags.set(E.GL_STENCIL_TEST, 0);
 export const SERVER_CAPS: readonly number[] = [...serverFlags.keys()];
 
@@ -754,6 +756,11 @@ export default class GlState {
             this.trackColorMaterial();
         }
         return true;
+    }
+
+    // OpenGL 2.1 §4.1.3 applies alpha-to-coverage only when rendering to a multisample buffer.
+    alphaToCoverageEnabled(samples: number): boolean {
+        return samples > 1 && (this.enabled.mask & ServerFlag.AlphaToCoverage) !== 0 && this.isEnabled(E.GL_MULTISAMPLE);
     }
 
     isEnabled(cap: number): boolean {

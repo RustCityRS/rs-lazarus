@@ -1,4 +1,5 @@
 export * from './arrays';
+export * from './class-initialization';
 export * from './exceptions';
 export * from './interfaces';
 export * from './math';

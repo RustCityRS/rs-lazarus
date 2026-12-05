@@ -1,10 +1,40 @@
 import { expect, mock, test } from 'bun:test';
+import { Canvas } from '../src/java/awt/Canvas';
+import { AffineTransform } from '../src/java/awt/geom/AffineTransform';
+import { Graphics2D } from '../src/java/awt/Graphics2D';
+import { Image } from '../src/java/awt/Image';
 import { BufferedImage } from '../src/java/awt/image/BufferedImage';
 import { PixelGrabber } from '../src/java/awt/image/PixelGrabber';
 import { MediaTracker } from '../src/java/awt/MediaTracker';
 import { Toolkit } from '../src/java/awt/Toolkit';
 import { ByteArrayInputStream } from '../src/java/io/ByteArrayInputStream';
 import { ImageIO } from '../src/javax/imageio/ImageIO';
+
+test('Graphics2D composes rotation around an anchor with translation and restores identity', () => {
+    const context = {
+        canvas: {},
+        drawImage: mock(),
+        restore: mock(),
+        save: mock(),
+        transform: mock(),
+    };
+    const sprite = new Image();
+    const surface = {} as HTMLCanvasElement;
+    sprite.$drawingSurface = () => surface;
+    const graphics = new Graphics2D(context as unknown as CanvasRenderingContext2D);
+    graphics.rotate(Math.PI / 2, 18, 26);
+    graphics.translate(14, 20);
+    expect(graphics.drawImage(sprite, null, null)).toBe(true);
+    // Java 8 AffineTransform maps the image origin to (24, 22) after these two calls.
+    expect(context.transform.mock.calls).toEqual([[0, 1, -1, -0, 24, 22]]);
+    expect(context.drawImage.mock.calls).toEqual([[surface, 0, 0]]);
+    graphics.setTransform(new AffineTransform());
+    expect(graphics.drawImage(sprite, null, null)).toBe(true);
+    expect(context.transform).toHaveBeenCalledTimes(1);
+    expect(context.restore).toHaveBeenCalledTimes(2);
+    expect(sprite.getGraphics()).toBeInstanceOf(Graphics2D);
+    expect(new Canvas().getGraphics()).toBeInstanceOf(Graphics2D);
+});
 
 test('PixelGrabber copies an ImageIO raster to the requested offset and row stride', () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAIElEQVR4nGNgYGBgEDIJa9h46PJ/RhCHlZ2bgYOL4z8ASSsFk7NXwxQAAAAASUVORK5CYII=';

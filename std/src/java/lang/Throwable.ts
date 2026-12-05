@@ -3,21 +3,31 @@ export class Throwable extends globalThis.Error {
     // java.lang.Throwable.cause:Ljava/lang/Throwable;
     private jCause: Throwable | null = null;
 
+    // java.lang.Throwable.<init>()V
     // java.lang.Throwable.<init>(Ljava/lang/String;)V
     // java.lang.Throwable.<init>(Ljava/lang/Throwable;)V
-    constructor(message?: string | Throwable | null) {
+    // java.lang.Throwable.<init>(Ljava/lang/String;Ljava/lang/Throwable;)V
+    constructor(message?: string | Throwable | null, cause?: Throwable | null) {
         super(message?.toString());
-        if (message instanceof Throwable) {
-            this.jCause = message;
-        }
+        this.jCause = message instanceof Throwable ? message : cause ?? null;
         this.name = new.target.name;
     }
 
     // java.lang.Throwable.<init>()V
     // java.lang.Throwable.<init>(Ljava/lang/String;)V
-    $jdkInit(message?: string | null): void {
-        if (message !== undefined && message !== null) {
-            this.message = message;
+    // java.lang.Throwable.<init>(Ljava/lang/Throwable;)V
+    // java.lang.Throwable.<init>(Ljava/lang/String;Ljava/lang/Throwable;)V
+    $jdkInit(message?: string | Throwable | null, cause?: Throwable | null): void {
+        if (message instanceof Throwable) {
+            this.message = message.toString();
+            this.jCause = message;
+        } else {
+            if (message !== null && message !== undefined) {
+                this.message = message;
+            } else {
+                Reflect.deleteProperty(this, 'message');
+            }
+            this.jCause = cause ?? null;
         }
     }
 
@@ -34,7 +44,7 @@ export class Throwable extends globalThis.Error {
 
     // java.lang.Throwable.getMessage()Ljava/lang/String;
     getMessage(): string | null {
-        return this.message || null;
+        return Object.hasOwn(this, 'message') ? this.message : null;
     }
 
     // java.lang.Throwable.printStackTrace()V
@@ -57,6 +67,7 @@ export class Throwable extends globalThis.Error {
 
     // java.lang.Throwable.toString()Ljava/lang/String;
     override toString(): string {
-        return this.message ? `${this.name}: ${this.message}` : this.name;
+        const message = this.getMessage();
+        return message === null ? this.name : `${this.name}: ${message}`;
     }
 }

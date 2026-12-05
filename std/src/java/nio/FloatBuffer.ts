@@ -137,7 +137,7 @@ export default class FloatBuffer extends Buffer {
             throw new BufferOverflowException();
         }
         const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 4, length * 4);
-        copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 4);
+        copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.storage.bytes, this.ix(pos), !this.bigEndian, 4);
         this.position(pos + length);
         return this;
     }
@@ -165,8 +165,8 @@ export default class FloatBuffer extends Buffer {
             throw new BufferOverflowException();
         }
         // java.nio.FloatBuffer.putBuffer(ILjava/nio/FloatBuffer;II)V: copyMemory, or copySwapMemory when the orders differ
-        const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 2).slice();
-        copyElements(elements, !src.bigEndian, this.data, this.ix(pos), !this.bigEndian, 4);
+        const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 2);
+        copyElements(elements, !src.bigEndian, this.storage.bytes, this.ix(pos), !this.bigEndian, 4);
         this.position(pos + srcRem);
         src.position(srcPos + srcRem);
         return this;

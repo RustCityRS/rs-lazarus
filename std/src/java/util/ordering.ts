@@ -2,7 +2,7 @@ import { Comparable } from '../lang/Comparable';
 import type { Comparator } from './Comparator';
 
 // Natural ordering used by java.util.Arrays, Collections, TreeSet and PriorityQueue.
-export function compare(left: unknown, right: unknown, comparator?: Comparator | null): number {
+export function compare<T>(left: T | null, right: T | null, comparator?: Comparator<T> | null): number {
     if (comparator) {
         return comparator.compare(left, right);
     }

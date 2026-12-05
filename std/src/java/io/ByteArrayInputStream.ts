@@ -72,6 +72,14 @@ export class ByteArrayInputStream extends InputStream {
         return count;
     }
 
+    // java.io.ByteArrayInputStream.skip(J)J
+    skip(n: bigint): bigint {
+        const remaining = BigInt((this.count - this.pos) | 0);
+        const skipped = n >= remaining ? remaining : n > 0n ? n : 0n;
+        this.pos += Number(skipped);
+        return skipped;
+    }
+
     // java.io.ByteArrayInputStream.markSupported()Z
     markSupported(): boolean {
         return true;

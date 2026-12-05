@@ -4351,6 +4351,7 @@ field	fh	W	Lna;			jagex3/ui/LocalisedText.englishMillionSuffixAmount	audit: matc
 field	fh	ab	Lna;			Client.noClipCommand	audit: client-ts declaration with the same text
 field	fh	bb	Lna;			jagex3/ui/LocalisedText.millionSuffix	audit: placed by its uses
 class	fi					jagex3/io/Huffman	
+method	fi	<clinit>	()V			jagex3/io/Crc32.<clinit>	builds the CRC-32 lookup table
 field	fi	a	I			field149	obfuscator junk field (call counter)
 field	fi	b	[I			tree	
 field	fi	c	[I			jagex3/io/Crc32.CRCTable32	

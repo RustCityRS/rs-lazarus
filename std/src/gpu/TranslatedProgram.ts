@@ -25,6 +25,18 @@ export const enum SamplerDimension {
     ThreeD,
 }
 
+const SAMPLER_TEXTURE_TYPES: Record<SamplerDimension, string> = {
+    [SamplerDimension.TwoD]: 'texture_2d<f32>',
+    [SamplerDimension.Cube]: 'texture_cube<f32>',
+    [SamplerDimension.ThreeD]: 'texture_3d<f32>',
+};
+
+/** The WebGPU texture and sampler bindings for a linked GLSL or Direct3D texture unit. */
+export function samplerBindings(unit: number, dimension: SamplerDimension): string {
+    return '@group(0) @binding(' + 2 * unit + ') var texture' + unit + ': ' + SAMPLER_TEXTURE_TYPES[dimension] + ';\n'
+        + '@group(0) @binding(' + (2 * unit + 1) + ') var sampler' + unit + ': sampler;\n';
+}
+
 /** A vertex shader input: `let <name> = a<slot>` when the draw supplies that array, else the fallback. */
 export interface ProgramInput {
     readonly name: string;

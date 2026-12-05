@@ -108,3 +108,7 @@ export class Double extends LangNumber implements Comparable<Double> {
 }
 
 markInterfaces(Double, 'java/lang/Comparable');
+Class.describe(Double, 'java.lang.Double', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

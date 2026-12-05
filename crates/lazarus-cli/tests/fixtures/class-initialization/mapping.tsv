@@ -1,0 +1,7 @@
+kind	class	member	desc	slot	start	name	comment
+class	Probe					Probe	Test entry points used by the client bundle.
+class	TableOwner					TableOwner	Original owner of the table initializer.
+field	TableOwner	table	[I			MovedTables.table	Static array filled by its original declaring class.
+class	SeededTable					SeededTable	Original owner of the mapped whole initializer.
+field	SeededTable	table	[I			SeedLookup.table	Table relocated with its initializer.
+method	SeededTable	<clinit>	()V			SeedLookup.<clinit>	Fill the lookup table on its first use.

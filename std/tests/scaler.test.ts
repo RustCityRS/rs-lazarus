@@ -1,11 +1,49 @@
 import { expect, test } from 'bun:test';
 import { BrowserGlCanvas } from '../src/gpu';
 import { Cursor } from '../src/java/awt/Cursor';
+import { Frame } from '../src/java/awt/Frame';
+import { GraphicsDevice } from '../src/java/awt/GraphicsDevice';
 import { BufferedImage } from '../src/java/awt/image/BufferedImage';
 import { Point } from '../src/java/awt/Point';
 import { Toolkit } from '../src/java/awt/Toolkit';
 import { applyCanvasCursor, refreshCanvasCursor, trackCanvasCursor } from '../src/web/canvas-cursor';
 import { ScaledCanvasPresenter } from '../src';
+
+test('AWT fullscreen offers smaller logical modes and retains the desktop mode for restoration', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const screen = { width: 1280, height: 720 };
+    const view = { devicePixelRatio: 2, screen };
+    try {
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: view });
+        const device = new GraphicsDevice();
+        const native = device.getDisplayMode();
+        const modes = device.getDisplayModes();
+        expect(modes.map(mode => [mode!.getWidth(), mode!.getHeight()])).toEqual([
+            [2560, 1440], [800, 600], [1024, 768],
+        ]);
+
+        const frame = new Frame();
+        device.setFullScreenWindow(frame);
+        device.setDisplayMode(modes[1]);
+        expect(frame.getSize()).toEqual({ width: 800, height: 600 });
+        expect(device.getDisplayModes().some(mode => native.equals(mode))).toBe(true);
+        expect(device.getDisplayMode().equals(modes[1])).toBe(true);
+        device.setDisplayMode(native);
+        expect(frame.getSize()).toEqual({ width: 2560, height: 1440 });
+        device.setFullScreenWindow(null);
+
+        view.devicePixelRatio = 1;
+        screen.width = 800;
+        screen.height = 600;
+        expect(device.getDisplayModes().map(mode => [mode!.getWidth(), mode!.getHeight()])).toEqual([[800, 600]]);
+    } finally {
+        if (original) {
+            Object.defineProperty(globalThis, 'window', original);
+        } else {
+            Reflect.deleteProperty(globalThis, 'window');
+        }
+    }
+});
 
 test('native cursor hover defers edge PNGs and keeps the scaled hotspot on each viewport boundary', () => {
     const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');

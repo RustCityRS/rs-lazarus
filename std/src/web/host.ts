@@ -2,7 +2,7 @@ import { ObjectOps } from '../jvm';
 import { Applet } from '../java/applet/Applet';
 import { Socket } from '../java/net/Socket';
 import { startDiskWorker } from './disk-link';
-import { initOpfs, opfsFlush, useDiskWorker } from './opfs-fs';
+import { flushWorkerFiles, initOpfs, useDiskWorker } from './opfs-fs';
 import { PageMessage, connectPage, deliverFromPage, type FromPage, type PageInit } from './page-link';
 import { PcmContext, pcmWorkletSupported } from './pcm-context';
 import { attachPcmPort, enablePcmOut } from './pcm-out';
@@ -111,7 +111,7 @@ async function bootInWorker<T extends Applet>(
     const link = connectPage(scope, init.state);
     scope.addEventListener('message', (e: MessageEvent) => deliverFromPage(e.data as FromPage));
     link.on(PageMessage.Flush, () => {
-        opfsFlush();
+        void flushWorkerFiles();
         void flushDirtySync();
     });
     enablePcmOut();

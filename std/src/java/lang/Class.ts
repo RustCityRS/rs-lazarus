@@ -1,8 +1,10 @@
 import { prototypeImplements, requireNonNull } from '../../jvm';
 import { Package } from './Package';
+import { Number as LangNumber } from './Number';
 import { NoSuchFieldException } from './NoSuchFieldException';
 import { ClassLoader, registerClassLookup } from './ClassLoader';
 import { ClassNotFoundException } from './ClassNotFoundException';
+import { InstantiationException } from './InstantiationException';
 import { NoSuchMethodException } from './NoSuchMethodException';
 import { Constructor, type ConstructorFactory } from './reflect/Constructor';
 import { Field, type FieldEncoding, type FieldGetter } from './reflect/Field';
@@ -18,6 +20,7 @@ const DEFAULT_CLASS_LOADER = new ClassLoader();
  * sits in the hierarchy.
  */
 export interface ClassInfo {
+    readonly isEnum?: boolean;
     readonly superName?: string | null;
     readonly interfaces?: readonly string[];
     readonly fields?: readonly (readonly [name: string, prop: string, descriptor: string, encoding?: FieldEncoding, modifiers?: number])[];
@@ -95,6 +98,7 @@ export class Class {
     public readonly name: string;
     /** The prototype of this class's objects, once getClass has seen one: it carries their interface marks. */
     private instancePrototype: object | null = null;
+    private enumConstants?: unknown[];
 
     // Creates a java.lang.Class mirror from its registered name.
     constructor(name: string) {
@@ -238,6 +242,22 @@ export class Class {
         return this.name.startsWith('[');
     }
 
+    // java.lang.Class.getEnumConstants()[Ljava/lang/Object;
+    getEnumConstants(): unknown[] | null {
+        if (!this.enumConstants) {
+            const info = Class.described.get(this.name);
+            if (!info?.isEnum) {
+                return null;
+            }
+            const values = info.methods?.find(([name, desc]) => name === 'values' && desc.startsWith('()['));
+            if (!values) {
+                return null;
+            }
+            this.enumConstants = values[2](null, []) as unknown[];
+        }
+        return this.enumConstants.slice();
+    }
+
     // java.lang.Class.getPackage()Ljava/lang/Package;
     getPackage(): Package | null {
         const cut = this.name.lastIndexOf('.');
@@ -296,10 +316,14 @@ export class Class {
     // java.lang.Class.newInstance()Ljava/lang/Object;
     newInstance(): unknown {
         const factory = Class.factories.get(this.name);
-        if (!factory) {
-            throw new ClassNotFoundException(`Class not registered: ${this.name}`);
+        if (factory !== undefined) {
+            return factory();
         }
-        return factory();
+        const constructor = Class.described.get(this.name)?.constructors?.find(([descriptor]) => descriptor === '()V');
+        if (constructor === undefined) {
+            throw new InstantiationException(this.name);
+        }
+        return constructor[1]([]);
     }
 
     // java.lang.Class.getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -402,5 +426,14 @@ export class Class {
 }
 
 const PRIMITIVE_NAMES = new Set(['boolean', 'byte', 'char', 'short', 'int', 'long', 'float', 'double', 'void']);
+
+Class.describe(LangNumber, 'java.lang.Number', {
+    superName: 'java.lang.Object',
+    interfaces: ['java.io.Serializable'],
+});
+Class.describe(null, 'java.lang.String', {
+    superName: 'java.lang.Object',
+    interfaces: ['java.io.Serializable', 'java.lang.Comparable', 'java.lang.CharSequence'],
+});
 
 registerClassLookup((name) => Class.forName(name));

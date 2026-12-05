@@ -1,6 +1,9 @@
 //! Recover the element type lost by the erased Iterable.iterator and Iterator.next signatures.
 
 mod buckets;
+mod concrete;
+mod list_bridges;
+mod queues;
 
 use super::{Arg, Generics, Loc, MethodKey};
 use lazarus_classfile::{ClassFile, MemberRef};
@@ -11,6 +14,7 @@ use lazarus_ir::{
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const ITERATOR: &str = "java/util/Iterator";
+const LIST_ITERATOR: &str = "java/util/ListIterator";
 const ITERABLE: &str = "java/lang/Iterable";
 pub(super) const FACTORY: &str = "()Ljava/util/Iterator;";
 const NEXT: &str = "()Ljava/lang/Object;";
@@ -28,7 +32,13 @@ impl Generics {
         if method.name != "next" || method.descriptor != NEXT {
             return true;
         }
-        if method.owner != ITERATOR && !self.iterator_views.contains(&method.owner) {
+        if self.iteration_aliases.get(&method.owner).copied() == Some(ITERATOR) {
+            return false;
+        }
+        if method.owner != ITERATOR
+            && !self.iterator_views.contains(&method.owner)
+            && !self.iterator_parameter_contracts.contains(&method.owner)
+        {
             return true;
         }
         // Inside the view, narrowed_type can at most remove a check against the node bound.
@@ -43,6 +53,9 @@ impl Generics {
         temps: &'a HashMap<u32, Arg>,
     ) -> Option<&'a Arg> {
         match value.ty() {
+            IrType::Ref(c) if self.iterator_elements.contains_key(&c) => {
+                self.iterator_elements.get(&c)
+            }
             IrType::Ref(c) if c == ITERATOR || self.typed_iterator_interface(&c, ITERATOR) => {
                 self.expr_arg(key, value, temps)
             }
@@ -55,11 +68,74 @@ impl Generics {
     }
 
     pub fn iterator_interface_arg(&self, class: &str, interface: &str) -> Option<&Arg> {
+        let interface = self
+            .iteration_aliases
+            .get(interface)
+            .copied()
+            .unwrap_or(interface);
+        if self.iteration_aliases.get(class).copied() == Some(interface) {
+            return Some(&Arg::Var);
+        }
         match interface {
-            ITERATOR if self.iterator_views.contains(class) => Some(&Arg::Var),
-            ITERABLE => self.iterator_factories.get(class),
+            ITERATOR
+                if self.iterator_views.contains(class)
+                    || self.iterator_parameter_contracts.contains(class) =>
+            {
+                Some(&Arg::Var)
+            }
+            ITERATOR => self.iterator_elements.get(class),
+            LIST_ITERATOR => self.list_iterator_elements.get(class),
+            ITERABLE => self
+                .iterator_factories
+                .get(class)
+                .or_else(|| self.list_declarations.get(class)),
+            list_bridges::ARRAY_LIST => self.list_declarations.get(class),
+            "java/util/AbstractQueue" | "java/util/Queue"
+                if self.queue_contracts.contains(class) =>
+            {
+                Some(&Arg::Var)
+            }
             _ => None,
         }
+    }
+
+    /// The concrete element returned by an erased Iterator.next implementation.
+    pub fn iterator_next_arg(&self, key: &MethodKey) -> Option<&Arg> {
+        if key.2 != NEXT {
+            return None;
+        }
+        match key.1.as_str() {
+            "next" => self.iterator_elements.get(&key.0),
+            "previous" => self.list_iterator_elements.get(&key.0),
+            _ => None,
+        }
+    }
+
+    pub fn iterator_may_suspend(&self, owner: &str) -> bool {
+        self.suspending_cursors.contains(owner)
+    }
+
+    pub fn factory_cursor_may_suspend(&self, owner: &str) -> bool {
+        self.suspending_factory_cursors.contains(owner)
+    }
+
+    /// The value returned by a checked overriding List.set bridge.
+    pub fn checked_list_set_return(&self, key: &MethodKey) -> Option<&Arg> {
+        if key.1 == "set"
+            && key.2 == list_bridges::SET
+            && self
+                .supers
+                .get(&key.0)
+                .is_some_and(|s| s == list_bridges::ARRAY_LIST)
+        {
+            self.list_declarations.get(&key.0)
+        } else {
+            None
+        }
+    }
+
+    pub fn queue_element_array_return(&self, key: &MethodKey) -> bool {
+        key.1 == "toArray" && key.2 == queues::TO_ARRAY && self.queue_contracts.contains(&key.0)
     }
 }
 
@@ -647,6 +723,8 @@ pub(super) fn infer_delegates(
     methods: &[Vec<IrMethod>],
     async_methods: &BTreeSet<MethodKey>,
 ) {
+    let hierarchy = concrete::Hierarchy::new(classes);
+    hierarchy.infer_next(g, classes, methods);
     // An implementor's own or inherited class method can replace an interface default.
     // The default body alone cannot constrain invokeinterface's result.
     let mut pending: Vec<_> = classes
@@ -656,9 +734,6 @@ pub(super) fn infer_delegates(
         .flat_map(|(_, ms)| ms)
         .filter(|m| !m.is_static && m.method_name == "iterator" && m.descriptor == FACTORY)
         .collect();
-    if pending.is_empty() {
-        return;
-    }
     // A call on a base class can dispatch to an override that returns a different element
     // or a cached iterator. Leave those factories at their erased type.
     let mut overridden = HashSet::new();
@@ -680,13 +755,16 @@ pub(super) fn infer_delegates(
         let before = pending.len();
         pending.retain(|m| {
             let k = key(m);
-            let mut values = returns(m);
+            let Some(values) = concrete::sources(m) else {
+                return true;
+            };
+            let mut values = values.into_iter().filter(|v| !empty_iterator(v));
             let Some((arg, mut shared)) =
                 values.next().and_then(|e| forwarded_arg(g, &k, e, &temps))
             else {
                 return true;
             };
-            if (*arg == Arg::Var && !g.bound.contains_key(&m.class_name))
+            if (arg == Arg::Var && !g.bound.contains_key(&m.class_name))
                 || !values.all(|e| {
                     let Some((other, also_shared)) = forwarded_arg(g, &k, e, &temps) else {
                         return false;
@@ -697,7 +775,6 @@ pub(super) fn infer_delegates(
             {
                 return true;
             }
-            let arg = arg.clone();
             if arg == Arg::Var {
                 g.parametric_returns.insert(k.clone());
             }
@@ -712,6 +789,33 @@ pub(super) fn infer_delegates(
             break;
         }
     }
+    hierarchy.inherit_factories(g);
+    hierarchy.infer_list_declarations(g, classes, methods);
+    hierarchy.infer_aliases(g);
+    hierarchy.infer_suspension(g, classes, methods, async_methods);
+    // The existing generic container pass already returns T from these Object-bound cursors.
+    // Preserve the static factory signature without treating that fact as a runtime proof.
+    for m in methods
+        .iter()
+        .flatten()
+        .filter(|m| !m.is_static && m.method_name == "iterator" && m.descriptor == FACTORY)
+    {
+        if g.bound.contains_key(&m.class_name)
+            && !overridden.contains(&m.class_name)
+            && returns(m).next().is_some()
+            && returns(m).all(|e| {
+                view_constructor(&m.class_name, e).is_some_and(|(view, param)| {
+                    g.iterator_parameter_contracts.contains(view)
+                        && g.arg(&param) == Some(&Arg::Var)
+                })
+            })
+        {
+            let k = key(m);
+            g.args.insert(Loc::Return(k.clone()), Arg::Var);
+            g.parametric_returns.insert(k);
+        }
+    }
+    queues::infer(g, classes, methods);
     if g.iterator_factories.len() != previous_count {
         g.elem_returns
             .insert((ITERATOR.into(), "next".into(), NEXT.into()));
@@ -721,13 +825,27 @@ pub(super) fn infer_delegates(
     }
 }
 
-fn forwarded_arg<'a>(
-    g: &'a Generics,
+fn empty_iterator(value: &IrExpr) -> bool {
+    matches!(value, IrExpr::Invoke { method, receiver: Some(r), .. }
+        if method.name == "iterator" && method.descriptor == FACTORY && super::collections::is_view(method)
+        && matches!(r.as_ref(), IrExpr::Invoke { method, receiver: None, .. }
+            if method.owner == "java/util/Collections"
+                && matches!((method.name.as_str(), method.descriptor.as_str()),
+                    ("emptyList", "()Ljava/util/List;") | ("emptySet", "()Ljava/util/Set;"))))
+}
+
+fn forwarded_arg(
+    g: &Generics,
     k: &MethodKey,
     value: &IrExpr,
-    temps: &'a HashMap<u32, Arg>,
-) -> Option<(&'a Arg, bool)> {
+    temps: &HashMap<u32, Arg>,
+) -> Option<(Arg, bool)> {
     match value {
+        IrExpr::NewObject { class, .. } => Some((
+            g.array_iterator_constructor_arg(value)
+                .or_else(|| g.iterator_elements.get(class).cloned())?,
+            false,
+        )),
         IrExpr::Invoke {
             method,
             receiver: Some(_),
@@ -735,23 +853,20 @@ fn forwarded_arg<'a>(
         } if method.name == "iterator" && method.descriptor == FACTORY => {
             if g.iterator_factories.contains_key(&method.owner) {
                 Some((
-                    g.iterator_arg(k, value, temps)?,
+                    g.iterator_arg(k, value, temps)?.clone(),
                     g.shared_iterator_factories.contains(&method.owner),
                 ))
             } else if super::collections::is_view(method) {
-                Some((g.jdk_collection_arg(k, value)?, false))
+                Some((g.jdk_collection_arg(k, value)?.clone(), false))
             } else {
                 None
             }
         }
-        IrExpr::Ternary {
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            let (a, a_shared) = forwarded_arg(g, k, then_expr, temps)?;
-            let (b, b_shared) = forwarded_arg(g, k, else_expr, temps)?;
-            (a == b).then_some((a, a_shared || b_shared))
+        _ if matches!(value.ty(), IrType::Ref(c) if g.iterator_elements.contains_key(&c)) => {
+            let IrType::Ref(c) = value.ty() else {
+                return None;
+            };
+            Some((g.iterator_elements[&c].clone(), true))
         }
         _ => None,
     }
@@ -794,7 +909,7 @@ pub(super) fn infer_locals(g: &mut Generics, m: &IrMethod, async_methods: &BTree
             if values.iter().all(|v| {
                 matches!(v, IrExpr::Invoke { method, .. }
                 if method.name == "iterator" && method.descriptor == FACTORY
-                    && g.typed_iterator_interface(&method.owner, ITERABLE)
+                    && g.iterator_factories.contains_key(&method.owner)
                     && !g.shared_iterator_factories.contains(&method.owner))
             }) {
                 fresh.insert(loc.clone());
@@ -806,6 +921,24 @@ pub(super) fn infer_locals(g: &mut Generics, m: &IrMethod, async_methods: &BTree
         });
         if defs.len() == before {
             break;
+        }
+    }
+    for (place, values) in defs {
+        if !matches!(place, Loc::Local(..)) || values.len() < 2 {
+            continue;
+        }
+        let mut types = Vec::new();
+        let all_known = values.iter().all(|value| {
+            let Some(ty) = g.iterator_arg(&k, value, &temps).and_then(Arg::ir_type) else {
+                return false;
+            };
+            if !types.contains(&ty) {
+                types.push(ty);
+            }
+            true
+        });
+        if all_known && types.len() > 1 {
+            g.iterator_local_unions.insert(place, types);
         }
     }
     if !fresh.is_empty() || !reset.is_empty() {

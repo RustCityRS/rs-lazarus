@@ -16,7 +16,7 @@ Header: `kind class member desc slot start name comment` (tab-separated, 8 cells
 | `local` | class member desc slot start | name |
 | `jni` | class member desc | `lib:Class.native`, `lib:name(desc)` (callback), `lib:name:desc` (field) |
 | `sync` | class member desc | empty; `comment` says why the method may skip the wait |
-| `maybe_async` | class member desc | empty for a static method that can finish immediately and must preserve its blocking paths |
+| `maybe_async` | class member desc | empty for a static or independent instance method with both immediate and blocking paths |
 | `applet` | — | `param` or `param=value`; comment documents it (goes to dist/jav_config.ws + README) |
 
 - `class/member/desc` are the revision's obfuscated names and JVM descriptor.

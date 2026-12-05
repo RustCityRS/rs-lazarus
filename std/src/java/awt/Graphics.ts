@@ -5,6 +5,7 @@ import {
 } from '../../web/awt-host';
 import type { Color } from './Color';
 import type { Font } from './Font';
+import type { AffineTransform } from './geom/AffineTransform';
 import type { Image } from './Image';
 import type { ImageObserver } from './image/ImageObserver';
 import { Rectangle } from './Rectangle';
@@ -14,14 +15,32 @@ import type { Shape } from './Shape';
 export class Graphics {
     private color = '#000000';
     private fontCss = '12px Helvetica, Arial, sans-serif';
-    private tx = 0;
-    private ty = 0;
-    private clip: Shape = null;
-    private readonly ctx: CanvasRenderingContext2D | null;
+    protected tx = 0;
+    protected ty = 0;
+    protected clip: Shape = null;
+    protected transform: AffineTransform | null = null;
+    protected readonly ctx: CanvasRenderingContext2D | null;
 
     // java.awt.Graphics.<init>()V
     constructor(ctx: CanvasRenderingContext2D | null = null) {
         this.ctx = ctx;
+    }
+
+    /** Applies the current Graphics2D transform for this drawing operation. */
+    private beginDraw(ctx: CanvasRenderingContext2D): void {
+        if (this.transform !== null) {
+            ctx.save();
+            this.transform.$apply(ctx);
+        }
+    }
+
+    /** Restores the shared canvas after drawing and invalidates transformed string bounds. */
+    private endDraw(ctx: CanvasRenderingContext2D): void {
+        if (this.transform !== null) {
+            ctx.restore();
+            canvasDrawnStrings.delete(ctx.canvas);
+        }
+        notifyCanvasPresented(ctx);
     }
 
     // java.awt.Graphics.setColor(Ljava/awt/Color;)V
@@ -107,10 +126,11 @@ export class Graphics {
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
         const rh = h | 0;
+        this.beginDraw(this.ctx);
         this.ctx.fillStyle = this.color;
         this.ctx.fillRect(rx, ry, rw, rh);
         invalidateDrawnStrings(this.ctx.canvas, rx, ry, rw, rh);
-        notifyCanvasPresented(this.ctx);
+        this.endDraw(this.ctx);
     }
 
     // java.awt.Graphics.clearRect(IIII)V
@@ -122,9 +142,10 @@ export class Graphics {
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
         const rh = h | 0;
+        this.beginDraw(this.ctx);
         this.ctx.clearRect(rx, ry, rw, rh);
         invalidateDrawnStrings(this.ctx.canvas, rx, ry, rw, rh);
-        notifyCanvasPresented(this.ctx);
+        this.endDraw(this.ctx);
     }
 
     // java.awt.Graphics.drawRect(IIII)V
@@ -136,11 +157,12 @@ export class Graphics {
         const ry = (y | 0) + this.ty;
         const rw = w | 0;
         const rh = h | 0;
+        this.beginDraw(this.ctx);
         this.ctx.strokeStyle = this.color;
         this.ctx.lineWidth = 1;
         this.ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
         invalidateDrawnStrings(this.ctx.canvas, rx, ry, rw + 1, rh + 1);
-        notifyCanvasPresented(this.ctx);
+        this.endDraw(this.ctx);
     }
 
     // java.awt.Graphics.drawString(Ljava/lang/String;II)V
@@ -152,7 +174,7 @@ export class Graphics {
         const dy = (y | 0) + this.ty;
         const key = `${this.fontCss}\0${this.color}\0${str}`;
         const canvas = this.ctx.canvas;
-        let list = canvas ? canvasDrawnStrings.get(canvas) : undefined;
+        let list = canvas && this.transform === null ? canvasDrawnStrings.get(canvas) : undefined;
         if (list) {
             for (let i = 0; i < list.length; i++) {
                 const e = list[i];
@@ -161,6 +183,7 @@ export class Graphics {
                 }
             }
         }
+        this.beginDraw(this.ctx);
         this.ctx.fillStyle = this.color;
         this.ctx.font = this.fontCss;
         const measuredW = Math.ceil(this.ctx.measureText(str).width);
@@ -172,7 +195,7 @@ export class Graphics {
         const boxH = fontPx + Math.ceil(fontPx * 0.4) + 4;
         invalidateDrawnStrings(canvas, left, top, boxW, boxH);
         this.ctx.fillText(str, dx, dy);
-        if (canvas) {
+        if (canvas && this.transform === null) {
             if (!list) {
                 list = [];
                 canvasDrawnStrings.set(canvas, list);
@@ -190,7 +213,7 @@ export class Graphics {
                 key,
             });
         }
-        notifyCanvasPresented(this.ctx);
+        this.endDraw(this.ctx);
     }
 
     // java.awt.Graphics.drawImage(Ljava/awt/Image;IILjava/awt/image/ImageObserver;)Z

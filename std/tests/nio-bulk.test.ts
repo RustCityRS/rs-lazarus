@@ -51,6 +51,38 @@ test('NIO transfers handle overlapping array storage in both directions', () => 
     expect(Array.from(shorts)).toEqual([0x1234, 0x1234, -2, 32767]);
 });
 
+test('NIO buffer transfers preserve overlapping raw float bits in both byte orders', () => {
+    for (const order of [ByteOrder.LITTLE_ENDIAN, ByteOrder.BIG_ENDIAN]) {
+        const backing = Uint32Array.of(0x7f812345, 0x80000000, 0xffa12345, 0);
+        const bytes = ByteBuffer.wrap(new Uint8Array(backing.buffer));
+        const source = bytes.order(ByteOrder.nativeOrder()).asFloatBuffer().limit(3);
+        const target = bytes.order(order).asFloatBuffer().position(1);
+        target.put(source);
+        const result = new DataView(backing.buffer);
+        expect([4, 8, 12].map(offset => result.getUint32(offset, order === ByteOrder.LITTLE_ENDIAN)))
+            .toEqual([0x7f812345, 0x80000000, 0xffa12345]);
+        expect(source.position()).toBe(3);
+        expect(target.position()).toBe(4);
+    }
+});
+
+test('empty pinned NIO views refresh once when WebAssembly memory grows', () => {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 2 });
+    const storage = ByteBuffer.allocateDirect(0).storage;
+    let refreshes = 0;
+    storage.pin(() => () => {
+        refreshes++;
+        return new Uint8Array(memory.buffer, 8, 0);
+    });
+    expect(storage.bytes.byteOffset).toBe(8);
+    expect(storage.data.byteLength).toBe(0);
+    expect(refreshes).toBe(1);
+    memory.grow(1);
+    expect(storage.data.buffer).toBe(memory.buffer);
+    expect(storage.bytes.byteOffset).toBe(8);
+    expect(refreshes).toBe(2);
+});
+
 test('NIO bulk errors keep the Java exception class, position and contents', () => {
     const data = Int32Array.of(11, 22);
     const ints = IntBuffer.wrap(data).position(2);

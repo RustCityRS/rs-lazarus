@@ -239,7 +239,9 @@ export class GlCommandWriter extends CommandWriter {
 
 export class GlCommandReader {
     private readonly values: DataView;
-    private readonly args: unknown[] = [];
+    private readonly argsByCount: unknown[][] = [];
+    private args: unknown[] = [];
+    private holdsStorage = false;
     private chunks: Uint8Array | null = null;
 
     /** Decodes a worker's GL command stream using its own persistent vertex storage. */
@@ -254,8 +256,15 @@ export class GlCommandReader {
 
     /** Returns a reusable argument vector. GL commands that keep input bytes own their decoded storage. */
     arguments(at: number, storage: (id: number, cap: number, pos: number) => ByteBuffer): unknown[] {
-        const words = this.ring.words, args = this.args;
-        args.length = words[at + 3];
+        const words = this.ring.words, count = words[at + 3];
+        if (count !== this.args.length) {
+            // Dropping the arguments releases uploaded images and destroyed vertex buffers even
+            // if later frames never issue another call of this arity.
+            if (this.holdsStorage) this.args.fill(undefined);
+            this.args = this.argsByCount[count] ??= new Array<unknown>(count);
+        }
+        this.holdsStorage = false;
+        const args = this.args;
         const source = this.chunks ?? this.ring.bytes;
         let offset = this.chunks ? 0 : (at + 4 + args.length * 4) * 4;
         for (let i = 0; i < args.length; i++) {
@@ -277,9 +286,11 @@ export class GlCommandReader {
                     args[i] = n !== 0;
                     break;
                 case Tag.Storage:
+                    this.holdsStorage = true;
                     args[i] = storage(n, words[slot + 2], words[slot + 3]);
                     break;
                 default: {
+                    this.holdsStorage = true;
                     // UpdateStorage copies into the worker's vertex buffer before the FIFO releases this record.
                     const borrow = this.chunks !== null || words[at] === GlControl.UpdateStorage;
                     const data = borrow ? source.subarray(offset, offset + n) : source.slice(offset, offset + n);

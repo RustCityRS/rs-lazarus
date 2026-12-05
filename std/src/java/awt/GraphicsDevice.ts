@@ -3,6 +3,9 @@ import { PageMessage, pageLink } from '../../web/page-link';
 import { DisplayMode } from './DisplayMode';
 import type { Window } from './Window';
 
+// SVGA and XGA fullscreen surfaces can be presented by the browser's existing canvas scaler.
+const logicalFullscreenSizes = [[800, 600], [1024, 768]] as const;
+
 function nativeFullscreenDisplayMode(): DisplayMode {
     // a worker knows the page's screen from what the page reports
     const page = pageLink()?.state;
@@ -91,10 +94,21 @@ export class GraphicsDevice {
 
     // java.awt.GraphicsDevice.getDisplayModes()[Ljava/awt/DisplayMode;
     getDisplayModes(): Array<DisplayMode | null> {
+        const native = nativeFullscreenDisplayMode();
         if (this.fullScreenWindow === null) {
-            this.mode = nativeFullscreenDisplayMode();
+            this.mode = native;
         }
-        return [this.mode];
+        const modes = [native];
+        for (const [width, height] of logicalFullscreenSizes) {
+            if (width <= native.getWidth() && height <= native.getHeight() &&
+                (width !== native.getWidth() || height !== native.getHeight())) {
+                modes.push(new DisplayMode(width, height, native.getBitDepth(), native.getRefreshRate()));
+            }
+        }
+        if (this.fullScreenWindow !== null && !modes.some(mode => mode.equals(this.mode))) {
+            modes.push(this.mode);
+        }
+        return modes;
     }
 
     // java.awt.GraphicsDevice.setDisplayMode(Ljava/awt/DisplayMode;)V

@@ -75,6 +75,7 @@ export default class SurfaceTargets implements PassOwner {
     scaleX = 1;
     scaleY = 1;
     private back: GPUTexture | null = null;
+    private colorSnapshot: GPUTexture | null = null;
     private resolveTexture: GPUTexture | null = null;
     private resolveSource: GPUTextureView | null = null;
     private resolvePasses = new WeakMap<GPUTexture, GPURenderPassDescriptor>();
@@ -141,11 +142,12 @@ export default class SurfaceTargets implements PassOwner {
         }
         this.gpu.endPass();
         this.retireUiTexture();
-        for (const t of [this.back, this.resolveTexture, this.depth]) {
+        for (const t of [this.back, this.resolveTexture, this.depth, this.colorSnapshot]) {
             if (t !== null) {
                 this.gpu.retire(t);
             }
         }
+        this.colorSnapshot = null;
         const device = this.gpu.device;
         const msaa = this.sampleCount > 1;
         this.back = device.createTexture({
@@ -197,6 +199,10 @@ export default class SurfaceTargets implements PassOwner {
         this.gpu.endPass();
         this.external = true;
         this.bottomUp = true;
+        if (this.colorSnapshot !== null && this.back !== color) {
+            this.gpu.retire(this.colorSnapshot);
+            this.colorSnapshot = null;
+        }
         this.back = color;
         this.depth = depth;
         this.views = { back: colorView, depth: depthView };
@@ -409,6 +415,10 @@ export default class SurfaceTargets implements PassOwner {
             this.gpu.endPass();
         }
         this.retireUiTexture();
+        if (this.colorSnapshot !== null) {
+            this.gpu.retire(this.colorSnapshot);
+            this.colorSnapshot = null;
+        }
         if (this.uiUniformBuffer !== null) {
             this.gpu.retire(this.uiUniformBuffer);
             this.uiUniformBuffer = null;
@@ -463,6 +473,35 @@ export default class SurfaceTargets implements PassOwner {
             throw new Error('WebGpuGL: drawable has no color buffer');
         }
         return this.back;
+    }
+
+    /** A draw that samples its colour attachment must see the pixels written before that draw. */
+    colorForSampling(drawToUi: boolean): GPUTexture {
+        this.flushUi();
+        const source = this.backTexture;
+        if (drawToUi) {
+            // Writes go to the separate logical-resolution UI texture.
+            return source;
+        }
+        const copy = this.colorSnapshot ??= this.gpu.device.createTexture({
+            label: 'gl-color-snapshot',
+            size: [source.width, source.height, source.depthOrArrayLayers],
+            dimension: source.dimension,
+            mipLevelCount: source.mipLevelCount,
+            format: source.format,
+            usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING
+        });
+        this.gpu.endPass();
+        const encoder = this.gpu.getEncoder();
+        // The attachment selects one image, but the sampler view can read the entire mip chain and all faces.
+        for (let level = 0; level < source.mipLevelCount; level++) {
+            encoder.copyTextureToTexture({ texture: source, mipLevel: level }, { texture: copy, mipLevel: level }, {
+                width: Math.max(1, source.width >> level),
+                height: Math.max(1, source.height >> level),
+                depthOrArrayLayers: source.dimension === '3d' ? Math.max(1, source.depthOrArrayLayers >> level) : source.depthOrArrayLayers
+            });
+        }
+        return copy;
     }
 
     get backView(): GPUTextureView {

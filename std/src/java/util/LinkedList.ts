@@ -16,7 +16,20 @@ export class LinkedList<T = unknown> extends AbstractList<T> implements Queue<T>
 
     // java.util.LinkedList.getFirst()Ljava/lang/Object;
     getFirst(): T | null {
-        return this.get(0);
+        if (this.items.length === 0) {
+            throw new NoSuchElementException();
+        }
+        return this.items[0];
+    }
+
+    // java.util.LinkedList.addLast(Ljava/lang/Object;)V
+    addLast(value: T | null): void {
+        this.add(value);
+    }
+
+    // java.util.LinkedList.removeFirst()Ljava/lang/Object;
+    removeFirst(): T | null {
+        return this.remove();
     }
 
     // java.util.LinkedList.pop()Ljava/lang/Object;

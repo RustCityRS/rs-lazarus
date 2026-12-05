@@ -28,6 +28,12 @@ export interface List<T = unknown> extends Collection<T> {
     // java.util.List.contains(Ljava/lang/Object;)Z
     contains(value: unknown): boolean;
 
+    // java.util.List.indexOf(Ljava/lang/Object;)I
+    indexOf(value: unknown): number;
+
+    // java.util.List.subList(II)Ljava/util/List;
+    subList(from: number, to: number): List<T>;
+
     // java.util.List.toArray([Ljava/lang/Object;)[Ljava/lang/Object;
     toArray(dest: unknown[] | null): unknown[];
 

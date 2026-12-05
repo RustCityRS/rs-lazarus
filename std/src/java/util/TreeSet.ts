@@ -92,7 +92,7 @@ export class TreeSet<T = unknown> implements Set<T> {
         }
         let lo = 0, hi = this.values.size();
         while (lo < hi) {
-            const mid = (lo + hi) >>> 1, cmp = compare(value, this.values.get(mid));
+            const mid = (lo + hi) >>> 1, cmp = compare<unknown>(value, this.values.get(mid));
             if (!cmp) {
                 return mid;
             }

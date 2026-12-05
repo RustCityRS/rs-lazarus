@@ -45,20 +45,9 @@ pub struct SafeAccesses {
     array_temps: HashSet<u32>,
     /// casts (`IrExpr::CheckCast`) that cannot fail
     casts: HashSet<*const IrExpr>,
-    /// Static accesses reached after this owner's first-use check on every path.
-    initialized_exprs: HashSet<*const IrExpr>,
-    initialized_stmts: HashSet<*const IrStmt>,
 }
 
 impl SafeAccesses {
-    pub fn initialized_expr(&self, e: &IrExpr) -> bool {
-        self.initialized_exprs.contains(&(e as *const IrExpr))
-    }
-
-    pub fn initialized_stmt(&self, s: &IrStmt) -> bool {
-        self.initialized_stmts.contains(&(s as *const IrStmt))
-    }
-
     pub fn load(&self, e: &IrExpr) -> bool {
         self.loads.contains(&(e as *const IrExpr))
     }
@@ -481,6 +470,7 @@ impl Writes {
                 IrExpr::GetStatic { field, .. } if env.runs_init(&field.owner) => {
                     self.list.push(Write::Call)
                 }
+                IrExpr::Alloc(owner) if env.runs_init(owner) => self.list.push(Write::Call),
                 IrExpr::PostIncLocal { var, .. } => self.list.push(Write::Local(*var)),
                 IrExpr::PostIncField { field, .. } => {
                     self.list.push(Write::Field(field.name.clone()))
@@ -890,13 +880,9 @@ impl Analyzer<'_> {
         }
     }
 
-    fn static_access(&mut self, e: &IrExpr, field: &MemberRef, f: &mut Facts) {
-        if self.env.runs_init(&field.owner) {
-            if f.0.contains(&Fact::Initialized(field.owner.clone())) {
-                self.safe.initialized_exprs.insert(e);
-            } else {
-                self.kill(Write::Call, f);
-            }
+    fn first_use(&mut self, owner: &str, f: &mut Facts) {
+        if self.env.runs_init(owner) && !f.0.contains(&Fact::Initialized(owner.to_owned())) {
+            self.kill(Write::Call, f);
         }
     }
 
@@ -982,7 +968,7 @@ impl Analyzer<'_> {
             | IrExpr::GetField { receiver: x, .. }
             | IrExpr::NewArray { length: x, .. }
             | IrExpr::InstanceOf { expr: x, .. } => self.expr(x, f),
-            IrExpr::GetStatic { field, .. } => self.static_access(e, field, f),
+            IrExpr::GetStatic { field, .. } => self.first_use(&field.owner, f),
             IrExpr::Invoke { receiver, args, .. } => {
                 if let Some(r) = receiver {
                     self.expr(r, f);
@@ -995,9 +981,15 @@ impl Analyzer<'_> {
                     self.kill(Write::Call, f);
                 }
             }
-            IrExpr::NewExternal { args, .. }
-            | IrExpr::NewObject { args, .. }
-            | IrExpr::StringConcat(args) => {
+            IrExpr::NewObject { class, args, .. } => {
+                // The new instruction runs before the constructor argument expressions.
+                self.first_use(class, f);
+                for a in args {
+                    self.expr(a, f);
+                }
+                self.kill(Write::Call, f);
+            }
+            IrExpr::NewExternal { args, .. } | IrExpr::StringConcat(args) => {
                 for a in args {
                     self.expr(a, f);
                 }
@@ -1015,10 +1007,11 @@ impl Analyzer<'_> {
                 self.kill(Write::Field(field.name.clone()), f);
             }
             IrExpr::PostIncStatic { field, .. } => {
-                self.static_access(e, field, f);
+                self.first_use(&field.owner, f);
                 self.kill(Write::Static(field.name.clone()), f);
             }
             IrExpr::PostIncLocal { var, .. } => self.kill(Write::Local(*var), f),
+            IrExpr::Alloc(class) => self.first_use(class, f),
             IrExpr::Ternary {
                 cond,
                 then_expr,
@@ -1040,8 +1033,7 @@ impl Analyzer<'_> {
             | IrExpr::This(_)
             | IrExpr::Local(..)
             | IrExpr::Temp(..)
-            | IrExpr::StackReg(..)
-            | IrExpr::Alloc(_) => {}
+            | IrExpr::StackReg(..) => {}
         }
     }
 
@@ -1233,18 +1225,15 @@ impl Analyzer<'_> {
                 }
             }
             IrStmt::PutStatic { field, value } => {
-                // the emitted code runs the owner's initializer before the value
-                if self.env.runs_init(&field.owner) {
-                    let initialized = Fact::Initialized(field.owner.clone());
-                    if f.0.contains(&initialized) {
-                        self.safe.initialized_stmts.insert(s);
-                    } else {
-                        self.kill(Write::Call, f);
-                        f.add(initialized);
-                    }
-                }
                 let start = self.log.len();
                 self.expr(value, f);
+                self.learn_static_read(value, f);
+                // putstatic receives an already evaluated value. Initialization can now
+                // replace a field that supplied that value, invalidating the alias.
+                self.first_use(&field.owner, f);
+                if self.env.runs_init(&field.owner) {
+                    f.add(Fact::Initialized(field.owner.clone()));
+                }
                 let w = Write::Static(field.name.clone());
                 let info = self.fresh_value_info(start, value, f);
                 self.kill(w.clone(), f);
@@ -1829,57 +1818,66 @@ mod tests {
     }
 
     #[test]
-    fn static_stores_require_initialization_on_every_incoming_path() {
-        let write = |owner| {
+    fn a_static_store_runs_its_initializer_after_evaluating_the_array_load() {
+        let write = |value| {
             StructuredStmt::Ir(IrStmt::PutStatic {
-                field: int_field(owner, "count", "I"),
-                value: c(0),
+                field: int_field("L", "count", "I"),
+                value,
             })
         };
-        let table = || IrExpr::GetStatic {
-            field: int_field("L", "table", "[I"),
-            ty: arr(4).ty(),
-        };
+        let data = || this_field("data");
         let body = vec![
             StructuredStmt::If {
                 cond: ne0(int(1)),
-                then_body: vec![write("L")],
+                then_body: vec![write(c(0))],
                 else_body: vec![],
             },
-            for_up(1, int(2), vec![store(table(), int(1), c(0)), write("L")]),
-            store(table(), c(0), c(0)),
-            call(),
-            store(table(), c(1), c(0)),
-            write("L"),
-            StructuredStmt::Ir(set(
-                2,
-                IrExpr::GetStatic {
-                    field: int_field("Other", "count", "I"),
-                    ty: IrType::Int,
-                },
-            )),
-            write("Other"),
+            store(data(), int(2), c(0)),
+            write(load(data(), int(2))),
+            store(data(), int(2), c(0)),
+            write(load(data(), int(2))),
+            store(data(), int(2), c(0)),
         ];
-        let safe = find_safe_accesses(
-            &body,
-            "M",
-            &["L".into(), "Other".into()].into(),
-            &HashMap::new(),
-        );
-        let mut guards_elided = Vec::new();
+        let safe = find_safe_accesses(&body, "M", &["L".into()].into(), &HashMap::new());
+        let mut safe_accesses = Vec::new();
         walk_block(&body, 0, &mut |node, _| match node {
-            Node::Stmt(s @ IrStmt::PutStatic { .. }) => {
-                guards_elided.push(safe.initialized_stmt(s))
-            }
-            Node::Expr(e @ IrExpr::GetStatic { .. }) => {
-                guards_elided.push(safe.initialized_expr(e))
-            }
+            Node::Stmt(s @ IrStmt::ArrayStore { .. }) => safe_accesses.push(safe.store(s)),
+            Node::Expr(e @ IrExpr::ArrayLoad { .. }) => safe_accesses.push(safe.load(e)),
             _ => {}
         });
-        assert_eq!(
-            guards_elided,
-            [false, false, true, false, true, true, false, true]
-        );
+        // The first unconditional putstatic may replace this.data between the RHS load
+        // and the following store. The second putstatic can only update L.count.
+        assert_eq!(safe_accesses, [false, true, false, true, true]);
+    }
+
+    #[test]
+    fn a_static_initializer_can_replace_the_array_which_supplied_its_first_store() {
+        let field = int_field("L", "saved", "[I");
+        let save = || {
+            StructuredStmt::Ir(IrStmt::PutStatic {
+                field: field.clone(),
+                value: this_field("data"),
+            })
+        };
+        let saved = || IrExpr::GetStatic {
+            field: field.clone(),
+            ty: arr(4).ty(),
+        };
+        let body = vec![
+            save(),
+            store(saved(), int(2), c(0)),
+            store(this_field("data"), int(2), c(0)),
+            save(),
+            store(saved(), int(2), c(0)),
+        ];
+        let safe = find_safe_accesses(&body, "M", &["L".into()].into(), &HashMap::new());
+        let mut stores = Vec::new();
+        walk_block(&body, 0, &mut |node, _| {
+            if let Node::Stmt(s @ IrStmt::ArrayStore { .. }) = node {
+                stores.push(safe.store(s));
+            }
+        });
+        assert_eq!(stores, [false, false, true]);
     }
 
     #[test]

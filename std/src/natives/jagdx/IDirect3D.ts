@@ -3,7 +3,7 @@
 import { createCanvasGlContext, GpuDevice, webGpuCapsProfile } from '../../gpu';
 import { GLX as E } from '../../gpu/GlEnums';
 import { GLContext } from '../../gpu/GlTypes';
-import { jniGetField, jniSetField, type ScriptClass } from '../../jvm/jni';
+import { jniGetField, jniSetField, jniSetFieldIfPresent, type ScriptClass } from '../../jvm/jni';
 import * as peers from '../peers';
 import Direct3DDevice from './Direct3DDevice';
 import { D3D_OK, D3DERR_NOTAVAILABLE, Direct3DResource, E_FAIL, renderTargetFormat, textureFormat } from './resources';
@@ -27,9 +27,10 @@ function supported(ok: boolean): number {
 }
 
 /** IDirect3D9::GetDeviceCaps fields read by both jagdx ABIs. */
-function deviceCaps(caps: object): void {
-    const set = (field: string, value: number) => jniSetField(caps, field + ':I', value | 0);
+function deviceCaps(caps: object): number {
+    const set = (field: string, value: number) => jniSetFieldIfPresent(caps, field + ':I', value | 0);
     set('DevCaps', 0x100000); // HWTRANSFORMANDLIGHT
+    set('RasterCaps', 0x1000000); // D3DPRASTERCAPS_SCISSORTEST
     // PERSPECTIVE, ALPHA, PROJECTED, CUBEMAP, VOLUMEMAP, MIPMAP, MIPVOLUMEMAP, MIPCUBEMAP; not POW2.
     set('TextureCaps', 0x1 | 0x4 | 0x400 | 0x800 | 0x2000 | 0x4000 | 0x8000 | 0x10000);
     // DISABLE, SELECTARG1/2, MODULATE(2X/4X), ADD, ADDSIGNED(2X), SUBTRACT, BLEND*ALPHA, LERP.
@@ -40,6 +41,9 @@ function deviceCaps(caps: object): void {
     set('MaxActiveLights', 8);
     set('MaxStreams', 16);
     set('VertexShaderVersion', 0xfffe0200); // vs_2_0: shaders run translated (gpu/dx/Direct3DShader.ts)
+    set('PixelShaderVersion', 0xffff0200);
+    set('NumSimultaneousRTs', 1);
+    return D3D_OK;
 }
 
 /** IDirect3D9::CreateDevice on the Java component's WebGPU drawable. */
@@ -75,12 +79,7 @@ export const IDirect3D: ScriptClass = {
         // 742 jagdx.IDirect3D.GetAdapterCount(J)I
         'GetAdapterCount(J)I': (_cls, handle: bigint) => peers.peerObject(handle) ? 1 : 0,
         // 742 jagdx.IDirect3D.GetDeviceCaps(JIILjagdx/D3DCAPS;)I
-        'GetDeviceCaps(JIILjagdx/D3DCAPS;)I': (_cls, _handle, _adapter, _type, caps: object) => {
-            deviceCaps(caps);
-            jniSetField(caps, 'PixelShaderVersion:I', 0xffff0200 | 0);
-            jniSetField(caps, 'NumSimultaneousRTs:I', 1);
-            return D3D_OK;
-        },
+        'GetDeviceCaps(JIILjagdx/D3DCAPS;)I': (_cls, _handle, _adapter, _type, caps: object) => deviceCaps(caps),
         // 742 jagdx.IDirect3D.CreateDeviceContext(JIILjava/awt/Component;ILjagdx/D3DPRESENT_PARAMETERS;)J
         'CreateDeviceContext(JIILjava/awt/Component;ILjagdx/D3DPRESENT_PARAMETERS;)J': (_cls, _handle, _adapter, _type, canvas, _flags, params) => {
             const device = createDevice(canvas, params);
@@ -92,11 +91,7 @@ export const IDirect3D: ScriptClass = {
             peers.attachPeer(out, new Direct3DResource());
             return D3D_OK;
         },
-        '_GetDeviceCaps(IILjagdx/D3DCAPS;)I': (_self: object, _adapter: number, _deviceType: number, caps: object) => {
-            deviceCaps(caps);
-            jniSetField(caps, 'RasterCaps:I', 0x1000000); // SCISSORTEST (read by the peer ABI).
-            return D3D_OK;
-        },
+        '_GetDeviceCaps(IILjagdx/D3DCAPS;)I': (_self, _adapter, _type, caps: object) => deviceCaps(caps),
         '_GetAdapterIdentifier(IILjagdx/D3DADAPTER_IDENTIFIER;)I': (_self: object, _adapter: number, _flags: number, id: object) => {
             jniSetField(id, 'Description:Ljava/lang/String;', 'WebGPU');
             jniSetField(id, 'VendorID:I', 0);

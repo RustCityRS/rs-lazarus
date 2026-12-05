@@ -8,7 +8,7 @@ wait, and `Object.wait` throws instead of blocking. Use it where the wait cannot
 browser, and say why in the comment. lazarus warns and keeps the method async if the method uses
 the result of a blocking call.
 
-A `maybe_async` row is for a hot static method with both immediate and blocking paths, such as a
+A `maybe_async` row is for a hot static or independent instance method with both immediate and blocking paths, such as a
 recursive interface traversal or an opcode dispatcher. Use the same class, member and descriptor
 columns as a `sync` row, with the name cell empty. An immediate call returns directly. If the
 selected path blocks, the caller waits for the result and exceptions resume in the original Java
@@ -49,7 +49,7 @@ Seeds that must stay async:
   signlink thread to start the writer. Under `sync` the sleep does not wait and no other thread
   runs, so the loop never ends. The join-only closes above are safe; read the whole method.
 
-## Audit hot static methods for `maybe_async`
+## Audit hot methods for `maybe_async`
 
 Start from the report's `all async methods with reasons` section. The seed ranking measures how
 many methods inherit a wait. Use the target's call sites to find methods invoked for each widget,
@@ -65,8 +65,10 @@ Inspect the bytecode with `show.py REV method CLASS MEMBER 'DESC'` and follow th
 `show.py REV callers CLASS MEMBER 'DESC'`. For a candidate, identify the common branch that
 returns without waiting and a reachable branch that must wait before continuing. Check recursive
 calls and enclosing loops as well. An unconditional async wrapper in the common path still
-creates a Promise. Lazarus applies this annotation to blocking static methods other than
-`<clinit>`. A method that already runs synchronously needs no row.
+creates a Promise. For an instance method, verify that it has no overrides and does not
+implement or override an interface, superclass or JDK method. A subclass may inherit the
+implementation unchanged. Constructors and class initializers are ineligible. A method that
+already runs synchronously needs no row.
 
 ## Verify the rows
 

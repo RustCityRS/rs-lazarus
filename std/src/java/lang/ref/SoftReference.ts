@@ -2,32 +2,69 @@ import { Reference } from './Reference';
 import type { ReferenceQueue } from './ReferenceQueue';
 
 const MAX_SOFT_REF_PINS = 4096;
-const softRefPins = new Map<SoftReference, object>();
 const HAS_WEAK_REF = typeof WeakRef === 'function';
+
+interface SoftPin {
+    holder: SoftReference;
+    target: object;
+    older: SoftPin | null;
+    newer: SoftPin | null;
+}
+
+const softRefPins = new Map<SoftReference, SoftPin>();
+let oldest: SoftPin | null = null;
+let newest: SoftPin | null = null;
 
 function isWeakRefTarget(val: unknown): val is object {
     return (typeof val === 'object' && val !== null) || typeof val === 'function';
 }
 
-function pinSoftRef(holder: SoftReference, target: object): void {
-    if (softRefPins.has(holder)) {
-        softRefPins.delete(holder);
+function unlink(pin: SoftPin): void {
+    if (pin.older === null) {
+        oldest = pin.newer;
+    } else {
+        pin.older.newer = pin.newer;
     }
-    softRefPins.set(holder, target);
-    while (softRefPins.size > MAX_SOFT_REF_PINS) {
-        const oldest = softRefPins.keys().next();
-        if (oldest.done) break;
-        softRefPins.delete(oldest.value);
+    if (pin.newer === null) {
+        newest = pin.older;
+    } else {
+        pin.newer.older = pin.older;
     }
 }
 
+function append(pin: SoftPin): void {
+    pin.older = newest;
+    pin.newer = null;
+    if (newest === null) {
+        oldest = pin;
+    } else {
+        newest.newer = pin;
+    }
+    newest = pin;
+}
+
+function unpin(pin: SoftPin): void {
+    unlink(pin);
+    softRefPins.delete(pin.holder);
+}
+
+function pinSoftRef(holder: SoftReference, target: object): void {
+    if (softRefPins.size === MAX_SOFT_REF_PINS && oldest !== null) {
+        unpin(oldest);
+    }
+    const pin: SoftPin = { holder, target, older: null, newer: null };
+    softRefPins.set(holder, pin);
+    append(pin);
+}
+
 // java.lang.ref.SoftReference
-// Backed by JS WeakRef + a bounded 4096-entry LRU strong-pin map so hot cache entries stay alive
-// across minor GCs without thrashing while cold/evicted entries can be collected.
+// Keep the most recently used targets alive across minor GCs. Hits move a list entry in place,
+// so updating recency does not delete and reinsert a key in the pin table on every get().
 export class SoftReference extends Reference {
     private weakRef: WeakRef<object> | null = null;
     private fallbackRef: unknown = null;
 
+    // java.lang.ref.SoftReference.<init>(Ljava/lang/Object;)V
     // java.lang.ref.SoftReference.<init>(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V
     constructor(referent: unknown = null, _queue?: ReferenceQueue | null) {
         super();
@@ -45,10 +82,13 @@ export class SoftReference extends Reference {
     // java.lang.ref.SoftReference.get()Ljava/lang/Object;
     override get(): unknown {
         if (this.weakRef !== null) {
-            const pinned = softRefPins.get(this);
-            if (pinned !== undefined) {
-                pinSoftRef(this, pinned);
-                return pinned;
+            const pin = softRefPins.get(this);
+            if (pin !== undefined) {
+                if (pin !== newest) {
+                    unlink(pin);
+                    append(pin);
+                }
+                return pin.target;
             }
             const deref = this.weakRef.deref();
             if (deref !== undefined) {
@@ -63,7 +103,10 @@ export class SoftReference extends Reference {
 
     // java.lang.ref.SoftReference.clear()V
     override clear(): void {
-        softRefPins.delete(this);
+        const pin = softRefPins.get(this);
+        if (pin !== undefined) {
+            unpin(pin);
+        }
         this.weakRef = null;
         this.fallbackRef = null;
     }
@@ -75,8 +118,8 @@ export class SoftReference extends Reference {
             return;
         }
         let dropped = 0;
-        for (const key of softRefPins.keys()) {
-            softRefPins.delete(key);
+        while (oldest !== null) {
+            unpin(oldest);
             if (++dropped >= toDrop) {
                 break;
             }

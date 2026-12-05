@@ -12,7 +12,7 @@
 //! | `local`  | `class`, `member`, `desc`, `slot`, `start`, `name`               |
 //! | `jni`    | `class`, `member`, `desc`, `name` (`library:...`, see below)     |
 //! | `sync`   | `class`, `member`, `desc` (a method that must not block, see below) |
-//! | `maybe_async` | `class`, `member`, `desc` (a static method that suspends only on a blocking path) |
+//! | `maybe_async` | `class`, `member`, `desc` (a static or independent instance method that suspends only on a blocking path) |
 //! | `applet` | `name` (an applet parameter, `name` or `name=value`, see below)   |
 //!
 //! `class`, `member` and `desc` are the obfuscated class, member and JVM descriptor; `name` is the
@@ -49,6 +49,7 @@
 //!
 //! A `maybe_async` row keeps every Java wait. A call returns its result directly if it finishes
 //! synchronously, or a Promise if it suspends. This is useful for per-component and per-opcode calls.
+//! Instance methods must have a single declaration and implementation across the hierarchy.
 //!
 //! An `applet` row documents an applet parameter the client reads (`Applet.getParameter`): `name`
 //! is the parameter, or `parameter=value` for one the client's `jav_config.ws` sets, and `comment`
@@ -56,7 +57,8 @@
 //! starter setting in `dist/jav_config.ws`, including leaving that name unset, and documents it
 //! in the client's README.
 //!
-//! A `field`, `method`, `jni` or `sync` row needs a `class` row for its class, and a `param` or
+//! A `sync` or `maybe_async` row can annotate an unnamed class by its original JVM name.
+//! A `field`, `method` or `jni` row needs a `class` row for its class, and a `param` or
 //! `local` row needs the `method` row for its method.
 
 use std::collections::BTreeMap;
@@ -161,7 +163,7 @@ pub struct ClassMapping {
     /// Methods marked by a `sync` row: `(obf_method_name, obf_descriptor) -> comment`
     #[serde(default)]
     pub sync: BTreeMap<(String, String), Option<String>>,
-    /// Hot static methods that return a Promise only when their execution actually suspends.
+    /// Hot methods that return a Promise only when their execution actually suspends.
     #[serde(default)]
     pub maybe_async: BTreeMap<(String, String), Option<String>>,
     pub comment: Option<String>,
@@ -473,7 +475,7 @@ impl MappingSet {
                     )));
                 }
                 let comment = row.comment();
-                let class = self.class_of(row)?;
+                let class = self.classes.entry(row.cells[CLASS].to_owned()).or_default();
                 let key = row.member_key();
                 let (rows, other) = if kind == "sync" {
                     (&mut class.sync, &class.maybe_async)
@@ -517,6 +519,7 @@ impl MappingSet {
     fn class_of(&mut self, row: &Row) -> Result<&mut ClassMapping> {
         self.classes
             .get_mut(row.cells[CLASS])
+            .filter(|cm| !cm.mapped_name.is_empty())
             .ok_or_else(|| row.error(format!("there is no `class` row for {}", row.cells[CLASS])))
     }
 
@@ -545,7 +548,9 @@ impl MappingSet {
 
         for (class, cm) in &self.classes {
             let comment = escaped(&cm.comment);
-            push(["class", class, "", "", "", "", &cm.mapped_name, &comment]);
+            if !cm.mapped_name.is_empty() {
+                push(["class", class, "", "", "", "", &cm.mapped_name, &comment]);
+            }
             for ((field, desc), fm) in &cm.fields {
                 let comment = escaped(&fm.comment);
                 let display_name = match &fm.target_class {
@@ -738,7 +743,10 @@ mod tests {
                 "{bad}"
             );
         }
-        let orphan = format!("{TSV_HEADER}\nsync\tvl\tf\t()V\t\t\t\t\n");
-        assert!(MappingSet::parse_tsv(&orphan).is_err());
+        let unnamed =
+            format!("{TSV_HEADER}\nsync\tvl\tf\t()V\t\t\t\t\nmaybe_async\tvl\th\t(I)I\t\t\t\t\n");
+        let set = MappingSet::parse_tsv(&unnamed).unwrap();
+        assert!(set.classes["vl"].mapped_name.is_empty());
+        assert_eq!(set.to_tsv(), unnamed);
     }
 }

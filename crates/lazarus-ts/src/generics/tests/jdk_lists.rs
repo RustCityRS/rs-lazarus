@@ -91,6 +91,20 @@ fn collection_aliases_iterators_and_bulk_copies_use_the_inserted_types() {
         allocate("src", "java/util/LinkedList"),
         allocate("dest", "java/util/ArrayList"),
         put("H", "alias", COLLECTION_DESC, list("src")),
+        call(
+            list("src"),
+            LIST,
+            "indexOf",
+            "(Ljava/lang/Object;)I",
+            vec![new("Z", "()V", vec![])],
+        ),
+        call(
+            list("src"),
+            LIST,
+            "lastIndexOf",
+            "(Ljava/lang/Object;)I",
+            vec![new("Z", "()V", vec![])],
+        ),
         call(alias(), COLLECTION, "add", ADD, vec![IrExpr::Null]),
         call(
             alias(),
@@ -204,6 +218,271 @@ fn mixed_writes_unknown_collections_and_escaped_views_keep_runtime_casts() {
             None,
             "{name}"
         );
+    }
+}
+
+#[test]
+fn copy_constructors_and_retain_all_preserve_only_proven_source_elements() {
+    let fields = ["source", "copy", "probe"].map(|name| (name, LIST_DESC, true));
+    for raw_source in [false, true] {
+        let mut body = vec![
+            allocate("source", "java/util/ArrayList"),
+            allocate("probe", "java/util/ArrayList"),
+            call(
+                list("source"),
+                LIST,
+                "add",
+                "(ILjava/lang/Object;)V",
+                vec![IrExpr::IntConst(0), new("X", "()V", vec![])],
+            ),
+            call(
+                list("probe"),
+                LIST,
+                "add",
+                ADD,
+                vec![new("Z", "()V", vec![])],
+            ),
+        ];
+        if raw_source {
+            body.push(IrStmt::Expr(IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                method: member("External", "mutate", "(Ljava/lang/Object;)V"),
+                receiver: None,
+                args: vec![list("source")],
+                ret_ty: IrType::Void,
+            }));
+        }
+        body.extend([
+            put(
+                "H",
+                "copy",
+                LIST_DESC,
+                IrExpr::NewExternal {
+                    class: "java/util/LinkedList".into(),
+                    ctor_desc: collections::COPY_COLLECTION.into(),
+                    args: vec![list("source")],
+                },
+            ),
+            call(
+                list("copy"),
+                LIST,
+                "retainAll",
+                "(Ljava/util/Collection;)Z",
+                vec![list("probe")],
+            ),
+            call(
+                list("copy"),
+                LIST,
+                "add",
+                ADD,
+                vec![new("Y", "()V", vec![])],
+            ),
+        ]);
+        let g = run(&fields, vec![method("H", "run", "()V", true, body, None)]);
+        assert_eq!(
+            g.field_arg("H", "source", LIST_DESC).cloned(),
+            (!raw_source).then(|| Arg::Class("X".into()))
+        );
+        assert_eq!(
+            g.field_arg("H", "copy", LIST_DESC).cloned(),
+            (!raw_source).then(|| Arg::Class("N".into()))
+        );
+        assert_eq!(
+            g.field_arg("H", "probe", LIST_DESC).cloned(),
+            class_arg("Z")
+        );
+    }
+}
+
+#[test]
+fn copied_nested_references_share_writes_and_raw_escapes_in_any_order() {
+    let fields =
+        ["outer", "middle", "copy", "inner", "read", "cycle"].map(|name| (name, LIST_DESC, true));
+    let get = |owner| {
+        invoke(
+            list(owner),
+            LIST,
+            "get",
+            "(I)Ljava/lang/Object;",
+            vec![IrExpr::IntConst(0)],
+            r(OBJECT),
+        )
+    };
+    let copy = |from, to| {
+        put(
+            "H",
+            to,
+            LIST_DESC,
+            IrExpr::NewExternal {
+                class: "java/util/LinkedList".into(),
+                ctor_desc: collections::COPY_COLLECTION.into(),
+                args: vec![list(from)],
+            },
+        )
+    };
+    for leak in [false, true] {
+        let mut reads = vec![put(
+            "H",
+            "read",
+            LIST_DESC,
+            IrExpr::CheckCast {
+                expr: Box::new(get("copy")),
+                target: r(LIST),
+            },
+        )];
+        if leak {
+            reads.push(IrStmt::Expr(IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                method: member("External", "retain", "(Ljava/lang/Object;)V"),
+                receiver: None,
+                args: vec![get("middle")],
+                ret_ty: IrType::Void,
+            }));
+        }
+        let methods = vec![
+            method("H", "reads", "()V", true, reads, None),
+            method(
+                "H",
+                "secondCopy",
+                "()V",
+                true,
+                vec![copy("middle", "copy")],
+                None,
+            ),
+            method(
+                "H",
+                "firstCopy",
+                "()V",
+                true,
+                vec![copy("outer", "middle")],
+                None,
+            ),
+            method(
+                "H",
+                "populate",
+                "()V",
+                true,
+                vec![
+                    allocate("inner", "java/util/ArrayList"),
+                    allocate("outer", "java/util/ArrayList"),
+                    call(
+                        list("inner"),
+                        LIST,
+                        "add",
+                        ADD,
+                        vec![new("X", "()V", vec![])],
+                    ),
+                    call(list("outer"), LIST, "add", ADD, vec![list("inner")]),
+                    allocate("cycle", "java/util/ArrayList"),
+                    call(list("cycle"), LIST, "add", ADD, vec![list("cycle")]),
+                ],
+                None,
+            ),
+        ];
+        let g = run(&fields, methods);
+        let loc = |name: &str| Loc::Field("H".into(), name.into(), LIST_DESC.into());
+        assert_eq!(
+            g.nested_argument(&loc("read")),
+            (!leak).then(|| Arg::Class("X".into())).as_ref()
+        );
+        // Declaration-only evidence never suppresses a JVM cast after reading the result.
+        let key = ("H".into(), "reads".into(), "()V".into());
+        assert_eq!(g.collection_read_type(&key, &get("read")), None);
+        if let Some(cyclic) = g.nested_argument(&loc("cycle")) {
+            assert!(matches!(cyclic, Arg::Class(_)));
+        }
+    }
+}
+
+#[test]
+fn reused_read_cursor_keeps_the_backing_lists_independent() {
+    let linked = "java/util/LinkedList";
+    let linked_desc = "Ljava/util/LinkedList;";
+    let cursor_desc = "Ljava/util/Iterator;";
+    let fields = [
+        ("pages", linked_desc, true),
+        ("labels", LIST_DESC, true),
+        ("cursor", cursor_desc, true),
+    ];
+    let pages = || get("H", "pages", linked_desc);
+    let cursor = || get("H", "cursor", cursor_desc);
+    let make_cursor = |receiver, owner| {
+        invoke(
+            receiver,
+            owner,
+            "iterator",
+            "()Ljava/util/Iterator;",
+            vec![],
+            r(ITERATOR),
+        )
+    };
+    let get_first = invoke(
+        pages(),
+        linked,
+        "getFirst",
+        "()Ljava/lang/Object;",
+        vec![],
+        r(OBJECT),
+    );
+    for write in [false, true] {
+        let mut stmts = vec![
+            put(
+                "H",
+                "pages",
+                linked_desc,
+                IrExpr::NewExternal {
+                    class: linked.into(),
+                    ctor_desc: "()V".into(),
+                    args: vec![],
+                },
+            ),
+            allocate("labels", "java/util/ArrayList"),
+            call(pages(), linked, "add", ADD, vec![new("X", "()V", vec![])]),
+            call(
+                list("labels"),
+                LIST,
+                "add",
+                ADD,
+                vec![new("Z", "()V", vec![])],
+            ),
+            put("H", "cursor", cursor_desc, make_cursor(pages(), linked)),
+            IrStmt::Expr(next(cursor())),
+            put(
+                "H",
+                "cursor",
+                cursor_desc,
+                make_cursor(list("labels"), LIST),
+            ),
+            IrStmt::Expr(next(cursor())),
+            IrStmt::Expr(get_first.clone()),
+        ];
+        if write {
+            stmts.push(call(
+                IrExpr::CheckCast {
+                    expr: Box::new(cursor()),
+                    target: r(LIST_ITERATOR),
+                },
+                LIST_ITERATOR,
+                "add",
+                "(Ljava/lang/Object;)V",
+                vec![new("Y", "()V", vec![])],
+            ));
+        }
+        let g = run(&fields, vec![method("H", "run", "()V", true, stmts, None)]);
+        let k = ("H".into(), "run".into(), "()V".into());
+        assert_eq!(
+            g.field_arg("H", "pages", linked_desc).cloned(),
+            (!write).then(|| Arg::Class("X".into()))
+        );
+        assert_eq!(
+            g.field_arg("H", "labels", LIST_DESC).cloned(),
+            (!write).then(|| Arg::Class("Z".into()))
+        );
+        assert_eq!(
+            g.narrowed_type(&k, &get_first, &HashMap::new()),
+            (!write).then(|| r("X"))
+        );
+        assert_eq!(g.narrowed_type(&k, &next(cursor()), &HashMap::new()), None);
     }
 }
 

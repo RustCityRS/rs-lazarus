@@ -101,7 +101,7 @@ class StaticStore {
     owners = 1;
     resident?: SharedGpuBuffer;
     considered = false;
-    private rawEscaped = false;
+    exposed = false;
     private storage: Uint8Array<ArrayBuffer> | WordStore | { packed: Uint8Array } | ShadowGridImage;
 
     constructor(
@@ -126,13 +126,13 @@ class StaticStore {
         this.storage = workspace.compact(raw, this.vertexOnly);
         // The original upload was copied into this store. Release its backing only
         // after a smaller representation owns all bytes and no caller has kept a view.
-        if (this.storage !== raw && !this.rawEscaped && raw.buffer instanceof ArrayBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength) {
+        if (this.storage !== raw && !this.exposed && raw.buffer instanceof ArrayBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength) {
             raw.buffer.transferToFixedLength?.(0);
         }
     }
 
     matches(source: Uint8Array, key2?: number): boolean {
-        if (this.byteLength !== source.length) {
+        if (this.exposed || this.byteLength !== source.length) {
             return false;
         }
         if (key2 !== undefined && this.key2 !== key2) {
@@ -141,7 +141,7 @@ class StaticStore {
         if (this.storage instanceof ShadowGridImage) {
             return this.storage.matches(source);
         }
-        const storage = 'packed' in this.storage ? this.bytes() : this.storage;
+        const storage = 'packed' in this.storage ? this.borrowBytes() : this.storage;
         if (storage instanceof Uint8Array) {
             const len = source.length;
             let i = 0;
@@ -178,7 +178,7 @@ class StaticStore {
         // A former vertex source now needs synchronous arbitrary index ranges. Decode it
         // once; subsequent uncached ranges can scan it without repeated decompression.
         if ('packed' in this.storage) {
-            this.storage = this.bytes();
+            this.storage = this.borrowBytes();
         }
         if (!('dictionary' in this.storage) || !Number.isSafeInteger(offset) || (offset & 3) !== 0 || offset < 0 || !Number.isSafeInteger(count) || count < 0 || offset + count * 4 > this.byteLength) {
             return undefined;
@@ -192,14 +192,7 @@ class StaticStore {
         return highest;
     }
 
-    bytes(): Uint8Array<ArrayBuffer> {
-        if (this.storage instanceof Uint8Array) {
-            this.rawEscaped = true;
-        }
-        return this.borrowBytes();
-    }
-
-    // Only for a synchronous upload or index scan. A retained view must go through bytes().
+    // Only for a synchronous upload or index scan. A retained view must go through expose().
     borrowBytes(): Uint8Array<ArrayBuffer> {
         if (this.storage instanceof Uint8Array) {
             return this.storage;
@@ -222,14 +215,15 @@ class StaticStore {
     }
 
     expose(): Uint8Array<ArrayBuffer> {
-        const bytes = this.bytes();
+        const bytes = this.borrowBytes();
         this.storage = bytes;
         this.considered = true;
+        this.exposed = true;
         return bytes;
     }
 
     mutableBytes(): Uint8Array<ArrayBuffer> {
-        return this.storage instanceof Uint8Array && this.owners > 1 ? this.storage.slice() : this.bytes();
+        return this.storage instanceof Uint8Array && this.owners > 1 ? this.storage.slice() : this.borrowBytes();
     }
 
     get retainedByteLength(): number {
@@ -356,6 +350,9 @@ export class BufferObject {
     private raw: Uint8Array<ArrayBuffer> = emptyBytes;
     private rawBacking: Uint8Array<ArrayBuffer> = emptyBytes;
     private rawEscaped = false;
+    // Union of CPU writes since the last upload to this name's dedicated GPU buffer.
+    private dirtyStart = Infinity;
+    private dirtyEnd = 0;
     usage = 0;
     deleted = false;
     version = 0;
@@ -457,6 +454,8 @@ export class BufferObject {
         }
         this.store = store;
         this.raw = data;
+        this.dirtyStart = 0;
+        this.dirtyEnd = Math.max(4, size);
         this.usage = usage;
         this.version++;
     }
@@ -465,16 +464,44 @@ export class BufferObject {
     setSubData(offset: number, src: Uint8Array): void {
         if (this.store) {
             const data = this.store.mutableBytes();
+            // An exclusive store keeps its byte array, including any previously returned view.
+            this.rawEscaped = this.store.exposed && this.store.owners === 1;
             data.set(src, offset);
             this.stores?.release(this.store);
             this.store = undefined;
             this.raw = data;
-            this.rawBacking = data;
-            this.rawEscaped = false;
+            this.rawBacking = this.rawEscaped ? emptyBytes : data;
+            // Other owners could have exposed and modified the shared CPU store.
+            this.dirtyStart = 0;
+            this.dirtyEnd = data.length;
         } else {
             this.raw.set(src, offset);
+            if (src.length !== 0) {
+                this.dirtyStart = Math.min(this.dirtyStart, offset);
+                this.dirtyEnd = Math.max(this.dirtyEnd, offset + src.length);
+            }
         }
         this.version++;
+    }
+
+    // WebGPU buffer writes are word aligned. Include neighbouring CPU bytes for partial words.
+    // A fresh or renamed allocation can come from the pool and needs the entire logical store.
+    private upload(device: GPUDevice, target: GPUBuffer, data: Uint8Array<ArrayBuffer>, size: number): void {
+        const partial = target === this.gpu && !this.rawEscaped && this.store === undefined;
+        if (partial && this.dirtyStart === Infinity) {
+            return;
+        }
+        const start = partial ? this.dirtyStart & ~3 : 0;
+        const end = partial ? Math.min(size, (this.dirtyEnd + 3) & ~3) : size;
+        if (end > data.length) {
+            const padded = new Uint8Array(end - start);
+            padded.set(data.subarray(start));
+            device.queue.writeBuffer(target, start, padded);
+        } else if (end > start) {
+            device.queue.writeBuffer(target, start, data, start, end - start);
+        }
+        this.dirtyStart = Infinity;
+        this.dirtyEnd = 0;
     }
 
     private releaseGpu(retire: (old: GPUBuffer) => void): void {
@@ -570,10 +597,6 @@ export class BufferObject {
                 this.releaseGpu(retire);
             }
         }
-        const padded = size === data.length ? data : new Uint8Array(size);
-        if (padded !== data) {
-            padded.set(data);
-        }
         const hasPool = typeof gpu.acquireBuffer === 'function';
         const desiredSize = hasPool && size <= MAX_POOL_BUFFER_SIZE ? poolBucketSize(size) : size;
         let target = this.gpu;
@@ -595,7 +618,7 @@ export class BufferObject {
                 });
             }
         }
-        gpu.device.queue.writeBuffer(target, 0, padded);
+        this.upload(gpu.device, target, data, size);
         this.gpu = target;
         this.gpuDevice = gpu;
         if (this.store) {
@@ -651,10 +674,6 @@ export class BufferObject {
         }
         const data = this.store?.borrowBytes() ?? this.raw;
         const size = Math.max(4, (data.length + 3) & ~3);
-        const padded = size === data.length ? data : new Uint8Array(size);
-        if (padded !== data) {
-            padded.set(data);
-        }
         let target = this.gpu;
         if (target !== null && (target.size !== size || this.usedEpoch === epoch)) {
             if (this.usedEpoch === epoch) {
@@ -670,7 +689,7 @@ export class BufferObject {
                 usage: GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
             });
         }
-        device.queue.writeBuffer(target, 0, padded);
+        this.upload(device, target, data, size);
         this.gpu = target;
         if (this.store) {
             this.sharedGpu = this.store.resident = { buffer: target, users: 1, usedEpoch: epoch };

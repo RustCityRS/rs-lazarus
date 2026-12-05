@@ -30,17 +30,21 @@ export function checkFromIndexSize(fromIndex: number, size: number, length: numb
 }
 
 // Bulk java.nio.IntBuffer, FloatBuffer and ShortBuffer transfers copy raw bits, including float NaN payloads.
-export function copyElements(src: Uint8Array, srcLittleEndian: boolean, dst: DataView, dstIndex: number, dstLittleEndian: boolean, size: number): void {
+export function copyElements(src: Uint8Array, srcLittleEndian: boolean, dst: Uint8Array, dstIndex: number, dstLittleEndian: boolean, size: number): void {
     if (srcLittleEndian === dstLittleEndian) {
-        new Uint8Array(dst.buffer, dst.byteOffset + dstIndex, src.length).set(src);
+        dst.set(src, dstIndex);
         return;
     }
-    // TypedArray.set handles overlap above. Byte swapping reads one element at a time.
-    const bytes = src.buffer === dst.buffer ? src.slice() : src;
+    // Byte swapping needs a snapshot on overlap. Distinct SharedArrayBuffers can share the same bytes.
+    const bytes = src.buffer === dst.buffer || !(src.buffer instanceof ArrayBuffer) ? src.slice() : src;
     const from = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const to = new DataView(dst.buffer, dst.byteOffset, dst.byteLength);
     for (let i = 0; i < src.length; i += size) {
-        if (size === 2) dst.setUint16(dstIndex + i, from.getUint16(i, srcLittleEndian), dstLittleEndian);
-        else dst.setUint32(dstIndex + i, from.getUint32(i, srcLittleEndian), dstLittleEndian);
+        if (size === 2) {
+            to.setUint16(dstIndex + i, from.getUint16(i, srcLittleEndian), dstLittleEndian);
+        } else {
+            to.setUint32(dstIndex + i, from.getUint32(i, srcLittleEndian), dstLittleEndian);
+        }
     }
 }
 
@@ -73,7 +77,7 @@ export class BufferStorage {
 
     /** java.nio's bulk byte access to this allocation. */
     get bytes(): Uint8Array {
-        if (this.nativeView && this.byteView.buffer.byteLength === 0) {
+        if (this.byteView.length === 0 && this.nativeView && this.byteView.buffer.byteLength === 0) {
             this.refresh();
         }
         return this.byteView;
@@ -81,7 +85,8 @@ export class BufferStorage {
 
     /** java.nio's signed and endian-aware scalar access to this allocation. */
     get data(): DataView {
-        if (this.nativeView && this.byteView.buffer.byteLength === 0) {
+        // Detachment zeroes the typed view's length. Only an empty view needs a backing-buffer check.
+        if (this.byteView.length === 0 && this.nativeView && this.byteView.buffer.byteLength === 0) {
             this.refresh();
         }
         return this.dataView;

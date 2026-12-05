@@ -96,6 +96,7 @@ export default class ImmediateRenderer {
     private readonly solidBytes = Array.from({ length: 9 }, (_, count) => new Uint8Array(this.outline.buffer, 0, count * SOLID_STRIDE * 4));
     private readonly stages: ImmediateStage[] = [];
     private readonly stageSlots: (ImmediateStage | undefined)[] = [];
+    private readonly samplerTargets: number[] = [];
     private readonly resources: (GPUTexture | GPUSampler | undefined)[] = [];
     private readonly signature: PipelineField[] = [];
     /** Per texture unit, the signature key of its texture (format + dimension), kept while they stay the same. */
@@ -119,6 +120,7 @@ export default class ImmediateRenderer {
      * target enabled, or both when a GLSL program samples whatever is bound. The others draw no stage.
      */
     private coordMask = 3;
+    private fixedTextureCoordinates = true;
     /** drawSolid's primitive: no texture stages and no GLSL program, whatever the units and program say. */
     private untextured = false;
 
@@ -135,6 +137,7 @@ export default class ImmediateRenderer {
         this.mode = list.mode;
         this.vertexCount = 0;
         this.coordMask = 3;
+        this.fixedTextureCoordinates = gl.glslProgram === null;
         const count = list.vertexCount;
         const verts = list.vertices;
         const unit0Coord = state.units[0].texCoord;
@@ -170,18 +173,20 @@ export default class ImmediateRenderer {
         this.end(gl, host);
     }
 
-    /**
-     * `coordMask`: the units whose texture coordinates the vertices need (see coordMask). GL fixes the enables and
-     * the program between glBegin and glEnd. A display list replays its glBegin without it: all units.
-     */
-    begin(mode: number, state: GlState, coordMask = 3): void {
+    /** glBegin latches the texture enables and program at execution, including during display-list replay. */
+    begin(mode: number, gl: WebGpuGL): void {
+        const state = gl.state;
         if (this.mode !== null) {
             state.setError(E.GL_INVALID_OPERATION);
             return;
         }
         this.mode = mode;
         this.vertexCount = 0;
-        this.coordMask = coordMask;
+        this.fixedTextureCoordinates = gl.glslProgram === null;
+        const units = state.units;
+        this.coordMask = this.fixedTextureCoordinates
+            ? (units[0].targetEnabled.selected !== 0 ? 1 : 0) | (units.length > 1 && units[1].targetEnabled.selected !== 0 ? 2 : 0)
+            : 3;
     }
 
     /**
@@ -286,13 +291,15 @@ export default class ImmediateRenderer {
                     }
                     coord = generated;
                 }
-                if (textureUnit.textureMatrixIsIdentity && coord[2] === 0 && coord[3] === 1 && Number.isFinite(coord[0] + coord[1]) && state.rectangleTexture(unit) === null) {
+                if (textureUnit.textureMatrixIsIdentity && coord[2] === 0 && coord[3] === 1 && Number.isFinite(coord[0] + coord[1]) && (!this.fixedTextureCoordinates || state.rectangleTexture(unit) === null)) {
                     // Identity's last term adds +0, including when a GL coordinate is -0.
                     out[at] = coord[0] + 0;
                     out[at + 1] = coord[1] + 0;
                     out[atR] = 0;
                 } else {
-                    const uv = transformPoint(state.fixedTextureMatrix(unit), coord, pos);
+                    // texture2DRect consumes texel coordinates and normalizes them at the shader lookup.
+                    const matrix = this.fixedTextureCoordinates ? state.fixedTextureMatrix(unit) : state.textureMatrix(unit);
+                    const uv = transformPoint(matrix, coord, pos);
                     out[at] = uv[0] / uv[3];
                     out[at + 1] = uv[1] / uv[3];
                     out[atR] = uv[2] / uv[3];
@@ -352,7 +359,9 @@ export default class ImmediateRenderer {
         // sprite drawn rotated (linearly magnified, its edges off the axes: the minimap, the compass), resampled at
         // display resolution rather than at the window's and then upscaled. Scaled ones stay in the layer: the
         // minimap's scenery is drawn scaled into the window and read back one pixel per GL pixel.
+        const alphaToCoverage = state.alphaToCoverageEnabled(targets.sampleCount);
         const useUiLayer =
+            !alphaToCoverage &&
             !depthTest &&
             standardBlend &&
             (state.colorMask === 15 || (state.colorMask === 7 && targets.alphaBits === 0)) &&
@@ -376,24 +385,41 @@ export default class ImmediateRenderer {
             resources = this.resources,
             signature = this.signature;
         let stageCount = 0;
-        let stageMask = 0;
         // Slots 11/12 describe unit 0; 13/14 describe unit 1. Absent texture units have no shader stage.
         signature[11] = signature[12] = signature[13] = signature[14] = undefined;
-        const programSamplers = program === null ? null : program.samplers();
-        if (programSamplers !== null && programSamplers.some(s => s.unit > 1 || gl.glslTexture(s.unit, s.target) === null)) {
-            return;
+        // The immediate vertex layout supplies two texture coordinates. Fragment shaders can sample
+        // additional units using those coordinates or positions computed in the fragment itself.
+        let unitLimit = this.untextured ? 0 : Math.min(2, state.unitCount);
+        if (program !== null) {
+            unitLimit = 0;
+            this.samplerTargets.fill(0);
+            for (const { unit, target } of program.samplers()) {
+                const previous = this.samplerTargets[unit];
+                if (unit < 0 || unit >= state.unitCount || (previous && previous !== target)) {
+                    state.setError(E.GL_INVALID_OPERATION);
+                    return;
+                }
+                this.samplerTargets[unit] = target;
+                unitLimit = Math.max(unitLimit, unit + 1);
+            }
         }
-        const unitLimit = this.untextured ? 0 : Math.min(2, state.unitCount);
         for (let unit = 0; unit < unitLimit; unit++) {
             let texture: TextureObject | null;
-            if (programSamplers === null) {
+            if (program === null) {
                 texture = gl.effectiveTexture(unit);
+                if (texture === null) {
+                    continue;
+                }
             } else {
-                const sampler = programSamplers.find(s => s.unit === unit);
-                texture = sampler === undefined ? null : gl.glslTexture(unit, sampler.target);
-            }
-            if (!texture) {
-                continue;
+                const target = this.samplerTargets[unit];
+                if (!target) {
+                    continue;
+                }
+                texture = gl.glslTexture(unit, target);
+                if (texture === null) {
+                    resources.length = 0;
+                    return;
+                }
             }
             if (texture.target !== E.GL_TEXTURE_2D && texture.target !== E.GL_TEXTURE_3D && texture.target !== E.GL_TEXTURE_CUBE_MAP) {
                 throw new GlUnsupported('immediate texture target ' + texture.target);
@@ -405,14 +431,17 @@ export default class ImmediateRenderer {
             stage.clampUv = false;
             stage.dimension = dimension;
             stages[stageCount] = stage;
-            stageMask |= 1 << unit;
-            if (this.unitFormats[unit] !== format || this.unitDimensions[unit] !== dimension) {
-                this.unitFormats[unit] = format;
-                this.unitDimensions[unit] = dimension;
-                this.unitKeys[unit] = format + dimension;
+            // A linked fragment shader's key identifies its sampler types and units. Only the
+            // fixed-function shader specializes its code for the texture format and combiner.
+            if (program === null) {
+                if (this.unitFormats[unit] !== format || this.unitDimensions[unit] !== dimension) {
+                    this.unitFormats[unit] = format;
+                    this.unitDimensions[unit] = dimension;
+                    this.unitKeys[unit] = format + dimension;
+                }
+                signature[11 + 2 * unit] = this.unitKeys[unit];
+                signature[12 + 2 * unit] = stage.env.shaderKey();
             }
-            signature[11 + 2 * unit] = this.unitKeys[unit];
-            signature[12 + 2 * unit] = stage.env.shaderKey();
             resources[stageCount * 2] = gl.realizeTexture(texture);
             resources[stageCount * 2 + 1] = texture.sampler(gpu);
             stageCount++;
@@ -513,6 +542,7 @@ export default class ImmediateRenderer {
         signature[6] = useUiLayer ? false : depthWrite;
         signature[7] = sampleCount;
         signature[19] = targetFormat;
+        signature[20] = alphaToCoverage;
         signature[8] = (useUiLayer ? 8 : targets.alphaBits) * 16 + state.colorMask;
         signature[9] = alpha;
         signature[10] = alpha === E.GL_NEVER || alpha === E.GL_ALWAYS ? 0 : state.alphaRef;
@@ -617,7 +647,7 @@ export default class ImmediateRenderer {
                     },
                     primitive: { topology: triangles ? 'triangle-list' : 'line-list', frontFace: frontFace === E.GL_CCW ? 'ccw' : 'cw', cullMode },
                     depthStencil: useUiLayer || !targets.hasDepth ? undefined : { format: DEPTH_FORMAT, depthCompare, depthWriteEnabled: depthWrite },
-                    multisample: { count: sampleCount }
+                    multisample: { count: sampleCount, alphaToCoverageEnabled: alphaToCoverage }
                 });
                 cached = { pipeline, textureLayout, uniformLayout, uniformGroups: uniformLayout ? new WeakMap() : undefined };
                 this.pipelines.set(key, cached);

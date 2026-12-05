@@ -117,7 +117,7 @@ export default class ShortBuffer extends Buffer {
             throw new BufferOverflowException();
         }
         const elements = new Uint8Array(array.buffer, array.byteOffset + offset * 2, length * 2);
-        copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.data, this.ix(pos), !this.bigEndian, 2);
+        copyElements(elements, ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN, this.storage.bytes, this.ix(pos), !this.bigEndian, 2);
         this.position(pos + length);
         return this;
     }
@@ -137,8 +137,8 @@ export default class ShortBuffer extends Buffer {
             throw new BufferOverflowException();
         }
         // java.nio.ShortBuffer.putBuffer(ILjava/nio/ShortBuffer;II)V: copyMemory, or copySwapMemory when the orders differ
-        const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 1).slice();
-        copyElements(elements, !src.bigEndian, this.data, this.ix(pos), !this.bigEndian, 2);
+        const elements = new Uint8Array(src.data.buffer, src.data.byteOffset + src.ix(srcPos), srcRem << 1);
+        copyElements(elements, !src.bigEndian, this.storage.bytes, this.ix(pos), !this.bigEndian, 2);
         this.position(pos + srcRem);
         src.position(srcPos + srcRem);
         return this;

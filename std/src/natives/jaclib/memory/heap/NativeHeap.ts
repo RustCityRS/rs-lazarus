@@ -57,6 +57,12 @@ export const NativeHeap: ScriptClass = {
             memory.free(address);
         },
         'getBufferAddress(I)J': (self: object, handle: number) => bufferAddress(self, handle),
+        // jaclib.memory.heap.NativeHeap.copy(JJI)V copies between absolute native addresses.
+        'copy(JJI)V': (_self: object, destination: bigint, source: bigint, length: number) => {
+            if (length !== 0) {
+                memory.view(destination, length).set(memory.view(source, length));
+            }
+        },
         'put(I[BIII)V': (self: object, handle: number, src: Int8Array, srcOffset: number, dstOffset: number, length: number) => {
             memory.write(bufferAddress(self, handle), dstOffset, src, srcOffset, length);
         },

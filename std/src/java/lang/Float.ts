@@ -2,6 +2,7 @@ import { checkCast, compareFloatingPoint, markInterfaces, requireNonNull } from 
 import { Class } from './Class';
 import type { Comparable } from './Comparable';
 import { Number as LangNumber } from './Number';
+import { NumberFormatException } from './NumberFormatException';
 
 const FLOAT_BITS_F32 = new Float32Array(1);
 const FLOAT_BITS_I32 = new Int32Array(FLOAT_BITS_F32.buffer);
@@ -44,6 +45,75 @@ export class Float extends LangNumber implements Comparable<Float> {
     // java.lang.Float.valueOf(F)Ljava/lang/Float;
     static override valueOf(value: number): Float {
         return new Float(value);
+    }
+
+    // java.lang.Float.parseFloat(Ljava/lang/String;)F
+    static parseFloat(text: string | null): number {
+        let value = requireNonNull(text).replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');
+        const negative = value[0] === '-';
+        if (negative || value[0] === '+') {
+            value = value.slice(1);
+        }
+        if (value === 'NaN') {
+            return NaN;
+        }
+        if (value === 'Infinity') {
+            return negative ? -Infinity : Infinity;
+        }
+        value = value.replace(/[fFdD]$/, '');
+        let magnitude: number;
+        if (/^0[xX]/.test(value)) {
+            const hex = /^0x([a-f\d]+(?:\.[a-f\d]*)?|\.[a-f\d]+)p([+-]?\d+)$/i.exec(value);
+            if (!hex) {
+                throw new NumberFormatException(text);
+            }
+            const point = hex[1].indexOf('.');
+            const fraction = point < 0 ? 0 : hex[1].length - point - 1;
+            const digits = hex[1].replace('.', '').replace(/^0+/, '');
+            // 48 leading bits cover all binary32 rounding boundaries. Preserve a sticky bit for the tail.
+            const head = digits.slice(0, 12);
+            const tail = digits.slice(12);
+            const significand = parseInt(head, 16) + (/[^0]/.test(tail) ? 0.5 : 0);
+            magnitude = digits.length ? Math.fround(significand * 2 ** (Number(hex[2]) + 4 * (tail.length - fraction))) : 0;
+        } else {
+            const decimal = /^(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(value);
+            if (!decimal) {
+                throw new NumberFormatException(text);
+            }
+            const wide = Number(value);
+            magnitude = Math.fround(wide);
+            if (wide !== magnitude) {
+                magnitude = Float.roundDecimal(wide, magnitude, decimal[1], Number(decimal[2] ?? 0));
+            }
+        }
+        return negative ? -magnitude : magnitude;
+    }
+
+    // FloatingDecimal rounds the original decimal directly to binary32. A double rounded to
+    // exactly halfway between two floats needs the original digits to break that apparent tie.
+    private static roundDecimal(wide: number, rounded: number, mantissa: string, exponent: number): number {
+        const bits = Float.floatToRawIntBits(rounded);
+        const lowerBits = rounded > wide ? bits - 1 : bits;
+        const lower = Float.intBitsToFloat(lowerBits);
+        const upper = Float.intBitsToFloat(lowerBits + 1);
+        const upperLimit = upper === Infinity ? 2 ** 128 : upper;
+        if (wide !== (lower + upperLimit) / 2) {
+            return rounded;
+        }
+        const binaryPower = Math.max(1, lowerBits >>> 23) - 151;
+        const significand = BigInt(((lowerBits & 0x7fffff) + (lowerBits >= 0x800000 ? 0x800000 : 0)) * 2 + 1);
+        const midpoint = binaryPower < 0 ? significand * 5n ** BigInt(-binaryPower) : significand << BigInt(binaryPower);
+        const boundary = midpoint.toString();
+        const point = mantissa.indexOf('.');
+        const fraction = point < 0 ? 0 : mantissa.length - point - 1;
+        const digits = mantissa.replace('.', '').replace(/^0+/, '');
+        const difference = digits.length + exponent - fraction - (boundary.length + Math.min(0, binaryPower));
+        if (difference !== 0) {
+            return difference < 0 ? lower : upper;
+        }
+        const first = digits.replace(/0+$/, '');
+        const second = boundary.replace(/0+$/, '');
+        return first === second ? rounded : first < second ? lower : upper;
     }
 
     // java.lang.Float.compareTo(Ljava/lang/Float;)I
@@ -111,3 +181,7 @@ export class Float extends LangNumber implements Comparable<Float> {
 }
 
 markInterfaces(Float, 'java/lang/Comparable');
+Class.describe(Float, 'java.lang.Float', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

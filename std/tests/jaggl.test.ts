@@ -4,6 +4,7 @@ import { FALLBACK_CAPS_PROFILE } from '../src/gpu/CapsProfile';
 import { unpackImage } from '../src/gpu/TextureObject';
 import WebGpuGL from '../src/gpu/WebGpuGL';
 import { GlslProgram, GlslShader } from '../src/gpu/ShaderObjects';
+import { indexedShader } from '../src/gpu/shaders/indexedShader';
 import { decodeS3tc } from '../src/gpu/S3tc';
 import { packTextureImage } from '../src/gpu/TextureReadback';
 import { OpenGL } from '../src/natives/jaggl/OpenGL';
@@ -16,6 +17,21 @@ import type { GpuDevice } from '../src/gpu';
 import SurfaceTargets from '../src/gpu/SurfaceTargets';
 import DrawPass from '../src/gpu/DrawPass';
 import { FramebufferObject } from '../src/gpu/FramebufferObject';
+
+test('GL alpha-to-coverage follows the multisample and enable state', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    gl.glDisable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE);
+    expect(gl.state.alphaToCoverageEnabled(4)).toBe(false);
+    gl.glEnable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE);
+    expect(gl.state.alphaToCoverageEnabled(4)).toBe(true);
+    expect(gl.state.alphaToCoverageEnabled(1)).toBe(false);
+    gl.glPushAttrib(GL.GL_ENABLE_BIT);
+    gl.glDisable(GL.GL_MULTISAMPLE);
+    expect(gl.state.alphaToCoverageEnabled(4)).toBe(false);
+    gl.glDisable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE);
+    gl.glPopAttrib();
+    expect(gl.state.alphaToCoverageEnabled(4)).toBe(true);
+});
 
 test('GL draws forward the model matrix index independently of their vertex and index offsets', () => {
     const draw = mock(() => {});
@@ -186,6 +202,146 @@ test('interleaved jaggl pointers share only the live native allocation', () => {
     }
 });
 
+test('indexed WGSL declares the texture dimension of each linked GLSL sampler', () => {
+    const vertex = new GlslShader(1n, GL.GL_VERTEX_SHADER_ARB);
+    vertex.source = 'void main() { gl_Position = gl_Vertex; }';
+    const fragment = new GlslShader(2n, GL.GL_FRAGMENT_SHADER_ARB);
+    fragment.source = `
+        uniform sampler2D ground;
+        uniform samplerCube sky;
+        uniform sampler3D volume;
+        void main() {
+            gl_FragColor = texture2D(ground, vec2(0.0)) + textureCube(sky, vec3(1.0)) + texture3D(volume, vec3(0.5));
+        }
+    `;
+    vertex.compile();
+    fragment.compile();
+    const program = new GlslProgram(3n);
+    program.shaders.add(vertex);
+    program.shaders.add(fragment);
+    program.link();
+    expect(program.linked).toBe(true);
+    program.setUniform(program.uniformLocation('sky'), 1);
+    program.setUniform(program.uniformLocation('volume'), 2);
+
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    const source = indexedShader(gl.state, [0], [], program.indexedProgram());
+    expect(source).toContain('@binding(0) var texture0: texture_2d<f32>;');
+    expect(source).toContain('@binding(2) var texture1: texture_cube<f32>;');
+    expect(source).toContain('@binding(4) var texture2: texture_3d<f32>;');
+});
+
+test('GLSL value functions keep their parameters, locals and definitions scoped to each stage', () => {
+    const vertex = new GlslShader(1n, GL.GL_VERTEX_SHADER_ARB);
+    vertex.source = 'vec3 remap(vec3 p) { return p; } void main() { gl_Position = vec4(remap(gl_Vertex.xyz), 1.0); }';
+    const fragment = new GlslShader(2n, GL.GL_FRAGMENT_SHADER_ARB);
+    fragment.source = `
+        vec3 remap(in vec3 p) {
+            float slice = floor(p.b * 15.0);
+            return vec3((slice + p.r) / 16.0, p.g, p.b * 15.0 - slice);
+        }
+        void main() { gl_FragColor = vec4(remap(gl_Color.rgb), 1.0); }
+    `;
+    vertex.compile();
+    fragment.compile();
+    const program = new GlslProgram(3n);
+    program.shaders.add(vertex);
+    program.shaders.add(fragment);
+    program.link();
+    expect(program.linked).toBe(true);
+    const linked = program.indexedProgram()!;
+    expect(linked.globals).toContain('fn glv_remap(');
+    expect(linked.globals).toContain('fn glf_remap(');
+    expect(linked.globals).toContain('floor(');
+    expect(linked.vertex.body).toContain('glv_remap(');
+    expect(linked.fragment!.body).toContain('glf_remap(');
+});
+
+test('immediate fragment samplers can select a higher unit and reject conflicting sampler targets', () => {
+    const gpu = {} as GpuDevice;
+    const targets = new SurfaceTargets(gpu, 1, 8);
+    targets.width = targets.height = 16;
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, {
+        gpu, alphaBits: 8, targets: () => targets, front() { throw new Error('unexpected front buffer'); }
+    });
+    const fragment = gl.glCreateShaderObjectARB(GL.GL_FRAGMENT_SHADER_ARB);
+    gl.glShaderSourceARB(fragment, `
+        uniform sampler2D scene;
+        uniform sampler3D lut;
+        void main() { gl_FragColor = texture2D(scene, vec2(0.5)) + texture3D(lut, vec3(0.5)); }
+    `);
+    gl.glCompileShaderARB(fragment);
+    const program = gl.glCreateProgramObjectARB();
+    gl.glAttachObjectARB(program, fragment);
+    gl.glLinkProgramARB(program);
+    gl.glUseProgramObjectARB(program);
+    gl.glViewport(0, 0, 16, 16);
+    const triangle = () => {
+        gl.glBegin(GL.GL_TRIANGLES);
+        gl.glVertex3f(-1, -1, 0);
+        gl.glVertex3f(1, -1, 0);
+        gl.glVertex3f(0, 1, 0);
+        gl.glEnd();
+    };
+
+    gl.glUniform1iARB(gl.glGetUniformLocationARB(program, 'scene'), 2);
+    const lut = gl.glGetUniformLocationARB(program, 'lut');
+    gl.glUniform1iARB(lut, 3);
+    const texture = spyOn(gl, 'glslTexture');
+    triangle();
+    expect(texture).toHaveBeenCalledWith(2, GL.GL_TEXTURE_2D);
+    expect(gl.glGetError()).toBe(GL.GL_NO_ERROR);
+
+    gl.glUniform1iARB(lut, 2);
+    triangle();
+    expect(gl.glGetError()).toBe(GL.GL_INVALID_OPERATION);
+});
+
+test('immediate rectangle coordinates keep the client matrix until the GLSL sampler lookup', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    gl.markRectangleTexture(1);
+    gl.glBindTexture(GL.GL_TEXTURE_2D, 1);
+    gl.glEnable(GL.GL_TEXTURE_2D);
+    gl.glMatrixMode(GL.GL_TEXTURE);
+    gl.glScalef(2, 2, 1);
+    gl.glMatrixMode(GL.GL_MODELVIEW);
+    const vertex = () => {
+        gl.glBegin(GL.GL_TRIANGLES);
+        gl.glTexCoord2f(0.75, 0.75);
+        gl.glVertex2f(0, 0);
+        gl.glEnd();
+    };
+    const list = gl.glGenLists(2);
+    gl.glNewList(list, GL.GL_COMPILE);
+    vertex();
+    gl.glEndList();
+    gl.glNewList(list + 1, GL.GL_COMPILE);
+    gl.glColor4f(1, 1, 1, 1);
+    vertex();
+    gl.glEndList();
+
+    const fragment = gl.glCreateShaderObjectARB(GL.GL_FRAGMENT_SHADER_ARB);
+    gl.glShaderSourceARB(fragment, 'uniform sampler2DRect scene; void main(){ gl_FragColor = texture2DRect(scene, gl_TexCoord[0].xy); }');
+    gl.glCompileShaderARB(fragment);
+    const program = gl.glCreateProgramObjectARB();
+    gl.glAttachObjectARB(program, fragment);
+    gl.glLinkProgramARB(program);
+    const fixed = spyOn(gl.state, 'fixedTextureMatrix');
+    const client = spyOn(gl.state, 'textureMatrix');
+    for (const submit of [vertex, () => gl.glCallList(list), () => gl.glCallList(list + 1)]) {
+        gl.glUseProgramObjectARB(program);
+        fixed.mockClear();
+        client.mockClear();
+        submit();
+        expect(client).toHaveBeenCalledWith(0);
+        expect(fixed).not.toHaveBeenCalledWith(0);
+
+        gl.glUseProgramObjectARB(0n);
+        submit();
+        expect(fixed).toHaveBeenCalledWith(0);
+    }
+});
+
 test('a fragment program reuses its shader when glUniform changes draw values', () => {
     const shader = new GlslShader(1n, GL.GL_FRAGMENT_SHADER_ARB);
     shader.source = 'uniform sampler2D tex; uniform vec4 tint; void main(){gl_FragColor=tint*texture2D(tex,gl_TexCoord[0].xy);}';
@@ -214,6 +370,24 @@ test('a fragment program reuses its shader when glUniform changes draw values', 
     expect(program.key()).toBe(originalKey);
     program.link();
     expect(program.key()).not.toBe(originalKey);
+});
+
+test('fragment-only post-processing promotes scalar bounds to the sampled colour width', () => {
+    const fragment = new GlslShader(1n, GL.GL_FRAGMENT_SHADER_ARB);
+    fragment.source =
+        'uniform sampler2DRect scene; void main() {' +
+        'vec4 col = texture2DRect(scene, gl_TexCoord[1].xy);' +
+        'vec3 rgb = clamp(col.rgb, 0.0, 1.0);' +
+        'gl_FragColor = clamp(vec4(rgb, col.a), 0.0, 1.0); }';
+    fragment.compile();
+    const program = new GlslProgram(2n);
+    program.shaders.add(fragment);
+    program.link();
+    expect(program.linked).toBe(true);
+    const { body } = program.fragmentShader('');
+    expect(body).toContain('vec3f(0.0), vec3f(1.0)');
+    expect(body).toContain('vec4f(0.0), vec4f(1.0)');
+    expect(body).toContain('v.uv1, v.uvR.y');
 });
 
 test('a linked matrix attribute reserves consecutive indices and a uniform array owns consecutive registers', () => {

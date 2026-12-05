@@ -32,10 +32,10 @@ import {
 } from './disk-protocol';
 import { visitDiskWrites } from './disk-write-batch';
 import {
+    flushWorkerFiles,
     initOpfs,
     opfsBusy,
     opfsDelete,
-    opfsFlush,
     opfsListing,
     opfsOpen,
     opfsRead,
@@ -140,9 +140,6 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                 idOf.delete(path);
                 return opfsDelete(path) ? 1 : 0;
             }
-            case OP_FLUSH:
-                opfsFlush();
-                return 0;
             default:
                 throw new Error(`unknown disk operation ${ctl[OP]}`);
         }
@@ -169,9 +166,14 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                     continue;
                 }
             }
-            const batch = ctl[OP] === OP_WRITE_BATCH;
+            const op = ctl[OP];
             try {
-                ctl[RESULT] = handle();
+                if (op === OP_FLUSH) {
+                    await flushWorkerFiles();
+                    ctl[RESULT] = 0;
+                } else {
+                    ctl[RESULT] = handle();
+                }
             } catch (e) {
                 const message = encoder.encode(`[disk] ${e instanceof Error ? e.message : String(e)}`);
                 data.set(message);
@@ -179,7 +181,7 @@ async function serve(scope: WorkerScope, start: DiskWorkerStart): Promise<void> 
                 ctl[FAILED] = 1;
             }
             Atomics.store(ctl, STATE, DONE);
-            if (batch) scope.postMessage({ t: DiskWorkerStatus.Wrote });
+            if (op === OP_WRITE_BATCH) scope.postMessage({ t: DiskWorkerStatus.Wrote });
             served++;
         }
         await turn();

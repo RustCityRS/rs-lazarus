@@ -12,6 +12,7 @@ mod deadcode;
 mod fields;
 mod generics;
 mod hoist;
+mod initialization;
 mod int_sum;
 pub mod jdk_map;
 mod js5_index_store;
@@ -55,7 +56,9 @@ use lazarus_mapping::{
 };
 use thiserror::Error;
 
-use crate::generics::comparable::{self, COMPARABLE, comparable_type, comparable_value_type};
+use crate::generics::comparable::{
+    self, COMPARABLE, COMPARATOR, comparison_type, signature_value_type,
+};
 use crate::jdk_map::{ImportCollector, is_jdk_interface, jdk_export_name, jdk_module_subpath};
 
 #[derive(Debug, Error)]
@@ -330,8 +333,23 @@ pub fn emit_project(
             keep_all_params.insert((cf.this_class.clone(), m.name.clone(), m.descriptor.clone()));
         }
     }
-    let mut dropped_params =
-        find_unused_dummy_params(classes, &lifted_by_class, &hierarchy, &keep_all_params);
+    let mut dropped_params = {
+        // A getstatic passed to an unused parameter can initialize its declaring class,
+        // including a superclass or a default interface with an observable initializer.
+        let mut can_initialize = classes
+            .iter()
+            .filter(|cf| cf.methods.iter().any(|m| m.name == "<clinit>"))
+            .map(|cf| cf.this_class.clone())
+            .collect();
+        initialization::inherit_first_use(classes, input_classes, &mut can_initialize);
+        find_unused_dummy_params(
+            classes,
+            &lifted_by_class,
+            &hierarchy,
+            &keep_all_params,
+            &can_initialize,
+        )
+    };
     // What a dropped parameter's argument reads (an obfuscator's dummy constant field, say) is
     // read by nothing that is emitted.
     if blank_dropped_args(
@@ -347,8 +365,7 @@ pub fn emit_project(
         ));
     }
     let (mut async_methods, mut monitor_methods, mut maybe_async, _forced_sync) =
-        compute_async_methods_from_ir(classes, &lifted_by_class, &sync_methods(mappings));
-    maybe_async.mark_conditional_statics(mappings, &resolver, &async_methods);
+        compute_async_methods_from_ir(classes, &lifted_by_class, mappings, &resolver);
 
     // Strip monitors from synchronous methods (JS single-threaded execution already guarantees
     // atomicity without `await`), while keeping `MonitorEnter`/`MonitorExit` on async methods so
@@ -390,7 +407,6 @@ pub fn emit_project(
             _ => Vec::new(),
         })
         .collect();
-    let val_import_graph = build_value_import_graph(classes, &lifted_by_class, &internal_classes);
     let shutdown_exposed = shutdown::exposed_origins(
         classes,
         &resolver,
@@ -398,12 +414,8 @@ pub fn emit_project(
         &collect_reflect_described(classes, &lifted_by_class, &internal_classes),
     );
 
-    let mut hoisted_field_inits = hoist_field_initializers(
-        classes,
-        &mut lifted_by_class,
-        &native_ctors,
-        &val_import_graph,
-    );
+    let mut hoisted_field_inits =
+        hoist_field_initializers(classes, &mut lifted_by_class, &native_ctors);
     strip_redundant_default_clinit_writes(classes, &mut lifted_by_class, &hoisted_field_inits);
 
     // 1. Apply any explicit member relocations specified in the mapping file (e.g.
@@ -426,7 +438,7 @@ pub fn emit_project(
             &mut async_methods,
             &mut monitor_methods,
             &mut maybe_async.sync,
-            &mut maybe_async.conditional_statics,
+            &mut maybe_async.conditional_bodies,
             &dead_fields,
             &inlined_wrappers,
         );
@@ -467,7 +479,7 @@ pub fn emit_project(
                 &mut async_methods,
                 &mut monitor_methods,
                 &mut maybe_async.sync,
-                &mut maybe_async.conditional_statics,
+                &mut maybe_async.conditional_bodies,
                 &dead_fields,
                 &inlined_wrappers,
             );
@@ -484,14 +496,11 @@ pub fn emit_project(
     // Statics are back in their own classes now, so a store into one is no longer a store into
     // another class's static (which could run that class's initializer): more initializers can
     // go to their declarations.
-    let late_import_graph =
-        build_value_import_graph(&classes_owned, &lifted_by_class, &internal_classes);
     hoist_late_static_initializers(
         &classes_owned,
         &mut lifted_by_class,
         &mut hoisted_field_inits,
         &native_ctors,
-        &late_import_graph,
     );
     strip_redundant_default_clinit_writes(
         &classes_owned,
@@ -528,7 +537,8 @@ pub fn emit_project(
         .union(&clinit_plan.after_class)
         .cloned()
         .collect::<BTreeSet<_>>();
-    if !cyclic_classes.is_empty()
+    if options.unscatter_statics != Some(false)
+        && !cyclic_classes.is_empty()
         && unscatter_cyclic_clinit_statics(
             &mut classes_owned,
             &mut lifted_by_class,
@@ -541,14 +551,11 @@ pub fn emit_project(
             &mut hoisted_field_inits,
         )
     {
-        let late_import_graph =
-            build_value_import_graph(&classes_owned, &lifted_by_class, &internal_classes);
         hoist_late_static_initializers(
             &classes_owned,
             &mut lifted_by_class,
             &mut hoisted_field_inits,
             &native_ctors,
-            &late_import_graph,
         );
         strip_redundant_default_clinit_writes(
             &classes_owned,
@@ -575,7 +582,7 @@ pub fn emit_project(
     let ClinitPlan {
         lazy: mut classes_with_clinit,
         eager: mut native_static_blocks,
-        after_class,
+        mut after_class,
         eval_first: def_eval_first,
         ..
     } = clinit_plan;
@@ -585,11 +592,14 @@ pub fn emit_project(
         &mut classes_with_clinit,
         &async_methods,
     );
+    let interface_inits =
+        initialization::inherit_first_use(&classes_owned, input_classes, &mut classes_with_clinit);
+    native_static_blocks.retain(|c| !classes_with_clinit.contains(c));
+    after_class.retain(|c| !classes_with_clinit.contains(c));
 
     hoist_promoted_static_field_inits(
         &mut classes_owned,
         &mut lifted_by_class,
-        &resolver,
         &internal_classes,
         &classes_with_clinit,
         &mut native_static_blocks,
@@ -662,7 +672,9 @@ pub fn emit_project(
         &hierarchy,
         hoisted_field_inits,
         field_facts.ctor_assigned.iter().filter(|(owner, _, _)| {
-            matches!(ctor_plans.get(owner), Some(ClassCtorPlan::SingleNative { folded, optional: false, .. }) if folded.is_empty())
+            // Native code can still store null after the constructor has initialized a field.
+            !jni_classes.contains(owner)
+                && matches!(ctor_plans.get(owner), Some(ClassCtorPlan::SingleNative { folded, optional: false, .. }) if folded.is_empty())
         }),
     );
     // a constructor parameter a folded constructor leaves `null` can be `null`
@@ -742,6 +754,11 @@ pub fn emit_project(
     let mut emitted_classes: Vec<(&str, &ResolvedClass, ImportCollector, String)> =
         Vec::with_capacity(classes_owned.len());
     let mut method_counts = Vec::with_capacity(classes_owned.len());
+    let protected_ctors: HashSet<&str> = classes_owned
+        .iter()
+        .filter(|cf| cf.access_flags.is_abstract() && cf.methods.iter().any(|m| m.name == "<init>"))
+        .map(|cf| cf.this_class.as_str())
+        .collect();
     for (cf, class_irs) in classes_owned.iter().zip(lifted_by_class.iter()) {
         let rc = &resolver.classes[&cf.this_class];
         let (imports, body, m_total, m_struct, m_disp) = emit_class(
@@ -753,6 +770,9 @@ pub fn emit_project(
             &classes_with_clinit,
             &native_static_blocks,
             after_class.contains(&cf.this_class),
+            interface_inits
+                .get(&cf.this_class)
+                .map_or(&[], Vec::as_slice),
             &deferred_native_inits,
             &async_methods,
             &maybe_async,
@@ -760,6 +780,7 @@ pub fn emit_project(
             &wasm_kernels,
             &non_null_sigs,
             &ctor_plans,
+            &protected_ctors,
             &dead_fields,
             &inlined_wrappers,
             &dropped_params,
@@ -881,8 +902,20 @@ pub fn emit_project(
         );
     }
 
-    for (_, rc, imports, body) in &emitted_classes {
-        let header_imports = format_imports(imports, &resolver, &rc.mapped_path, &cyclic_classes);
+    // Ordinary Iterable calls are synchronous unless a Java iterator factory in the
+    // translated program can suspend (e.g. a lazy ASN.1 sequence that decodes on access).
+    let async_iterator = async_methods
+        .iter()
+        .any(|(_, name, desc)| name == "iterator" && desc == "()Ljava/util/Iterator;");
+    for (owner, rc, imports, body) in &emitted_classes {
+        let header_imports = format_imports(
+            imports,
+            &resolver,
+            &rc.mapped_path,
+            &cyclic_classes,
+            async_iterator,
+            generics.iterator_may_suspend(owner) || generics.factory_cursor_may_suspend(owner),
+        );
         let mut ts_code = String::with_capacity(header_imports.len() + body.len() + 2);
         ts_code.push_str(&header_imports);
         if !header_imports.is_empty() {
@@ -2282,6 +2315,7 @@ fn promote_clinits_by_def_graph(
 
     // Find classes touched transitively by each initializer. If it reaches a callback in
     // external code, its dependencies cannot be established from this JAR.
+    let mutable_accesses = initialization::mutable_static_accesses(lifted_by_class, hierarchy);
     let mut reach_info = HashMap::new();
     let mut callbacks = BTreeSet::new();
     for cf in classes {
@@ -2296,6 +2330,7 @@ fn promote_clinits_by_def_graph(
             &methods_by_sig,
             &ancestors_of,
             &hoisted_deps_by_class,
+            &mutable_accesses,
             hierarchy,
             internal_classes,
             None,
@@ -2380,6 +2415,7 @@ fn promote_clinits_by_def_graph(
                     &methods_by_sig,
                     &ancestors_of,
                     &hoisted_deps_by_class,
+                    &mutable_accesses,
                     hierarchy,
                     internal_classes,
                     Some((&touched, &hoisted_calls_by_class)),
@@ -2478,6 +2514,7 @@ fn unscatter_cyclic_clinit_statics(
     hoisted_field_inits: &mut HashMap<StaticFieldKey, IrExpr>,
 ) -> bool {
     const STATICS_OBF: &str = "$Statics";
+    let first_use = initialization::first_use_owners(classes, lifted_by_class, hoisted_field_inits);
 
     // Index classes by obf name
     let class_idx: HashMap<String, usize> = classes
@@ -2577,7 +2614,7 @@ fn unscatter_cyclic_clinit_statics(
         // can bind native libraries on first use. Moving one into the shared Statics class
         // would defer unrelated Java fields until the first JNI call. A callback can observe
         // fields assigned earlier in the same initializer, so keep those statements together.
-        if cls.contains('/') || callbacks.contains(cls) {
+        if cls.contains('/') || callbacks.contains(cls) || first_use.contains(cls) {
             continue;
         }
         let Some(&ci) = class_idx.get(cls) else {
@@ -2620,11 +2657,13 @@ fn unscatter_cyclic_clinit_statics(
                         can_unscatter = false;
                         break;
                     }
-                    // Verify `field` is declared directly on `cls`
+                    // Only move fields declared on this class. A singleton constant must
+                    // initialize here even when every reader belongs to a different class.
                     if !classes[ci].fields.iter().any(|f| {
                         f.access_flags.is_static()
                             && f.name == field.name
                             && f.descriptor == field.descriptor
+                            && !unscatter::is_own_type_constant(cls, f)
                     }) {
                         can_unscatter = false;
                         break;
@@ -2716,6 +2755,7 @@ fn unscatter_cyclic_clinit_statics(
                 let sole = g_users.iter().next().unwrap();
                 if sole != cls
                     && !sole.contains('/')
+                    && !first_use.contains(sole)
                     && !classes_with_clinit.contains(sole)
                     && !g_val_deps.contains(sole)
                     && let Some(&ui) = class_idx.get(sole)
@@ -3335,6 +3375,7 @@ fn compute_clinit_def_deps(
     methods_by_sig: &HashMap<(&str, &str), Vec<&IrMethod>>,
     ancestors_of: &HashMap<&str, HashSet<String>>,
     hoisted_deps_by_class: &HashMap<String, HashSet<String>>,
+    mutable_accesses: &HashMap<MethodKey, HashSet<String>>,
     hierarchy: &ClassHierarchy,
     internal_classes: &BTreeSet<String>,
     definitions: Option<(&HashSet<String>, &HoistedCalls)>,
@@ -3438,6 +3479,12 @@ fn compute_clinit_def_deps(
             let Some(&ir) = method_index.get(&mk) else {
                 continue;
             };
+            if mutable_accesses
+                .get(&mk)
+                .is_some_and(|owners| owners.iter().any(|o| o != root_cls))
+            {
+                return None;
+            }
             let mut mdeps = HashSet::new();
             collect_method_value_deps(ir, internal_classes, &mut mdeps);
             for d in mdeps {
@@ -3674,25 +3721,6 @@ fn collect_cond_direct_calls(c: &IrCondition, out: &mut Vec<(InvokeKind, String,
     }
 }
 
-/// Returns true iff `cls` has a lazy `$clinit()` superclass AND no closer intermediate ancestor
-/// already runs `super.$clinit()` in a native `static { ... }` block.
-fn needs_super_clinit_in_static_block(
-    cls: &str,
-    resolver: &NameResolver,
-    classes_with_clinit: &BTreeSet<String>,
-    native_static_blocks: &BTreeSet<String>,
-) -> bool {
-    for sup in resolver.superclass_chain(cls) {
-        if native_static_blocks.contains(&sup) {
-            return false;
-        }
-        if classes_with_clinit.contains(&sup) {
-            return true;
-        }
-    }
-    false
-}
-
 /// For any class already proven TDZ-safe in `native_static_blocks`, if its entire `<clinit>` is a
 /// single basic block of unique `PutStatic` assignments to `cf.this_class` whose RHS expressions
 /// are cleanly representable by `emit_hoisted_field_init` (and any self-`GetStatic` references a
@@ -3702,7 +3730,6 @@ fn needs_super_clinit_in_static_block(
 fn hoist_promoted_static_field_inits(
     classes: &mut [ClassFile],
     lifted_by_class: &mut [Vec<IrMethod>],
-    resolver: &NameResolver,
     internal_classes: &BTreeSet<String>,
     classes_with_clinit: &BTreeSet<String>,
     native_static_blocks: &mut BTreeSet<String>,
@@ -3711,25 +3738,9 @@ fn hoist_promoted_static_field_inits(
     native_ctors: &HashSet<(String, String)>,
     hoisted_field_inits: &mut HashMap<StaticFieldKey, IrExpr>,
 ) {
-    // Process superclasses before subclasses (sort by superclass chain depth) so any direct child
-    // of a lazy `$clinit()` base class stays in `native_static_blocks` to run `super.$clinit()`,
-    // allowing deeper descendants to hoist cleanly onto inline static field declarations.
-    let mut order: Vec<usize> = (0..classes.len()).collect();
-    order.sort_by_key(|&i| resolver.superclass_chain(&classes[i].this_class).len());
-
-    for idx in order {
-        let cf = &mut classes[idx];
-        let class_irs = &mut lifted_by_class[idx];
+    for (cf, class_irs) in classes.iter_mut().zip(lifted_by_class) {
         // These initializers need their exported class binding before invoking other methods.
         if !native_static_blocks.contains(&cf.this_class) || after_class.contains(&cf.this_class) {
-            continue;
-        }
-        if needs_super_clinit_in_static_block(
-            &cf.this_class,
-            resolver,
-            classes_with_clinit,
-            native_static_blocks,
-        ) {
             continue;
         }
         let Some(clinit) = class_irs.iter_mut().find(|m| m.method_name == "<clinit>") else {
@@ -4901,15 +4912,15 @@ pub(crate) enum CallAwait {
     IfPromise,
 }
 
-/// Calling conventions for virtual families with mixed implementations and mapped static methods
+/// Calling conventions for virtual families with mixed implementations and mapped methods
 /// whose bytecode can complete before reaching a blocking call.
 pub(crate) struct MaybeAsync {
     pub(crate) calls: BTreeMap<(String, String, String), CallAwait>,
     pub(crate) returns: BTreeSet<(String, String, String)>,
     /// Methods kept synchronous by `sync` rows: inside them nothing is awaited.
     pub(crate) sync: BTreeSet<(String, String, String)>,
-    /// Static methods that can finish synchronously or suspend partway through their body.
-    conditional_statics: BTreeSet<MethodKey>,
+    /// Methods that can finish synchronously or suspend partway through their body.
+    conditional_bodies: BTreeSet<MethodKey>,
 }
 
 impl MaybeAsync {
@@ -4942,26 +4953,35 @@ impl MaybeAsync {
             calls,
             returns,
             sync: BTreeSet::new(),
-            conditional_statics: BTreeSet::new(),
+            conditional_bodies: BTreeSet::new(),
         }
     }
 
-    /// A `maybe_async` mapping changes the calling convention of a blocking static method.
-    fn mark_conditional_statics(
+    /// An instance method can change its return type independently only if neither a superclass
+    /// nor an interface nor an overriding implementation shares its dispatch contract.
+    fn mark_conditional_bodies(
         &mut self,
         mappings: &MappingSet,
         resolver: &NameResolver,
+        dispatch: &DispatchSets,
         blocking: &BTreeSet<MethodKey>,
     ) {
         for (owner, class) in &mappings.classes {
             for (name, desc) in class.maybe_async.keys() {
                 let key = (owner.clone(), name.clone(), desc.clone());
-                if !resolver.methods.get(&key).is_some_and(|m| m.is_static) || name == "<clinit>" {
+                let independent = resolver.methods.get(&key).is_some_and(|m| {
+                    m.is_static
+                        || (!m.is_override
+                            && !m.is_jdk_override
+                            && dispatch.targets_of(&key).len() == 1
+                            && dispatch.declarations_reaching(&key).len() == 1)
+                });
+                if !independent || name.starts_with('<') {
                     eprintln!(
-                        "warning: maybe_async row {owner}.{name}{desc}: expected a static method"
+                        "warning: maybe_async row {owner}.{name}{desc}: expected a static or independent instance method"
                     );
                 } else if blocking.contains(&key) {
-                    self.conditional_statics.insert(key);
+                    self.conditional_bodies.insert(key);
                 }
             }
         }
@@ -5115,12 +5135,13 @@ fn sync_methods(mappings: &MappingSet) -> BTreeSet<(String, String, String)> {
 }
 
 /// Returns the async methods, the async methods that hold monitors, how virtual calls await, and
-/// which `sync` methods are emitted synchronously (`sync_requested`, less those that use the
+/// which mapped `sync` methods are emitted synchronously (excluding those that use the
 /// result of an `async` or blocking call and so must stay `async`).
 fn compute_async_methods_from_ir(
     classes: &[ClassFile],
     lifted_by_class: &[Vec<IrMethod>],
-    sync_requested: &BTreeSet<(String, String, String)>,
+    mappings: &MappingSet,
+    resolver: &NameResolver,
 ) -> (
     BTreeSet<(String, String, String)>,
     BTreeSet<(String, String, String)>,
@@ -5726,7 +5747,7 @@ fn compute_async_methods_from_ir(
         }
         (cur, name.clone(), desc.clone())
     };
-    let mut sync: BTreeSet<MethodKey> = sync_requested
+    let mut sync: BTreeSet<MethodKey> = sync_methods(mappings)
         .iter()
         .filter(|k| {
             let known = irs_by_key.contains_key(*k);
@@ -5855,6 +5876,7 @@ fn compute_async_methods_from_ir(
     }
 
     let mut maybe = maybe;
+    maybe.mark_conditional_bodies(mappings, resolver, &dispatch, &async_set);
     maybe.sync = sync.clone();
     (async_set, monitor_set, maybe, sync)
 }
@@ -6228,6 +6250,38 @@ fn compute_ctor_plans(
         }
     }
 
+    /// A derived JS class installs its fields after `super` returns. Its base constructor
+    /// may initialize its own fields, but must not expose the partially initialized receiver.
+    fn supports_direct_construction(
+        cf: &ClassFile,
+        candidates: &[CtorCand],
+        has_subclasses: bool,
+    ) -> bool {
+        let [ctor] = candidates else {
+            return false;
+        };
+        if !ctor.native_ok {
+            return false;
+        }
+        !has_subclasses
+            || body_of(ctor).iter().all(|stmt| match stmt {
+                StructuredStmt::Ir(IrStmt::PutField {
+                    field,
+                    receiver: IrExpr::This(_),
+                    value,
+                }) => {
+                    field.owner == cf.this_class
+                        && (matches!(value, IrExpr::Local(..)) || value.is_pure_atom())
+                }
+                StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
+                    kind: InvokeKind::Special,
+                    method,
+                    ..
+                })) => method.name == "<init>" && cf.super_class.as_ref() == Some(&method.owner),
+                _ => false,
+            })
+    }
+
     /// Folds a class's constructors into the one with the most parameters, when each of the
     /// others is that one called with its own parameters first and fixed values for the rest:
     /// either it says so (`this(a, 0)`), or it does nothing the longer one would not also do
@@ -6453,10 +6507,20 @@ fn compute_ctor_plans(
                     }))) if method.name == "<init>"
                         && method.owner == *sup_cls
                         && matches!(recv.as_ref(), IrExpr::This(_))
-                        && !stmts_contain_this_or_super_init(&structured[1..])
-                        && kept_arg_count(method, args, dropped_params) == 0 =>
+                        && !stmts_contain_this_or_super_init(&structured[1..]) =>
                     {
-                        (true, Some(method.descriptor.clone()), true)
+                        let no_args = kept_arg_count(method, args, dropped_params) == 0;
+                        // A native super call runs before JS makes `this` available.
+                        let forwards = args.iter().all(|a| {
+                            matches!(a, IrExpr::Local(..))
+                                || (a.is_pure_atom()
+                                    && !matches!(a, IrExpr::This(_) | IrExpr::Temp(..)))
+                        });
+                        (
+                            no_args || forwards,
+                            Some(method.descriptor.clone()),
+                            no_args,
+                        )
                     }
                     _ => (false, None, false),
                 }
@@ -6524,6 +6588,21 @@ fn compute_ctor_plans(
     let mut ordered: Vec<&ClassFile> = classes.iter().collect();
     ordered.sort_by_key(|cf| resolver.superclass_chain(&cf.this_class).len());
 
+    // A required-argument base can dispense with its split allocator only if every
+    // descendant can call its actual constructor. Check children before their parents.
+    let mut split_subtrees = HashSet::new();
+    for &cf in ordered.iter().rev() {
+        let name = &cf.this_class;
+        let direct = !remaining_allocs.contains(name)
+            && supports_direct_construction(cf, &class_cands[name], has_subclasses.contains(name));
+        if !direct || split_subtrees.contains(name) {
+            split_subtrees.insert(name.clone());
+            if let Some(parent) = &cf.super_class {
+                split_subtrees.insert(parent.clone());
+            }
+        }
+    }
+    let mut direct_hierarchies = HashSet::new();
     let mut plans: HashMap<String, ClassCtorPlan> = HashMap::new();
     for cf in &ordered {
         if cf.access_flags.is_interface() {
@@ -6547,10 +6626,20 @@ fn compute_ctor_plans(
 
         let plan = if cands.len() == 1 {
             let c = &cands[0];
-            // If this class has subclasses, only use SingleNative if it's 0-arg (so subclasses can
-            // cleanly emit `super();`).
-            let sub_compat = !has_subclasses.contains(&cf.this_class) || c.params.is_empty();
-            if c.native_ok && c.super_args_empty && sup_allows_zero && sub_compat {
+            let direct_hierarchy = !split_subtrees.contains(&cf.this_class)
+                && class_super[&cf.this_class].as_ref().is_none_or(|parent| {
+                    direct_hierarchies.contains(parent)
+                        && c.super_init_desc
+                            .as_ref()
+                            .is_some_and(|desc| plans[parent].is_single_native_for(desc))
+                });
+            if direct_hierarchy {
+                direct_hierarchies.insert(cf.this_class.clone());
+            }
+            let zero_arg_super = c.super_args_empty
+                && sup_allows_zero
+                && (!has_subclasses.contains(&cf.this_class) || c.params.is_empty());
+            if c.native_ok && (zero_arg_super || direct_hierarchy) {
                 if has_unfolded_alloc && !c.params.is_empty() {
                     // Keep 0-arg allocation + `$init_...` working for cross-block unfolded sites,
                     // while still supporting `new Class(args...)` at all folded sites.
@@ -6639,7 +6728,6 @@ fn compute_ctor_plans(
                 ClassCtorPlan::FactoryOnly
             }
         };
-        let _ = &cands[0].super_init_desc;
         plans.insert(cf.this_class.clone(), plan);
     }
 
@@ -6887,28 +6975,6 @@ fn blank_dropped_args(
     changed
 }
 
-fn build_value_import_graph(
-    classes: &[ClassFile],
-    lifted_by_class: &[Vec<IrMethod>],
-    internal_classes: &BTreeSet<String>,
-) -> HashMap<String, HashSet<String>> {
-    let mut graph: HashMap<String, HashSet<String>> = HashMap::new();
-    for (cf, irs) in classes.iter().zip(lifted_by_class.iter()) {
-        let mut deps = HashSet::new();
-        if let Some(sup) = &cf.super_class
-            && internal_classes.contains(sup)
-        {
-            deps.insert(sup.clone());
-        }
-        for ir in irs {
-            collect_method_value_deps(ir, internal_classes, &mut deps);
-        }
-        deps.remove(&cf.this_class);
-        graph.insert(cf.this_class.clone(), deps);
-    }
-    graph
-}
-
 fn val_graph_can_reach(
     graph: &HashMap<String, HashSet<String>>,
     start: &str,
@@ -7062,12 +7128,22 @@ fn collect_reflect_method_names(classes: &[ClassFile]) -> BTreeSet<String> {
         let pool = &cf.constant_pool;
         for m in &cf.methods {
             let Some(code) = &m.code else { continue };
-            let looks_up = code.instructions.iter().any(|insn| {
-                matches!(&insn.op, lazarus_classfile::Instruction::InvokeVirtual(idx)
-                    if pool.method_ref(*idx).is_ok_and(|r| {
-                        r.owner == "java/lang/Class" && (r.name == "getDeclaredMethod" || r.name == "getMethod")
-                    }))
-            });
+            let mut looks_up = false;
+            for insn in &code.instructions {
+                if let lazarus_classfile::Instruction::InvokeVirtual(idx) = &insn.op
+                    && let Ok(r) = pool.method_ref(*idx)
+                    && r.owner == "java/lang/Class"
+                {
+                    match r.name.as_str() {
+                        "getMethod" | "getDeclaredMethod" => looks_up = true,
+                        // Class.getEnumConstants obtains the enum's static values() method.
+                        "getEnumConstants" => {
+                            out.insert("values".to_string());
+                        }
+                        _ => {}
+                    }
+                }
+            }
             if !looks_up {
                 continue;
             }
@@ -7095,8 +7171,8 @@ fn collect_runtime_interfaces(classes: &[ClassFile]) -> BTreeSet<String> {
         .filter(|c| c.access_flags.is_interface())
         .map(|c| c.this_class.as_str())
         .collect();
-    // Java's collection implementations also cast to Comparable during natural ordering.
-    let mut out = BTreeSet::from([COMPARABLE.to_string()]);
+    // The Java collection implementations check natural ordering and Map.Entry equality.
+    let mut out = BTreeSet::from([COMPARABLE.to_string(), "java/util/Map$Entry".to_string()]);
     for cf in classes {
         for m in &cf.methods {
             let Some(code) = &m.code else { continue };
@@ -7541,6 +7617,7 @@ fn emit_class(
     classes_with_clinit: &BTreeSet<String>,
     native_static_blocks: &BTreeSet<String>,
     after_class: bool,
+    interface_inits: &[String],
     deferred_native_inits: &BTreeMap<String, BTreeSet<String>>,
     async_methods: &BTreeSet<(String, String, String)>,
     maybe_async: &MaybeAsync,
@@ -7548,6 +7625,7 @@ fn emit_class(
     wasm_kernels: &WasmKernels,
     non_null_sigs: &NonNullSigs,
     ctor_plans: &HashMap<String, ClassCtorPlan>,
+    protected_ctors: &HashSet<&str>,
     dead_fields: &HashSet<StaticFieldKey>,
     inlined_wrappers: &HashSet<MethodKey>,
     dropped_params: &DroppedParamsMap,
@@ -7592,8 +7670,15 @@ fn emit_class(
 
     let is_interface = cf.access_flags.is_interface();
     let has_clinit = classes_with_clinit.contains(&cf.this_class);
-    if has_clinit {
-        let _ = writeln!(body, "let $clinitDone: boolean = false;\n");
+    let mut init_interfaces = String::new();
+    for iface in interface_inits {
+        imports.use_jvm_val("initializeClass");
+        imports.use_internal_val(iface);
+        let _ = writeln!(
+            init_interfaces,
+            "            initializeClass({});",
+            resolver.classes[iface].ts_name
+        );
     }
 
     // Class declaration header
@@ -7630,12 +7715,27 @@ fn emit_class(
         if let Some(sup) = &cf.super_class {
             if internal_classes.contains(sup) {
                 imports.use_internal_val(sup);
-                let sup_ts = &resolver.classes[sup].ts_name;
+                let sup_ts = generic_parent_type(
+                    cf,
+                    sup,
+                    generics,
+                    resolver,
+                    internal_classes,
+                    &mut imports,
+                );
                 let _ = write!(header, " extends {sup_ts}");
                 has_ts_super = true;
             } else if sup != "java/lang/Object" {
                 imports.use_jdk_val(sup);
-                let _ = write!(header, " extends {}", imports.jdk_value_symbol(sup));
+                let sup_ts = generic_parent_type(
+                    cf,
+                    sup,
+                    generics,
+                    resolver,
+                    internal_classes,
+                    &mut imports,
+                );
+                let _ = write!(header, " extends {sup_ts}");
                 has_ts_super = true;
             }
         }
@@ -7645,29 +7745,19 @@ fn emit_class(
             for iface in &cf.interfaces {
                 if internal_classes.contains(iface) {
                     imports.use_internal_type(iface);
-                    iface_names.push(resolver.classes[iface].ts_name.clone());
                 } else if has_any_ctor || cf.access_flags.is_abstract() {
                     imports.use_jdk_type(iface);
-                    let name = imports.jdk_symbol(iface);
-                    let declared = if iface == COMPARABLE {
-                        let arg = generics.comparable_args.get(&cf.this_class);
-                        comparable_type(arg, false, resolver, internal_classes, &mut imports)
-                    } else if let Some(arg) = generics.iterator_interface_arg(&cf.this_class, iface)
-                    {
-                        generic_ts(
-                            name,
-                            &IrType::Ref(iface.clone()),
-                            Some(arg),
-                            generics,
-                            resolver,
-                            internal_classes,
-                            &mut imports,
-                        )
-                    } else {
-                        name
-                    };
-                    iface_names.push(declared);
+                } else {
+                    continue;
                 }
+                iface_names.push(generic_parent_type(
+                    cf,
+                    iface,
+                    generics,
+                    resolver,
+                    internal_classes,
+                    &mut imports,
+                ));
             }
             if !iface_names.is_empty() {
                 let _ = write!(header, " implements {}", iface_names.join(", "));
@@ -7678,17 +7768,19 @@ fn emit_class(
         for iface in &cf.interfaces {
             if internal_classes.contains(iface) {
                 imports.use_internal_type(iface);
-                iface_names.push(resolver.classes[iface].ts_name.clone());
             } else if is_jdk_interface(iface) {
                 imports.use_jdk_type(iface);
-                let name = if iface == COMPARABLE {
-                    let arg = generics.comparable_args.get(&cf.this_class);
-                    comparable_type(arg, false, resolver, internal_classes, &mut imports)
-                } else {
-                    imports.jdk_symbol(iface)
-                };
-                iface_names.push(name);
+            } else {
+                continue;
             }
+            iface_names.push(generic_parent_type(
+                cf,
+                iface,
+                generics,
+                resolver,
+                internal_classes,
+                &mut imports,
+            ));
         }
         if !iface_names.is_empty() {
             let _ = write!(header, " extends {}", iface_names.join(", "));
@@ -7853,11 +7945,18 @@ fn emit_class(
         } else {
             format!(", methods: [{}]", methods.join(", "))
         };
+        let enum_flag = if cf.access_flags.has(AccessFlags::ENUM)
+            && cf.super_class.as_deref() == Some("java/lang/Enum")
+        {
+            ", isEnum: true"
+        } else {
+            ""
+        };
         described_out.push(ClassDescription {
             class: cf.this_class.clone(),
             ts_name: rc.ts_name.clone(),
             args: format!(
-                "{}, {{ superName: {super_name}, interfaces: [{}], fields: [{}], constructors: [{}]{methods} }}",
+                "{}, {{ superName: {super_name}, interfaces: [{}], fields: [{}], constructors: [{}]{methods}{enum_flag} }}",
                 binary(&cf.this_class),
                 interfaces.join(", "),
                 fields.join(", "),
@@ -7986,7 +8085,10 @@ fn emit_class(
                     false,
                 )
             };
-            let mutable = !field_facts.readonly.contains(&fkey);
+            // Native-visible fields retain their layout even when the
+            // generated client's only write is in the constructor.
+            let mutable =
+                jni_classes.contains(&cf.this_class) || !field_facts.readonly.contains(&fkey);
             let init = non_null_sigs.hoisted_field_inits.get(&fkey);
             members.push(Member {
                 section,
@@ -8040,6 +8142,15 @@ fn emit_class(
 
     // Emit class constructor according to `ClassCtorPlan`
     let mut ctor_text = String::new();
+    let protected_ctor = protected_ctors.contains(cf.this_class.as_str());
+    let ctor_modifier = if protected_ctor { "protected " } else { "" };
+    // An implicit TS constructor inherits its parent's visibility. Concrete subclasses
+    // of an abstract base must still be constructible by ordinary Java new sites.
+    let inherits_ctor_visibility = protected_ctor
+        == cf
+            .super_class
+            .as_deref()
+            .is_some_and(|sup| protected_ctors.contains(sup));
     let class_plan = ctor_plans
         .get(&cf.this_class)
         .cloned()
@@ -8056,15 +8167,21 @@ fn emit_class(
             });
         match &class_plan {
             ClassCtorPlan::DefaultEmpty | ClassCtorPlan::FactoryOnly => {
-                if !super_allows_implicit_ctor {
+                if has_clinit || !super_allows_implicit_ctor || !inherits_ctor_visibility {
                     let _ = writeln!(ctor_text);
                     let _ = writeln!(
                         ctor_text,
                         "    // Allocates the instance for {}.<init>.",
                         cf.this_class
                     );
-                    let _ = writeln!(ctor_text, "    constructor() {{");
-                    let _ = writeln!(ctor_text, "        super();");
+                    let _ = writeln!(ctor_text, "    {ctor_modifier}constructor() {{");
+                    if has_clinit {
+                        imports.use_jvm_val("initializeClass");
+                        let _ = writeln!(ctor_text, "        initializeClass({});", rc.ts_name);
+                    }
+                    if has_ts_super {
+                        let _ = writeln!(ctor_text, "        super();");
+                    }
                     let _ = writeln!(ctor_text, "    }}");
                 }
             }
@@ -8082,7 +8199,7 @@ fn emit_class(
                         "    // Allocates the instance before {}.<init> runs.",
                         cf.this_class
                     );
-                    let _ = writeln!(ctor_text, "    constructor();");
+                    let _ = writeln!(ctor_text, "    {ctor_modifier}constructor();");
                 }
                 for entry in native_ctors {
                     let mkey = (
@@ -8118,14 +8235,25 @@ fn emit_class(
                         "    // {prov_prefix}{}",
                         resolver.methods[&mkey].provenance
                     );
-                    let _ = writeln!(ctor_text, "    constructor({});", pdecls.join(", "));
+                    let _ = writeln!(
+                        ctor_text,
+                        "    {ctor_modifier}constructor({});",
+                        pdecls.join(", ")
+                    );
                 }
                 let _ = writeln!(
                     ctor_text,
                     "    // Dispatches to the {}.<init> overloads above.",
                     cf.this_class
                 );
-                let _ = writeln!(ctor_text, "    constructor(...$args: unknown[]) {{");
+                let _ = writeln!(
+                    ctor_text,
+                    "    {ctor_modifier}constructor(...$args: unknown[]) {{"
+                );
+                if has_clinit {
+                    imports.use_jvm_val("initializeClass");
+                    let _ = writeln!(ctor_text, "        initializeClass({});", rc.ts_name);
+                }
                 if has_ts_super {
                     let _ = writeln!(ctor_text, "        super();");
                 }
@@ -8218,6 +8346,23 @@ fn emit_class(
         .map(|owners| owners.iter().cloned().collect());
     let has_native_static =
         native_static_blocks.contains(&cf.this_class) || deferred_native_owners.is_some();
+    if has_clinit && !cf.methods.iter().any(|m| m.name == "<clinit>") {
+        // There is no body in the classfile, but active use must still initialize its parents.
+        imports.use_jvm_val("deferClassInitialization");
+        let text = if init_interfaces.is_empty() {
+            "    static {\n        deferClassInitialization(this);\n    }\n".to_string()
+        } else {
+            format!(
+                "    static {{\n        deferClassInitialization(this, () => {{\n{init_interfaces}        }});\n    }}\n"
+            )
+        };
+        members.push(Member {
+            section: Section::StaticInit,
+            rank: (0, 0),
+            text,
+            init: None,
+        });
+    }
     let folded_ctors: &[String] = match ctor_plans.get(&cf.this_class) {
         Some(ClassCtorPlan::SingleNative { folded, .. }) => folded,
         _ => &[],
@@ -8364,11 +8509,14 @@ fn emit_class(
                 ctor_plans,
                 dropped_params,
                 has_ts_super,
+                ctor_modifier,
+                inherits_ctor_visibility,
                 has_native_static,
                 module_init: after_class && m.name == "<clinit>",
+                init_interfaces: &init_interfaces,
                 deferred_native_owners: deferred_native_owners.clone(),
                 tracks_fiber,
-                conditional_body: maybe_async.conditional_statics.contains(&key),
+                conditional_body: maybe_async.conditional_bodies.contains(&key),
                 imports: &mut imports,
                 prov_prefix: &prov_prefix,
                 has_clinit,
@@ -9061,6 +9209,40 @@ fn emit_field(
     Ok(())
 }
 
+/// Render a direct superclass or interface with the element type carried through this edge.
+fn generic_parent_type(
+    cf: &ClassFile,
+    parent: &str,
+    generics: &generics::Generics,
+    resolver: &NameResolver,
+    internal_classes: &BTreeSet<String>,
+    imports: &mut ImportCollector,
+) -> String {
+    if matches!(parent, COMPARABLE | COMPARATOR) {
+        let arg = generics.comparison_arg(&cf.this_class, parent);
+        return comparison_type(parent, arg, false, resolver, internal_classes, imports);
+    }
+    let name = if internal_classes.contains(parent) {
+        resolver.classes[parent].ts_name.clone()
+    } else if cf.super_class.as_deref() == Some(parent) {
+        imports.jdk_value_symbol(parent)
+    } else {
+        imports.jdk_symbol(parent)
+    };
+    let arg = generics
+        .declared_interface_arg(&cf.this_class, parent)
+        .or_else(|| generics.iterator_interface_arg(&cf.this_class, parent));
+    generic_ts(
+        name,
+        &IrType::Ref(parent.to_owned()),
+        arg,
+        generics,
+        resolver,
+        internal_classes,
+        imports,
+    )
+}
+
 /// A constructor parameter's type with the type argument of the containers it takes.
 #[allow(clippy::too_many_arguments)]
 fn ctor_param_generic_ts(
@@ -9075,17 +9257,42 @@ fn ctor_param_generic_ts(
     internal_classes: &BTreeSet<String>,
     imports: &mut ImportCollector,
 ) -> String {
+    if generics
+        .signature_members
+        .variable_params
+        .get(ctor)
+        .is_some_and(|params| params.contains(&idx))
+    {
+        return generic_ts(
+            ts,
+            &IrType::from_field_type(ft),
+            Some(&generics::Arg::Var),
+            generics,
+            resolver,
+            internal_classes,
+            imports,
+        );
+    }
+    if generics
+        .signature_members
+        .variable_ctor_params
+        .get(ctor)
+        .is_some_and(|params| params.contains(&idx))
+    {
+        return if non_null { "T" } else { "T | null" }.into();
+    }
     if generics.pairs.contains_key(&ctor.0) {
         return generics::pair_param_ts(idx, non_null);
     }
-    if matches!(ft, FieldType::Object(c) if c == COMPARABLE)
+    if let FieldType::Object(iface) = ft
+        && generics::signatures::parameterized_interface(iface)
         && let Some(arg) = generics
-            .comparable_members
+            .signature_members
             .methods
             .get(ctor)
             .and_then(|s| s.params[idx].as_ref())
     {
-        return comparable_value_type(arg, non_null, resolver, internal_classes, imports);
+        return signature_value_type(iface, arg, non_null, resolver, internal_classes, imports);
     }
     let Some(p) = lifted_methods
         .iter()
@@ -9098,7 +9305,7 @@ fn ctor_param_generic_ts(
         slot: p.slot,
         bucket: p.ir_type.bucket(),
     };
-    let arg = generics.arg(&generics::Loc::Local(ctor.clone(), lv));
+    let arg = generics.annotation_arg(&generics::Loc::Local(ctor.clone(), lv));
     generic_ts(
         ts,
         &IrType::from_field_type(ft),
@@ -9124,13 +9331,41 @@ fn field_generic_parts(
     internal_classes: &BTreeSet<String>,
     imports: &mut ImportCollector,
 ) -> (String, String) {
-    if let Some(arg) = f
-        .signature
-        .as_deref()
-        .and_then(comparable::declared_argument)
+    if !generics.signature_members.variable_fields.is_empty()
+        && generics.signature_members.variable_fields.contains(&(
+            cf.this_class.clone(),
+            f.name.clone(),
+            f.descriptor.clone(),
+        ))
     {
         return (
-            comparable_value_type(&arg, non_null, resolver, internal_classes, imports),
+            generic_ts(
+                ts_ty,
+                &IrType::from_field_type(ft),
+                Some(&generics::Arg::Var),
+                generics,
+                resolver,
+                internal_classes,
+                imports,
+            ),
+            init,
+        );
+    }
+    if let FieldType::Object(iface) = ft
+        && generics::signatures::parameterized_interface(iface)
+        && let Some(arg) = f
+            .signature
+            .as_deref()
+            .and_then(generics::signatures::declared_argument)
+    {
+        return (
+            signature_value_type(iface, &arg, non_null, resolver, internal_classes, imports),
+            init,
+        );
+    }
+    if generics.is_iterator_array_field(&cf.this_class, &f.name, &f.descriptor) {
+        return (
+            generics::replace_word(&ts_ty, "unknown", "T | null", true),
             init,
         );
     }
@@ -9138,7 +9373,7 @@ fn field_generic_parts(
         return (generics::pair_param_ts(slot, non_null), init);
     }
     let ty = IrType::from_field_type(ft);
-    let arg = generics.field_arg(&cf.this_class, &f.name, &f.descriptor);
+    let arg = generics.field_annotation_arg(&cf.this_class, &f.name, &f.descriptor);
     let ts_ty = generic_ts(
         ts_ty,
         &ty,
@@ -9179,24 +9414,51 @@ fn generic_ts(
     } else {
         resolver.classes[c].ts_name.clone()
     };
-    let mut leaf_ts = |arg: &generics::Arg| {
-        let ty = arg.ir_type().expect("concrete collection element");
-        let ts = ir_type_to_ts(&ty, resolver, internal_classes, imports);
-        ts.strip_suffix(" | null").unwrap_or(&ts).to_string()
+    let Some(arg_ts) = generic_arguments_ts(Some(c), arg, resolver, internal_classes, imports)
+    else {
+        return ts;
     };
-    let arg_ts = match arg {
-        generics::Arg::Class(_) | generics::Arg::Array(_) => leaf_ts(arg),
+    // A factory declares the generic parameter on the static method, not its owner.
+    if let Some(start) = ts.find(&format!("{class_ts}.$new_"))
+        && let Some(paren) = ts[start..].find('(')
+    {
+        let mut ts = ts;
+        ts.insert_str(start + paren, &format!("<{arg_ts}>"));
+        return ts;
+    }
+    generics::apply_arg(&ts, &class_ts, &arg_ts)
+}
+
+/// Render the arguments of a collection, recursively retaining parameterized keys and values.
+fn generic_arguments_ts(
+    owner: Option<&str>,
+    arg: &generics::Arg,
+    resolver: &NameResolver,
+    internal_classes: &BTreeSet<String>,
+    imports: &mut ImportCollector,
+) -> Option<String> {
+    Some(match arg {
+        generics::Arg::Class(_) | generics::Arg::Array(_) => {
+            let ts = ir_type_to_ts(&arg.ir_type()?, resolver, internal_classes, imports);
+            ts.trim_end_matches(" | null").to_owned()
+        }
+        generics::Arg::Parameterized { class, arg } => {
+            let name = non_null_class_ts(class, resolver, internal_classes, imports);
+            let args = generic_arguments_ts(Some(class), arg, resolver, internal_classes, imports)?;
+            format!("{name}<{args}>")
+        }
         generics::Arg::Map { key, value } => {
             let mut part = |arg: &Option<Box<generics::Arg>>| {
                 arg.as_deref()
-                    .map(&mut leaf_ts)
+                    .and_then(|part| {
+                        generic_arguments_ts(None, part, resolver, internal_classes, imports)
+                    })
                     .unwrap_or_else(|| "unknown".into())
             };
             let known = key.is_some() || value.is_some();
             let parts = known.then(|| format!("{}, {}", part(key), part(value)));
-            if generics::map_or_entry(c) {
-                let Some(parts) = parts else { return ts };
-                parts
+            if owner.is_some_and(generics::map_or_entry) {
+                parts?
             } else {
                 imports.use_jdk_type(generics::ENTRY);
                 let entry = imports.jdk_symbol(generics::ENTRY);
@@ -9207,8 +9469,8 @@ fn generic_ts(
             }
         }
         generics::Arg::Pair { class, parts } => {
-            if c != class {
-                return ts;
+            if owner != Some(class.as_str()) {
+                return None;
             }
             parts
                 .each_ref()
@@ -9223,16 +9485,7 @@ fn generic_ts(
                 .join(", ")
         }
         generics::Arg::Var => "T".to_string(),
-    };
-    // A factory declares the generic parameter on the static method, not its owner.
-    if let Some(start) = ts.find(&format!("{class_ts}.$new_"))
-        && let Some(paren) = ts[start..].find('(')
-    {
-        let mut ts = ts;
-        ts.insert_str(start + paren, &format!("<{arg_ts}>"));
-        return ts;
-    }
-    generics::apply_arg(&ts, &class_ts, &arg_ts)
+    })
 }
 
 fn emit_hoisted_field_init(
@@ -9789,9 +10042,12 @@ struct MethodEmitCtx<'a> {
     ctor_plans: &'a HashMap<String, ClassCtorPlan>,
     dropped_params: &'a DroppedParamsMap,
     has_ts_super: bool,
+    ctor_modifier: &'static str,
+    inherits_ctor_visibility: bool,
     has_native_static: bool,
     /// This initializer runs in module scope, immediately after the class binding is available.
     module_init: bool,
+    init_interfaces: &'a str,
     /// For a static initializer that calls natives: the classes whose natives it calls. It is
     /// emitted as `static { deferNativeInit([...], () => { ... }) }` (see `defer_native_clinits`).
     deferred_native_owners: Option<Vec<String>>,
@@ -9850,6 +10106,28 @@ struct MethodEmitCtx<'a> {
 }
 
 impl<'a> MethodEmitCtx<'a> {
+    /// The element returned by an erased collection method, including a checked List.set bridge.
+    fn collection_result_arg(&self, key: &MethodKey) -> Option<&'a generics::Arg> {
+        match (key.1.as_str(), key.2.as_str()) {
+            ("next", "()Ljava/lang/Object;") => self
+                .generics
+                .declared_interface_arg(&key.0, "java/util/Iterator")
+                .or_else(|| {
+                    self.generics
+                        .declared_interface_arg(&key.0, "java/util/ListIterator")
+                })
+                .or_else(|| self.generics.iterator_next_arg(key)),
+            ("previous", "()Ljava/lang/Object;") => self
+                .generics
+                .declared_interface_arg(&key.0, "java/util/ListIterator")
+                .or_else(|| self.generics.iterator_next_arg(key)),
+            ("set", "(ILjava/lang/Object;)Ljava/lang/Object;") => {
+                self.generics.checked_list_set_return(key)
+            }
+            _ => None,
+        }
+    }
+
     fn method_key(&self) -> (String, String, String) {
         (
             self.cf.this_class.clone(),
@@ -9860,10 +10138,13 @@ impl<'a> MethodEmitCtx<'a> {
 
     /// The type argument of the containers a place of this method holds.
     fn place_arg(&self, place: &generics::Loc) -> Option<generics::Arg> {
-        self.generics.arg(place).cloned().or_else(|| match place {
-            generics::Loc::Temp(_, id) => self.generic_temps.get(id).cloned(),
-            _ => None,
-        })
+        self.generics
+            .annotation_arg(place)
+            .cloned()
+            .or_else(|| match place {
+                generics::Loc::Temp(_, id) => self.generic_temps.get(id).cloned(),
+                _ => None,
+            })
     }
 
     /// `ts`, the rendered type of a place, with the type argument of the containers it holds,
@@ -9873,6 +10154,24 @@ impl<'a> MethodEmitCtx<'a> {
             return self.type_param_ts(ts);
         }
         let arg = self.place_arg(&place);
+        if arg.is_none()
+            && let Some(types) = self.generics.iterator_local_unions.get(&place)
+        {
+            let element = types
+                .iter()
+                .map(|ty| {
+                    ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports)
+                        .trim_end_matches(" | null")
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(" | ");
+            return generics::apply_arg(
+                &ts,
+                &self.imports.jdk_symbol("java/util/Iterator"),
+                &element,
+            );
+        }
         generic_ts(
             ts,
             ty,
@@ -10017,6 +10316,7 @@ impl<'a> MethodEmitCtx<'a> {
         if is_init
             && !is_abstract
             && !self.has_clinit
+            && self.inherits_ctor_visibility
             && kept_param_count == 0
             && self
                 .ctor_plans
@@ -10073,13 +10373,6 @@ impl<'a> MethodEmitCtx<'a> {
             ));
         let is_async = !is_abstract && is_async_sig;
 
-        let super_has_clinit = is_clinit
-            && self
-                .resolver
-                .superclass_chain(&self.cf.this_class)
-                .iter()
-                .any(|sup| self.classes_with_clinit.contains(sup));
-
         // A static method that hides a same-named static of an internal superclass needs
         // `override` under `noImplicitOverride` (TS treats static members as inherited).
         let hides_super_static = is_static
@@ -10100,7 +10393,7 @@ impl<'a> MethodEmitCtx<'a> {
         let mut mods = String::new();
         if is_static {
             mods.push_str("static ");
-            if super_has_clinit || hides_super_static {
+            if hides_super_static {
                 mods.push_str("override ");
             }
         } else {
@@ -10125,7 +10418,7 @@ impl<'a> MethodEmitCtx<'a> {
 
         let nn_param_indices = self.non_null_sigs.non_null_params.get(&mkey);
         let ret_is_non_null = self.non_null_sigs.non_null_returns.contains(&mkey);
-        let comparable_args = self.generics.comparable_members.methods.get(&mkey);
+        let signature_args = self.generics.signature_members.methods.get(&mkey);
 
         // Build parameter list using mapped param names or Fernflower `arg0`, `arg1`, ...
         // skipping any unused dummy parameters proven droppable across the whole JAR.
@@ -10146,16 +10439,19 @@ impl<'a> MethodEmitCtx<'a> {
                 continue;
             }
             let is_nn = nn_param_indices.is_some_and(|set| set.contains(&idx));
-            let comparable_arg = comparable_args.and_then(|s| s.params[idx].as_ref());
+            let signature_arg = signature_args.and_then(|s| s.params[idx].as_ref());
             let ts_ty = if !is_static
-                && comparable::is_erased_compare(&self.method.name, &self.method.descriptor)
-                && let Some(arg) = self.generics.comparable_args.get(&self.cf.this_class)
+                && let Some(iface) =
+                    comparable::erased_interface(&self.method.name, &self.method.descriptor)
+                && let Some(arg) = self.generics.comparison_arg(&self.cf.this_class, iface)
             {
                 field_type_to_ts(arg, self.resolver, self.internal_classes, self.imports)
-            } else if let Some(arg) = comparable_arg
-                && matches!(&p.field_type, FieldType::Object(c) if c == COMPARABLE)
+            } else if let Some(arg) = signature_arg
+                && let FieldType::Object(iface) = &p.field_type
+                && generics::signatures::parameterized_interface(iface)
             {
-                comparable_value_type(
+                signature_value_type(
+                    iface,
                     arg,
                     is_nn,
                     self.resolver,
@@ -10181,9 +10477,35 @@ impl<'a> MethodEmitCtx<'a> {
                 slot: p.slot,
                 bucket: p.ir_type.bucket(),
             };
-            let ts_ty = if is_init && self.generics.pairs.contains_key(&self.cf.this_class) {
+            let ts_ty = if self
+                .generics
+                .signature_members
+                .variable_params
+                .get(&mkey)
+                .is_some_and(|params| params.contains(&idx))
+            {
+                generic_ts(
+                    ts_ty,
+                    &p.ir_type,
+                    Some(&generics::Arg::Var),
+                    self.generics,
+                    self.resolver,
+                    self.internal_classes,
+                    self.imports,
+                )
+            } else if self
+                .generics
+                .signature_members
+                .variable_ctor_params
+                .get(&mkey)
+                .is_some_and(|params| params.contains(&idx))
+            {
+                if is_nn { "T" } else { "T | null" }.to_owned()
+            } else if is_init && self.generics.pairs.contains_key(&self.cf.this_class) {
                 generics::pair_param_ts(idx, is_nn)
-            } else if self.generics.is_elem_param(&mkey, idx) {
+            } else if self.generics.is_elem_param(&mkey, idx)
+                || self.generics.is_iterator_array_param(&mkey, idx)
+            {
                 self.type_param_ts(ts_ty)
             } else {
                 self.place_ts(generics::Loc::Local(mkey.clone(), lv), &p.ir_type, ts_ty)
@@ -10216,10 +10538,12 @@ impl<'a> MethodEmitCtx<'a> {
             kept_param_arg_names.push(arg_name);
         }
 
-        let base_ret_ts = if let Some(arg) = comparable_args.and_then(|s| s.result.as_ref())
-            && matches!(&self.ir.return_type, ReturnType::Type(FieldType::Object(c)) if c == COMPARABLE)
+        let base_ret_ts = if let Some(arg) = signature_args.and_then(|s| s.result.as_ref())
+            && let ReturnType::Type(FieldType::Object(iface)) = &self.ir.return_type
+            && generics::signatures::parameterized_interface(iface)
         {
-            comparable_value_type(
+            signature_value_type(
+                iface,
                 arg,
                 ret_is_non_null,
                 self.resolver,
@@ -10244,7 +10568,41 @@ impl<'a> MethodEmitCtx<'a> {
                 self.imports,
             )
         };
-        let base_ret_ts = if self.generics.is_elem_return(&mkey) {
+        let base_ret_ts = if self
+            .generics
+            .signature_members
+            .variable_results
+            .contains(&mkey)
+            && let ReturnType::Type(ft) = &self.ir.return_type
+        {
+            generic_ts(
+                base_ret_ts,
+                &IrType::from_field_type(ft),
+                Some(&generics::Arg::Var),
+                self.generics,
+                self.resolver,
+                self.internal_classes,
+                self.imports,
+            )
+        } else {
+            base_ret_ts
+        };
+        let element_arg = self.collection_result_arg(&mkey);
+        let base_ret_ts = if let Some(ty) = element_arg.and_then(generics::Arg::ir_type) {
+            let ts = ir_type_to_ts(&ty, self.resolver, self.internal_classes, self.imports);
+            if ret_is_non_null {
+                ts.trim_end_matches(" | null").to_owned()
+            } else {
+                ts
+            }
+        } else if self.generics.queue_element_array_return(&mkey) {
+            if ret_is_non_null {
+                "Array<T | null>"
+            } else {
+                "Array<T | null> | null"
+            }
+            .to_owned()
+        } else if element_arg == Some(&generics::Arg::Var) || self.generics.is_elem_return(&mkey) {
             if ret_is_non_null { "T" } else { "T | null" }.to_string()
         } else if let ReturnType::Type(ft) = &self.ir.return_type {
             self.place_ts(
@@ -10270,6 +10628,20 @@ impl<'a> MethodEmitCtx<'a> {
         let class_plan = self.ctor_plans.get(&self.cf.this_class);
         let is_single_native_ctor =
             is_init && class_plan.is_some_and(|p| p.is_single_native_for(&self.method.descriptor));
+        let forwards_super_args = is_single_native_ctor
+            && matches!(
+                structured.first(),
+                Some(StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
+                    kind: InvokeKind::Special,
+                    method,
+                    receiver: Some(recv),
+                    args,
+                    ..
+                }))) if method.name == "<init>"
+                    && self.cf.super_class.as_ref() == Some(&method.owner)
+                    && matches!(recv.as_ref(), IrExpr::This(_))
+                    && kept_arg_count(method, args, self.dropped_params) != 0
+            );
         let needs_static_factory = is_init
             && !self.cf.access_flags.is_abstract()
             && !class_plan.is_some_and(|p| p.supports_native_ctor(&self.method.descriptor));
@@ -10300,10 +10672,14 @@ impl<'a> MethodEmitCtx<'a> {
                 rm.ts_name,
                 param_decls.join(", ")
             )
-        } else if is_native_static_block {
+        } else if is_clinit {
             "    static".to_string()
         } else if is_single_native_ctor {
-            format!("    constructor({})", param_decls.join(", "))
+            format!(
+                "    {}constructor({})",
+                self.ctor_modifier,
+                param_decls.join(", ")
+            )
         } else {
             format!(
                 "    {mods}{}({}): {ret_ts}",
@@ -10372,10 +10748,27 @@ impl<'a> MethodEmitCtx<'a> {
         }
         if self.conditional_body {
             self.imports.use_jvm_val("runWithSuspension");
-            let steps = format!("#{}$steps", rm.ts_name);
+            // Instance bodies live on the prototype. Java clone() and finalizer stand-ins
+            // construct receivers without a JS private brand.
+            let (modifier, receiver, steps) = if is_static {
+                (
+                    "static ",
+                    self_ts.as_str(),
+                    format!("#{}$steps", rm.ts_name),
+                )
+            } else {
+                let mut name = format!("{}$steps", rm.ts_name);
+                // A subclass can legally declare a Java method or field ending in "$steps".
+                while self.resolver.methods.values().any(|m| m.ts_name == name)
+                    || self.resolver.fields.values().any(|f| f.ts_name == name)
+                {
+                    name.push('$');
+                }
+                ("private ", "this", name)
+            };
             let _ = writeln!(
                 out,
-                "        return runWithSuspension({self_ts}.{steps}({}));",
+                "        return runWithSuspension({receiver}.{steps}({}));",
                 kept_param_arg_names.join(", ")
             );
             let _ = writeln!(out, "    }}\n");
@@ -10386,41 +10779,33 @@ impl<'a> MethodEmitCtx<'a> {
             );
             let _ = writeln!(
                 out,
-                "    static *{steps}({}): Generator<Promise<unknown>, {value_ret_ts}, unknown> {{",
+                "    {modifier}*{steps}({}): Generator<Promise<unknown>, {value_ret_ts}, unknown> {{",
                 param_decls.join(", ")
             );
         }
-        let deferred_body_at =
-            if is_native_static_block && let Some(owners) = self.deferred_native_owners.clone() {
-                self.imports.use_jni_val("deferNativeInit");
-                let list: Vec<String> = owners.iter().map(|o| quote_ts_string(o)).collect();
-                let _ = writeln!(
-                    out,
-                    "        deferNativeInit([{}], () => {{",
-                    list.join(", ")
-                );
-                Some(out.len())
-            } else {
-                None
-            };
+        let deferred_body_at = if is_clinit && self.has_clinit {
+            self.imports.use_jvm_val("deferClassInitialization");
+            let _ = writeln!(out, "        deferClassInitialization(this, () => {{");
+            out.push_str(self.init_interfaces);
+            Some(out.len())
+        } else if is_native_static_block && let Some(owners) = self.deferred_native_owners.clone() {
+            self.imports.use_jni_val("deferNativeInit");
+            let list: Vec<String> = owners.iter().map(|o| quote_ts_string(o)).collect();
+            let _ = writeln!(
+                out,
+                "        deferNativeInit([{}], () => {{",
+                list.join(", ")
+            );
+            Some(out.len())
+        } else {
+            None
+        };
 
-        if is_clinit && !is_native_static_block {
-            let _ = writeln!(out, "        if ($clinitDone) return;");
-            let _ = writeln!(out, "        $clinitDone = true;");
-            if super_has_clinit {
-                let _ = writeln!(out, "        super.$clinit();");
-            }
-        } else if is_native_static_block && super_has_clinit {
-            if self.module_init {
-                let sup = &self.resolver.classes[self.cf.super_class.as_ref().unwrap()].ts_name;
-                let _ = writeln!(out, "        {sup}.$clinit();");
-            } else {
-                let _ = writeln!(out, "        super.$clinit();");
-            }
-        } else if self.has_clinit && (is_static || is_init) {
-            let _ = writeln!(out, "        {self_ts}.$clinit();");
+        if self.has_clinit && is_single_native_ctor {
+            self.imports.use_jvm_val("initializeClass");
+            let _ = writeln!(out, "        initializeClass({self_ts});");
         }
-        if is_single_native_ctor && self.has_ts_super {
+        if is_single_native_ctor && self.has_ts_super && !forwards_super_args {
             let _ = writeln!(out, "        super();");
         }
         let super_at = out.len();
@@ -12027,13 +12412,30 @@ impl<'a> MethodEmitCtx<'a> {
                 let ret_is_nn = self.non_null_sigs.non_null_returns.contains(&mkey);
                 let operand = self
                     .generics
-                    .comparable_members
+                    .signature_members
                     .methods
                     .get(&mkey)
                     .and_then(|s| s.result.as_ref());
-                let e = self.emit_member_value(expr, ft, operand)?;
+                let element_arg = self.collection_result_arg(&mkey);
+                let e = if let Some(ty) = element_arg.and_then(generics::Arg::ir_type) {
+                    self.emit_contextual_expr(expr, &ty)?
+                } else {
+                    self.emit_member_value(expr, ft, operand)?
+                };
+                let e = if self
+                    .generics
+                    .signature_members
+                    .variable_results
+                    .contains(&mkey)
+                {
+                    self.emit_variable_member(expr, ft, e)
+                } else {
+                    e
+                };
                 let e = self.place_value(&generics::Loc::Return(mkey.clone()), expr, e);
-                let e = if self.generics.is_elem_return(&mkey) {
+                let e = if element_arg == Some(&generics::Arg::Var)
+                    || self.generics.is_elem_return(&mkey)
+                {
                     self.as_type_param(expr, e)
                 } else {
                     e
@@ -12371,14 +12773,6 @@ impl<'a> MethodEmitCtx<'a> {
             IrStmt::PutStatic { field, value } => {
                 let ft = parse_field_descriptor(&field.descriptor)?;
                 let val_nn = self.expr_is_ts_non_null(value);
-                if self.classes_with_clinit.contains(&field.owner)
-                    && field.owner != self.cf.this_class
-                    && !self.safe_accesses.initialized_stmt(st)
-                {
-                    self.imports.use_internal_val(&field.owner);
-                    let owner_ts = &self.resolver.classes[&field.owner].ts_name;
-                    let _ = writeln!(out, "{pad}{owner_ts}.$clinit();");
-                }
                 let target = self.emit_static_field_ref(field);
                 if ft == FieldType::Base(BaseType::Int)
                     && let IrExpr::BinOp { op, lhs, rhs, .. } = value
@@ -12390,11 +12784,10 @@ impl<'a> MethodEmitCtx<'a> {
                     self.non_null.assigned_int_field(field, value);
                     return Ok(());
                 }
-                let v =
-                    self.emit_member_value(value, &ft, self.generics.comparable_field(field))?;
+                let v = self.emit_member_value(value, &ft, self.generics.signature_field(field))?;
                 let arg = self
                     .generics
-                    .field_arg(&field.owner, &field.name, &field.descriptor)
+                    .field_annotation_arg(&field.owner, &field.name, &field.descriptor)
                     .cloned();
                 let v = self.alloc_with_arg(arg.as_ref(), value, v);
                 let v = if matches!(value, IrExpr::Null)
@@ -12455,11 +12848,34 @@ impl<'a> MethodEmitCtx<'a> {
                     );
                     return Ok(());
                 }
-                let v =
-                    self.emit_member_value(value, &ft, self.generics.comparable_field(field))?;
+                let owner = self.generics.variable_field_owner(field);
+                let erased_owner = owner.filter(|owner| {
+                    self.raw_iteration_receiver(receiver, owner, std::iter::once(value))
+                });
+                let bound = erased_owner.and_then(|owner| self.generics.raw_member_bound(owner));
+                let v = self.emit_member_value(
+                    value,
+                    &ft,
+                    bound
+                        .as_ref()
+                        .or_else(|| self.generics.signature_field(field)),
+                )?;
+                let v = if matches!(receiver, IrExpr::This(_))
+                    && owner == Some(self.cf.this_class.as_str())
+                {
+                    self.emit_variable_member(value, &ft, v)
+                } else {
+                    v
+                };
+                let recv = if let Some(owner) = erased_owner {
+                    self.imports.use_internal_type(owner);
+                    format!("({recv} as {})", self.resolver.classes[owner].ts_name)
+                } else {
+                    recv
+                };
                 let arg = self
                     .generics
-                    .field_arg(&field.owner, &field.name, &field.descriptor)
+                    .field_annotation_arg(&field.owner, &field.name, &field.descriptor)
                     .cloned();
                 let v = self.alloc_with_arg(arg.as_ref(), value, v);
                 let v_clean = strip_outer_parens_safe(&v);
@@ -12539,13 +12955,28 @@ impl<'a> MethodEmitCtx<'a> {
             IrStmt::MonitorEnter(obj) => {
                 let e = self.emit_expr(obj)?;
                 self.imports.use_jvm_val("ObjectOps");
-                let call = if self.tracks_fiber {
-                    format!("ObjectOps.monitorEnter({e}, $fiber)")
+                let args = if self.tracks_fiber {
+                    format!("{e}, $fiber")
                 } else {
-                    format!("ObjectOps.monitorEnter({e})")
+                    e
                 };
-                let acquire = self.wrap_await(call);
-                let _ = writeln!(out, "{pad}{};", strip_outer_parens(&acquire));
+                if self.forced_sync() {
+                    let _ = writeln!(
+                        out,
+                        "{pad}ObjectOps.detach(ObjectOps.monitorEnter({args}));"
+                    );
+                } else {
+                    let wait = self.wrap_await("$wait".into());
+                    let _ = writeln!(out, "{pad}{{");
+                    let _ = writeln!(
+                        out,
+                        "{pad}    const $wait = ObjectOps.enterMonitor({args});"
+                    );
+                    let _ = writeln!(out, "{pad}    if ($wait) {{");
+                    let _ = writeln!(out, "{pad}        {};", strip_outer_parens(&wait));
+                    let _ = writeln!(out, "{pad}    }}");
+                    let _ = writeln!(out, "{pad}}}");
+                }
             }
             IrStmt::MonitorExit(obj) => {
                 let e = self.emit_expr(obj)?;
@@ -13026,16 +13457,7 @@ impl<'a> MethodEmitCtx<'a> {
             }
             IrExpr::GetStatic { field, .. } => {
                 let ft = parse_field_descriptor(&field.descriptor)?;
-                let access = if self.classes_with_clinit.contains(&field.owner)
-                    && field.owner != self.cf.this_class
-                    && !self.safe_accesses.initialized_expr(expr)
-                {
-                    let raw = self.emit_static_field_ref(field);
-                    let owner_ts = &self.resolver.classes[&field.owner].ts_name;
-                    format!("({owner_ts}.$clinit(), {raw})")
-                } else {
-                    self.emit_static_field_ref(field)
-                };
+                let access = self.emit_static_field_ref(field);
                 if ft == FieldType::Base(BaseType::Boolean) {
                     Ok(format!("({access} ? 1 : 0)"))
                 } else {
@@ -13143,6 +13565,21 @@ impl<'a> MethodEmitCtx<'a> {
                 }
                 let ts_ty =
                     ir_type_to_ts(target, self.resolver, self.internal_classes, self.imports);
+                let nested = match target {
+                    IrType::Ref(class) if generics::jdk_collection(class).is_some() => {
+                        self.generics.nested_expr_argument(&self.method_key(), cast)
+                    }
+                    _ => None,
+                };
+                let ts_ty = generic_ts(
+                    ts_ty,
+                    target,
+                    nested,
+                    self.generics,
+                    self.resolver,
+                    self.internal_classes,
+                    self.imports,
+                );
                 // Already checked (an earlier cast or `instanceof` of the same value): no check.
                 if self.safe_accesses.known_cast(cast) {
                     return Ok(self.ts_cast(&e, &src, target, &ts_ty));
@@ -13189,7 +13626,10 @@ impl<'a> MethodEmitCtx<'a> {
                         };
                         // On an erased pair, inferring checkCast's result from the generic
                         // constructor alone can give its writable components type never.
-                        if self.generics.pairs.contains_key(cls) {
+                        if nested.is_some() {
+                            let concrete = ts_ty.trim_end_matches(" | null");
+                            Ok(format!("checkCast<{concrete}>({e}, {ctor})"))
+                        } else if self.generics.pairs.contains_key(cls) {
                             Ok(format!("checkCast<{ctor}>({e}, {ctor})"))
                         } else {
                             Ok(format!("checkCast({e}, {ctor})"))
@@ -13245,17 +13685,8 @@ impl<'a> MethodEmitCtx<'a> {
             }
             IrExpr::PostIncStatic { field, delta } => {
                 let op = if *delta > 0 { "++" } else { "--" };
-                if self.classes_with_clinit.contains(&field.owner)
-                    && field.owner != self.cf.this_class
-                    && !self.safe_accesses.initialized_expr(expr)
-                {
-                    let raw = self.emit_static_field_ref(field);
-                    let owner_ts = &self.resolver.classes[&field.owner].ts_name;
-                    Ok(format!("({owner_ts}.$clinit(), {raw}{op})"))
-                } else {
-                    let raw = self.emit_static_field_ref(field);
-                    Ok(format!("{raw}{op}"))
-                }
+                let raw = self.emit_static_field_ref(field);
+                Ok(format!("{raw}{op}"))
             }
             IrExpr::PostIncLocal { var, delta } => {
                 let name = self.local_name(*var);
@@ -13356,16 +13787,7 @@ impl<'a> MethodEmitCtx<'a> {
             IrExpr::GetStatic { field, .. } => {
                 let ft = parse_field_descriptor(&field.descriptor)?;
                 if ft == FieldType::Base(BaseType::Boolean) {
-                    let access = if self.classes_with_clinit.contains(&field.owner)
-                        && field.owner != self.cf.this_class
-                        && !self.safe_accesses.initialized_expr(expr)
-                    {
-                        let raw = self.emit_static_field_ref(field);
-                        let owner_ts = &self.resolver.classes[&field.owner].ts_name;
-                        format!("({owner_ts}.$clinit(), {raw})")
-                    } else {
-                        self.emit_static_field_ref(field)
-                    };
+                    let access = self.emit_static_field_ref(field);
                     return Ok(Some(access));
                 }
             }
@@ -13422,14 +13844,21 @@ impl<'a> MethodEmitCtx<'a> {
         );
         let callee_nn_params = self.non_null_sigs.non_null_params.get(&ctor_mkey);
         let callee_dropped = self.dropped_params.get(&ctor_mkey);
-        let comparable_args = self.generics.comparable_members.methods.get(&ctor_mkey);
+        let signature_args = self.generics.signature_members.methods.get(&ctor_mkey);
         let mut arg_strs = Vec::with_capacity(args.len());
         for (idx, (a, ft)) in args.iter().zip(md.params.iter()).enumerate() {
             if callee_dropped.is_some_and(|s| s.contains(&idx)) {
                 continue;
             }
-            let operand = comparable_args.and_then(|s| s.params[idx].as_ref());
-            let raw = self.emit_member_value(a, ft, operand)?;
+            let operand = signature_args.and_then(|s| s.params[idx].as_ref());
+            let bound = self
+                .generics
+                .signature_members
+                .variable_params
+                .get(&ctor_mkey)
+                .filter(|params| params.contains(&idx))
+                .and_then(|_| self.generics.raw_member_bound(class));
+            let raw = self.emit_member_value(a, ft, operand.or(bound.as_ref()))?;
             let clean = strip_outer_parens_safe(&raw);
             let needs_nn = callee_nn_params.is_some_and(|set| set.contains(&idx));
             if needs_nn && (!self.expr_is_ts_non_null(a) || raw.ends_with(" | null)")) {
@@ -13438,10 +13867,21 @@ impl<'a> MethodEmitCtx<'a> {
                 arg_strs.push(clean.to_string());
             }
         }
-        let args_joined = arg_strs.join(", ");
-
         self.imports.use_internal_val(class);
         let ts_cls = self.resolver.classes[class].ts_name.clone();
+        // JVM new initializes the class before evaluating constructor arguments. For literals
+        // and local loads, entering the emitted constructor is already early enough.
+        if class != self.cf.this_class
+            && self.classes_with_clinit.contains(class)
+            && args.iter().any(|a| {
+                !a.is_pure_atom() && !matches!(a, IrExpr::Local(..) | IrExpr::StackReg(..))
+            })
+            && let Some(first) = arg_strs.first_mut()
+        {
+            self.imports.use_jvm_val("initializeClass");
+            *first = format!("(initializeClass({ts_cls}), {first})");
+        }
+        let args_joined = arg_strs.join(", ");
         let is_native = self
             .ctor_plans
             .get(class)
@@ -13594,6 +14034,59 @@ impl<'a> MethodEmitCtx<'a> {
         Ok((self.emit_expr(a)?, self.emit_expr(b)?))
     }
 
+    /// A freshly constructed comparator and a compatible JVM array can sort through
+    /// the bridge's typed delegate. The original erased entry remains callable.
+    fn typed_sort(&mut self, args: &[IrExpr]) -> Result<Option<String>> {
+        let [array, comparator @ IrExpr::NewObject { class, .. }] = args else {
+            return Ok(None);
+        };
+        let Some(method) = self.generics.comparator_delegate(class) else {
+            return Ok(None);
+        };
+        let descriptor = parse_method_descriptor(&method.descriptor)?;
+        let Some(FieldType::Object(operand)) = descriptor.params.first() else {
+            return Ok(None);
+        };
+        let IrType::Array(elem) = array.ty() else {
+            return Ok(None);
+        };
+        if !self.internal_classes.contains(operand)
+            || self.is_runtime_interface(operand)
+            || !self.is_ir_assignable(&elem.to_ir_type(), &IrType::Ref(operand.clone()))
+        {
+            return Ok(None);
+        }
+        let key = (
+            class.clone(),
+            method.name.clone(),
+            method.descriptor.clone(),
+        );
+        let dropped = self.dropped_params.get(&key);
+        if !(0..descriptor.params.len())
+            .all(|i| dropped.is_some_and(|d| d.contains(&i)) == (i >= 2))
+            || self.maybe_async.returns.contains(&key)
+            || self.maybe_async.conditional_bodies.contains(&key)
+        {
+            return Ok(None);
+        }
+        let method_name = &self.resolver.methods[&key].ts_name;
+        let class_name = &self.resolver.classes[class].ts_name;
+        let operand_name = &self.resolver.classes[operand].ts_name;
+        let value = if operand_name == "value" {
+            "$value"
+        } else {
+            "value"
+        };
+        self.imports.use_internal_val(operand);
+        self.imports.use_jdk_val("java/util/Arrays");
+        let owner = self.imports.jdk_value_symbol("java/util/Arrays");
+        let values = self.emit_expr(array)?;
+        let instance = self.emit_expr(comparator)?;
+        Ok(Some(format!(
+            "{owner}.sortBy({values}, {instance}, {class_name}.prototype.{method_name}, {value} => {value} instanceof {operand_name})"
+        )))
+    }
+
     fn emit_invoke(
         &mut self,
         kind: InvokeKind,
@@ -13601,6 +14094,14 @@ impl<'a> MethodEmitCtx<'a> {
         receiver: Option<&IrExpr>,
         args: &[IrExpr],
     ) -> Result<String> {
+        if kind == InvokeKind::Static
+            && mref.owner == "java/util/Arrays"
+            && mref.name == "sort"
+            && mref.descriptor == "([Ljava/lang/Object;Ljava/util/Comparator;)V"
+            && let Some(sort) = self.typed_sort(args)?
+        {
+            return Ok(sort);
+        }
         let md = parse_method_descriptor(&mref.descriptor)?;
         let callee_key = (
             mref.owner.clone(),
@@ -13620,24 +14121,33 @@ impl<'a> MethodEmitCtx<'a> {
         let mut arg_strs = Vec::with_capacity(args.len());
         let address_call =
             address_locals::is_address_call(&mref.owner, &mref.name, &mref.descriptor);
-        let comparable_args = self.generics.comparable_method(mref);
+        let signature_args = self.generics.signature_method(mref);
+        let variable_method = self.generics.variable_parameters(mref);
+        let raw_owner = variable_method.and_then(|(key, params)| {
+            let recv = receiver?;
+            self.raw_iteration_receiver(recv, &key.0, params.iter().filter_map(|&i| args.get(i)))
+                .then_some(key.0.as_str())
+        });
+        let raw_bound = raw_owner.and_then(|owner| self.generics.raw_member_bound(owner));
         let compare_operand = if kind != InvokeKind::Static
-            && comparable::is_erased_compare(&mref.name, &mref.descriptor)
+            && let Some(iface) = comparable::erased_interface(&mref.name, &mref.descriptor)
             && self.internal_classes.contains(&mref.owner)
         {
             if let Some(method) =
                 self.resolver
                     .resolve_method(&mref.owner, &mref.name, &mref.descriptor)
             {
-                self.generics.comparable_args.get(&method.obf_owner)
+                self.generics.comparison_arg(&method.obf_owner, iface)
             } else {
-                // An interface can inherit compareTo without redeclaring it.
-                self.generics.comparable_args.get(&mref.owner).or_else(|| {
-                    self.resolver
-                        .all_ancestors(&mref.owner)
-                        .iter()
-                        .find_map(|owner| self.generics.comparable_args.get(owner))
-                })
+                // An interface can inherit a comparison method without redeclaring it.
+                self.generics
+                    .comparison_arg(&mref.owner, iface)
+                    .or_else(|| {
+                        self.resolver
+                            .all_ancestors(&mref.owner)
+                            .iter()
+                            .find_map(|owner| self.generics.comparison_arg(owner, iface))
+                    })
             }
         } else {
             None
@@ -13679,7 +14189,27 @@ impl<'a> MethodEmitCtx<'a> {
                     }
                 }
             } else {
-                self.emit_member_value(a, ft, comparable_args.and_then(|s| s.params[idx].as_ref()))?
+                let bound = raw_bound
+                    .as_ref()
+                    .filter(|_| variable_method.is_some_and(|(_, params)| params.contains(&idx)));
+                self.emit_member_value(
+                    a,
+                    ft,
+                    bound.or_else(|| signature_args.and_then(|s| s.params[idx].as_ref())),
+                )?
+            };
+            let raw = if matches!(receiver, Some(IrExpr::This(_)))
+                && mref.owner == self.cf.this_class
+                && self
+                    .generics
+                    .signature_members
+                    .variable_params
+                    .get(&callee_key)
+                    .is_some_and(|set| set.contains(&idx))
+            {
+                self.emit_variable_member(a, ft, raw)
+            } else {
+                raw
             };
             let raw = if matches!(receiver, Some(IrExpr::This(_)))
                 && mref.owner == self.cf.this_class
@@ -13698,6 +14228,54 @@ impl<'a> MethodEmitCtx<'a> {
             }
         }
         let args_joined = arg_strs.join(", ");
+        if kind == InvokeKind::Interface
+            && mref.owner == COMPARATOR
+            && comparable::erased_interface(&mref.name, &mref.descriptor) == Some(COMPARATOR)
+            && let Some(recv) = receiver
+        {
+            if !self.expr_is_ts_non_null(recv) {
+                // invokeinterface checks for null only after the JVM has evaluated both operands.
+                self.imports.use_jdk_val(COMPARATOR);
+                let owner = self.imports.jdk_value_symbol(COMPARATOR);
+                let value = self.emit_expr_as_ir_type(recv, &IrType::Ref(COMPARATOR.into()))?;
+                return Ok(format!("{owner}.compare({value}, {args_joined})"));
+            }
+            let value = self.emit_receiver(recv, COMPARATOR)?;
+            if self.is_raw_comparator(recv)
+                || self
+                    .known_comparison_operand(recv, COMPARATOR)
+                    .is_some_and(|operand| {
+                        let ty = IrType::from_field_type(&operand);
+                        args.iter()
+                            .all(|arg| self.is_ir_assignable(&self.actual_ts_ir_type(arg), &ty))
+                    })
+            {
+                return Ok(format!("{value}.compare({args_joined})"));
+            }
+            // A raw view may still be a typed parameter, field, or factory result in TS.
+            // Widen only the receiver. The implementation's bridge checks the arguments.
+            self.imports.use_jdk_type(COMPARATOR);
+            let owner = self.imports.jdk_symbol(COMPARATOR);
+            return Ok(format!("({value} as {owner}).compare({args_joined})"));
+        }
+        // The planner kept the direct parent constructor and its first invokespecial.
+        // Use the regular argument conversion and evaluation order at that instruction.
+        if kind == InvokeKind::Special
+            && mref.name == "<init>"
+            && self.method.name == "<init>"
+            && self.cf.super_class.as_ref() == Some(&mref.owner)
+            && matches!(receiver, Some(IrExpr::This(_)))
+            && self
+                .ctor_plans
+                .get(&self.cf.this_class)
+                .is_some_and(|p| p.is_single_native_for(&self.method.descriptor))
+            && self
+                .ctor_plans
+                .get(&mref.owner)
+                .is_some_and(|p| p.is_single_native_for(&mref.descriptor))
+        {
+            return Ok(format!("super({args_joined})"));
+        }
         let wrap_bool = |call: String| -> String {
             if md.ret == ReturnType::Type(FieldType::Base(BaseType::Boolean)) {
                 format!("({call} ? 1 : 0)")
@@ -13734,10 +14312,19 @@ impl<'a> MethodEmitCtx<'a> {
             } else {
                 format!(", {args_joined}")
             };
+            // checkcast precedes evaluation of the operand. Keep it on the receiver and
+            // avoid a second interface test when dispatching the erased compareTo call.
+            let name = if mref.owner == COMPARABLE
+                && matches!(recv, IrExpr::CheckCast { target: IrType::Ref(c), .. } if c == COMPARABLE)
+            {
+                "compareToChecked"
+            } else {
+                &mref.name
+            };
             return Ok(format!(
                 "{}.{}({}{args})",
                 self.imports.jdk_value_symbol(&mref.owner),
-                mref.name,
+                name,
                 self.emit_expr(recv)?
             ));
         }
@@ -13768,10 +14355,8 @@ impl<'a> MethodEmitCtx<'a> {
                 mref.name.clone(),
                 mref.descriptor.clone(),
             );
-            // A mapped static can suspend on a branch. A virtual call can also reach mixed targets.
-            let call_await = if kind == InvokeKind::Static
-                && self.maybe_async.conditional_statics.contains(&resolved_key)
-            {
+            // A mapped body can suspend on a branch. A virtual call can also reach mixed targets.
+            let call_await = if self.maybe_async.conditional_bodies.contains(&resolved_key) {
                 Some(CallAwait::IfPromise)
             } else {
                 self.maybe_async
@@ -13822,6 +14407,12 @@ impl<'a> MethodEmitCtx<'a> {
                     format!("super.{ts_mname}({args_joined})")
                 } else {
                     let recv = self.emit_receiver(recv_expr, &mref.owner)?;
+                    let recv = if let Some(owner) = raw_owner {
+                        self.imports.use_internal_type(owner);
+                        format!("({recv} as {})", self.resolver.classes[owner].ts_name)
+                    } else {
+                        recv
+                    };
                     format!("{recv}.{ts_mname}({args_joined})")
                 }
             };
@@ -13967,6 +14558,10 @@ impl<'a> MethodEmitCtx<'a> {
             if mref.name == "round" && mref.descriptor == "(D)J" {
                 self.imports.use_jvm_val("doubleToLong");
                 return Ok(format!("doubleToLong(Math.round({args_joined}))"));
+            }
+            // Java 8 Math.toRadians divides first, including for very large angles.
+            if mref.name == "toRadians" && mref.descriptor == "(D)D" {
+                return Ok(format!("(({args_joined}) / 180 * Math.PI)"));
             }
             return Ok(wrap_bool(format!("Math.{}({args_joined})", mref.name)));
         }
@@ -14893,8 +15488,8 @@ fn non_null_class_ts(
     if cls == "java/lang/Object" {
         return "unknown".to_string();
     }
-    if cls == COMPARABLE {
-        return comparable_type(None, true, resolver, internal_classes, imports);
+    if matches!(cls, COMPARABLE | COMPARATOR) {
+        return comparison_type(cls, None, true, resolver, internal_classes, imports);
     }
     if internal_classes.contains(cls) {
         imports.use_internal_type(cls);
@@ -15171,6 +15766,8 @@ fn format_imports(
     resolver: &NameResolver,
     self_mapped_path: &str,
     cyclic_classes: &HashSet<String>,
+    async_iterator: bool,
+    async_next: bool,
 ) -> String {
     let mut out = String::new();
 
@@ -15213,7 +15810,13 @@ fn format_imports(
         if imports.ext_values.contains(internal) {
             continue;
         }
-        let export_name = jdk_export_name(internal);
+        let export_name = match (internal.as_str(), async_iterator, async_next) {
+            ("java/lang/Iterable", true, true) => "MaybeAsyncIterableWithAsyncNext".into(),
+            ("java/lang/Iterable", false, true) => "IterableWithAsyncNext".into(),
+            ("java/lang/Iterable", true, false) => "MaybeAsyncIterable".into(),
+            ("java/util/Iterator", _, true) => "MaybeAsyncIterator".into(),
+            _ => jdk_export_name(internal),
+        };
         let local_name = imports.jdk_symbol(internal);
         let subpath = jdk_module_subpath(internal);
         let rel = relative_import_path(self_mapped_path, &format!("std/{subpath}"));
@@ -15331,6 +15934,26 @@ mod import_tests {
     use super::*;
 
     #[test]
+    fn iterable_import_retains_element_types_with_sync_or_suspending_factories() {
+        let resolver = NameResolver::default();
+        let cyclic = HashSet::new();
+        let mut imports = ImportCollector::default();
+        imports.use_jdk_type("java/lang/Iterable");
+        assert_eq!(
+            format_imports(&imports, &resolver, "Reader", &cyclic, false, false),
+            "import type { Iterable } from './std/java/lang/Iterable';\n"
+        );
+        assert_eq!(
+            format_imports(&imports, &resolver, "Reader", &cyclic, true, false),
+            "import type { MaybeAsyncIterable as Iterable } from './std/java/lang/Iterable';\n"
+        );
+        assert_eq!(
+            format_imports(&imports, &resolver, "Reader", &cyclic, false, true),
+            "import type { IterableWithAsyncNext as Iterable } from './std/java/lang/Iterable';\n"
+        );
+    }
+
+    #[test]
     fn cyclic_imports_use_the_shorter_path_to_the_ordered_index() {
         let mut resolver = NameResolver::default();
         resolver.classes.insert(
@@ -15354,12 +15977,19 @@ mod import_tests {
             ("game/scene/actors/Player", "#client"),
         ] {
             assert_eq!(
-                format_imports(&imports, &resolver, module, &cyclic),
+                format_imports(&imports, &resolver, module, &cyclic, false, false),
                 format!("import {{ Client }} from '{directory}';\n")
             );
         }
         assert_eq!(
-            format_imports(&imports, &resolver, "game/Map", &HashSet::new()),
+            format_imports(
+                &imports,
+                &resolver,
+                "game/Map",
+                &HashSet::new(),
+                false,
+                false
+            ),
             "import { Client } from './Client';\n"
         );
     }

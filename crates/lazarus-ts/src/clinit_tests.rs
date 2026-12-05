@@ -163,6 +163,69 @@ fn comparator_can_cast_to_the_class_being_initialized() {
 }
 
 #[test]
+fn static_construction_orders_its_constructors_transitive_dependencies() {
+    let new = |class: &str| IrExpr::NewObject {
+        class: class.into(),
+        ctor_desc: "()V".into(),
+        args: vec![],
+    };
+    let init = method(
+        "Holder",
+        "<clinit>",
+        "()V",
+        vec![IrStmt::PutStatic {
+            field: MemberRef {
+                owner: "Holder".into(),
+                name: "decoder".into(),
+                descriptor: "LDecoder;".into(),
+                is_interface: false,
+            },
+            value: new("Decoder"),
+        }],
+        None,
+    );
+    let decoder = method(
+        "Decoder",
+        "<init>",
+        "()V",
+        vec![IrStmt::Expr(new("Table"))],
+        None,
+    );
+    let table = method("Table", "<init>", "()V", vec![], None);
+    let classes = [
+        class_for(&init, &[]),
+        class_for(&decoder, &[]),
+        class_for(&table, &[]),
+    ];
+    let mut methods = vec![vec![init], vec![decoder], vec![table]];
+    let native_ctors = [
+        ("Decoder".into(), "()V".into()),
+        ("Table".into(), "()V".into()),
+    ]
+    .into();
+    let hoisted = hoist_field_initializers(&classes, &mut methods, &native_ctors);
+    let hierarchy = ClassHierarchy::from_classes(&classes);
+    let resolver = NameResolver::build(&classes, &MappingSet::default());
+    let internal = classes.iter().map(|cf| cf.this_class.clone()).collect();
+    let plan = promote_clinits_by_def_graph(
+        &classes,
+        &methods,
+        &resolver,
+        &hierarchy,
+        &internal,
+        ["Holder".into()].into(),
+        &BTreeSet::new(),
+        &hoisted,
+    );
+    assert!(plan.eager.contains("Holder"));
+    assert!(plan.eval_first.contains(&("Holder".into(), "Table".into())));
+    assert!(
+        plan.eval_first
+            .contains(&("Holder".into(), "Decoder".into()))
+    );
+}
+
+#[test]
 fn constructor_can_read_its_callers_static_field_after_class_definition() {
     let helper = IrExpr::NewObject {
         class: "Helper".into(),

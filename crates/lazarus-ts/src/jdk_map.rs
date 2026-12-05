@@ -90,7 +90,6 @@ pub fn is_jdk_interface(internal_name: &str) -> bool {
                 | "java/util/List"
                 | "java/util/Set"
                 | "java/util/Map"
-                | "java/util/Map$Entry"
                 | "java/util/Queue"
                 | "java/awt/Shape"
                 | "java/awt/datatransfer/Transferable"
@@ -112,6 +111,7 @@ pub fn is_jdk_runtime_interface(name: &str) -> bool {
     matches!(
         name,
         "java/lang/Comparable"
+            | "java/util/Map$Entry"
             | "java/util/concurrent/Future"
             | "java/security/interfaces/ECPrivateKey"
             | "java/security/interfaces/ECPublicKey"

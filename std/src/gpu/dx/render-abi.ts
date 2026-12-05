@@ -1,14 +1,23 @@
 // The jagdx worker uses COM handles on the wire. Both the Java peer and static handle bindings
 // identify the same Direct3D operations. Adapter queries operate on the page device.
 
-// D3D9 has 16 vertex streams and one binding each for indices, declaration and shaders.
-export const enum DeviceBinding { FirstStream = 0, Indices = 16, Declaration, VertexShader, PixelShader }
+// D3D9 exposes 16 vertex streams and 16 pixel samplers.
+export const enum DeviceBinding {
+    FirstStream = 0,
+    Indices = 16,
+    Declaration,
+    VertexShader,
+    PixelShader,
+    FirstTexture,
+    End = FirstTexture + 16,
+}
 const deviceBindings: Partial<Record<string, DeviceBinding>> = {
     SetStreamSource: DeviceBinding.FirstStream,
     SetIndices: DeviceBinding.Indices,
     SetVertexDeclaration: DeviceBinding.Declaration,
     SetVertexShader: DeviceBinding.VertexShader,
     SetPixelShader: DeviceBinding.PixelShader,
+    SetTexture: DeviceBinding.FirstTexture,
 };
 
 export interface RenderOp {

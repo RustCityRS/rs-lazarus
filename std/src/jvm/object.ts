@@ -30,6 +30,26 @@ function releaseMonitorLock(lock: MonitorLock): void {
     }
 }
 
+/** JVM monitorenter after any scheduler checkpoint. Only a conflicting owner makes the fiber wait. */
+function acquireMonitor(target: unknown, fiber: number): void | Promise<void> {
+    if (target !== null && typeof target === 'object') {
+        const lock = monitorLocks.get(target);
+        if (lock === undefined) {
+            monitorLocks.set(target, { owner: fiber, depth: 1, waiters: [] });
+        } else if (lock.owner === 0 || lock.owner === fiber) {
+            lock.owner = fiber;
+            lock.depth++;
+        } else {
+            return new Promise<void>(resolve => {
+                lock.waiters.push({ fiber, resolve });
+            }).then(() => {
+                currentFiber = fiber;
+            });
+        }
+    }
+    currentFiber = fiber;
+}
+
 function identityHashCode(obj: object): number {
     let h = identityHashes.get(obj);
     if (h === undefined) {
@@ -224,37 +244,20 @@ export const ObjectOps = {
         return value;
     },
 
-    async monitorEnter(a: unknown, fiberId?: number): Promise<void> {
+    /** JVM monitorenter. An uncontended monitor is acquired in the calling Java frame. */
+    enterMonitor(a: unknown, fiberId?: number): void | Promise<void> {
         const target = requireNonNull(a);
-        const f = fiberId !== undefined && fiberId !== 0 ? fiberId : ObjectOps.fiber();
-        const pause = backgroundCheckpoint(f);
-        if (pause) await pause;
-        if (typeof target !== 'object' || target === null) {
-            currentFiber = f;
-            return;
+        const fiber = fiberId || ObjectOps.fiber();
+        const pause = backgroundCheckpoint(fiber);
+        if (pause) {
+            return pause.then(() => acquireMonitor(target, fiber));
         }
-        let lock = monitorLocks.get(target);
-        if (lock === undefined) {
-            lock = { owner: f, depth: 1, waiters: [] };
-            monitorLocks.set(target, lock);
-            currentFiber = f;
-            return;
-        }
-        if (lock.owner === 0) {
-            lock.owner = f;
-            lock.depth = 1;
-            currentFiber = f;
-            return;
-        }
-        if (lock.owner === f) {
-            lock.depth++;
-            currentFiber = f;
-            return;
-        }
-        await new Promise<void>((resolve) => {
-            lock!.waiters.push({ fiber: f, resolve });
-        });
-        currentFiber = f;
+        return acquireMonitor(target, fiber);
+    },
+
+    /** Promise-returning monitorenter used by previously generated clients. */
+    async monitorEnter(a: unknown, fiberId?: number): Promise<void> {
+        return ObjectOps.enterMonitor(a, fiberId);
     },
 
     monitorExit(a: unknown, fiberId?: number): void {
@@ -356,6 +359,9 @@ export const ObjectOps = {
     // java.lang.Object.getClass()Ljava/lang/Class;
     getClass(a: unknown): Class {
         const target = requireNonNull(a);
+        if (typeof target === 'string') {
+            return Class.literal('java.lang.String');
+        }
         return typeof target === 'object' && target !== null ? Class.of(target) : Class.literal(typeof target);
     },
 

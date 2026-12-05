@@ -276,3 +276,55 @@ fn a_subclass_finalizer_can_read_a_field_if_its_base_constructor_throws() {
     assert!(facts.readonly.contains(&key));
     assert!(!facts.ctor_assigned.contains(&key));
 }
+
+#[test]
+fn native_fields_omit_only_unobservable_defaults_and_respect_volatile_and_reflection() {
+    let event_type = field("Event", "eventType", "I");
+    let progress = field("Event", "progress", "I");
+    let writes = [&event_type, &progress]
+        .into_iter()
+        .map(|field| IrStmt::PutField {
+            receiver: IrExpr::This("Event".into()),
+            field: field.clone(),
+            value: IrExpr::Local(
+                LocalVar {
+                    slot: 1,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            ),
+        })
+        .collect();
+    let ctor = method("Event", "<init>", "(I)V", writes, None);
+    let mut class = class_for(&ctor, &[]);
+    class.fields = vec![
+        field_info(event_type, 0),
+        field_info(progress, AccessFlags::VOLATILE_OR_BRIDGE),
+        field_info(field("Event", "nativeOutput", "I"), 0),
+    ];
+    let classes = [class];
+    let methods = [vec![ctor]];
+    let constructors = [("Event".into(), "(I)V".into())].into();
+    let native = ["Event".into()].into();
+    let facts = |reflected| {
+        find_field_facts(
+            &classes,
+            &methods,
+            &constructors,
+            &Default::default(),
+            &native,
+            reflected,
+            &Default::default(),
+        )
+    };
+    let unreflected = Default::default();
+    let client = facts(&unreflected);
+    assert_eq!(
+        client.readonly,
+        [("Event".into(), "eventType".into(), "I".into())].into()
+    );
+    assert_eq!(client.ctor_assigned, client.readonly);
+    let reflected = facts(&native);
+    assert!(reflected.readonly.is_empty());
+    assert!(reflected.ctor_assigned.is_empty());
+}

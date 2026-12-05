@@ -1,3 +1,5 @@
+import { onNextBrowserTurn } from '../../web/browser-turn';
+
 export const WRAP = 0, PAYLOAD_CHUNK = 1, RESIZE = 3;
 
 // A single producer and consumer. Positions count words modulo 2^32, independently of the
@@ -67,13 +69,19 @@ export class RenderRing {
     drain(consume: (code: number, at: number) => boolean): boolean {
         let read = Atomics.load(this.control, Control.Read) >>> 0;
         const end = Atomics.load(this.control, Control.Write) >>> 0;
+        let released = read;
         while (read !== end) {
             const at = read & this.mask;
             const op = this.words[at];
             const length = op === WRAP ? this.words.length - at : this.words[at + 1];
             const presented = op !== WRAP && consume(op, at);
             read = (read + length) >>> 0;
-            Atomics.store(this.control, Control.Read, read);
+            // Publish completed spans together. The producer can reclaim space during a large
+            // batch without an atomic store competing with its writes after every GL state call.
+            if (((read - released) >>> 0) >= 1024 || read === end || presented) {
+                Atomics.store(this.control, Control.Read, read);
+                released = read;
+            }
             if (presented) {
                 Atomics.add(this.control, Control.Presented, 1);
                 return true;
@@ -185,7 +193,7 @@ export class CommandWriter {
             this.scheduled = true;
             // The transpiled client awaits between draws within the same browser task.
             // A microtask here would publish each short run of natives as a separate batch.
-            setTimeout(this.endTask, 0);
+            onNextBrowserTurn(this.endTask);
         }
     }
 

@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test';
+import { ObjectOps, checkCastInterface } from '../src/jvm';
 import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOfBoundsException';
 import { ArrayStoreException } from '../src/java/lang/ArrayStoreException';
 import { ClassCastException } from '../src/java/lang/ClassCastException';
 import { Comparable } from '../src/java/lang/Comparable';
 import { Integer } from '../src/java/lang/Integer';
+import { IllegalArgumentException } from '../src/java/lang/IllegalArgumentException';
 import { Long } from '../src/java/lang/Long';
 import { NullPointerException } from '../src/java/lang/NullPointerException';
 import { System } from '../src/java/lang/System';
+import { UnsupportedOperationException } from '../src/java/lang/UnsupportedOperationException';
 import { ArrayList } from '../src/java/util/ArrayList';
 import { Arrays } from '../src/java/util/Arrays';
 import { Collections } from '../src/java/util/Collections';
@@ -14,8 +17,77 @@ import { ConcurrentModificationException } from '../src/java/util/ConcurrentModi
 import { HashMap } from '../src/java/util/HashMap';
 import { HashSet } from '../src/java/util/HashSet';
 import { Hashtable } from '../src/java/util/Hashtable';
+import { LinkedList } from '../src/java/util/LinkedList';
+import { LinkedHashMap } from '../src/java/util/LinkedHashMap';
+import { Map_Entry } from '../src/java/util/Map_Entry';
+import { NoSuchElementException } from '../src/java/util/NoSuchElementException';
 import { Vector } from '../src/java/util/Vector';
 import { ConcurrentLinkedQueue } from '../src/java/util/concurrent/ConcurrentLinkedQueue';
+import { Executors } from '../src/java/util/concurrent/Executors';
+import { AtomicReference } from '../src/java/util/concurrent/atomic/AtomicReference';
+
+test('read-only lists track their backing list and block both iterator mutations', () => {
+    const list = new LinkedList<Integer>();
+    const view = Collections.unmodifiableList(list);
+    expect(() => Collections.unmodifiableList(null)).toThrow(NullPointerException);
+    expect(() => list.removeFirst()).toThrow(NoSuchElementException);
+    list.addLast(null);
+    list.addLast(Integer.valueOf(900));
+    list.addLast(Integer.valueOf(900));
+    expect(view.indexOf(Integer.valueOf(900))).toBe(1);
+    expect(view.indexOf(null)).toBe(0);
+    expect(view.subList(1, 3).indexOf(Integer.valueOf(900))).toBe(0);
+    expect(view.indexOf(Integer.valueOf(901))).toBe(-1);
+    const target = [1, 2, 3, 4, 5];
+    expect(view.toArray(target)).toBe(target);
+    expect(target[3]).toBeNull();
+    const it = view.iterator();
+    expect(it.next()).toBeNull();
+    expect(() => it.remove()).toThrow(UnsupportedOperationException);
+    const bidirectional = view.listIterator();
+    bidirectional.next();
+    expect(bidirectional.previous()).toBeNull();
+    expect(() => bidirectional.add(null)).toThrow(UnsupportedOperationException);
+    expect(() => view.removeValue(Integer.valueOf(901))).toThrow(UnsupportedOperationException);
+    expect(() => view.subList(0, 0).clear()).toThrow(UnsupportedOperationException);
+    expect(list.removeFirst()).toBeNull();
+    expect(view.size()).toBe(2);
+    expect(view.indexOf(null)).toBe(-1);
+});
+
+test('fixed pools queue work beyond the configured concurrency and share atomic references', async () => {
+    expect(() => Executors.newFixedThreadPool(0)).toThrow(IllegalArgumentException);
+    const pool = Executors.newFixedThreadPool(2);
+    const reference = new AtomicReference<object>();
+    expect(reference.get()).toBeNull();
+    const started: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let bothRunning!: () => void;
+    const firstPair = new Promise<void>(resolve => { bothRunning = resolve; });
+    const token = {};
+    try {
+        const tasks = [0, 1, 2].map(i => pool.submit({
+            async call() {
+                started.push(i);
+                if (started.length === 2) {
+                    bothRunning();
+                }
+                await gate;
+                reference.set(token);
+                return i;
+            },
+        }));
+        await firstPair;
+        expect(started).toEqual([0, 1]);
+        release();
+        expect(await Promise.all(tasks.map(task => task.get()))).toEqual([0, 1, 2]);
+        expect(reference.get()).toBe(token);
+    } finally {
+        release();
+        pool.shutdown();
+    }
+});
 
 test('Collections.sort uses the signed natural order of boxed integers', () => {
     const sizes = new ArrayList<Integer>();
@@ -44,6 +116,25 @@ test('erased Comparable dispatch handles strings and enforces Java interface and
     expect(() => Comparable.compareTo({ compareTo: () => 0 }, '5')).toThrow(ClassCastException);
     expect(() => Comparable.compareTo(null, '5')).toThrow(NullPointerException);
     expect(() => Comparable.compareTo('5', null)).toThrow(NullPointerException);
+});
+
+test('a checked Comparable receiver is validated once and its argument still goes through the bridge', () => {
+    let checks = 0;
+    const receiver = new Proxy(Integer.valueOf(5), {
+        get(target, key, receiver) {
+            if (typeof key === 'symbol') {
+                checks++;
+            }
+            return Reflect.get(target, key, receiver);
+        },
+    });
+    const checked = checkCastInterface(receiver, Comparable);
+    expect(Comparable.compareToChecked(checked, Integer.valueOf(3))).toBe(1);
+    expect(() => Comparable.compareToChecked(checked, '3')).toThrow(ClassCastException);
+    expect(checks).toBe(1);
+    expect(Comparable.compareToChecked('az', 'aa')).toBe(25);
+    expect(() => Comparable.compareToChecked('az', Integer.valueOf(3))).toThrow(ClassCastException);
+    expect(() => Comparable.compareToChecked(null, 'az')).toThrow(NullPointerException);
 });
 
 test('java.util.Arrays.hashCode(float[]) matches Java 8 for signed zero and noncanonical NaNs', () => {
@@ -105,6 +196,30 @@ test('map views track replacements, removals and structural changes', () => {
         expect(() => stale.next()).toThrow(ConcurrentModificationException);
         expect(keys.remove('b')).toBe(true);
         expect(map.size()).toBe(1);
+    }
+});
+
+test('map entries and read-only wrappers pass the nominal Map.Entry cast', () => {
+    const impostor = { getKey: () => 'key', getValue: () => 'value', setValue: () => null };
+    expect(() => checkCastInterface(impostor, Map_Entry)).toThrow(ClassCastException);
+    for (const map of [new HashMap<string, string>(), new LinkedHashMap<string, string>(), new Hashtable<string, string>()]) {
+        map.put('key', 'value');
+        const entry = map.entrySet().iterator().next()!;
+        const view = Collections.unmodifiableMap(map).entrySet();
+        expect(checkCastInterface(entry, Map_Entry)).toBe(entry);
+        for (const wrapper of [view.iterator().next()!, view.toArray()![0]!]) {
+            expect(checkCastInterface(wrapper, Map_Entry)).toBe(wrapper);
+            expect(ObjectOps.equals(wrapper, entry)).toBe(true);
+            expect(ObjectOps.equals(entry, wrapper)).toBe(true);
+            expect(ObjectOps.equals(entry, impostor)).toBe(false);
+            expect(ObjectOps.hashCode(wrapper)).toBe(ObjectOps.hashCode(entry));
+            expect(() => wrapper.setValue('rejected')).toThrow(UnsupportedOperationException);
+            expect(wrapper.getValue()).toBe(map.get('key'));
+            map.put('key', 'changed');
+            expect(wrapper.getValue()).toBe('changed');
+        }
+        expect(view.contains(entry)).toBe(true);
+        expect(view.contains(impostor)).toBe(false);
     }
 });
 

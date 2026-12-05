@@ -885,10 +885,21 @@ export function jniGetField<T = unknown>(obj: object, field: string): T {
 
 /** Writes instance field `name:descriptor` of `obj` from its JVM bits. */
 export function jniSetField(obj: object, field: string, value: unknown): void {
-    const entry = memberProp(obj, MemberKind.Field, field) as JniFieldName;
+    if (!jniSetFieldIfPresent(obj, field, value)) {
+        throw new JavaError(`NoSuchFieldError: ${classNameOf(classOf(obj))}.${field}`);
+    }
+}
+
+/** Writes a native structure member when the client retains that field in its JNI layout. */
+export function jniSetFieldIfPresent(obj: object, field: string, value: unknown): boolean {
+    const entry = findMember(classOf(obj), MemberKind.Field, field) as JniFieldName | null;
+    if (entry === null) {
+        return false;
+    }
     const target = obj as Record<string, unknown>;
     if (typeof entry === 'string') target[entry] = value;
     else target[entry[0]] = scaleField(value, entry[2]);
+    return true;
 }
 
 /** Calls instance method `name(params)ret` of `obj` with every Java argument. */

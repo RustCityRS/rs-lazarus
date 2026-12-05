@@ -12,6 +12,11 @@ import { RejectedExecutionException } from './RejectedExecutionException';
 
 // java.util.concurrent.Executors
 export class Executors {
+    // java.util.concurrent.Executors.newFixedThreadPool(I)Ljava/util/concurrent/ExecutorService;
+    static newFixedThreadPool(threads: number): ExecutorService {
+        return new ThreadPoolExecutor(threads, threads, 0n, TimeUnit.MILLISECONDS, new LinkedBlockingQueue(), factory);
+    }
+
     // java.util.concurrent.Executors.newSingleThreadExecutor()Ljava/util/concurrent/ExecutorService;
     static newSingleThreadExecutor(): ExecutorService {
         return new ThreadPoolExecutor(1, 1, 0n, TimeUnit.MILLISECONDS, new LinkedBlockingQueue(), factory);

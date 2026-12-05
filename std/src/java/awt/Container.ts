@@ -1,5 +1,6 @@
 import { Component } from './Component';
-import { Graphics } from './Graphics';
+import type { Graphics } from './Graphics';
+import { Graphics2D } from './Graphics2D';
 import { Insets } from './Insets';
 
 // java.awt.Container
@@ -18,7 +19,7 @@ export class Container extends Component {
         // When a child heavyweight Canvas owns the backing canvas, container-level margin fills
         // must not overwrite the child's drawing surface.
         if (this.children.length > 0) {
-            return new Graphics(null);
+            return new Graphics2D(null);
         }
         return super.getGraphics();
     }

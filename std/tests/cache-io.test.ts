@@ -4,6 +4,7 @@ import { ArrayIndexOutOfBoundsException } from '../src/java/lang/ArrayIndexOutOf
 import { CRC32 } from '../src/java/util/zip/CRC32';
 import { ObjectOps } from '../src/jvm';
 import { setFiberPriority, sleepInternal } from '../src/jvm/thread-scheduler';
+import { onNextBrowserTurn } from '../src/web/browser-turn';
 import { DiskLink } from '../src/web/disk-link';
 import {
     DiskWorkerStatus,
@@ -13,8 +14,11 @@ import {
 import { visitDiskWrites } from '../src/web/disk-write-batch';
 import { opfsDelete, opfsFlush, opfsOpen, opfsRead, opfsSetLength, opfsWrite, useDiskWorker } from '../src/web/opfs-fs';
 
-/** A browser task: the scheduler's browser-turn probe runs, so the browser has just had a turn. */
-const browserTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/** Wait for the disk link's pending timer to publish its write batch. */
+const browserTurn = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+/** Wait until Java's pending browser-turn probe has cleared. */
+const schedulerTurn = (): Promise<void> => new Promise(resolve => onNextBrowserTurn(resolve));
 
 /**
  * A priority-1 `background` thread starts its time slice on a monitor at t=100, then at `at` asks for
@@ -48,7 +52,7 @@ async function monitorOrder(clock: { mockReturnValue(value: number): unknown }, 
 }
 
 test('a background thread keeps the JS thread at a monitor while nothing else is waiting for it', async () => {
-    await browserTurn();
+    await schedulerTurn();
     const clock = spyOn(performance, 'now');
     try {
         const { order, background, foreground } = await monitorOrder(clock, 110);
@@ -59,7 +63,7 @@ test('a background thread keeps the JS thread at a monitor while nothing else is
 });
 
 test('a background thread yields at its next monitor once a sleeping thread is due, and resumes with its own fiber', async () => {
-    await browserTurn();
+    await schedulerTurn();
     const clock = spyOn(performance, 'now').mockReturnValue(100);
     const sleeping = sleepInternal(5n);
     try {
@@ -72,7 +76,7 @@ test('a background thread yields at its next monitor once a sleeping thread is d
 });
 
 test('a background thread yields at its next monitor once the browser has gone a display frame without a turn', async () => {
-    await browserTurn();
+    await schedulerTurn();
     const clock = spyOn(performance, 'now');
     try {
         const { order, background, foreground } = await monitorOrder(clock, 120);
@@ -392,6 +396,75 @@ test('refresh saves the final cache writes and ignores visibility events after t
         else Reflect.deleteProperty(globalThis, 'document');
         if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
         else Reflect.deleteProperty(globalThis, 'window');
+    }
+});
+
+test('a worker flush waits for a new file to reach disk and for queued deletions', async () => {
+    // A separate module instance models the worker's filesystem alongside the page's disk link.
+    const module = '../src/web/opfs-fs.ts?worker-flush';
+    const fs: typeof import('../src/web/opfs-fs') = await import(module);
+    const open = Promise.withResolvers<void>();
+    const remove = Promise.withResolvers<void>();
+    const path = '/cache/preferences.dat';
+    const bytes = Uint8Array.of(38, 12, 5);
+    let durable: Uint8Array | undefined;
+    let written: Uint8Array | undefined;
+    const handle = {
+        truncate() {},
+        write(data: Uint8Array) {
+            written = data.slice();
+            return data.length;
+        },
+        flush() { durable = written; },
+        close() {},
+    };
+    const dir = {
+        name: 'test',
+        entries: () => [],
+        getDirectoryHandle: () => dir,
+        getFileHandle: (name: string) => ({
+            createSyncAccessHandle: async () => {
+                if (name === encodeURIComponent(path)) await open.promise;
+                return handle;
+            },
+        }),
+        async removeEntry() {
+            await remove.promise;
+            durable = undefined;
+        },
+    };
+    const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    const syncHandle = Object.getOwnPropertyDescriptor(globalThis, 'FileSystemSyncAccessHandle');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: () => dir } });
+    Object.defineProperty(globalThis, 'FileSystemSyncAccessHandle', { configurable: true, value: class {} });
+    try {
+        expect(await fs.initOpfs('test')).toBe(true);
+        const file = fs.opfsOpen(path, true)!;
+        fs.opfsWrite(path, file, 0, bytes, 0, bytes.length);
+        fs.opfsClose(file);
+        let flushed = false;
+        const saving = fs.flushWorkerFiles().then(() => { flushed = true; });
+        await browserTurn();
+        expect(flushed).toBe(false);
+        open.resolve();
+        await saving;
+        expect(durable).toEqual(bytes);
+
+        expect(fs.opfsDelete(path)).toBe(true);
+        flushed = false;
+        const deleting = fs.flushWorkerFiles().then(() => { flushed = true; });
+        await browserTurn();
+        expect(flushed).toBe(false);
+        remove.resolve();
+        await deleting;
+        expect(durable).toBeUndefined();
+    } finally {
+        open.resolve();
+        remove.resolve();
+        if (storage) Object.defineProperty(navigator, 'storage', storage);
+        else Reflect.deleteProperty(navigator, 'storage');
+        if (syncHandle) Object.defineProperty(globalThis, 'FileSystemSyncAccessHandle', syncHandle);
+        else Reflect.deleteProperty(globalThis, 'FileSystemSyncAccessHandle');
     }
 });
 

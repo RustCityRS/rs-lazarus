@@ -81,7 +81,7 @@ not an existing path resolves inside WORK, so commands stay the same on every OS
 | 6 | Verify each revision: apply, prune, decompile, type-check, fix | `apply.py`, `prune.py`, `check.py` | `fan-out.md` |
 | 7 | Static initialisation order of relocated statics | `clinit_deps.py`, `strip_targets.py` | `format-and-conventions.md` §statics |
 | 8 | Cross-revision consistency (twins swapped in one revision) | `consistency.py` | `fan-out.md` |
-| 9 | Audit blocking seeds for `sync` and frequently called static methods for `maybe_async` | `check.py --async-report`, `seedblame.py`, `show.py` | `async-sync.md` |
+| 9 | Audit blocking seeds for `sync` and hot static or independent instance methods for `maybe_async` | `check.py --async-report`, `seedblame.py`, `show.py` | `async-sync.md` |
 | 10 | Install, layout moves, regenerate every client | `promote.py`, `restructure.py`, the repo's CI script | `format-and-conventions.md` |
 
 Phases 0–4 are deterministic and cheap: do them yourself, then stop and show the numbers before
@@ -112,7 +112,7 @@ python consistency.py A T
 python clinit_deps.py T final-T.tsv
 python check.py T final-T.tsv --async-report async-T.txt
 python seedblame.py async-T.txt 25
-    (follow references/async-sync.md to review blocking seeds and hot static callers)
+    (follow references/async-sync.md to review blocking seeds and frequently called methods)
     (apply any sync and maybe_async rows, rerun check.py, and inspect the generated methods)
 python promote.py T
 ```

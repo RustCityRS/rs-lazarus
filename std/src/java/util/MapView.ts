@@ -1,10 +1,10 @@
-import { ObjectOps, requireNonNull } from '../../jvm';
+import { ObjectOps, markInterfaces, requireNonNull } from '../../jvm';
 import { IllegalStateException } from '../lang/IllegalStateException';
 import { UnsupportedOperationException } from '../lang/UnsupportedOperationException';
 import type { Collection } from './Collection';
 import { ConcurrentModificationException } from './ConcurrentModificationException';
 import type { Map } from './Map';
-import type { Map_Entry } from './Map_Entry';
+import { Map_Entry, entryEquals } from './Map_Entry';
 import { NoSuchElementException } from './NoSuchElementException';
 import type { Set } from './Set';
 
@@ -33,19 +33,7 @@ export class Entry<K, V> implements Map_Entry<K, V> {
 
     // java.util.Map$Entry.equals(Ljava/lang/Object;)Z
     equals(other: unknown): boolean {
-        if (other === this) {
-            return true;
-        }
-        if (typeof other !== 'object' || other === null || !('getKey' in other) || !('getValue' in other)) {
-            return false;
-        }
-        if (typeof other.getKey !== 'function' || typeof other.getValue !== 'function') {
-            return false;
-        }
-        const key = other.getKey();
-        const value = other.getValue();
-        return (this.key === key || (this.key != null && ObjectOps.equals(this.key, key))) &&
-            (this.value === value || (this.value != null && ObjectOps.equals(this.value, value)));
+        return entryEquals(this, other);
     }
 
     // java.util.Map$Entry.hashCode()I
@@ -54,6 +42,8 @@ export class Entry<K, V> implements Map_Entry<K, V> {
             (this.value == null ? 0 : ObjectOps.hashCode(this.value));
     }
 }
+
+markInterfaces(Entry, Map_Entry.interfaceName);
 
 // All three Java map views are live. Their iterators remove from the map and share its version.
 // Shared implementation of java.util.Map.keySet(), values(), and entrySet().

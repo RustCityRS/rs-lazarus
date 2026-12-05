@@ -117,6 +117,18 @@ export abstract class AbstractList<T = unknown> implements List<T> {
         return this.items.some(item => value === item || (value != null && ObjectOps.equals(value, item)));
     }
 
+    // java.util.AbstractList.indexOf(Ljava/lang/Object;)I
+    indexOf(value: unknown): number {
+        const size = this.size();
+        for (let i = 0; i < size; i++) {
+            const item = this.get(i);
+            if (value === null ? item === null : ObjectOps.equals(value, item)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     // java.util.AbstractList.add(Ljava/lang/Object;)Z
     add(value: T | null): boolean {
         this.items.push(value);

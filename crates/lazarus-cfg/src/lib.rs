@@ -312,8 +312,8 @@ fn try_structure_reducible(
 enum PreBreakOutcome {
     /// At least one path reaches `target` (and all other paths exit cleanly); inner loops allowed.
     ReachesTarget,
-    /// Never reaches `target`, but is a small acyclic early-return / outer-loop exit tail.
-    AcyclicEarlyExit,
+    /// Returns, throws, or leaves for an enclosing loop without continuing at `target`.
+    EarlyExit,
     /// Cannot be treated as a pre-break tail for `target`.
     Invalid,
 }
@@ -1220,7 +1220,7 @@ impl<'a> StructCtx<'a> {
                     active_ex_edges,
                     loop_stack,
                 ) {
-                    PreBreakOutcome::ReachesTarget | PreBreakOutcome::AcyclicEarlyExit => true,
+                    PreBreakOutcome::ReachesTarget | PreBreakOutcome::EarlyExit => true,
                     PreBreakOutcome::Invalid => false,
                 }
             }) {
@@ -1303,14 +1303,28 @@ impl<'a> StructCtx<'a> {
             }
         }
         if reached_target {
-            PreBreakOutcome::ReachesTarget
-        } else if !saw_inner_loop {
-            PreBreakOutcome::AcyclicEarlyExit
-        } else {
-            // Never swallow a post-loop continuation that contains its own loop when it does not
-            // even reach `target` (prevents picking an early `return` tail over the real post-loop body).
-            PreBreakOutcome::Invalid
+            return PreBreakOutcome::ReachesTarget;
         }
+        if saw_inner_loop {
+            // A search may process a match in another loop and then return. Keep the
+            // failing header test as the continuation. Only nest a cyclic alternative
+            // when its entry dominates its body and there are no handler edges to follow.
+            let header_exits_to_target = matches!(
+                &self.block_map[&header].terminator,
+                IrTerminator::CondBranch { true_target, false_target, .. }
+                if (target == Some(*true_target) && loop_set.contains(false_target))
+                    || (target == Some(*false_target) && loop_set.contains(true_target))
+            );
+            if !header_exits_to_target
+                || !active_ex_edges.is_empty()
+                || visited
+                    .iter()
+                    .any(|&u| !self.ex_edges(u).is_empty() || !dominates(self.doms, start, u))
+            {
+                return PreBreakOutcome::Invalid;
+            }
+        }
+        PreBreakOutcome::EarlyExit
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5265,6 +5279,116 @@ mod tests {
             shape(&structured(blocks)),
             "while { if { loop { v2 } } if { loop { v4 } } v0 } return"
         );
+    }
+
+    fn search_with_two_exit_loops() -> Vec<IrBlock> {
+        // On a match, process the cached entries and return. Only exhausting the search
+        // runs the second loop and publishes its result.
+        vec![
+            test_below_10(0, 0, 1, 5),
+            IrBlock {
+                stmts: vec![bump(0)],
+                ..test_below_10(1, 1, 0, 2)
+            },
+            block(2, vec![set(2, IrExpr::IntConst(0))], IrTerminator::Goto(3)),
+            test_below_10(3, 2, 4, 8),
+            block(4, vec![bump(3), bump(2)], IrTerminator::Goto(3)),
+            block(5, vec![set(4, IrExpr::IntConst(0))], IrTerminator::Goto(6)),
+            test_below_10(6, 4, 7, 9),
+            block(7, vec![bump(5), bump(4)], IrTerminator::Goto(6)),
+            mk_block(8, IrTerminator::Return(None), vec![]),
+            block(9, vec![bump(6)], IrTerminator::Return(None)),
+        ]
+    }
+
+    #[test]
+    fn a_search_loop_can_return_after_processing_a_match_in_another_loop() {
+        let result = structured(search_with_two_exit_loops());
+        assert_eq!(
+            shape(&result),
+            "while { v0 if { for(v2;v2) { v3 } return } } for(v4;v4) { v5 } v6 return"
+        );
+        let StructuredStmt::While { cond: search, body } = &result[0] else {
+            panic!("missing search loop");
+        };
+        let StructuredStmt::If { cond: hit, .. } = &body[1] else {
+            panic!("missing match test");
+        };
+        let compare = |op, slot| IrCondition::IntCmp {
+            op,
+            lhs: local(slot),
+            rhs: IrExpr::IntConst(10),
+        };
+        assert_eq!(*search, compare(CmpOp::Lt, 0));
+        assert_eq!(*hit, compare(CmpOp::Ge, 1));
+    }
+
+    #[test]
+    fn a_search_exit_with_a_handler_can_still_join_the_other_exit() {
+        let mut blocks = search_with_two_exit_loops();
+        // The successful-match loop may throw before recording its update. Its handler
+        // switches to the cache-miss path, which cannot be seen from the normal edges.
+        blocks[4].stmts.insert(
+            0,
+            set(
+                3,
+                IrExpr::BinOp {
+                    op: lazarus_ir::BinOp::IDiv,
+                    lhs: Box::new(local(3)),
+                    rhs: Box::new(local(7)),
+                    ty: IrType::Int,
+                },
+            ),
+        );
+        let handler = BlockExceptionEdge {
+            catch_type: Some("java/lang/ArithmeticException".into()),
+            handler_block: 10,
+        };
+        blocks[4].exception_edges.push(handler.clone());
+        blocks.push(IrBlock {
+            is_handler_entry: true,
+            handler_catch_type: handler.catch_type.clone(),
+            ..mk_block(10, IrTerminator::Goto(5), vec![])
+        });
+        let result = structured(blocks);
+        let [StructuredStmt::Dispatch { cases, .. }] = &result[..] else {
+            panic!("expected a dispatcher for the exceptional exit: {result:?}");
+        };
+        assert_eq!(cases[4].exception_edges, [handler]);
+        assert!(cases[10].is_handler_entry);
+        assert_eq!(cases[10].terminator, IrTerminator::Goto(5));
+    }
+
+    #[test]
+    fn two_entries_into_the_same_exit_loop_preserve_the_entry_point() {
+        // One exit enters at the test, the other performs the update first. Treating both
+        // as entry to the test would drop an observable update.
+        let blocks = vec![
+            test_below_10(0, 0, 1, 3),
+            test_below_10(1, 1, 0, 2),
+            test_below_10(2, 2, 3, 4),
+            block(3, vec![bump(2)], IrTerminator::Goto(2)),
+            mk_block(4, IrTerminator::Return(None), vec![]),
+        ];
+        let result = structured(blocks);
+        let [StructuredStmt::Dispatch { cases, .. }] = &result[..] else {
+            panic!("expected a dispatcher for the two-entry cycle: {result:?}");
+        };
+        assert!(matches!(
+            cases[0].terminator,
+            IrTerminator::CondBranch {
+                false_target: 3,
+                ..
+            }
+        ));
+        assert!(matches!(
+            cases[1].terminator,
+            IrTerminator::CondBranch {
+                false_target: 2,
+                ..
+            }
+        ));
+        assert_eq!(cases[3].stmts, [bump(2)]);
     }
 
     /// The statements as `v<slot>` assignments, `for(init;step)`, `while`, `loop`, `if`, jumps.

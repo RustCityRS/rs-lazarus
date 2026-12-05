@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lazarus_classfile::{
-    AccessFlags, ClassFile, CodeAttribute, ConstantPool, MethodInfo, ReturnType,
+    AccessFlags, ClassFile, CodeAttribute, ConstantPool, FieldInfo, MethodInfo, ReturnType,
 };
 use lazarus_ir::{
     ArrayElemType, ClassHierarchy, DroppedParamsMap, InvokeKind, IrBlock, IrCondition, IrExpr,
@@ -25,6 +25,18 @@ use lazarus_ir::{
 use lazarus_mapping::{NameResolver, ResolvedClass, ResolvedMethod};
 
 mod linked_inits;
+
+/// A class's own enum values and singleton constants belong to its initialization domain.
+/// Moving these into a shared initializer can expose their default null values to constructors.
+pub(super) fn is_own_type_constant(owner: &str, field: &FieldInfo) -> bool {
+    field.access_flags.is_static()
+        && field.access_flags.is_final()
+        && field
+            .descriptor
+            .strip_prefix('L')
+            .and_then(|s| s.strip_suffix(';'))
+            == Some(owner)
+}
 
 /// Reason a static field or method was assigned to a target class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -421,6 +433,7 @@ pub fn analyze_static_affinity(
     let mut class_is_pure_static: HashSet<String> = HashSet::new();
     let mut class_is_applet_or_entry: HashSet<String> = HashSet::new();
     let mut declared_static_fields: HashSet<StaticFieldKey> = HashSet::new();
+    let mut own_type_constants: HashSet<StaticFieldKey> = HashSet::new();
     let mut declared_static_methods: HashSet<MethodKey> = HashSet::new();
 
     for cf in classes {
@@ -446,11 +459,11 @@ pub fn analyze_static_affinity(
         }
         for f in &cf.fields {
             if f.access_flags.is_static() {
-                declared_static_fields.insert((
-                    cf.this_class.clone(),
-                    f.name.clone(),
-                    f.descriptor.clone(),
-                ));
+                let key = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+                if is_own_type_constant(&cf.this_class, f) {
+                    own_type_constants.insert(key.clone());
+                }
+                declared_static_fields.insert(key);
             }
         }
         for m in &cf.methods {
@@ -781,7 +794,7 @@ pub fn analyze_static_affinity(
 
         // Apply Field Rules F1 & F3
         for fk in &declared_static_fields {
-            if locked_fields.contains(fk) {
+            if locked_fields.contains(fk) || own_type_constants.contains(fk) {
                 continue;
             }
             let Some(users) = field_users.get(fk) else {
@@ -882,7 +895,7 @@ pub fn analyze_static_affinity(
     }
 
     report.iterations = iterations;
-    report.locked_fields = locked_fields.len();
+    report.locked_fields = locked_fields.union(&own_type_constants).count();
     report.locked_methods = locked_methods.len();
 
     // 5. Graph-cluster unresolved shared foreign statics into cohesive `StaticGroup_*` classes
@@ -905,7 +918,9 @@ pub fn analyze_static_affinity(
         let host_zero = !locked_fields.contains(fk) && !initial_field_host_uses.contains(fk);
         if host_zero {
             report.foreign_host_fields += 1;
-            if &field_owner[fk] == &fk.0 {
+            // Host-use statistics detect scattering across the jar. A singleton may have
+            // only foreign readers while its initialization must still stay on its class.
+            if &field_owner[fk] == &fk.0 && !own_type_constants.contains(fk) {
                 report.unresolved_foreign_fields += 1;
                 unresolved_fields.push(fk.clone());
             }
@@ -1358,7 +1373,7 @@ pub fn apply_static_relocations(
     async_methods: &mut BTreeSet<MethodKey>,
     monitor_methods: &mut BTreeSet<MethodKey>,
     sync_methods: &mut BTreeSet<MethodKey>,
-    conditional_statics: &mut BTreeSet<MethodKey>,
+    conditional_bodies: &mut BTreeSet<MethodKey>,
     dead_fields: &HashSet<StaticFieldKey>,
     inlined_wrappers: &HashSet<MethodKey>,
 ) -> (usize, usize, usize) {
@@ -1389,6 +1404,11 @@ pub fn apply_static_relocations(
         .relocations
         .iter()
         .all(|r| r.rule == AffinityRule::MappedTarget);
+    let first_use = if mapped_only {
+        HashSet::new()
+    } else {
+        crate::initialization::first_use_owners(classes, lifted_by_class, hoisted_field_inits)
+    };
     let linked_rewrite = mapped_only.then(|| {
         let lifted: BTreeMap<String, (usize, &[IrMethod])> = classes
             .iter()
@@ -1519,7 +1539,11 @@ pub fn apply_static_relocations(
 
     let mut clinit_moves: Vec<&StaticRelocation> = Vec::new();
     for r in &report.relocations {
-        if r.src_owner == r.dst_owner || !class_idx.contains_key(&r.src_owner) {
+        if r.src_owner == r.dst_owner
+            || !class_idx.contains_key(&r.src_owner)
+            || first_use.contains(&r.src_owner)
+            || first_use.contains(&r.dst_owner)
+        {
             continue;
         }
         if r.is_method && r.name == "<clinit>" {
@@ -1919,8 +1943,8 @@ pub fn apply_static_relocations(
         if sync_methods.remove(&mk) {
             sync_methods.insert(new_mk.clone());
         }
-        if conditional_statics.remove(&mk) {
-            conditional_statics.insert(new_mk.clone());
+        if conditional_bodies.remove(&mk) {
+            conditional_bodies.insert(new_mk.clone());
         }
 
         method_remap.insert(mk, (r.dst_owner.clone(), new_obf_name));

@@ -2,16 +2,26 @@ import { expect, spyOn, test } from 'bun:test';
 import { BufferedReader } from '../src/java/io/BufferedReader';
 import { ByteArrayInputStream } from '../src/java/io/ByteArrayInputStream';
 import { ByteArrayOutputStream } from '../src/java/io/ByteArrayOutputStream';
+import { IOException } from '../src/java/io/IOException';
 import { StringReader } from '../src/java/io/StringReader';
+import { Class } from '../src/java/lang/Class';
+import { Float } from '../src/java/lang/Float';
+import { Integer } from '../src/java/lang/Integer';
+import { NegativeArraySizeException } from '../src/java/lang/NegativeArraySizeException';
+import { Array as ReflectArray } from '../src/java/lang/reflect/Array';
 import { ClassCastException } from '../src/java/lang/ClassCastException';
 import { IllegalArgumentException } from '../src/java/lang/IllegalArgumentException';
 import { IndexOutOfBoundsException } from '../src/java/lang/IndexOutOfBoundsException';
 import { InterruptedException } from '../src/java/lang/InterruptedException';
 import { NullPointerException } from '../src/java/lang/NullPointerException';
 import { NumberFormatException } from '../src/java/lang/NumberFormatException';
+import { ProcessBuilder } from '../src/java/lang/ProcessBuilder';
+import { SoftReference } from '../src/java/lang/ref/SoftReference';
 import { Thread } from '../src/java/lang/Thread';
+import { Throwable } from '../src/java/lang/Throwable';
 import { BigInteger } from '../src/java/math/BigInteger';
 import { URL as JavaURL } from '../src/java/net/URL';
+import { MalformedURLException } from '../src/java/net/MalformedURLException';
 import { MessageDigest } from '../src/java/security/MessageDigest';
 import { ECFieldF2m } from '../src/java/security/spec/ECFieldF2m';
 import { DecimalFormat } from '../src/java/text/DecimalFormat';
@@ -19,6 +29,9 @@ import { ParseException } from '../src/java/text/ParseException';
 import { SimpleDateFormat } from '../src/java/text/SimpleDateFormat';
 import { ArrayList } from '../src/java/util/ArrayList';
 import { BitSet } from '../src/java/util/BitSet';
+import { Calendar } from '../src/java/util/Calendar';
+import { Date as JavaDate } from '../src/java/util/Date';
+import { TimeZone } from '../src/java/util/TimeZone';
 import { Collections } from '../src/java/util/Collections';
 import { ConcurrentModificationException } from '../src/java/util/ConcurrentModificationException';
 import { ArrayBlockingQueue } from '../src/java/util/concurrent/ArrayBlockingQueue';
@@ -31,6 +44,38 @@ import { ThreadPoolExecutor } from '../src/java/util/concurrent/ThreadPoolExecut
 import { TimeUnit } from '../src/java/util/concurrent/TimeUnit';
 import { HttpsURLConnection } from '../src/javax/net/ssl/HttpsURLConnection';
 import { ThrowableOps, checkCast, checkCastInterface, checkCastString } from '../src/jvm';
+
+test('soft reference hits, eviction and trimming preserve access order and weak recovery', () => {
+    SoftReference.trimPinned(1);
+    const targets = Array.from({ length: 4096 }, () => ({}));
+    const refs = targets.map(target => new SoftReference(target));
+    const weakRead = spyOn(WeakRef.prototype, 'deref');
+    try {
+        // Reading the oldest reference protects it. Inserting one more evicts reference 1.
+        expect(refs[0].get()).toBe(targets[0]);
+        const extra = new SoftReference({});
+        expect(weakRead).not.toHaveBeenCalled();
+        expect(refs[1].get()).toBe(targets[1]);
+        expect(weakRead).toHaveBeenCalledTimes(1);
+
+        // Re-pinning reference 1 evicted reference 2. Simulate collection of unpinned targets.
+        weakRead.mockReturnValue(undefined);
+        expect(refs[2].get()).toBeNull();
+        expect(refs[1].get()).toBe(targets[1]);
+        expect(refs[0].get()).toBe(targets[0]);
+        extra.clear();
+        expect(extra.get()).toBeNull();
+
+        // 4095 entries remain. Drop the oldest 2047, starting with reference 3.
+        SoftReference.trimPinned();
+        expect(refs[2049].get()).toBeNull();
+        expect(refs[2050].get()).toBe(targets[2050]);
+        expect(refs[0].get()).toBe(targets[0]);
+    } finally {
+        weakRead.mockRestore();
+        SoftReference.trimPinned(1);
+    }
+});
 
 test('printStackTrace accepts native errors and calls the Java receiver for Java exceptions', () => {
     const lines: string[] = [];
@@ -89,6 +134,36 @@ test('byte streams copy on export, retain data after close and implement Java EO
     expect(() => input.read(copy, -1, 0)).toThrow(IndexOutOfBoundsException);
     output.reset();
     expect(output.size()).toBe(0);
+});
+
+test('byte array skips honor long bounds and the current mark', () => {
+    const input = new ByteArrayInputStream(Int8Array.of(0, 7, 8, 9), 1, 2);
+    expect(input.skip(-1n)).toBe(0n);
+    expect(input.skip(1n)).toBe(1n);
+    input.mark(0);
+    expect(input.skip(0x7fff_ffff_ffff_ffffn)).toBe(1n);
+    expect(input.read()).toBe(-1);
+    input.reset();
+    expect(input.read()).toBe(8);
+});
+
+test('component URL construction preserves explicit ports, IPv6 hosts, query and fragment', () => {
+    const url = new JavaURL('HTTP', '::1', 80, '/ms?m=x#part');
+    expect(url.toString()).toBe('http://[::1]:80/ms?m=x#part');
+    expect(url.getHost()).toBe('[::1]');
+    expect(new JavaURL('file', null, -1, '/cache').getHost()).toBeNull();
+    expect(() => new JavaURL('http', 'host', -2, '/')).toThrow(MalformedURLException);
+    expect(() => new JavaURL('http', 'host/path', 80, '/')).toThrow(MalformedURLException);
+});
+
+test('ProcessBuilder snapshots varargs and validates them before requesting a process', () => {
+    const command = ['tool'];
+    const builder = new ProcessBuilder(command);
+    command[0] = 'changed';
+    expect(() => builder.start()).toThrow('Cannot run program "tool"');
+    expect(() => new ProcessBuilder([]).start()).toThrow(IndexOutOfBoundsException);
+    expect(() => new ProcessBuilder([null]).start()).toThrow(NullPointerException);
+    expect(() => new ProcessBuilder(['a\0b']).start()).toThrow(IOException);
 });
 
 test('readers preserve UTF-16 units, line endings and marked positions', () => {
@@ -222,4 +297,76 @@ test('failed JVM casts are catchable as the Java class', () => {
     expect(() => checkCastInterface({}, Future)).toThrow(ClassCastException);
     expect(() => checkCastString(42)).toThrow(ClassCastException);
     expect(checkCastInterface(null, Future)).toBeNull();
+});
+
+test('Float.parseFloat rounds decimal and hexadecimal inputs directly to binary32', () => {
+    const bits = (s: string) => Float.floatToRawIntBits(Float.parseFloat(s)) >>> 0;
+    expect(bits('1.000000059604644775390625')).toBe(0x3f800000);
+    expect(bits('1.000000059604644775390625000000001')).toBe(0x3f800001);
+    expect(bits('1.000000178813934326171874999999999')).toBe(0x3f800001);
+    expect(bits(' 0x1.00000100000000000001p0F\t')).toBe(0x3f800001);
+    expect(bits('0x1p-150')).toBe(0);
+    expect(bits('0x1.000001p-150')).toBe(1);
+    expect(bits('-1e-100')).toBe(0x80000000);
+    expect(bits('340282356779733661637539395458142568447')).toBe(0x7f7fffff);
+    expect(bits('340282356779733661637539395458142568448')).toBe(0x7f800000);
+    expect(() => Float.parseFloat('3e')).toThrow(NumberFormatException);
+    expect(() => Float.parseFloat('1\nf')).toThrow(NumberFormatException);
+    expect(() => Float.parseFloat(null)).toThrow(NullPointerException);
+});
+
+test('Integer.decode applies radix prefixes, sign, bounds and the Integer cache', () => {
+    expect(Integer.decode('+#7f')).toBe(Integer.valueOf(127));
+    expect(Integer.decode('-0x80000000').intValue()).toBe(-2147483648);
+    expect(Integer.decode('010').intValue()).toBe(8);
+    expect(Integer.decode('１２').intValue()).toBe(12);
+    for (const bad of ['08', '42x', '#-1', '0x80000000', ' 2', '']) {
+        expect(() => Integer.decode(bad)).toThrow(NumberFormatException);
+    }
+    expect(() => Integer.parseInt(null)).toThrow(NumberFormatException);
+});
+
+test('reflection allocates JVM arrays and returns a new array of enum constants each time', () => {
+    expect(ReflectArray.newInstance(Integer.TYPE, 2)).toEqual(new Int32Array(2));
+    expect(ReflectArray.newInstance(Class.literal('[I'), 2)).toEqual([null, null]);
+    expect(() => ReflectArray.newInstance(Class.literal('void'), 1)).toThrow(IllegalArgumentException);
+    expect(() => ReflectArray.newInstance(Integer.TYPE, -1)).toThrow(NegativeArraySizeException);
+    expect(() => ReflectArray.newInstance(null, 1)).toThrow(NullPointerException);
+    expect(Integer.TYPE.getEnumConstants()).toBeNull();
+    const constants = [{}, {}];
+    Class.describe(null, 'test.Colour', {
+        isEnum: true,
+        methods: [['values', '()[Ltest/Colour;', () => constants, 9]],
+    });
+    const cls = Class.literal('test.Colour');
+    cls.getEnumConstants()!.pop();
+    expect(cls.getEnumConstants()).toEqual(constants);
+});
+
+test('changing Calendar zones preserves the instant across midnight and DST transitions', () => {
+    const instant = BigInt(Date.UTC(2024, 3, 30, 23, 30));
+    const calendar = Calendar.getInstance(TimeZone.getTimeZone('UTC'));
+    calendar.setTime(new JavaDate(instant));
+    expect(calendar.get(2)).toBe(3);
+    calendar.setTimeZone(TimeZone.getTimeZone('Europe/London'));
+    expect(calendar.get(2)).toBe(4);
+    expect(calendar.get(11)).toBe(0);
+    expect(calendar.getTime().getTime()).toBe(instant);
+    calendar.clear();
+    calendar.set(2024, 2, 31, 1, 30, 0);
+    expect(calendar.getTime().getTime()).toBe(BigInt(Date.UTC(2024, 2, 31, 1, 30)));
+    calendar.set(2024, 9, 27, 1, 30, 0);
+    expect(calendar.getTime().getTime()).toBe(BigInt(Date.UTC(2024, 9, 27, 1, 30)));
+    calendar.clear();
+    calendar.set(2024, 4, 1, 12, 0, 0);
+    calendar.setTimeZone(TimeZone.getTimeZone('GMT+05:30'));
+    expect(calendar.getTime().getTime()).toBe(BigInt(Date.UTC(2024, 4, 1, 6, 30)));
+});
+
+test('Throwable cause constructors initialize generated subclasses', () => {
+    const cause = new Throwable('broken');
+    const error = new Throwable();
+    error.$jdkInit(cause);
+    expect(error.getCause()).toBe(cause);
+    expect(error.getMessage()).toBe(cause.toString());
 });

@@ -1,3 +1,5 @@
+import { onNextBrowserTurn } from '../web/browser-turn';
+
 // Browser task/sleep scheduler using a reusable MessageChannel trampoline to avoid Chromium's 4 ms
 // nested setTimeout clamp and yield cleanly on zero-delay sleeps.
 let timerChannel: MessageChannel | undefined;
@@ -69,28 +71,17 @@ const SLICE_MS = 3;
 /** How long the browser may go without a turn: about one display frame, as java.awt.EventQueue allows. */
 const BROWSER_TURN_MS = 16;
 
-let turnProbe: MessageChannel | undefined;
 /** When the browser-turn probe was posted, or -1 when it has run (the browser has had a turn since). */
 let turnProbeAt = -1;
+
+function observedBrowserTurn(): void {
+    turnProbeAt = -1;
+}
 
 function armTurnProbe(now: number): void {
     if (turnProbeAt >= 0) return;
     turnProbeAt = now;
-    if (typeof MessageChannel === 'undefined') {
-        setTimeout(() => {
-            turnProbeAt = -1;
-        }, 0);
-        return;
-    }
-    if (turnProbe === undefined) {
-        turnProbe = new MessageChannel();
-        turnProbe.port1.onmessage = () => {
-            turnProbeAt = -1;
-        };
-        // Node and Bun: a listening port would otherwise keep the process alive.
-        (turnProbe.port1 as { unref?: () => void }).unref?.();
-    }
-    turnProbe.port2.postMessage(0);
+    onNextBrowserTurn(observedBrowserTurn);
 }
 
 /** Whether a sleeping fiber is due or the browser is owed a turn. */

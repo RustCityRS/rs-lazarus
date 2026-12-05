@@ -19,7 +19,8 @@ import { MouseWheelEvent } from './event/MouseWheelEvent';
 import type { MouseWheelListener } from './event/MouseWheelListener';
 import type { Font } from './Font';
 import { FontMetrics } from './FontMetrics';
-import { Graphics } from './Graphics';
+import type { Graphics } from './Graphics';
+import { Graphics2D } from './Graphics2D';
 import { Image } from './Image';
 import type { ImageObserver } from './image/ImageObserver';
 import type { ImageProducer } from './image/ImageProducer';
@@ -50,7 +51,7 @@ export class Component implements ImageObserver {
     private static readonly TREE_LOCK: object = {};
     protected $canvas: HTMLCanvasElement | null = null;
     protected $ctx: CanvasRenderingContext2D | null = null;
-    protected $graphics: Graphics = new Graphics(null);
+    protected $graphics: Graphics = new Graphics2D(null);
     // java.awt.Component.width:I
     protected compWidth = 0;
     private x = 0;
@@ -100,7 +101,7 @@ export class Component implements ImageObserver {
         this.compWidth = canvas.width | 0;
         this.compHeight = canvas.height | 0;
         this.$ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
-        this.$graphics = new Graphics(this.$ctx);
+        this.$graphics = new Graphics2D(this.$ctx);
 
         if (isPageCanvas(canvas)) {
             this.detachInput = attachPageInput(canvas, {
@@ -239,6 +240,11 @@ export class Component implements ImageObserver {
     // java.awt.Component.getParent()Ljava/awt/Container;
     getParent(): Container | null {
         return this.parent;
+    }
+
+    // java.awt.Component.getLocation()Ljava/awt/Point;
+    getLocation(): Point {
+        return new Point(this.x, this.y);
     }
 
     // java.awt.Component.getLocationOnScreen()Ljava/awt/Point;

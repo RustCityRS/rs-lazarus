@@ -44,6 +44,17 @@ export class File {
         return this.path === '/' || virtualDirs.has(this.path.replace(/\/+$/, ''));
     }
 
+    // java.io.File.isFile()Z
+    isFile(): boolean {
+        const path = this.path.replace(/\/+$/, '');
+        return fileMeta.has(path) || ephemeralFiles.has(path);
+    }
+
+    // java.io.File.canRead()Z
+    canRead(): boolean {
+        return this.isDirectory() || this.isFile();
+    }
+
     // java.io.File.listFiles()[Ljava/io/File;
     listFiles(): File[] | null {
         if (!this.isDirectory()) {

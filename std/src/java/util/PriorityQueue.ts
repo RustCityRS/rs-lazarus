@@ -14,7 +14,7 @@ export class PriorityQueue<T = unknown> extends AbstractQueue<T> {
     private version = 0;
 
     // java.util.PriorityQueue.<init>(ILjava/util/Comparator;)V
-    constructor(capacity = 11, private readonly comparator: Comparator | null = null) {
+    constructor(capacity = 11, private readonly comparator: Comparator<T> | null = null) {
         super();
         if (capacity < 1) {
             throw new IllegalArgumentException();

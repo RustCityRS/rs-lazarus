@@ -34,6 +34,7 @@ export class RenderReplay {
     private readonly displays = new Map<number, ReturnType<typeof transferredGlSurface>>();
     private readonly natives = renderOps.map(op => jagdxNative(op.owner, op.name, op.descriptor));
     private readonly arguments = renderOps.map(op => new Array(op.fields.length + 1).fill(null));
+    private readonly inlineCalls: Array<((start: number, size: number) => void) | undefined>;
     private scratch = 0n;
     private scratchSize = 0;
     private chunks: Uint8Array | null = null;
@@ -69,6 +70,41 @@ export class RenderReplay {
 
     /** Replays the page's jagdx calls against this worker's own native heap, COM peers and WebGPU device. */
     constructor(readonly ring: RenderRing, public reply: SharedArrayBuffer) {
+        this.inlineCalls = renderOps.map(op => this.inlineCall(op));
+    }
+
+    /** Decode common IDirect3DDevice9 binding, state and draw signatures directly from the FIFO. */
+    private inlineCall(op: RenderOp): ((start: number, size: number) => void) | undefined {
+        if (op.owner !== 'jagdx/IDirect3DDevice' || op === peerLightOp || !op.descriptor.endsWith(')I')) {
+            return undefined;
+        }
+        const call = this.natives[op.code - 4];
+        const words = this.ring.words;
+        const handle = (at: number): bigint => this.handles.get(words[at]) ?? 0n;
+        switch (op.fields.join('')) {
+            case 'JJ':
+                return at => call(null, handle(at), handle(at + 1));
+            case 'JIJ':
+                return at => call(null, handle(at), words[at + 1], handle(at + 2));
+            case 'JIJII':
+                return at => call(null, handle(at), words[at + 1], handle(at + 2), words[at + 3], words[at + 4]);
+            case 'JI[FI': {
+                // Both shader constant setters consume these aligned inline floats before advancing the FIFO.
+                const bytes = this.ring.bytes;
+                return (at, size) => {
+                    const values = new Float32Array(bytes.buffer, bytes.byteOffset + (at + 4) * 4, size / 4);
+                    call(null, handle(at), words[at + 1], values, words[at + 3]);
+                };
+            }
+            case 'JII':
+                return at => call(null, handle(at), words[at + 1], words[at + 2]);
+            case 'JIII':
+                return at => call(null, handle(at), words[at + 1], words[at + 2], words[at + 3]);
+            case 'JIIII':
+                return at => call(null, handle(at), words[at + 1], words[at + 2], words[at + 3], words[at + 4]);
+            case 'JIIIIII':
+                return at => call(null, handle(at), words[at + 1], words[at + 2], words[at + 3], words[at + 4], words[at + 5], words[at + 6]);
+        }
     }
 
     /** IDirect3D9::CreateDevice on the transferred drawable. Only a successfully realized device is exposed. */
@@ -124,6 +160,11 @@ export class RenderReplay {
     private invoke(op: RenderOp, at: number): void {
         const ring = this.ring, words = ring.words;
         const id = words[at + 2], size = words[at + 3], start = at + 4;
+        const inline = this.inlineCalls[op.code - 4];
+        if (inline !== undefined && !id && this.chunks === null) {
+            inline(start, size);
+            return;
+        }
         const args = this.arguments[op.code - 4];
         let payload: Uint8Array | undefined;
         if (size && !op.download) {

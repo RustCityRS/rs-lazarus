@@ -116,3 +116,7 @@ export class Long extends LangNumber implements Comparable<Long> {
 }
 
 markInterfaces(Long, 'java/lang/Comparable');
+Class.describe(Long, 'java.lang.Long', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

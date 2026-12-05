@@ -11,8 +11,9 @@
 // Supported: the preprocessor's #define (object-like), #undef and conditionals; main() with if/else, for,
 // while and do loops; the GLSL 1.10 built-in functions; uniform floats, vectors, ints, bools, matrices and
 // arrays of them; sampler2D/3D/Cube/2DRect uniforms; varyings of float and vector types; structs and global
-// variables (what HLSL-to-GLSL compilers emit). Not supported (a compile error the client falls back from):
-// user functions, function-like macros, texture lookups under fragment control flow
+// variables (what HLSL-to-GLSL compilers emit), and value functions with local declarations and a final return.
+// Not supported (a compile error the client falls back from): out parameters, function overloading,
+// function-like macros, texture lookups under fragment control flow
 // that depends on more than uniforms, gl_FragCoord and gl_FrontFacing.
 
 import type GlState from '../GlState';
@@ -275,12 +276,21 @@ interface Global {
     readonly init?: Expr;
 }
 
-/** A parsed shader: its globals and main(). */
+interface ValueFunction {
+    readonly name: string;
+    readonly type: string;
+    readonly parameters: readonly { name: string; type: string }[];
+    readonly locals: readonly Stmt[];
+    readonly result: Expr;
+}
+
+/** A parsed shader's module declarations and main(). */
 export interface GlslShader {
     readonly stage: ShaderStage;
     readonly globals: readonly Global[];
     /** Struct types, by their type name ('struct:<WGSL name>'). */
     readonly structs: ReadonlyMap<string, readonly { name: string; type: string }[]>;
+    readonly functions: readonly ValueFunction[];
     readonly main: readonly Stmt[];
 }
 
@@ -363,6 +373,7 @@ class Parser {
     shader(stage: ShaderStage): GlslShader {
         this.prefix = stage === ShaderStage.Vertex ? 'v' : 'f';
         const globals: Global[] = [];
+        const functions: ValueFunction[] = [];
         let main: Stmt[] | null = null;
         while (this.peek().kind !== TokenKind.End) {
             if (this.accept(';')) {
@@ -401,11 +412,12 @@ class Parser {
             }
             const type = this.type();
             const name = this.identifier();
-            if (this.peek().text === '(') {
-                if (name !== 'main' || type !== 'void') {
-                    throw new GlslError('user functions are not supported (' + name + ')');
+            if (this.accept('(')) {
+                if (name !== 'main') {
+                    functions.push(this.valueFunction(name, type));
+                    continue;
                 }
-                this.expect('(');
+                if (type !== 'void') throw new GlslError('main() must return void');
                 this.accept('void');
                 this.expect(')');
                 main = this.blockBody();
@@ -444,7 +456,38 @@ class Parser {
             throw new GlslError('no main()');
         }
         const structs = new Map([...this.structs.values()].map(s => [s.type, s.fields] as const));
-        return { stage, globals, structs, main };
+        return { stage, globals, structs, main, functions };
+    }
+
+    /** GLSL value functions used for colour lookup coordinates. Parameters and locals are read by value. */
+    private valueFunction(name: string, type: string): ValueFunction {
+        const parameters: { name: string; type: string }[] = [];
+        if (type === 'void') throw new GlslError('expected a value function: ' + name);
+        if (this.peek().text !== ')' && !this.accept('void')) {
+            do {
+                while (this.accept('const') || this.accept('in')) {
+                    // Both qualifiers allow reading the parameter by value.
+                }
+                const parameterType = this.type();
+                const parameter = this.identifier();
+                if (parameters.some(p => p.name === parameter)) throw new GlslError('duplicate parameter ' + parameter);
+                parameters.push({ name: parameter, type: parameterType });
+            } while (this.accept(','));
+        }
+        this.expect(')');
+        this.expect('{');
+        const locals: Stmt[] = [];
+        while (!this.accept('return')) {
+            const local = this.statement();
+            if (local.kind !== StatementKind.Declaration || local.names.some(d => d.init === undefined)) {
+                throw new GlslError('expected an initialized local or a final return in ' + name);
+            }
+            locals.push(local);
+        }
+        const result = this.expression();
+        this.expect(';');
+        this.expect('}');
+        return { name, type, parameters, locals, result };
     }
 
     private blockBody(): Stmt[] {
@@ -801,6 +844,9 @@ class Generator {
     /** Depth of control flow whose condition is not uniform (WGSL samples textures only under uniform flow). */
     private controlDepth = 0;
     private readonly helpers = new Set<string>();
+    private readonly stageFunctions = new Map<string, ValueFunction>();
+    private functionCode = '';
+    private inValueFunction = false;
     private usesSink = false;
 
     constructor(
@@ -812,7 +858,8 @@ class Generator {
         /** Each stage's plain globals, by name: their type. */
         private readonly privates: ReadonlyMap<ShaderStage, ReadonlyMap<string, string>>,
         /** Struct types: their fields. */
-        private readonly structs: ReadonlyMap<string, readonly { name: string; type: string }[]>
+        private readonly structs: ReadonlyMap<string, readonly { name: string; type: string }[]>,
+        private readonly immediate: boolean
     ) {
         this.nextRegister = firstRegister;
     }
@@ -822,7 +869,7 @@ class Generator {
         if (this.helpers.has('mod')) {
             code += 'fn glslModF(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }\n';
         }
-        return code;
+        return code + this.functionCode;
     }
 
     packFunction(): ((s: GlState, out: Float32Array) => void) | undefined {
@@ -864,6 +911,12 @@ class Generator {
 
     generate(shader: GlslShader): string {
         this.stage = shader.stage;
+        this.stageFunctions.clear();
+        for (const fn of shader.functions) {
+            if (this.stageFunctions.has(fn.name)) throw new GlslError('overloaded function ' + fn.name);
+            this.functionCode += this.generateFunction(fn);
+            this.stageFunctions.set(fn.name, fn);
+        }
         this.scopes = [new Map()];
         this.usesSink = false;
         // HLSL-to-GLSL compilers end main() with a return.
@@ -877,6 +930,27 @@ class Generator {
         }
         const body = main.map(s => this.statement(s)).join('');
         return (this.usesSink ? 'var glslSink = vec4f(0.0);\n' : '') + body;
+    }
+
+    /** GLSL function arguments and local names are independent of main and of the other shader stage. */
+    private generateFunction(fn: ValueFunction): string {
+        const scope = new Map<string, string>();
+        const parameters = fn.parameters.map((p, i) => {
+            const parameter = 'arg' + i;
+            scope.set(p.name, parameter + '\u0000' + p.type + '\u0000c');
+            return parameter + ': ' + wgslType(p.type);
+        });
+        this.scopes = [scope];
+        this.inValueFunction = true;
+        const locals = fn.locals.map(s => this.statement(s)).join('');
+        const result = this.convert(this.expr(fn.result), fn.type);
+        this.inValueFunction = false;
+        return 'fn ' + this.functionName(fn.name) + '(' + parameters.join(', ') + ') -> ' + wgslType(fn.type)
+            + ' {\n' + locals + 'return ' + result.code + ';\n}\n';
+    }
+
+    private functionName(name: string): string {
+        return (this.stage === ShaderStage.Vertex ? 'glv_' : 'glf_') + name;
     }
 
     private statement(s: Stmt): string {
@@ -1043,6 +1117,9 @@ class Generator {
         if (local !== null) {
             return local;
         }
+        if (this.inValueFunction && !this.constants.has(name)) {
+            throw new GlslError('value function references nonlocal ' + name);
+        }
         const global = this.privates.get(this.stage)?.get(name);
         if (global !== undefined) {
             return { code: 'gp' + (this.stage === ShaderStage.Vertex ? 'v' : 'f') + '_' + name, type: global, lvalue: true };
@@ -1098,6 +1175,10 @@ class Generator {
     }
 
     private builtin(name: string): Value {
+        if (this.immediate && name !== 'gl_TexCoord' && name !== 'gl_Color' && name !== 'gl_FragColor' && name !== 'gl_FragData') {
+            throw new GlslError('unsupported immediate fragment input ' + name);
+        }
+        if (this.inValueFunction) throw new GlslError('value function references built-in state ' + name);
         const vertex = this.stage === ShaderStage.Vertex;
         switch (name) {
             case 'gl_Vertex':
@@ -1395,6 +1476,13 @@ class Generator {
             if (marker === 3) {
                 return { code: 'outColor', type: 'vec4', lvalue: true };
             }
+            if (this.immediate) {
+                if (constant > 1) {
+                    throw new GlslError('immediate texture coordinate set beyond 1');
+                }
+                // The fixed-function vertex supplies s, t and r after its texture matrix.
+                return { code: 'vec4f(v.uv' + constant + ', v.uvR.' + 'xy'[constant] + ', 1.0)', type: 'vec4' };
+            }
             return this.stage === ShaderStage.Vertex ? { code: 'oT' + constant, type: 'vec4', lvalue: true } : { code: 'v.t' + constant, type: 'vec4' };
         }
         if (type === 'mat4[]' && marker === 4) {
@@ -1429,6 +1517,12 @@ class Generator {
 
     private call(name: string, args: Value[]): Value {
         const n = args.length;
+        const helper = this.stageFunctions.get(name);
+        if (helper !== undefined) {
+            if (n !== helper.parameters.length) throw new GlslError('wrong argument count for ' + name);
+            const values = args.map((arg, i) => this.convert(arg, helper.parameters[i].type).code);
+            return { code: this.functionName(name) + '(' + values.join(', ') + ')', type: helper.type };
+        }
         // Constructors.
         if (TYPES.has(name) && !name.startsWith('sampler') && name !== 'void') {
             return this.construct(name, args);
@@ -1624,7 +1718,7 @@ class Generator {
         } else {
             call = 'textureSample(' + texture + ', ' + samplerName + ', ' + coord + ')';
         }
-        return { code: '\u000eC' + sampler + '\u000f(' + call + ')', type: 'vec4' };
+        return { code: this.immediate ? call : '\u000eC' + sampler + '\u000f(' + call + ')', type: 'vec4' };
     }
 }
 
@@ -1636,6 +1730,8 @@ function literal(x: number): string {
 
 /** A vertex and fragment shader linked: its uniforms, and its WGSL for any assignment of sampler units. */
 export class GlslLinked {
+    readonly immediate: boolean;
+    readonly uniformRegisterCount: number;
     readonly uniforms: GlslUniform[] = [];
     private readonly locations: GlslUniform[] = [];
     private readonly activeSamplers: Set<string>;
@@ -1652,8 +1748,9 @@ export class GlslLinked {
     private readonly attributeSlots = new Map<number, number>();
 
     // OpenGL 2.1 LinkProgram assigns consecutive generic indices to each active matrix attribute.
-    constructor(vertex: GlslShader, fragment: GlslShader | null, bindings: ReadonlyMap<string, number> = new Map()) {
-        const attributeTypes = new Map(vertex.globals.filter(g => g.qualifier === StorageQualifier.Attribute).map(g => [g.name, g.type]));
+    constructor(vertex: GlslShader | null, fragment: GlslShader | null, bindings: ReadonlyMap<string, number> = new Map()) {
+        this.immediate = vertex === null;
+        const attributeTypes = new Map(vertex?.globals.filter(g => g.qualifier === StorageQualifier.Attribute).map(g => [g.name, g.type]));
         const uniformMap = new Map<string, GlslUniform>();
         const varyings = new Map<string, string>();
         const constants = new Map<string, string>();
@@ -1662,7 +1759,10 @@ export class GlslLinked {
         const privates = new Map<ShaderStage, Map<string, string>>();
         const structs = new Map<string, readonly { name: string; type: string }[]>();
         let moduleScope = '';
-        for (const shader of fragment === null ? [vertex] : [vertex, fragment]) {
+        for (const shader of [vertex, fragment]) {
+            if (shader === null) {
+                continue;
+            }
             for (const [type, fields] of shader.structs) {
                 structs.set(type, fields);
                 moduleScope += 'struct ' + wgslType(type) + ' {\n' + fields.map(f => '    f_' + f.name + ': ' + wgslType(f.type) + ',\n').join('') + '}\n';
@@ -1683,7 +1783,7 @@ export class GlslLinked {
                         }
                         continue;
                     }
-                    const count = SAMPLER_DIMENSION[g.type] !== undefined ? 0 : (isMatrix(g.type) ? Number(g.type[3]) : 1) * (g.size ?? 1);
+                    const count = SAMPLER_DIMENSION[g.type] !== undefined && !this.immediate ? 0 : (isMatrix(g.type) ? Number(g.type[3]) : 1) * (g.size ?? 1);
                     if (g.type === 'sampler1D') {
                         throw new GlslError('sampler1D is not supported');
                     }
@@ -1696,6 +1796,9 @@ export class GlslLinked {
                         this.locations.push({ ...uniform, register: uniform.register + i * stride, size: uniform.size - i });
                     }
                 } else if (g.qualifier === StorageQualifier.Varying) {
+                    if (this.immediate) {
+                        throw new GlslError('no vertex shader supplies varying ' + g.name);
+                    }
                     if (size(g.type) === 0 || scalar(g.type) !== 'float' || g.size !== undefined) {
                         throw new GlslError('varying ' + g.name + ' of type ' + g.type);
                     }
@@ -1718,7 +1821,8 @@ export class GlslLinked {
         if (varyings.size > 5) {
             throw new GlslError('more than 5 varyings');
         }
-        const generator = new Generator(uniformMap, attributeTypes, varyings, constants, register, privates, structs);
+        this.uniformRegisterCount = register;
+        const generator = new Generator(uniformMap, attributeTypes, varyings, constants, register, privates, structs, this.immediate);
         let globals = moduleScope;
         for (const c of constantDecls) {
             if (c.init === undefined || c.size !== undefined) {
@@ -1726,7 +1830,7 @@ export class GlslLinked {
             }
             globals += 'const g_' + c.name + ': ' + wgslType(c.type) + ' = ' + generator.convert(generator.expr(c.init), c.type).code + ';\n';
         }
-        this.vertexBody = generator.generate(vertex);
+        this.vertexBody = vertex === null ? '' : generator.generate(vertex);
         this.fragmentBody = fragment === null ? null : generator.generate(fragment);
         this.globalsCode = globals + generator.helperCode();
         // OpenGL 2.1 active uniforms: only samplers referenced by the linked code occupy texture units.

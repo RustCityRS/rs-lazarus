@@ -40,6 +40,12 @@ export class Unsafe {
         scalarView(at, 4).setInt32(at, value, true);
     }
 
+    // sun.misc.Unsafe.getInt(J)I
+    getInt(address: bigint | number): number {
+        const at = typeof address === 'number' ? address : Number(address);
+        return scalarView(at, 4).getInt32(at, true);
+    }
+
     // sun.misc.Unsafe.putFloat(JF)V
     putFloat(address: bigint | number, value: number): void {
         const at = typeof address === 'number' ? address : Number(address);

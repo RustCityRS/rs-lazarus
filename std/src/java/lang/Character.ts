@@ -126,3 +126,7 @@ export class Character implements Comparable<Character> {
 }
 
 markInterfaces(Character, 'java/lang/Comparable');
+Class.describe(Character, 'java.lang.Character', {
+    superName: 'java.lang.Object',
+    interfaces: ['java.io.Serializable', 'java.lang.Comparable'],
+});

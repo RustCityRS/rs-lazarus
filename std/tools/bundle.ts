@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { minify } from 'terser';
 import { clientPropertyMangling } from './bundleProperties';
@@ -113,11 +113,16 @@ if (production) {
     const mapSources: string[] = mapText ? (JSON.parse(mapText).sources ?? []) : [];
     const entryDir = dirname(entrypoint);
     const resolvedSources = mapSources.map((s) => resolve(entryDir, s));
+    // A discarded getstatic can still initialize its Java class through a property getter.
+    // Bun removes the initialization runtime when the client has no lazy classes.
+    const hasClassInitializers = !mapSources.length || mapSources.some(path =>
+        basename(path) === 'class-initialization.ts' && basename(dirname(path)) === 'jvm'
+    );
 
     const compressed = await minify(source, {
         format: { ascii_only: true },
         toplevel: true,
-        compress: { ecma: 2020 },
+        compress: { ecma: 2020, pure_getters: hasClassInitializers ? false : 'strict' },
         mangle: {
             nth_identifier,
             properties: clientPropertyMangling(clientDir, 'src/boot.ts', resolvedSources),

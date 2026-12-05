@@ -1,5 +1,6 @@
 import { checkCast, markInterfaces, requireNonNull } from '../../jvm';
 import { Class } from './Class';
+import { Character } from './Character';
 import type { Comparable } from './Comparable';
 import { Number as LangNumber } from './Number';
 import { NumberFormatException } from './NumberFormatException';
@@ -92,15 +93,55 @@ export class Integer extends LangNumber implements Comparable<Integer> {
         return (i | 0).toString(r);
     }
 
+    // java.lang.Integer.decode(Ljava/lang/String;)Ljava/lang/Integer;
+    static decode(text: string | null): Integer {
+        const value = requireNonNull(text);
+        const negative = value[0] === '-';
+        let index = negative || value[0] === '+' ? 1 : 0;
+        let radix = 10;
+        if (value.startsWith('0x', index) || value.startsWith('0X', index)) {
+            radix = 16;
+            index += 2;
+        } else if (value[index] === '#') {
+            radix = 16;
+            index++;
+        } else if (value[index] === '0' && value.length > index + 1) {
+            radix = 8;
+            index++;
+        }
+        return Integer.valueOf(Integer.parseDigits(value, index, negative, radix));
+    }
+
+    // java.lang.Integer.parseInt(Ljava/lang/String;)I
     // java.lang.Integer.parseInt(Ljava/lang/String;I)I
     static parseInt(s: string | null, radix = 10): number {
-        const str = requireNonNull(s).trim();
-        const parsed = globalThis.Number.parseInt(str, radix | 0);
-        if (globalThis.Number.isNaN(parsed)) {
-            throw new NumberFormatException(str);
+        if (s === null || radix < 2 || radix > 36) {
+            throw new NumberFormatException(s);
         }
-        return parsed | 0;
+        const negative = s[0] === '-';
+        return Integer.parseDigits(s, negative || s[0] === '+' ? 1 : 0, negative, radix);
+    }
+
+    // Parses the signed magnitude of java.lang.Integer.parseInt and decode.
+    private static parseDigits(text: string, start: number, negative: boolean, radix: number): number {
+        if (start === text.length) {
+            throw new NumberFormatException(text);
+        }
+        const limit = negative ? 2147483648 : Integer.MAX_VALUE;
+        let value = 0;
+        for (let i = start; i < text.length; i++) {
+            const digit = Character.digit(text.charCodeAt(i), radix);
+            value = value * radix + digit;
+            if (digit < 0 || value > limit) {
+                throw new NumberFormatException(text);
+            }
+        }
+        return (negative ? -value : value) | 0;
     }
 }
 
 markInterfaces(Integer, 'java/lang/Comparable');
+Class.describe(Integer, 'java.lang.Integer', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

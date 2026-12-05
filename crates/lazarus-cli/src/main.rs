@@ -539,6 +539,25 @@ fn repository_mapping_path(path: &Path) -> Option<String> {
     (at + 1 < parts.len()).then(|| parts[at..].join("/"))
 }
 
+/// Add loose classpath entries from a revision's resource/ directory under their JAR names.
+fn read_resource_directory(
+    dir: &Path,
+    prefix: &str,
+    resources: &mut std::collections::BTreeMap<String, Vec<u8>>,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if kind.is_dir() {
+            read_resource_directory(&entry.path(), &format!("{name}/"), resources)?;
+        } else if kind.is_file() {
+            resources.insert(name, std::fs::read(entry.path())?);
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_decompile(
     input: PathBuf,
@@ -624,6 +643,13 @@ fn run_decompile(
                 Ok(entries) => resources.extend(entries),
                 Err(err) => { eprintln!("error reading resources in {}: {err}", path.display()); return ExitCode::FAILURE; }
             }
+        }
+    }
+    let resource_dir = input.with_file_name("resource");
+    if resource_dir.is_dir() {
+        if let Err(err) = read_resource_directory(&resource_dir, "", &mut resources) {
+            eprintln!("error reading {}: {err}", resource_dir.display());
+            return ExitCode::FAILURE;
         }
     }
     let options = EmitOptions {

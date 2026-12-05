@@ -73,7 +73,10 @@ test('a caller waits for its child to acquire and release a contended JVM monito
     const lock = {};
     const events: string[] = [];
     function* child() {
-        yield* suspendOn(ObjectOps.monitorEnter(lock, waiter));
+        const wait = ObjectOps.enterMonitor(lock, waiter);
+        if (wait) {
+            yield* suspendOn(wait);
+        }
         try {
             expect(ObjectOps.fiber()).toBe(waiter);
             events.push('acquired');
@@ -86,12 +89,16 @@ test('a caller waits for its child to acquire and release a contended JVM monito
         events.push('returned');
     }
     try {
-        await ObjectOps.monitorEnter(lock, holder);
+        expect(ObjectOps.enterMonitor(lock, holder)).toBeUndefined();
+        expect(ObjectOps.enterMonitor(lock, holder)).toBeUndefined();
         ObjectOps.setFiber(waiter);
         const result = runWithSuspension(parent());
         expect(result).toBeInstanceOf(Promise);
         expect(events).toEqual([]);
         ObjectOps.setFiber(holder);
+        ObjectOps.monitorExit(lock, holder);
+        await Promise.resolve();
+        expect(events).toEqual([]);
         ObjectOps.monitorExit(lock, holder);
         await result;
         expect(events).toEqual(['acquired', 'returned']);

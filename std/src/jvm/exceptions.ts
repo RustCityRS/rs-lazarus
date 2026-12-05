@@ -25,12 +25,17 @@ export function isJavaRuntimeException(error: unknown): error is RuntimeExceptio
     );
 }
 
-export function checkCast<T>(value: unknown, ctor: abstract new (...args: never[]) => T): T | null {
+// JVM checkcast tests the class prototype, including classes with a protected constructor.
+export function checkCast<T>(value: unknown, ctor: {
+    readonly prototype: T;
+    readonly name: unknown;
+    [Symbol.hasInstance](value: unknown): boolean;
+}): T | null {
     if (value === null || value === undefined) return null;
     if (!(value instanceof ctor)) {
         throw new ClassCastException(`cannot cast to ${ctor.name}`);
     }
-    return value;
+    return value as T;
 }
 
 export function checkCastString(value: unknown): string | null {

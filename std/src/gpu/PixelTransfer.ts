@@ -14,13 +14,13 @@ const transferParamsI32 = new Int32Array(transferParamsF32.buffer, 16, 8);
 const transferParamsBytes = new Uint8Array(transferParamsF32.buffer);
 const transferRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
-function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat, hasDepth: boolean): GPURenderPipeline {
+function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat, hasDepth: boolean, alphaToCoverage: boolean, preserveAlpha: boolean): GPURenderPipeline {
     let cache = pipelines.get(gpu);
     if (cache === undefined) {
         cache = new Map();
         pipelines.set(gpu, cache);
     }
-    const key = samples + (format === COLOR_FORMAT ? 0 : 8) + (hasDepth ? 0 : 16);
+    const key = samples + (format === COLOR_FORMAT ? 0 : 8) + (hasDepth ? 0 : 16) + (alphaToCoverage ? 32 : 0) + (preserveAlpha ? 64 : 0);
     let result = cache.get(key);
     if (result === undefined) {
         const shader = gpu.device.createShaderModule({ label: 'gl-pixel-transfer', code: pixelTransferWgsl });
@@ -28,10 +28,10 @@ function pipeline(gpu: GpuDevice, samples: number, format: GPUTextureFormat, has
             label: 'gl-pixel-transfer-' + samples,
             layout: 'auto',
             vertex: { module: shader, entryPoint: 'vs' },
-            fragment: { module: shader, entryPoint: 'fs', targets: [{ format }] },
+            fragment: { module: shader, entryPoint: 'fs', targets: [{ format, writeMask: preserveAlpha ? 7 : 15 }] },
             primitive: { topology: 'triangle-list' },
             depthStencil: hasDepth ? { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: 'always' } : undefined,
-            multisample: { count: samples }
+            multisample: { count: samples, alphaToCoverageEnabled: alphaToCoverage }
         });
         cache.set(key, result);
     }
@@ -93,10 +93,13 @@ export function transferPixels(state: GlState, targets: SurfaceTargets, source: 
     transferParamsI32[4] = targets.height;
     transferParamsI32[5] = source.height;
     transferParamsI32[6] = fromFramebuffer ? 1 : 0;
-    transferParamsI32[7] = opaque ? 1 : 0;
+    const alphaToCoverage = state.alphaToCoverageEnabled(targets.sampleCount);
+    // Client pixel data supplies coverage even when the destination has no alpha channel.
+    const preserveAlpha = alphaToCoverage && opaque && !fromFramebuffer;
+    transferParamsI32[7] = opaque && !preserveAlpha ? 1 : 0;
     const gpu = targets.gpu;
     const slot = gpu.uniform(transferParamsBytes);
-    const pipe = pipeline(gpu, targets.sampleCount, targets.format, targets.hasDepth);
+    const pipe = pipeline(gpu, targets.sampleCount, targets.format, targets.hasDepth, alphaToCoverage, preserveAlpha);
     const group = gpu.device.createBindGroup({
         layout: pipe.getBindGroupLayout(0),
         entries: [

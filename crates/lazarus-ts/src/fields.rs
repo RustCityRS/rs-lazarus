@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use lazarus_cfg::{StructuredStmt, structure_method};
-use lazarus_classfile::{ClassFile, MemberRef};
+use lazarus_classfile::{AccessFlags, ClassFile, MemberRef};
 use lazarus_ir::{InvokeKind, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator};
 
 mod fresh;
@@ -18,8 +18,8 @@ pub type FieldKey = (String, String, String);
 
 #[derive(Default)]
 pub struct FieldFacts {
-    /// Fields written only by their declaration or, for an instance field, by the constructor of
-    /// the class declaring it.
+    /// Fields the generated client can declare readonly. JNI and reflection write through
+    /// JVM metadata, independently of this TypeScript-only qualifier.
     pub readonly: HashSet<FieldKey>,
     /// Instance fields the constructor assigns before anything could read them, so their
     /// default value is never seen.
@@ -76,10 +76,8 @@ impl Declared {
 
 /// `native_ctor` maps a class to the descriptor of the `<init>` emitted as its TypeScript
 /// `constructor`, and `optional_ctor` holds the classes whose constructor body may not run (it
-/// runs only when its optional argument is passed). Fields can also be written behind the
-/// program's back: any field of a class in `jni` by its native code, and a static field of a
-/// class in `reflected` by reflection (the reflection checks' `Field.setInt(null, v)`; nothing
-/// sets a client object's field reflectively), so those are never `readonly`.
+/// runs only when its optional argument is passed). JNI can write fields after construction,
+/// even where the declaring constructor supplies their first observable value.
 pub fn find_field_facts(
     classes: &[ClassFile],
     lifted_by_class: &[Vec<IrMethod>],
@@ -204,8 +202,9 @@ pub fn find_field_facts(
     }
     let constructors = fresh::FreshConstructors::new(classes, lifted_by_class);
     for (cf, irs) in classes.iter().zip(lifted_by_class) {
+        let native_visible = jni.contains(&cf.this_class);
         if cf.access_flags.is_interface()
-            || jni.contains(&cf.this_class)
+            || (native_visible && reflected.contains(&cf.this_class))
             || optional_ctor.contains(&cf.this_class)
             || may_finalize.contains(&cf.this_class)
         {
@@ -224,14 +223,21 @@ pub fn find_field_facts(
             .fields
             .iter()
             .filter(|f| !f.access_flags.is_static())
+            .filter(|f| !native_visible || !f.access_flags.has(AccessFlags::VOLATILE_OR_BRIDGE))
             .map(|f| (cf.this_class.clone(), f.name.clone(), f.descriptor.clone()))
             .collect();
         if own.is_empty() {
             continue;
         }
-        facts
-            .ctor_assigned
-            .extend(assigned_first(ir, &own, &declared, &constructors));
+        let assigned = assigned_first(ir, &own, &declared, &constructors);
+        if native_visible {
+            // Only an explicit Java constructor store qualifies a native-visible field
+            // for readonly. A field populated entirely by JNI keeps its writable declaration.
+            facts
+                .readonly
+                .extend(assigned.iter().filter(|k| !written.contains(*k)).cloned());
+        }
+        facts.ctor_assigned.extend(assigned);
     }
     facts
 }

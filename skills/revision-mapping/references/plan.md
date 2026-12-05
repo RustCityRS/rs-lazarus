@@ -114,7 +114,7 @@ Once names exist, run both checks for every revision. Follow the [async audit](a
 
 1. Run `check.py ... --async-report` and use `seedblame.py` to find the blocking operations that
    affect the most callers. For each, establish whether the browser must wait or a `sync` row is safe.
-2. Review the report's frequently called static methods for `maybe_async`. Trace a path that
+2. Review frequently called static and independent instance methods for `maybe_async`. Trace a path that
    finishes immediately and one that genuinely waits. Include matched methods and new candidates
    in the target's interface traversal, script dispatch or other hot paths.
 3. Verify the retained rows in the generated client. Report the async count, where the draw path

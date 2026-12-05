@@ -179,3 +179,125 @@ fn copying_live_entries_to_an_untracked_array_invalidates_the_map() {
         None
     );
 }
+
+#[test]
+fn returning_a_map_value_iterator_does_not_expose_the_map_for_writes() {
+    let mut holder = class(
+        "Holder",
+        OBJECT,
+        &[("map", "Ljava/util/Map;", true)],
+        &[
+            ("iterator", iterators::FACTORY, false),
+            ("init", "()V", true),
+        ],
+    );
+    holder.interfaces.push("java/lang/Iterable".into());
+    let classes = [
+        holder,
+        class("Key", OBJECT, &[], &[]),
+        class("Value", OBJECT, &[], &[]),
+    ];
+    let internal = classes.iter().map(|c| c.this_class.clone()).collect();
+    let collection = "java/util/Collection";
+    for (view, owner, expose_alias) in [
+        ("values", collection, false),
+        ("values", collection, true),
+        ("entrySet", SET, false),
+    ] {
+        let cursor = read(
+            read(field("map", MAP), MAP, view, owner),
+            owner,
+            "iterator",
+            ITERATOR,
+        );
+        let mut factory = method(
+            "Holder",
+            "iterator",
+            iterators::FACTORY,
+            false,
+            vec![],
+            Some(cursor),
+        );
+        let mut values = factory.blocks[0].clone();
+        values.id = 2;
+        let mut empty = values.clone();
+        empty.id = 1;
+        factory.blocks[0].terminator = IrTerminator::CondBranch {
+            cond: IrCondition::IsNull {
+                is_null: true,
+                expr: field("map", MAP),
+            },
+            true_target: empty.id,
+            false_target: values.id,
+        };
+        let list = "java/util/List";
+        let empty_list = IrExpr::Invoke {
+            kind: InvokeKind::Static,
+            receiver: None,
+            args: vec![],
+            method: member("java/util/Collections", "emptyList", "()Ljava/util/List;"),
+            ret_ty: r(list),
+        };
+        empty.terminator = IrTerminator::Return(Some(read(empty_list, list, "iterator", ITERATOR)));
+        factory.blocks.extend([empty, values]);
+        let mut setup = vec![
+            save(
+                "map",
+                MAP,
+                IrExpr::NewExternal {
+                    class: "java/util/HashMap".into(),
+                    ctor_desc: "()V".into(),
+                    args: vec![],
+                },
+            ),
+            call(
+                field("map", MAP),
+                MAP,
+                "put",
+                "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                vec![new("Key", "()V", vec![]), new("Value", "()V", vec![])],
+            ),
+        ];
+        if expose_alias {
+            setup.push(IrStmt::Expr(IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                args: vec![field("map", MAP)],
+                method: member("External", "keep", "(Ljava/lang/Object;)V"),
+                ret_ty: IrType::Void,
+            }));
+        }
+        let methods = [
+            vec![factory, method("Holder", "init", "()V", true, setup, None)],
+            vec![],
+            vec![],
+        ];
+        let g = find_generics(
+            &classes,
+            &methods,
+            &internal,
+            &BTreeSet::new(),
+            &HashMap::new(),
+            &BTreeSet::new(),
+        );
+        if view == "values" && !expose_alias {
+            assert_eq!(
+                g.field_arg("Holder", "map", "Ljava/util/Map;"),
+                Some(&Arg::Map {
+                    key: Some(Box::new(Arg::Class("Key".into()))),
+                    value: Some(Box::new(Arg::Class("Value".into()))),
+                })
+            );
+            assert_eq!(
+                g.iterator_interface_arg("Holder", "java/lang/Iterable"),
+                Some(&Arg::Class("Value".into()))
+            );
+        } else {
+            assert_eq!(g.field_arg("Holder", "map", "Ljava/util/Map;"), None);
+            assert_eq!(
+                g.iterator_interface_arg("Holder", "java/lang/Iterable"),
+                None
+            );
+        }
+    }
+}

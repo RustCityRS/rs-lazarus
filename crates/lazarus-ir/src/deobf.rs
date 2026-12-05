@@ -4659,6 +4659,7 @@ pub fn find_unused_dummy_params(
     lifted_by_class: &[Vec<IrMethod>],
     hierarchy: &ClassHierarchy,
     excluded_methods: &BTreeSet<MethodKey>,
+    can_initialize: &BTreeSet<String>,
 ) -> DroppedParamsMap {
     let all_methods: Vec<IrMethod> = lifted_by_class
         .iter()
@@ -4700,13 +4701,6 @@ pub fn find_unused_dummy_params(
         }
     }
 
-    // Collect classes that define a `<clinit>` so we know which `GetStatic` args are side-effect-free
-    let classes_with_clinit: HashSet<&str> = classes
-        .iter()
-        .filter(|cf| cf.methods.iter().any(|m| m.name == "<clinit>"))
-        .map(|cf| cf.this_class.as_str())
-        .collect();
-
     // Collect per-family call counts and whether each arg index is side-effect-free at ALL call sites
     let mut family_call_count: Vec<usize> = vec![0; families.family_members.len()];
     let mut family_arg_impure: Vec<HashSet<usize>> =
@@ -4732,7 +4726,7 @@ pub fn find_unused_dummy_params(
                 family_call_count[fid] += 1;
                 for (i, arg) in args.iter().enumerate() {
                     if !crate::temps::can_discard(arg, hierarchy, |owner| {
-                        owner != m.class_name && classes_with_clinit.contains(owner)
+                        owner != m.class_name && can_initialize.contains(owner)
                     }) {
                         family_arg_impure[fid].insert(i);
                     }
@@ -9081,14 +9075,12 @@ fn fold_array_stores(def: &mut IrStmt, following: &[IrStmt]) -> usize {
 /// redundant assignments from the method bodies.
 ///
 /// `native_ctors` lists `(obf_class, ctor_desc)` pairs that will be emitted as native TypeScript
-/// `constructor(...)` overloads, and `val_import_graph` maps each internal class to the internal
-/// classes it imports as runtime values so static `new Foo(...)` hoisting never introduces an
-/// ES-module circular-import TDZ error.
+/// `constructor(...)` overloads. Leave cross-class static construction in `<clinit>` for the
+/// emitter's dependency analysis: running a constructor can require further class definitions.
 pub fn hoist_field_initializers(
     classes: &[ClassFile],
     lifted_by_class: &mut [Vec<IrMethod>],
     native_ctors: &HashSet<(String, String)>,
-    val_import_graph: &HashMap<String, HashSet<String>>,
 ) -> HashMap<StaticFieldKey, IrExpr> {
     let mut hoisted: HashMap<StaticFieldKey, IrExpr> = HashMap::new();
     let quiet_ctors = find_quiet_constructors(classes, lifted_by_class);
@@ -9104,14 +9096,7 @@ pub fn hoist_field_initializers(
             for (idx, st) in b0.stmts.iter().enumerate() {
                 match st {
                     IrStmt::PutStatic { field, value }
-                        if field.owner == cf.this_class
-                            && expr_is_hoistable_field_init(
-                                value,
-                                &cf.this_class,
-                                true,
-                                native_ctors,
-                                val_import_graph,
-                            ) =>
+                        if field.owner == cf.this_class && expr_is_hoistable_field_init(value) =>
                     {
                         let key = (
                             field.owner.clone(),
@@ -9139,7 +9124,6 @@ pub fn hoist_field_initializers(
                 clinit,
                 &mut hoisted,
                 native_ctors,
-                val_import_graph,
                 &quiet_ctors,
                 &static_free,
             );
@@ -9186,13 +9170,7 @@ pub fn hoist_field_initializers(
                     } = st
                         && matches!(receiver, IrExpr::This(_))
                         && field.owner == cf.this_class
-                        && expr_is_hoistable_field_init(
-                            value,
-                            &cf.this_class,
-                            false,
-                            native_ctors,
-                            val_import_graph,
-                        )
+                        && expr_is_hoistable_field_init(value)
                     {
                         let key = (
                             field.owner.clone(),
@@ -9252,7 +9230,6 @@ pub fn hoist_late_static_initializers(
     lifted_by_class: &mut [Vec<IrMethod>],
     hoisted: &mut HashMap<StaticFieldKey, IrExpr>,
     native_ctors: &HashSet<(String, String)>,
-    val_import_graph: &HashMap<String, HashSet<String>>,
 ) {
     let quiet_ctors = find_quiet_constructors(classes, lifted_by_class);
     let static_free = find_static_free_constructors(classes, lifted_by_class, &quiet_ctors);
@@ -9263,7 +9240,6 @@ pub fn hoist_late_static_initializers(
                 clinit,
                 hoisted,
                 native_ctors,
-                val_import_graph,
                 &quiet_ctors,
                 &static_free,
             );
@@ -9281,7 +9257,6 @@ fn hoist_unobserved_static_inits(
     clinit: &mut IrMethod,
     hoisted: &mut HashMap<StaticFieldKey, IrExpr>,
     native_ctors: &HashSet<(String, String)>,
-    val_import_graph: &HashMap<String, HashSet<String>>,
     quiet_ctors: &HashSet<(String, String)>,
     static_free: &HashSet<(String, String)>,
 ) {
@@ -9452,13 +9427,8 @@ fn hoist_unobserved_static_inits(
                             })
                     }
                     _ => {
-                        expr_is_hoistable_field_init(
-                            value,
-                            owner,
-                            true,
-                            native_ctors,
-                            val_import_graph,
-                        ) && constructs_quietly(value, quiet_ctors)
+                        expr_is_hoistable_field_init(value)
+                            && constructs_quietly(value, quiet_ctors)
                     }
                 };
                 if ok {
@@ -9806,36 +9776,10 @@ impl<'a> SeenBefore<'a> {
     }
 }
 
-fn graph_can_reach(graph: &HashMap<String, HashSet<String>>, start: &str, target: &str) -> bool {
-    let mut visited: HashSet<&str> = HashSet::new();
-    let mut q: VecDeque<&str> = VecDeque::new();
-    visited.insert(start);
-    q.push_back(start);
-    while let Some(u) = q.pop_front() {
-        if let Some(nexts) = graph.get(u) {
-            for v in nexts {
-                if v == target {
-                    return true;
-                }
-                if visited.insert(v.as_str()) {
-                    q.push_back(v.as_str());
-                }
-            }
-        }
-    }
-    false
-}
-
 /// Returns true iff `e` is a self-contained pure constant or primitive/reference allocation that
 /// can be safely hoisted onto a TypeScript class field declaration with zero circular-import TDZ
 /// risk.
-fn expr_is_hoistable_field_init(
-    e: &IrExpr,
-    owner: &str,
-    is_static: bool,
-    native_ctors: &HashSet<(String, String)>,
-    val_import_graph: &HashMap<String, HashSet<String>>,
-) -> bool {
+fn expr_is_hoistable_field_init(e: &IrExpr) -> bool {
     match e {
         IrExpr::Null
         | IrExpr::IntConst(_)
@@ -9850,8 +9794,7 @@ fn expr_is_hoistable_field_init(
             .iter()
             .all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0)),
         IrExpr::ArrayInit { elements, .. } => elements.iter().all(|el| {
-            expr_is_hoistable_field_init(el, owner, is_static, native_ctors, val_import_graph)
-                && !matches!(el, IrExpr::NewObject { .. } | IrExpr::NewExternal { .. })
+            expr_is_hoistable_field_init(el) && !matches!(el, IrExpr::NewExternal { .. })
         }),
         IrExpr::NewExternal { class, args, .. } => {
             matches!(
@@ -9871,27 +9814,6 @@ fn expr_is_hoistable_field_init(
                         | IrExpr::StringConst(_)
                 )
             })
-        }
-        IrExpr::NewObject {
-            class,
-            ctor_desc,
-            args,
-        } => {
-            is_static
-                && class != owner
-                && native_ctors.contains(&(class.clone(), ctor_desc.clone()))
-                && !graph_can_reach(val_import_graph, class, owner)
-                && args.iter().all(|a| {
-                    matches!(
-                        a,
-                        IrExpr::Null
-                            | IrExpr::IntConst(_)
-                            | IrExpr::LongConst(_)
-                            | IrExpr::FloatConst(_)
-                            | IrExpr::DoubleConst(_)
-                            | IrExpr::StringConst(_)
-                    )
-                })
         }
         _ => false,
     }
@@ -13843,15 +13765,7 @@ mod static_init_tests {
     fn run(cf: &ClassFile, mut m: IrMethod) -> (BTreeSet<String>, usize) {
         let mut hoisted = HashMap::new();
         let none = HashSet::new();
-        hoist_unobserved_static_inits(
-            cf,
-            &mut m,
-            &mut hoisted,
-            &none,
-            &HashMap::new(),
-            &none,
-            &none,
-        );
+        hoist_unobserved_static_inits(cf, &mut m, &mut hoisted, &none, &none, &none);
         let names = hoisted.keys().map(|(_, n, _)| n.clone()).collect();
         (names, m.blocks.iter().map(|b| b.stmts.len()).sum())
     }

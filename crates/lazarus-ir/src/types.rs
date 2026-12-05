@@ -220,6 +220,7 @@ impl ClassHierarchy {
             ("java/awt/Frame", "java/awt/Window"),
             ("java/awt/Window", "java/awt/Container"),
             ("java/awt/Canvas", "java/awt/Component"),
+            ("java/awt/Graphics2D", "java/awt/Graphics"),
             ("java/awt/Container", "java/awt/Component"),
             ("java/awt/Component", "java/lang/Object"),
             ("java/awt/event/KeyEvent", "java/awt/event/InputEvent"),
@@ -257,6 +258,14 @@ impl ClassHierarchy {
             ("java/io/IOException", "java/lang/Exception"),
             ("java/lang/InterruptedException", "java/lang/Exception"),
             (
+                "java/lang/IllegalThreadStateException",
+                "java/lang/IllegalArgumentException",
+            ),
+            (
+                "java/lang/NegativeArraySizeException",
+                "java/lang/RuntimeException",
+            ),
+            (
                 "java/lang/NullPointerException",
                 "java/lang/RuntimeException",
             ),
@@ -275,6 +284,12 @@ impl ClassHierarchy {
             ("java/lang/RuntimeException", "java/lang/Exception"),
             ("java/lang/Exception", "java/lang/Throwable"),
             ("java/lang/Error", "java/lang/Throwable"),
+            ("java/lang/LinkageError", "java/lang/Error"),
+            (
+                "java/lang/ExceptionInInitializerError",
+                "java/lang/LinkageError",
+            ),
+            ("java/lang/NoClassDefFoundError", "java/lang/LinkageError"),
             ("java/lang/Throwable", "java/lang/Object"),
             ("java/util/GregorianCalendar", "java/util/Calendar"),
         ];

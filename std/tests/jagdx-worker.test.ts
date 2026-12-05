@@ -11,6 +11,7 @@ import { RenderClient } from '../src/gpu/dx/render-client';
 import { D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, LockBufferStruct } from '../src/natives/jagdx/resources';
 import { Control, RenderRing, RenderWriter } from '../src/gpu/dx/render-ring';
 import { RenderReplay } from '../src/gpu/dx/render-worker';
+import { onNextBrowserTurn } from '../src/web/browser-turn';
 
 test('the applet loads its optional native backend once, and a synchronous load keeps already-linked natives', async () => {
     const loader = Class.forName('java.lang.Runtime')!.getDeclaredMethod('load0', []);
@@ -81,6 +82,38 @@ test('jagdx encodes every native layout at the positions consumed by worker repl
         return false;
     });
     expect(calls).toBe(renderOps.length);
+});
+
+test('jagdx inline replay forwards signed scalars and translates each COM handle at execution time', () => {
+    const ring = new RenderRing();
+    const writer = new RenderWriter(ring);
+    const names = ['SetIndices', 'SetTexture', 'SetStreamSource', 'SetRenderState', 'SetSamplerState', 'SetScissorRect', 'DrawIndexedPrimitive'];
+    const ops = names.map(name => renderOps.find(op => op.name === name)!);
+    const table = jagdxBindings['jagdx/IDirect3DDevice'].natives;
+    const natives = ops.map(op => spyOn(table, op.name + op.descriptor).mockReturnValue(0));
+    try {
+        const replay = new RenderReplay(ring, new SharedArrayBuffer(64));
+        const expected = ops.map(op => op.fields.map((field, i) => field !== 'J' ? -65538 - i : i === 0 ? 131n : 711n));
+        for (const op of ops) {
+            const args = op.fields.map((field, i) => field !== 'J' ? -65538 - i : i === 0 ? 10n : 50n);
+            writer.send(op, 0, [null, ...args]);
+        }
+        // A null texture unbinds the stage. Unmapped wire handles also resolve to 0n.
+        writer.send(ops[1], 0, [null, 10n, 3, 0n]);
+        writer.send(ops[1], 0, [null, 10n, 4, 120n]);
+        writer.flush();
+        replay['handles'].set(10, 131n);
+        replay['handles'].set(50, 711n);
+        ring.drain(replay.consume);
+        for (let i = 0; i < ops.length; i++) {
+            expect(natives[i].mock.calls[0]).toEqual([null, ...expected[i]]);
+        }
+        expect(natives[1].mock.calls.slice(1)).toEqual([[null, 131n, 3, 0n], [null, 131n, 4, 0n]]);
+    } finally {
+        for (const native of natives) {
+            native.mockRestore();
+        }
+    }
 });
 
 test('both jagdx shader constant ABIs snapshot the same register bits before worker replay', () => {
@@ -166,6 +199,14 @@ test('jagdx skips identical device bindings and preserves draws, uploads and bin
     stream(1, 0, 12);
     expect(recorded()).toEqual(Array(6).fill('SetStreamSource'));
 
+    call('SetTexture', device, 0, buffer);
+    call('SetTexture', device, 15, buffer);
+    call('SetTexture', device, 0, buffer);
+    stream(1, 0, 12);
+    call('SetTexture', device, 15, 0n);
+    call('SetTexture', device, 0, buffer);
+    expect(recorded()).toEqual(['SetTexture', 'SetTexture', 'SetTexture']);
+
     const bindings = ['SetIndices', 'SetVertexDeclaration', 'SetVertexShader', 'SetPixelShader'];
     for (const name of bindings) call(name, device, buffer);
     call('DrawIndexedPrimitive', device, 4, 0, 0, 3, 0, 1);
@@ -184,9 +225,11 @@ test('jagdx skips identical device bindings and preserves draws, uploads and bin
 
     call('Reset', device, 0n);
     call('SetVertexShader', device, buffer);
+    call('SetTexture', device, 15, 0n);
     writer.forget(Number(buffer));
     call('SetVertexShader', device, buffer);
-    expect(recorded()).toEqual(['Reset', 'SetVertexShader', 'forget', 'SetVertexShader']);
+    call('SetTexture', device, 15, 0n);
+    expect(recorded()).toEqual(['Reset', 'SetVertexShader', 'SetTexture', 'forget', 'SetVertexShader', 'SetTexture']);
 
     writer.send(op('CreateVertexShader'), Number(buffer), [null, device, 0]);
     call('SetVertexShader', device, buffer);
@@ -447,10 +490,30 @@ test('jagdx batches draws across Java awaits and publishes the tail when the bro
         published = write;
     }
     expect(publications).toBe(1);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => onNextBrowserTurn(resolve));
     let commands = 0;
     ring.drain(code => { expect(code).toBe(state.code); commands++; return false; });
     expect(commands).toBe(700);
+});
+
+test('callbacks registered during a browser turn run on the following turn', async () => {
+    const seen: string[] = [];
+    const nested = new Promise<void>(resolve => {
+        onNextBrowserTurn(() => {
+            seen.push('first');
+            onNextBrowserTurn(() => {
+                seen.push('nested');
+                resolve();
+            });
+        });
+    });
+    onNextBrowserTurn(() => {
+        seen.push('second');
+    });
+    await new Promise<void>(resolve => onNextBrowserTurn(resolve));
+    expect(seen).toEqual(['first', 'second']);
+    await nested;
+    expect(seen).toEqual(['first', 'second', 'nested']);
 });
 
 test('the jagdx FIFO snapshots uploads, handles wrap and oversized records, and fences Present at two frames', async () => {
@@ -492,7 +555,7 @@ test('the jagdx FIFO snapshots uploads, handles wrap and oversized records, and 
     for (let i = 0; i < 3; i++) writer.present(present, [null, 0x40000002n, 0]);
     expect(Atomics.load(ring.control, Control.Presented)).toBe(1);
     writer.send(state, 0, [null, 0x40000001n, 42, -1.5]);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => onNextBrowserTurn(resolve));
     while (Atomics.load(ring.control, Control.Read) !== Atomics.load(ring.control, Control.Write)) drain();
     expect(snapshots).toEqual([[255, 0, 128, 7], Array.from({ length: 699 }, (_, i) => i % 251)]);
     expect(consumed).toEqual([upload.code, upload.code, ...Array(37).fill(state.code), ...Array(3).fill(present.code), state.code]);

@@ -144,6 +144,111 @@ test('single GL buffer names follow the local driver across uploads, bulk reques
     expect(actual).toEqual(expected);
 });
 
+test('queued uniform locations follow program links, deferred deletion and GL errors', () => {
+    const { gl, workerGl } = renderer();
+    const lookup = workerGl.glGetUniformLocationARB.bind(workerGl);
+    let queries = 0;
+    workerGl.glGetUniformLocationARB = (program, name) => {
+        queries++;
+        return lookup(program, name);
+    };
+    const program = gl.glCreateProgramObjectARB();
+    const shader = gl.glCreateShaderObjectARB(E.GL_FRAGMENT_SHADER_ARB);
+    gl.glShaderSourceARB(shader, 'uniform sampler2D image; void main(){ gl_FragColor = texture2D(image, gl_TexCoord[0].xy); }');
+    gl.glCompileShaderARB(shader);
+    gl.glAttachObjectARB(program, shader);
+    gl.glLinkProgramARB(program);
+    const location = gl.glGetUniformLocationARB(program, 'image');
+    expect(location).toBeGreaterThanOrEqual(0);
+    expect(gl.glGetUniformLocationARB(program, 'image')).toBe(location);
+    expect(queries).toBe(1);
+    gl.glLinkProgramARB(program);
+    expect(gl.glGetUniformLocationARB(program, 'image')).toBe(location);
+    expect(queries).toBe(2);
+    gl.glUseProgramObjectARB(program);
+    gl.glDeleteObjectARB(program);
+    expect(gl.glGetUniformLocationARB(program, 'image')).toBe(location);
+    gl.glUseProgramObjectARB(0n);
+    for (let i = 0; i < 2; i++) {
+        expect(gl.glGetUniformLocationARB(program, 'image')).toBe(-1);
+        expect(gl.glGetError()).toBe(E.GL_INVALID_OPERATION);
+    }
+});
+
+test('queued modelview reads retain float bits and follow transforms and display lists', () => {
+    const { gl, workerGl } = renderer();
+    const values = new Float32Array(20).fill(42);
+    const read = workerGl.glGetFloatv.bind(workerGl);
+    let queries = 0;
+    workerGl.glGetFloatv = ((...args: [number, Float32Array, number]) => {
+        queries++;
+        read(...args);
+    }) as typeof workerGl.glGetFloatv;
+    const matrix = new Float32Array(16);
+    matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
+    const bits = new Uint32Array(matrix.buffer);
+    bits[12] = 0x7fc12345;
+    gl.glLoadMatrixf(matrix, 0);
+    gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, values, 1);
+    values.fill(42);
+    gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, values, 2);
+    expect(new Uint32Array(values.buffer).subarray(2, 18)).toEqual(bits);
+    expect([values[1], values[18], queries]).toEqual([42, 42, 1]);
+    const list = gl.glGenLists(1);
+    gl.glNewList(list, E.GL_COMPILE);
+    gl.glLoadIdentity();
+    gl.glEndList();
+    gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, values, 0);
+    expect(Number.isNaN(values[12])).toBe(true);
+    gl.glCallList(list);
+    gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, values, 0);
+    expect(values[12]).toBe(0);
+    const short = new Float32Array(2).fill(42);
+    expect(() => gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, short, 1)).toThrow(RangeError);
+    expect(short).toEqual(Float32Array.of(42, 1));
+});
+
+test('queued modelview reads match the driver across stacks, transforms and nested display lists', () => {
+    const { gl } = renderer();
+    const reference = new WebGpuGL(FALLBACK_CAPS_PROFILE);
+    const expected = new Float32Array(16);
+    const actual = new Float32Array(16);
+    const loaded = Float32Array.of(1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 1, 2, 3, 1);
+    const list = gl.glGenLists(2);
+    expect(list).toBe(reference.glGenLists(2));
+    const steps: Array<(driver: typeof gl) => void> = [
+        driver => driver.glLoadMatrixf(loaded, 0),
+        driver => driver.glPushMatrix(),
+        driver => driver.glRotatef(45, 1, 2, 3),
+        driver => driver.glScalef(2, 3, 4),
+        driver => driver.glMultMatrixf(loaded, 0),
+        driver => driver.glTranslatef(3, 2, 1),
+        driver => driver.glOrtho(-2, 2, -1, 1, -8, 8),
+        driver => driver.glPopMatrix(),
+        driver => driver.glMatrixMode(E.GL_PROJECTION),
+        driver => driver.glLoadIdentity(),
+        driver => driver.glTranslatef(5, 6, 7),
+        driver => driver.glMatrixMode(E.GL_TEXTURE),
+        driver => driver.glLoadMatrixf(loaded, 0),
+        driver => driver.glNewList(list, E.GL_COMPILE),
+        driver => driver.glMatrixMode(E.GL_MODELVIEW),
+        driver => driver.glTranslatef(6, 5, 4),
+        driver => driver.glEndList(),
+        driver => driver.glNewList(list + 1, E.GL_COMPILE),
+        driver => driver.glCallList(list),
+        driver => driver.glEndList(),
+        driver => driver.glCallList(list + 1),
+        driver => driver.glLoadIdentity(),
+    ];
+    for (const step of steps) {
+        step(reference);
+        step(gl);
+        reference.glGetFloatv(E.GL_MODELVIEW_MATRIX, expected, 0);
+        gl.glGetFloatv(E.GL_MODELVIEW_MATRIX, actual, 0);
+        expect(new Uint32Array(actual.buffer)).toEqual(new Uint32Array(expected.buffer));
+    }
+});
+
 test('GL water parameters snapshot only the four requested floats from each noise-table offset', () => {
     const { gl, workerGl, drain } = renderer();
     const table = Float32Array.from({ length: 32768 }, (_, i) => i - 115.5);

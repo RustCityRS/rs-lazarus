@@ -391,6 +391,7 @@ function pipelineChoice(root: PipelineVariants, s: GlState, stages: IndexedStage
     // Scenery models alternate vertex buffers and textures thousands of times per draw.
     // For a single ordinary RGBA stage its shader depends only on the combiner and raster state.
     if (s.depthNear > s.depthFar) root = variant(root, 'reversed-depth');
+    if (s.alphaToCoverageEnabled(sampleCount)) root = variant(root, 'alpha-to-coverage');
     if (s.separateAlpha && s.isEnabled(E.GL_BLEND)) root = variant(root, -0x100000 - s.blendSrcAlpha * 65536 - s.blendDstAlpha);
     if (s.colorMask !== 15) root = variant(root, -1 - s.colorMask);
     if (program === null && stages.length === 1) {
@@ -755,7 +756,7 @@ export default class IndexedRenderer {
             },
             primitive: { topology, stripIndexFormat: stripFormat, frontFace: s.frontFace === E.GL_CCW ? 'ccw' : 'cw', cullMode: cull },
             depthStencil: ui || !hasDepth ? undefined : { format: DEPTH_FORMAT, depthWriteEnabled: depth && s.depthMask, depthCompare: depth ? depthComparisons[s.depthFunc - E.GL_NEVER] : 'always' },
-            multisample: { count: sampleCount }
+            multisample: { count: sampleCount, alphaToCoverageEnabled: s.alphaToCoverageEnabled(sampleCount) }
         };
         // Geometry layouts and texture formats can use the same subset of GL uniform state.
         // Intern that subset once at pipeline creation so a draw can compare its identity.
@@ -1170,6 +1171,7 @@ export default class IndexedRenderer {
         const ui =
             (target.scaleX > 1.001 || target.scaleY > 1.001) &&
             (flags & ServerFlag.Depth) === 0 &&
+            !s.alphaToCoverageEnabled(target.sampleCount) &&
             (s.colorMask === 15 || (s.colorMask === 7 && target.alphaBits === 0)) &&
             ((flags & ServerFlag.Blend) === 0 || (s.blendSrc === E.GL_SRC_ALPHA && s.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && (!s.separateAlpha || target.alphaBits === 0))) &&
             (program === null
@@ -1235,6 +1237,7 @@ export default class IndexedRenderer {
         const textures = this.drawTextures;
         let stageMask = 0;
         let resourceCount = 0;
+        let sampledColor: GPUTexture | undefined;
         const fixed = this.pointers ??= [s.vertexArray, s.colorArray, s.normalArray, ...s.texCoordArrays.slice(0, 3)];
         let pointers = fixed;
         const attributes = program?.vertex.attributes;
@@ -1273,7 +1276,11 @@ export default class IndexedRenderer {
                 stage.format = format;
             }
             stageMask |= 1 << i;
-            textures[resourceCount++] = gl.realizeTexture(tex);
+            const storage = gl.realizeTexture(tex);
+            // An in-place post-process can read the same scene on multiple sampler units.
+            textures[resourceCount++] = tex.renderAttachment && storage === target.backTexture
+                ? (sampledColor ??= target.colorForSampling(ui))
+                : storage;
             textures[resourceCount++] = tex.sampler(gpu);
         }
         // At most three texture units. Reuse their ordered stage lists when models alternate

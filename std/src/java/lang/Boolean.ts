@@ -43,3 +43,7 @@ export class Boolean implements Comparable<Boolean> {
 }
 
 markInterfaces(Boolean, 'java/lang/Comparable');
+Class.describe(Boolean, 'java.lang.Boolean', {
+    superName: 'java.lang.Object',
+    interfaces: ['java.io.Serializable', 'java.lang.Comparable'],
+});

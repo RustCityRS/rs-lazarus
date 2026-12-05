@@ -13,6 +13,14 @@ export namespace Comparable {
 
 const objectToken = interfaceToken<Comparable>('java/lang/Comparable');
 
+// java.lang.Comparable.compareTo(Ljava/lang/Object;)I after a successful receiver checkcast.
+function compareToChecked(receiver: Comparable.Value | null, other: unknown): number {
+    if (typeof receiver === 'string') {
+        return StringOps.compareTo(receiver, checkCastString(other));
+    }
+    return requireNonNull(receiver).compareTo(other);
+}
+
 // java.lang.Comparable
 export const Comparable = {
     interfaceName: objectToken.interfaceName,
@@ -23,10 +31,8 @@ export const Comparable = {
 
     // java.lang.Comparable.compareTo(Ljava/lang/Object;)I
     compareTo(receiver: unknown, other: unknown): number {
-        if (typeof receiver === 'string') {
-            return StringOps.compareTo(receiver, checkCastString(other));
-        }
-        const comparable = requireNonNull(checkCastInterface(receiver, objectToken));
-        return comparable.compareTo(other);
+        return compareToChecked(checkCastInterface(receiver, Comparable), other);
     },
+
+    compareToChecked,
 };

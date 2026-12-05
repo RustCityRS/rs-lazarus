@@ -6,7 +6,7 @@ const CALL_HEADER = 4;
 
 export class RenderWriter extends CommandWriter {
     private device: bigint | undefined;
-    private readonly bound = new Array<bigint | undefined>(DeviceBinding.PixelShader + 1);
+    private readonly bound = new Array<bigint | undefined>(DeviceBinding.End);
     private readonly offsets = new Int32Array(DeviceBinding.Indices);
     private readonly strides = new Int32Array(DeviceBinding.Indices);
 
@@ -34,20 +34,25 @@ export class RenderWriter extends CommandWriter {
         this.writeCall(op, result, args, payload, downloadBytes);
     }
 
-    /** Rebinding the same geometry or shader has no effect on a device. Buffer uploads and draws still use the FIFO. */
+    /** IDirect3DDevice9 retains each geometry, shader and texture binding until it changes or the device resets. */
     private bind(op: RenderOp, binding: DeviceBinding, args: ArrayLike<any>): void {
         const stream = binding === DeviceBinding.FirstStream;
-        const slot: number = stream ? args[2] | 0 : binding;
-        if (stream && (slot < 0 || slot >= this.offsets.length)) {
-            this.writeCall(op, 0, args);
-            return;
+        const indexed = stream || binding === DeviceBinding.FirstTexture;
+        let slot: number = binding;
+        if (indexed) {
+            const index = args[2] | 0;
+            if (index < 0 || index >= 16) {
+                this.writeCall(op, 0, args);
+                return;
+            }
+            slot += index;
         }
         const device: bigint = args[1];
         if (device !== this.device) {
             this.bound.fill(undefined);
             this.device = device;
         }
-        const handle: bigint = args[stream ? 3 : 2];
+        const handle: bigint = args[indexed ? 3 : 2];
         if (this.bound[slot] === handle && (!stream || (this.offsets[slot] === args[4] && this.strides[slot] === args[5]))) {
             return;
         }
@@ -58,6 +63,27 @@ export class RenderWriter extends CommandWriter {
             this.offsets[slot] = args[4];
             this.strides[slot] = args[5];
         }
+    }
+
+    /** Both Set*ShaderConstantF pointer and array overloads send a snapshot of the D3D float registers. */
+    shaderConstants(op: RenderOp, args: ArrayLike<any>, bytes: Uint8Array): void {
+        const size = bytes.byteLength;
+        if (size > this.ring.inlineLimit) {
+            this.writeCall(op, 0, args, bytes);
+            return;
+        }
+        // Device, start register, float[] payload slot and register count.
+        const header = CALL_HEADER + 4;
+        const length = header + size / 4;
+        const at = this.begin(op.code, length);
+        const words = this.ring.words;
+        words[at + 2] = 0;
+        words[at + 3] = size;
+        words[at + 4] = Number(args[1]);
+        words[at + 5] = args[2];
+        words[at + 7] = args[4];
+        this.ring.bytes.set(bytes, (at + header) * 4);
+        this.finish(length);
     }
 
     /** Encodes the jagdx native's scalar slots and snapshots its payload before publishing the record. */

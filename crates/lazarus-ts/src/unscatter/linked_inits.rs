@@ -873,7 +873,25 @@ pub(super) fn plan(
             let Some(clinit) = clinit_of(class) else {
                 continue;
             };
+            // Hoisting can move an array allocation into its field declaration while leaving
+            // the loop that fills it here. A getstatic or putstatic must still trigger that
+            // loop on first use. Keep the array with any remaining code that uses it.
+            let mut keep_array = |used: &StaticFieldKey| {
+                if &used.0 == class
+                    && used.2.starts_with('[')
+                    && plan.movable.contains(used)
+                    && !(travels_whole.contains(class) && whole.get(class) == wanted.get(used))
+                {
+                    newly_blocked.push((
+                        used.clone(),
+                        "its array is used by code left in the declaring class's initialiser",
+                    ));
+                }
+            };
             for (b, block) in clinit.blocks.iter().enumerate() {
+                for used in terminator_reads(&block.terminator) {
+                    keep_array(&used);
+                }
                 for (s, stmt) in block.stmts.iter().enumerate() {
                     let refs = refs_of(stmt);
                     // the unit this statement belongs to, if it is leaving
@@ -889,6 +907,9 @@ pub(super) fn plan(
                             .map(|(f, _)| f.clone())
                             .expect("a leaving statement belongs to a unit")
                     });
+                    if unit_field.is_none() {
+                        refs.reads.iter().for_each(&mut keep_array);
+                    }
                     let from = unit_field.as_ref().map_or_else(|| class.clone(), &home);
                     for used in refs.reads.iter().chain(refs.writes.iter()) {
                         if !internal.contains(&used.0) {

@@ -560,7 +560,13 @@ function flushEntry(e: Entry): boolean {
     return true;
 }
 
-/** Makes every write so far durable (also called when the page is hidden or closed). */
+/** The worker must finish creating and deleting files before acknowledging a page flush. */
+export async function flushWorkerFiles(): Promise<void> {
+    await background;
+    opfsFlush();
+}
+
+/** Flushes the page's disk link or the worker's open file handles. */
 export function opfsFlush(): void {
     if (disk !== null) {
         disk.flush();

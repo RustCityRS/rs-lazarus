@@ -599,7 +599,7 @@ export class RenderClient {
                             return D3DERR_INVALIDCALL;
                         }
                     }
-                    this.writer.send(wire, 0, a, bytes);
+                    this.writer.shaderConstants(wire, a, bytes);
                     return D3D_OK;
                 };
             }

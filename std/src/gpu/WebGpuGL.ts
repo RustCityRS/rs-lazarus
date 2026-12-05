@@ -732,11 +732,7 @@ export default class WebGpuGL implements GL {
             throw unsupported('glBegin mode', mode);
         }
         if (this.compiling === null) {
-            // The units a stage can read coordinates from: any with a target enabled, every one under a GLSL program.
-            const units = this.state.units;
-            const coordMask =
-                this.glslProgram !== null ? 3 : (units.length > 0 && units[0].targetEnabled.selected !== 0 ? 1 : 0) | (units.length > 1 && units[1].targetEnabled.selected !== 0 ? 2 : 0);
-            this.immediate.begin(mode, this.state, coordMask);
+            this.immediate.begin(mode, this);
         } else {
             const f = this.compiling.fast;
             if (f !== null && f !== undefined) {
@@ -747,7 +743,7 @@ export default class WebGpuGL implements GL {
                     this.compiling.fast = null;
                 }
             }
-            this.compiling.commands.push(this.immediate.begin.bind(this.immediate, mode, this.state));
+            this.compiling.commands.push(this.immediate.begin.bind(this.immediate, mode, this));
         }
     }
 
@@ -2135,7 +2131,7 @@ export default class WebGpuGL implements GL {
             const a = this.state.lightModelAmbient;
             return [...new Uint32Array(a.buffer, a.byteOffset, 4)];
         }
-        if (pname === 2982) {
+        if (pname === E.GL_MODELVIEW_MATRIX) {
             const m = this.state.modelview;
             return [...new Uint32Array(m.buffer, m.byteOffset, 16)];
         }

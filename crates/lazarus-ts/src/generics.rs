@@ -37,10 +37,12 @@ use lazarus_ir::{
     find_readonly_params,
 };
 
+mod array_iterators;
 mod collections;
 pub(crate) mod comparable;
 mod iterators;
 mod pairs;
+pub(crate) mod signatures;
 pub use collections::{ENTRY, jdk_collection, jdk_collection_subtype, map_or_entry};
 use iterators::ITERATOR;
 pub use pairs::pair_param_ts;
@@ -64,6 +66,11 @@ pub enum Loc {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
     Class(String),
+    /// A JDK collection used as another collection's element or as a map key/value.
+    Parameterized {
+        class: String,
+        arg: Box<Arg>,
+    },
     Array(Box<ArrayElemType>),
     /// Arguments of a JDK map, its entries, or a collection view of those entries.
     Map {
@@ -97,12 +104,17 @@ pub struct Generics {
     pub pairs: HashMap<String, [String; 2]>,
     /// Classes and interfaces that directly declare a known Comparable operand type.
     pub comparable_args: HashMap<String, FieldType>,
-    pub(crate) comparable_members: comparable::Members,
+    /// Classes and interfaces that directly declare a known Comparator operand type.
+    pub comparator_args: HashMap<String, FieldType>,
+    comparator_delegates: HashMap<String, MemberRef>,
+    pub(crate) signature_members: signatures::Members,
+    declared_supertypes: HashMap<String, HashMap<String, Arg>>,
     elem_params: HashMap<MethodKey, BTreeSet<usize>>,
     elem_returns: HashSet<MethodKey>,
     args: HashMap<Loc, Arg>,
     /// Type arguments established by tracking known JDK allocations and their views.
     jdk_collections: HashMap<Loc, Arg>,
+    nested_arguments: HashMap<Loc, Arg>,
     opaque: BTreeSet<String>,
     /// locals of a container's methods that only ever hold its `T` (and parameters that are `T`
     /// and never assigned)
@@ -112,6 +124,20 @@ pub struct Generics {
     parametric_returns: HashSet<MethodKey>,
     /// Implementations whose erased Iterator.next was traced back to their collection.
     iterator_views: HashSet<String>,
+    array_iterators: HashMap<String, array_iterators::ArrayIterator>,
+    /// Concrete element types proven from next() across all dispatch targets.
+    iterator_elements: HashMap<String, Arg>,
+    list_iterator_elements: HashMap<String, Arg>,
+    /// Internal interfaces which only redeclare the erased Java iteration protocol.
+    iteration_aliases: HashMap<String, &'static str>,
+    /// Static contracts reconstructed from checked setter/add bridges on a JDK list subclass.
+    list_declarations: HashMap<String, Arg>,
+    /// Queue subclasses whose element methods and array snapshots have the same T.
+    queue_contracts: HashSet<String>,
+    /// Object-bound generic cursors whose emitted next() already has return type T.
+    iterator_parameter_contracts: HashSet<String>,
+    suspending_cursors: HashSet<String>,
+    suspending_factory_cursors: HashSet<String>,
     /// Element argument proven across all returns of an iterator() factory.
     iterator_factories: HashMap<String, Arg>,
     /// Factories which can return the same cursor to two independently held iterators.
@@ -126,6 +152,9 @@ pub struct Generics {
     iterator_candidates: HashSet<String>,
     /// Iterators for which all next() calls are proven to follow successful hasNext checks.
     guarded_iterators: HashSet<Loc>,
+    /// Concrete element types of different cursors assigned to one reused JVM local.
+    /// This union is for declarations only. It cannot eliminate a check on an individual read.
+    pub(super) iterator_local_unions: HashMap<Loc, Vec<IrType>>,
     supers: HashMap<String, String>,
     fields: HashSet<(String, String, String)>,
     methods: HashSet<MethodKey>,
@@ -228,15 +257,29 @@ pub fn find_generics(
         .filter_map(|c| c.super_class.as_deref())
         .filter(|s| internal.contains(*s))
         .collect();
-    let mut g = Generics {
-        supers,
-        opaque: opaque.clone(),
-        comparable_members: comparable::Members::collect(classes, lifted_by_class),
-        comparable_args: classes
+    let comparison_args = |interface| {
+        classes
             .iter()
             .zip(lifted_by_class)
             .filter_map(|(cf, methods)| {
-                comparable::argument(cf, methods).map(|arg| (cf.this_class.clone(), arg))
+                comparable::argument(cf, methods, interface).map(|arg| (cf.this_class.clone(), arg))
+            })
+            .collect()
+    };
+    let mut comparator_args = comparison_args(comparable::COMPARATOR);
+    comparable::inherit_comparator_arguments(classes, lifted_by_class, &mut comparator_args);
+    let mut g = Generics {
+        supers,
+        opaque: opaque.clone(),
+        signature_members: signatures::Members::collect(classes, lifted_by_class),
+        comparable_args: comparison_args(comparable::COMPARABLE),
+        comparator_args,
+        comparator_delegates: classes
+            .iter()
+            .zip(lifted_by_class)
+            .filter_map(|(cf, methods)| {
+                comparable::sort_delegate(cf, methods, async_methods)
+                    .map(|target| (cf.this_class.clone(), target.clone()))
             })
             .collect(),
         fields: classes
@@ -410,7 +453,9 @@ pub fn find_generics(
     if has_jdk_collections || hoisted.values().any(collections::has_allocation) {
         collections::infer(&mut g, classes, lifted_by_class, internal, hoisted);
     }
+    array_iterators::infer(&mut g, classes, lifted_by_class);
     iterators::infer_delegates(&mut g, classes, lifted_by_class, async_methods);
+    signatures::register_iteration(&mut g, classes, internal);
     g
 }
 
@@ -552,6 +597,13 @@ enum Analysis {
     Containers,
     Pair(usize),
     JdkCollections,
+    NestedCollections,
+}
+
+impl Analysis {
+    fn jdk(self) -> bool {
+        matches!(self, Self::JdkCollections | Self::NestedCollections)
+    }
 }
 
 /// One round over the program with `containers` (with `off` keeping their `T` containers plain).
@@ -618,7 +670,10 @@ fn analyse(
         at: HashMap::new(),
         supplied_params: HashSet::new(),
         bulk_sources: Vec::new(),
+        list_cursor_sources: Vec::new(),
+        list_cursor_writes: Vec::new(),
         jdk_slots: HashMap::new(),
+        nested: collections::Nested::default(),
         plain_collections: HashSet::new(),
         constructed_iterators: Vec::new(),
         has_jdk_collections: false,
@@ -674,7 +729,7 @@ fn analyse(
     for m in lifted_by_class.iter().flatten() {
         a.method(m);
     }
-    if analysis == Analysis::JdkCollections {
+    if analysis.jdk() {
         a.hoisted_collections(hoisted);
         a.finish_collection_escapes(classes);
     }
@@ -712,7 +767,7 @@ fn analyse(
                     changed = true;
                 }
             }
-            if !changed || (round == 49 && analysis != Analysis::JdkCollections) {
+            if !changed || (round == 49 && !analysis.jdk()) {
                 break;
             }
         }
@@ -771,7 +826,13 @@ fn analyse(
     let mut typed: HashSet<String> = HashSet::new();
     let mut theta_classes: HashMap<String, BTreeSet<String>> = HashMap::new();
     for (loc, &i) in &a.at {
-        if analysis == Analysis::JdkCollections
+        if analysis == Analysis::NestedCollections {
+            if let Some(arg) = a.nested_loc_arg(i, &arg, &fx) {
+                args.insert(loc.clone(), arg);
+            }
+            continue;
+        }
+        if analysis.jdk()
             && let Some(map) = a.map_argument(i, &arg, &fx)
         {
             args.insert(loc.clone(), map);
@@ -894,9 +955,7 @@ impl Fix<'_> {
             && match ty {
                 Ty::Class(x) => {
                     (self.g.supers.contains_key(x)
-                        || self.a.analysis == Analysis::JdkCollections
-                            && x.starts_with("java/")
-                            && x != OBJECT
+                        || self.a.analysis.jdk() && x.starts_with("java/") && x != OBJECT
                         || self.a.analysis != Analysis::Containers && x == "java/lang/String")
                         && bounds
                             .iter()
@@ -915,7 +974,7 @@ impl Fix<'_> {
                             })
                         })
                 }
-                Ty::Array(_) => self.a.analysis == Analysis::JdkCollections,
+                Ty::Array(_) => self.a.analysis.jdk(),
                 Ty::Top => false,
             }
     }
@@ -1023,7 +1082,11 @@ struct Walk<'a> {
     at: HashMap<Loc, usize>,
     supplied_params: HashSet<Loc>,
     bulk_sources: Vec<(usize, usize)>,
+    /// Separate iterator allocations may share a local without making their backing lists aliases.
+    list_cursor_sources: Vec<(usize, usize)>,
+    list_cursor_writes: Vec<usize>,
     jdk_slots: HashMap<(usize, collections::Slot), usize>,
+    nested: collections::Nested,
     plain_collections: HashSet<usize>,
     constructed_iterators: Vec<(String, String, Loc)>,
     has_jdk_collections: bool,
@@ -1036,7 +1099,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// The container class of a value of this type (or of the arrays of them).
     fn holder(&self, ty: &IrType) -> Option<String> {
-        if self.analysis == Analysis::JdkCollections {
+        if self.analysis.jdk() {
             return match ty {
                 IrType::Ref(c) if jdk_collection(c).is_some() => Some(
                     if map_or_entry(c) {
@@ -1555,7 +1618,7 @@ impl Walk<'_> {
     ) {
         for (i, arg) in args.iter().enumerate() {
             let v = self.eval(arg, m);
-            if v.is_none() && self.analysis != Analysis::JdkCollections {
+            if v.is_none() && !self.analysis.jdk() {
                 continue;
             }
             let param = callee.and_then(|k| {
@@ -1564,7 +1627,7 @@ impl Walk<'_> {
                 let (loc, _) = Self::param_loc(cm, k, i)?;
                 Some((loc, c))
             });
-            if self.analysis == Analysis::JdkCollections
+            if self.analysis.jdk()
                 && let Some((loc, c)) = &param
             {
                 self.supplied_params.insert(loc.clone());
@@ -1636,9 +1699,14 @@ impl Walk<'_> {
                     .as_ref()
                     .is_some_and(|r| matches!(r.as_ref(), IrExpr::This(_)));
                 let r = receiver.as_ref().and_then(|r| self.eval(r, m));
-                if self.analysis == Analysis::JdkCollections && receiver.is_some() {
+                if self.analysis.jdk() && receiver.is_some() {
                     if jdk_collection(&method.owner).is_some() {
-                        return self.collection_call(r, method, args, m);
+                        let result = self.collection_call(r, method, args, m)?;
+                        return Some(if collections::map_read_iterator(e) {
+                            self.read_only_cursor(result)
+                        } else {
+                            result
+                        });
                     }
                     if let Some(n) = r {
                         self.escape(n);
@@ -1710,21 +1778,29 @@ impl Walk<'_> {
                 ctor_desc,
                 args,
             } => {
-                for a in args {
-                    if let Some(v) = self.eval(a, m) {
-                        self.escape(v);
-                    }
-                }
                 if let Some(container) = collections::allocation(class, ctor_desc) {
                     self.has_jdk_collections = true;
-                    if self.analysis == Analysis::JdkCollections {
+                    if self.analysis.jdk() {
                         let n = self.fresh(container.into(), None);
                         if container == collections::COLLECTION {
                             self.plain_collections.insert(n);
                         }
                         let t = self.tv_of(n);
                         self.tvars[t].constructed = true;
+                        for arg in args {
+                            let source = self.eval(arg, m);
+                            if ctor_desc == collections::COPY_COLLECTION {
+                                self.copy_elements(n, source);
+                            } else if let Some(v) = source {
+                                self.escape(v);
+                            }
+                        }
                         return Some(n);
+                    }
+                }
+                for a in args {
+                    if let Some(v) = self.eval(a, m) {
+                        self.escape(v);
                     }
                 }
                 None
@@ -1760,7 +1836,13 @@ impl Walk<'_> {
             }
             IrExpr::CheckCast { expr, target } => {
                 let inner = self.eval(expr, m);
-                if self.analysis == Analysis::JdkCollections
+                if self.analysis == Analysis::NestedCollections
+                    && let Some(n) = inner
+                    && let Some(nested) = self.nested_read_cast(n, target)
+                {
+                    return Some(nested);
+                }
+                if self.analysis.jdk()
                     && let Some(n) = inner
                     && !collections::upcast(&expr.ty(), target)
                     && !collections::entry_cast(expr, target)
@@ -1862,7 +1944,7 @@ impl Walk<'_> {
             IrExpr::Invoke {
                 method, receiver, ..
             } => {
-                if self.analysis == Analysis::JdkCollections && collections::is_view(method) {
+                if self.analysis.jdk() && collections::is_view(method) {
                     return self.collection_group(self.group_of(receiver.as_deref()?)?, method);
                 }
                 let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
@@ -1882,7 +1964,7 @@ impl Walk<'_> {
     /// What a value put into a container is.
     fn put(&self, e: &IrExpr, m: &IrMethod) -> Put {
         let key = self.cur.clone().expect("in a method");
-        if self.analysis == Analysis::JdkCollections
+        if self.analysis.jdk()
             && let IrType::Array(elem) = e.ty()
         {
             return Put::Array(elem);
@@ -1903,7 +1985,7 @@ impl Walk<'_> {
                 ret_ty,
                 ..
             } => {
-                if self.analysis == Analysis::JdkCollections
+                if self.analysis.jdk()
                     && let Some(n) = self.group_of(r)
                     && let Some(n) = self.collection_element(n, method)
                 {
@@ -2042,20 +2124,39 @@ impl Generics {
         (owner.to_string(), name.to_string(), desc.to_string())
     }
 
-    pub fn comparable_field(&self, field: &MemberRef) -> Option<&FieldType> {
-        if field.descriptor != "Ljava/lang/Comparable;" {
+    pub fn comparison_arg(&self, class: &str, interface: &str) -> Option<&FieldType> {
+        match interface {
+            comparable::COMPARABLE => self.comparable_args.get(class),
+            comparable::COMPARATOR => self.comparator_args.get(class),
+            _ => None,
+        }
+    }
+
+    pub fn comparator_delegate(&self, class: &str) -> Option<&MemberRef> {
+        self.comparator_delegates.get(class)
+    }
+
+    pub fn signature_field(&self, field: &MemberRef) -> Option<&FieldType> {
+        if !field
+            .descriptor
+            .strip_prefix('L')
+            .and_then(|d| d.strip_suffix(';'))
+            .is_some_and(signatures::parameterized_interface)
+        {
             return None;
         }
         let key = self.resolve_field(&field.owner, &field.name, &field.descriptor);
-        self.comparable_members.fields.get(&key)
+        self.signature_members.fields.get(&key)
     }
 
-    pub fn comparable_method(&self, member: &MemberRef) -> Option<&comparable::MethodArguments> {
-        if !member.descriptor.contains("Ljava/lang/Comparable;") {
+    pub fn signature_method(&self, member: &MemberRef) -> Option<&signatures::MethodArguments> {
+        if self.signature_members.methods.is_empty()
+            || !signatures::member_uses_interface(&member.descriptor)
+        {
             return None;
         }
         let key = self.resolve_method(&member.owner, &member.name, &member.descriptor)?;
-        self.comparable_members.methods.get(&key)
+        self.signature_members.methods.get(&key)
     }
 
     fn resolve_method(&self, owner: &str, name: &str, desc: &str) -> Option<MethodKey> {
@@ -2080,6 +2181,16 @@ impl Generics {
 
     pub fn arg(&self, loc: &Loc) -> Option<&Arg> {
         self.jdk_collections.get(loc).or_else(|| self.args.get(loc))
+    }
+
+    /// Includes nested generic declarations, which do not prove a runtime JVM check redundant.
+    pub(super) fn annotation_arg(&self, loc: &Loc) -> Option<&Arg> {
+        self.nested_argument(loc).or_else(|| self.arg(loc))
+    }
+
+    pub(super) fn field_annotation_arg(&self, owner: &str, name: &str, desc: &str) -> Option<&Arg> {
+        let (o, n, d) = self.resolve_field(owner, name, desc);
+        self.annotation_arg(&Loc::Field(o, n, d))
     }
 
     pub fn field_arg(&self, owner: &str, name: &str, desc: &str) -> Option<&Arg> {
@@ -2159,6 +2270,10 @@ impl Generics {
                 if collections::is_view(method) {
                     return self.jdk_collection_arg(key, e);
                 }
+                // A raw use of an internal forwarding interface has no proven element type.
+                if method.name == "iterator" && self.iteration_aliases.contains_key(&method.owner) {
+                    return None;
+                }
                 let k = self.resolve_method(&method.owner, &method.name, &method.descriptor)?;
                 if let Some(r) = receiver
                     && !matches!(r.as_ref(), IrExpr::This(_))
@@ -2215,7 +2330,7 @@ impl Generics {
         }
         match self.expr_arg(key, r, temps)? {
             Arg::Class(x) => Some(Some(x.as_str())),
-            Arg::Pair { .. } | Arg::Array(_) | Arg::Map { .. } => None,
+            Arg::Pair { .. } | Arg::Array(_) | Arg::Map { .. } | Arg::Parameterized { .. } => None,
             Arg::Var => Some(None),
         }
     }
@@ -2225,6 +2340,7 @@ impl Generics {
     pub fn is_var_expr(&self, key: &MethodKey, e: &IrExpr, temps: &HashMap<u32, Arg>) -> bool {
         match e {
             IrExpr::Null => true,
+            IrExpr::ArrayLoad { .. } => self.iterator_array_read(&key.0, e),
             IrExpr::Local(lv, _) => self.var_locals.contains(&Loc::Local(key.clone(), *lv)),
             IrExpr::Temp(id, _) => self.var_locals.contains(&Loc::Temp(key.clone(), *id)),
             IrExpr::StackReg(r, _) => self.var_locals.contains(&Loc::Stack(key.clone(), *r)),
@@ -2256,6 +2372,13 @@ impl Generics {
         e: &IrExpr,
         temps: &HashMap<u32, Arg>,
     ) -> Option<IrType> {
+        if let IrExpr::Invoke { method, .. } = e
+            && method.name == "next"
+            && method.descriptor == "()Ljava/lang/Object;"
+            && let Some(arg) = self.iterator_elements.get(&method.owner)
+        {
+            return arg.ir_type();
+        }
         if let IrExpr::GetField {
             field, receiver, ..
         } = e
@@ -2902,6 +3025,154 @@ mod tests {
             g.iterator_interface_arg("Override", iterable),
             Some(&Arg::Class("Opal".into()))
         );
+    }
+
+    #[test]
+    fn queue_snapshots_allow_sorting_but_reject_array_writes_or_escapes() {
+        let owner = "Heap";
+        let base = "java/util/AbstractQueue";
+        let desc = "()[Ljava/lang/Object;";
+        let arr = IrType::Array(Box::new(ArrayElemType::Ref(OBJECT.into())));
+        let slot = LocalVar {
+            slot: 1,
+            bucket: TypeBucket::Ref,
+        };
+        let local = IrExpr::Local(slot, arr.clone());
+        let snapshot = IrExpr::Invoke {
+            kind: InvokeKind::Special,
+            method: member(base, "toArray", desc),
+            receiver: Some(Box::new(IrExpr::This(owner.into()))),
+            args: vec![],
+            ret_ty: arr.clone(),
+        };
+        let op = |c, n| {
+            IrStmt::Expr(IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                method: member(c, n, "([Ljava/lang/Object;)V"),
+                receiver: None,
+                args: vec![local.clone()],
+                ret_ty: IrType::Void,
+            })
+        };
+        let overwrite = IrStmt::ArrayStore {
+            elem: ArrayElemType::Ref(OBJECT.into()),
+            array: local.clone(),
+            index: IrExpr::IntConst(0),
+            value: new("Unrelated", "()V", vec![]),
+        };
+        for (effect, trusted) in [
+            (op("java/util/Arrays", "sort"), true),
+            (op("Foreign", "sort"), false),
+            (overwrite, false),
+        ] {
+            let cf = class(owner, base, &[], &[("toArray", desc, false)]);
+            let m = method(
+                owner,
+                "toArray",
+                desc,
+                false,
+                vec![
+                    IrStmt::AssignLocal {
+                        dst: slot,
+                        value: snapshot.clone(),
+                    },
+                    effect,
+                ],
+                Some(local.clone()),
+            );
+            let k = (owner.into(), "toArray".into(), desc.into());
+            let mut g = Generics::default();
+            g.parametric_returns.insert((
+                owner.into(),
+                "iterator".into(),
+                "()Ljava/util/Iterator;".into(),
+            ));
+            g.elem_params.insert(
+                (owner.into(), "offer".into(), "(Ljava/lang/Object;)Z".into()),
+                BTreeSet::from([0]),
+            );
+            for name in ["peek", "poll"] {
+                g.elem_returns
+                    .insert((owner.into(), name.into(), "()Ljava/lang/Object;".into()));
+            }
+            iterators::infer_delegates(&mut g, &[cf], &[vec![m]], &BTreeSet::new());
+            assert_eq!(g.queue_element_array_return(&k), trusted);
+            assert_eq!(g.iterator_interface_arg(owner, base).is_some(), trusted);
+        }
+    }
+
+    #[test]
+    fn erased_forwarding_interface_keeps_each_implementations_element() {
+        let iterable = "java/lang/Iterable";
+        let next = "()Ljava/lang/Object;";
+        let factory = "()Ljava/util/Iterator;";
+        let mut alias = class("Source", OBJECT, &[], &[("iterator", factory, false)]);
+        alias.access_flags = AccessFlags(AccessFlags::INTERFACE | AccessFlags::ABSTRACT);
+        alias.interfaces.push(iterable.into());
+        alias.methods[0].access_flags = AccessFlags(AccessFlags::ABSTRACT);
+        let mut classes = vec![alias];
+        let mut methods = vec![Vec::new()];
+        for (owner, cursor, item) in [
+            ("Pages", "PageCursor", "Page"),
+            ("Skills", "SkillCursor", "Skill"),
+        ] {
+            let mut source = class(owner, OBJECT, &[], &[("iterator", factory, false)]);
+            source.interfaces.push("Source".into());
+            let mut view = class(cursor, OBJECT, &[], &[("next", next, false)]);
+            view.interfaces.push(ITERATOR.into());
+            classes.extend([source, view, class(item, OBJECT, &[], &[])]);
+            methods.extend([
+                vec![method(
+                    owner,
+                    "iterator",
+                    factory,
+                    false,
+                    vec![],
+                    Some(new(cursor, "()V", vec![])),
+                )],
+                vec![method(
+                    cursor,
+                    "next",
+                    next,
+                    false,
+                    vec![],
+                    Some(new(item, "()V", vec![])),
+                )],
+                vec![],
+            ]);
+        }
+        let internal = classes.iter().map(|c| c.this_class.clone()).collect();
+        let g = find_generics(
+            &classes,
+            &methods,
+            &internal,
+            &BTreeSet::new(),
+            &HashMap::new(),
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            g.iterator_interface_arg("Source", iterable),
+            Some(&Arg::Var)
+        );
+        assert_eq!(
+            g.iterator_interface_arg("Pages", "Source"),
+            Some(&Arg::Class("Page".into()))
+        );
+        assert_eq!(
+            g.iterator_interface_arg("Skills", "Source"),
+            Some(&Arg::Class("Skill".into()))
+        );
+        let key = ("Use".into(), "walk".into(), "()V".into());
+        let raw = invoke(
+            get("Use", "input", "LSource;"),
+            "Source",
+            "iterator",
+            factory,
+            vec![],
+            r(ITERATOR),
+        );
+        assert_eq!(g.iterator_arg(&key, &raw, &HashMap::new()), None);
+        assert!(!g.iterator_factories.contains_key("Source"));
     }
 
     #[test]

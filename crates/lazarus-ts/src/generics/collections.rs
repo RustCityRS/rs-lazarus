@@ -6,6 +6,8 @@ use super::{
 use lazarus_classfile::{ClassFile, MemberRef};
 use lazarus_ir::{IrExpr, IrMethod, IrType};
 use std::collections::{BTreeSet, HashMap, HashSet};
+mod nested;
+pub(super) use nested::Nested;
 
 pub(super) const COLLECTION: &str = "java/util/Collection";
 pub(super) const MAP: &str = "java/util/Map";
@@ -26,6 +28,7 @@ const STACK: &str = "java/util/Stack";
 const ENUMERATION: &str = "java/util/Enumeration";
 const LIST_ITERATOR: &str = "java/util/ListIterator";
 const ITERABLE: &str = "java/lang/Iterable";
+pub(super) const COPY_COLLECTION: &str = "(Ljava/util/Collection;)V";
 
 pub fn jdk_collection(class: &str) -> Option<&'static str> {
     [
@@ -82,6 +85,7 @@ pub(super) fn upcast(src: &IrType, target: &IrType) -> bool {
 pub(super) fn allocation(class: &str, ctor: &str) -> Option<&'static str> {
     match (class, ctor) {
         (HASH_MAP | HASHTABLE, "()V" | "(I)V") => Some(MAP),
+        (ARRAY_LIST | LINKED_LIST | HASH_SET, COPY_COLLECTION) => Some(COLLECTION),
         (ARRAY_LIST | HASH_SET | VECTOR, "()V" | "(I)V")
         | (LINKED_LIST | CONCURRENT_QUEUE | STACK, "()V") => Some(COLLECTION),
         _ => None,
@@ -119,8 +123,10 @@ enum Operation {
     Read,
     ReadSlot(Slot),
     Add,
+    AddAt,
     Push,
     AddAll,
+    RetainAll,
     Put,
     PutAll,
     SetValue,
@@ -168,11 +174,16 @@ fn operation(m: &MemberRef) -> Operation {
         ("previous", "()Ljava/lang/Object;") if owner == LIST_ITERATOR => Operation::Next,
         ("nextElement", "()Ljava/lang/Object;") if owner == ENUMERATION => Operation::Read,
         ("get" | "elementAt", "(I)Ljava/lang/Object;") if list => Operation::Read,
+        ("indexOf" | "lastIndexOf", "(Ljava/lang/Object;)I") if list => Operation::Observe,
         ("poll" | "peek" | "remove", "()Ljava/lang/Object;") if queue => Operation::Read,
-        ("pollFirst", "()Ljava/lang/Object;") if owner == LINKED_LIST => Operation::Read,
+        (
+            "pollFirst" | "pollLast" | "getFirst" | "getLast" | "removeFirst" | "removeLast",
+            "()Ljava/lang/Object;",
+        ) if owner == LINKED_LIST => Operation::Read,
         ("pop", "()Ljava/lang/Object;") if owner == STACK => Operation::Read,
         ("push", "(Ljava/lang/Object;)Ljava/lang/Object;") if owner == STACK => Operation::Push,
         ("add", "(Ljava/lang/Object;)Z") if collection => Operation::Add,
+        ("add", "(ILjava/lang/Object;)V") if list => Operation::AddAt,
         ("offer", "(Ljava/lang/Object;)Z") if queue => Operation::Add,
         ("add", "(Ljava/lang/Object;)V") if owner == LIST_ITERATOR => Operation::Add,
         ("addElement", "(Ljava/lang/Object;)V") | ("insertElementAt", "(Ljava/lang/Object;I)V")
@@ -181,6 +192,7 @@ fn operation(m: &MemberRef) -> Operation {
             Operation::Add
         }
         ("addAll", "(Ljava/util/Collection;)Z") if collection => Operation::AddAll,
+        ("retainAll", "(Ljava/util/Collection;)Z") if collection => Operation::RetainAll,
         ("hasNext", "()Z") | ("remove", "()V") if iterator => Operation::Observe,
         ("hasMoreElements", "()Z") if owner == ENUMERATION => Operation::Observe,
         ("containsKey", "(Ljava/lang/Object;)Z") if map => Operation::Observe,
@@ -215,6 +227,15 @@ pub(super) fn is_view(m: &MemberRef) -> bool {
     )
 }
 
+/// Iterators of a modeled JDK map's keys or values only read and remove. Exposing one
+/// cannot insert a new key or value. An entry iterator also exposes Map.Entry.setValue.
+pub(super) fn map_read_iterator(e: &IrExpr) -> bool {
+    matches!(e, IrExpr::Invoke { method, receiver: Some(view), .. }
+        if method.name == "iterator" && operation(method) == Operation::Iterator
+        && matches!(view.as_ref(), IrExpr::Invoke { method, .. }
+            if matches!(operation(method), Operation::View(Slot::Key | Slot::Value))))
+}
+
 pub(super) fn entry_cast(e: &IrExpr, target: &IrType) -> bool {
     matches!(target, IrType::Ref(c) if c == ENTRY)
         && matches!(e, IrExpr::Invoke { method, .. } if operation(method) == Operation::Next)
@@ -234,6 +255,73 @@ impl Arg {
 }
 
 impl Generics {
+    pub fn nested_argument(&self, loc: &Loc) -> Option<&Arg> {
+        self.nested_arguments.get(loc)
+    }
+
+    pub fn nested_expr_argument(&self, key: &MethodKey, e: &IrExpr) -> Option<&Arg> {
+        let loc = match e {
+            IrExpr::Local(l, _) => Loc::Local(key.clone(), *l),
+            IrExpr::Temp(id, _) => Loc::Temp(key.clone(), *id),
+            IrExpr::StackReg(r, _) => Loc::Stack(key.clone(), *r),
+            IrExpr::GetField { field, .. } | IrExpr::GetStatic { field, .. } => {
+                let (o, n, d) = self.resolve_field(&field.owner, &field.name, &field.descriptor);
+                Loc::Field(o, n, d)
+            }
+            IrExpr::CheckCast {
+                expr,
+                target: IrType::Ref(target),
+            } => {
+                let source = match expr.as_ref() {
+                    IrExpr::Invoke {
+                        method,
+                        receiver: Some(r),
+                        ..
+                    } if jdk_collection(&method.owner).is_some() => {
+                        let holder = self.nested_expr_argument(key, r)?;
+                        let value = match operation(method) {
+                            Operation::Read | Operation::Next | Operation::Push => holder,
+                            op => holder.map_part(op.read_slot()?)?,
+                        };
+                        let Arg::Parameterized { class, .. } = value else {
+                            return None;
+                        };
+                        class.clone()
+                    }
+                    _ => match expr.ty() {
+                        IrType::Ref(class) => class,
+                        _ => return None,
+                    },
+                };
+                return (source == *target || jdk_collection_subtype(&source, target))
+                    .then(|| self.nested_expr_argument(key, expr))
+                    .flatten();
+            }
+            IrExpr::Invoke {
+                method,
+                receiver: Some(r),
+                ..
+            } if jdk_collection(&method.owner).is_some() => {
+                let holder = self.nested_expr_argument(key, r)?;
+                let value = match operation(method) {
+                    Operation::Iterator => return Some(holder),
+                    Operation::View(s) => return holder.map_part(s),
+                    Operation::Read | Operation::Next | Operation::Push => holder,
+                    op => holder.map_part(op.read_slot()?)?,
+                };
+                return match value {
+                    Arg::Parameterized { arg, .. } => Some(arg),
+                    _ => None,
+                };
+            }
+            IrExpr::Invoke { method, .. } => {
+                Loc::Return(self.resolve_method(&method.owner, &method.name, &method.descriptor)?)
+            }
+            _ => return None,
+        };
+        self.nested_argument(&loc)
+    }
+
     pub(super) fn collection_read_type(&self, key: &MethodKey, e: &IrExpr) -> Option<IrType> {
         let IrExpr::Invoke {
             method,
@@ -280,6 +368,33 @@ pub(super) fn infer(
         hoisted,
     );
     g.jdk_collections = result.args;
+    let nested =
+        |arg: &Arg| matches!(arg, Arg::Class(c) if jdk_collection(c).is_some() && c != ENTRY);
+    if g.jdk_collections.values().any(|arg| match arg {
+        Arg::Map { key, value } => {
+            key.as_deref().is_some_and(nested) || value.as_deref().is_some_and(nested)
+        }
+        arg => nested(arg),
+    }) {
+        let result = analyse(
+            g,
+            &containers,
+            &HashSet::new(),
+            classes,
+            methods,
+            internal,
+            Analysis::NestedCollections,
+            hoisted,
+        );
+        g.nested_arguments = result
+            .args
+            .into_iter()
+            .filter(|(loc, arg)| match g.jdk_collections.get(loc) {
+                Some(base) => base != arg && arg.has_nested_class(),
+                None => true,
+            })
+            .collect();
+    }
 }
 
 impl Walk<'_> {
@@ -342,6 +457,33 @@ impl Walk<'_> {
         n
     }
 
+    /// An iterator reads the source's element type. Assigning two iterators to the same
+    /// variable must not join the collections they read. Mutable cursors also need a
+    /// reverse escape edge, which the caller adds when the JDK implementation permits writes.
+    pub(super) fn read_only_cursor(&mut self, source: usize) -> usize {
+        let cursor = self.fresh(COLLECTION.into(), None);
+        let ty = self.tv_of(cursor);
+        self.tvars[ty].constructed = true;
+        self.tvars[ty].puts.push(Put::Elem(source));
+        self.bulk_sources.push((source, cursor));
+        self.copy_nested(source, cursor);
+        cursor
+    }
+
+    pub(super) fn copy_elements(&mut self, dest: usize, source: Option<usize>) {
+        if let Some(source) = source {
+            self.copy_nested(source, dest);
+            self.bulk_sources.push((dest, source));
+            // A copied Map.Entry can still write through to its original map.
+            let member = self.project(source, Slot::Member);
+            self.escape(member);
+        } else if self.analysis == Analysis::NestedCollections {
+            self.expose_nested(dest);
+        }
+        let t = self.tv_of(dest);
+        self.tvars[t].puts.push(source.map_or(Put::Top, Put::Elem));
+    }
+
     pub(super) fn collection_call(
         &mut self,
         receiver: Option<usize>,
@@ -350,57 +492,121 @@ impl Walk<'_> {
         m: &IrMethod,
     ) -> Option<usize> {
         let op = operation(method);
+        if method.owner == LIST_ITERATOR
+            && matches!(method.name.as_str(), "add" | "set")
+            && let Some(cursor) = receiver
+        {
+            self.list_cursor_writes.push(cursor);
+        }
         if let (Some(r), Some(slot)) = (receiver, op.read_slot()) {
             self.project(r, slot);
         }
         for (i, arg) in args.iter().enumerate() {
             let group = self.eval(arg, m);
-            if matches!(op, Operation::AddAll | Operation::PutAll)
-                && let Some(dest) = receiver
+            if matches!(
+                op,
+                Operation::AddAll | Operation::PutAll | Operation::RetainAll
+            ) && let Some(dest) = receiver
             {
                 if matches!(arg, IrExpr::Null) {
                     continue;
                 }
-                if let Some(source) = group {
-                    self.bulk_sources.push((dest, source));
-                    if op == Operation::AddAll {
-                        // Copies of live entries can later be mutated through the destination.
-                        let member = self.project(source, Slot::Member);
-                        self.escape(member);
+                if op == Operation::AddAll {
+                    self.copy_elements(dest, group);
+                } else if op == Operation::PutAll {
+                    if let Some(source) = group {
+                        self.bulk_sources.push((dest, source));
                     }
-                }
-                if op == Operation::PutAll {
                     for slot in [Slot::Key, Slot::Value] {
                         let to = self.project(dest, slot);
                         let from = group.map(|n| self.project(n, slot));
+                        if let Some(from) = from {
+                            self.copy_nested(from, to);
+                        } else {
+                            self.expose_nested(to);
+                        }
                         let t = self.tv_of(to);
                         self.tvars[t].puts.push(from.map_or(Put::Top, Put::Elem));
                     }
                 } else {
-                    let t = self.tv_of(dest);
-                    self.tvars[t].puts.push(group.map_or(Put::Top, Put::Elem));
+                    // A modeled retainAll only removes elements. Both sides' live entries
+                    // can reach user code through contains/equals, and a foreign receiver
+                    // can retain or modify the probe itself.
+                    let member = self.project(dest, Slot::Member);
+                    self.escape(member);
+                    self.expose_nested(dest);
+                    if let Some(source) = group {
+                        self.bulk_sources.push((dest, source));
+                        let member = self.project(source, Slot::Member);
+                        self.escape(member);
+                        self.expose_nested(source);
+                    }
                 }
                 continue;
-            }
-            if let Some(n) = group {
-                self.escape(n);
             }
             if let Some(r) = receiver
                 && !matches!(arg, IrExpr::Null)
             {
                 let target = match op {
-                    Operation::Add | Operation::Push if i == 0 => r,
-                    Operation::Put => self.project(r, if i == 0 { Slot::Key } else { Slot::Value }),
-                    Operation::SetValue => self.project(r, Slot::Value),
-                    _ => continue,
+                    Operation::Add | Operation::Push if i == 0 => Some(r),
+                    Operation::AddAt if i == 1 => Some(r),
+                    Operation::Put => {
+                        Some(self.project(r, if i == 0 { Slot::Key } else { Slot::Value }))
+                    }
+                    Operation::SetValue => Some(self.project(r, Slot::Value)),
+                    _ => None,
                 };
-                let put = self.put(arg, m);
-                let t = self.tv_of(target);
-                self.tvars[t].puts.push(put);
+                if let Some(target) = target {
+                    if self.analysis == Analysis::NestedCollections {
+                        self.store_nested(target, arg, group);
+                    } else if let Some(n) = group {
+                        self.escape(n);
+                    }
+                    let put = self.put(arg, m);
+                    let t = self.tv_of(target);
+                    self.tvars[t].puts.push(put);
+                    continue;
+                }
+            }
+            if let Some(n) = group {
+                self.escape(n);
             }
         }
         let r = receiver?;
+        if self.analysis == Analysis::NestedCollections {
+            if map_or_entry(&method.owner)
+                && method.owner != ENTRY
+                && matches!(
+                    op,
+                    Operation::Put | Operation::ReadSlot(_) | Operation::Observe
+                )
+                && !args.is_empty()
+            {
+                let keys = self.project(r, Slot::Key);
+                self.expose_nested(keys);
+            }
+            if matches!(method.owner.as_str(), SET | HASH_SET | COLLECTION) && op == Operation::Add
+            {
+                self.expose_nested(r);
+            }
+        }
+        if self.analysis == Analysis::NestedCollections
+            && let Some(source) = self.collection_element(r, method)
+        {
+            return Some(self.erased_collection_read(source));
+        }
         match op {
+            Operation::Iterator
+                if method.name == "iterator"
+                    && (method.owner == LIST || jdk_collection_subtype(&method.owner, LIST)) =>
+            {
+                let cursor = self.read_only_cursor(r);
+                // A LinkedList iterator in particular can also be a ListIterator. Any escape or
+                // later mutation through that cursor may change the elements of its backing list.
+                self.bulk_sources.push((cursor, r));
+                self.list_cursor_sources.push((cursor, r));
+                Some(cursor)
+            }
             Operation::Iterator => Some(r),
             Operation::View(slot) => Some(self.project(r, slot)),
             Operation::Next => Some(self.project(r, Slot::Member)),
@@ -411,11 +617,12 @@ impl Walk<'_> {
             Operation::Observe
                 if matches!(
                     method.name.as_str(),
-                    "toArray" | "contains" | "removeElement"
+                    "toArray" | "contains" | "indexOf" | "lastIndexOf" | "removeElement"
                 ) || method.descriptor == "(Ljava/lang/Object;)Z" && method.name == "remove" =>
             {
                 let member = self.project(r, Slot::Member);
                 self.escape(member);
+                self.expose_nested(r);
                 None
             }
             _ => None,
@@ -579,6 +786,17 @@ impl Walk<'_> {
         for n in unknown {
             self.escape(n);
         }
+        let writes: HashSet<_> = self
+            .list_cursor_writes
+            .iter()
+            .map(|&n| self.find_ro(n))
+            .collect();
+        for (cursor, source) in std::mem::take(&mut self.list_cursor_sources) {
+            if writes.contains(&self.find_ro(cursor)) {
+                self.escape(source);
+            }
+        }
+        self.finish_nested();
         self.finish_projections();
         // An unknown implementation of addAll can retain or mutate its input. A modeled
         // implementation only copies elements, so its destination can widen independently.

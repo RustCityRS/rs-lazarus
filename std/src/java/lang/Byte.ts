@@ -46,3 +46,7 @@ export class Byte extends LangNumber implements Comparable<Byte> {
 }
 
 markInterfaces(Byte, 'java/lang/Comparable');
+Class.describe(Byte, 'java.lang.Byte', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

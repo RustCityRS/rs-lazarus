@@ -60,3 +60,7 @@ export class Short extends LangNumber implements Comparable<Short> {
 }
 
 markInterfaces(Short, 'java/lang/Comparable');
+Class.describe(Short, 'java.lang.Short', {
+    superName: 'java.lang.Number',
+    interfaces: ['java.lang.Comparable'],
+});

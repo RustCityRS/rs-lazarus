@@ -47,7 +47,8 @@ def main():
             return (c[1], c[2], c[3]) in fields and not c[4] and not c[5]
         m = methods.get((c[1], c[2], c[3]))
         if kind == "maybe_async":
-            return m is not None and m["static"] and c[2] != "<clinit>" and not c[4] and not c[5]
+            # Lazarus checks instance dispatch against the surviving classes and JDK overrides.
+            return m is not None and not c[2].startswith("<") and not c[4] and not c[5]
         if kind in ("method", "sync"):
             return m is not None and not c[4] and not c[5]
         if kind == "jni":
