@@ -98,8 +98,6 @@ Create `clients/<game>/<revision>/` and put the game JAR there as `client.jar`. 
 ../../../target/release/lazarus init-mapping client.jar -o mapping.tsv
 ```
 
-Put the revision's `decompile` command in its `README.md`. On each tag, CI looks for every folder under `clients/` that holds a `client.jar`, decompiles and type-checks it, and publishes the output to a branch named after its location: `clients/rs2/742` goes to `rs2/742`, `clients/rs2/beta/186` to `rs2/beta/186`, `clients/osrs/1` to `osrs/1`, and a client placed directly in `clients/` (`clients/742`) goes to `client/742`.
-
 ### Other commands
 
 ```sh

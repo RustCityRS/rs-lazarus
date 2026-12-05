@@ -5,25 +5,65 @@ on:
     tags: ['**']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: publish-clients
   cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v5
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.2.14
+      - name: Test client batching
+        run: python3 -m unittest discover -s .github/scripts -p test_clients.py
+
+      - name: Plan client batches
+        id: plan
+        run: |
+          matrix=$(python3 .github/scripts/clients.py matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Build lazarus
+        run: cargo build --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lazarus-linux
+          path: target/release/lazarus
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  build:
+    name: Build and type-check batch ${{ matrix.shard }}
+    needs: prepare
+    if: contains(fromJSON(needs.prepare.outputs.matrix).shard, 0)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: lazarus-linux
+          path: target/release
+
+      - run: chmod +x target/release/lazarus
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.14
 
       - uses: mlugg/setup-zig@v2
         with:
@@ -32,15 +72,45 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Build lazarus
-        run: cargo build --release
-
       - name: Install runtime packages
         working-directory: std
         run: bun install --frozen-lockfile
 
-      - name: Decompile
-        run: python3 .github/scripts/clients.py decompile
+      - name: Decompile and type-check clients
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 .github/scripts/clients.py decompile --shard "$SHARD" --archive "$RUNNER_TEMP/clients.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clients-${{ matrix.shard }}
+          path: ${{ runner.temp }}/clients.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    name: Publish batch ${{ matrix.shard }}
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: clients-${{ matrix.shard }}
+          path: ${{ runner.temp }}
 
       - name: Publish branches
-        run: python3 .github/scripts/clients.py publish
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p out
+          tar -xzf "$RUNNER_TEMP/clients.tar.gz" -C out
+          python3 .github/scripts/clients.py publish --shard "$SHARD"
