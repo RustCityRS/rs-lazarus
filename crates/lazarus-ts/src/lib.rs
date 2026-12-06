@@ -670,6 +670,7 @@ pub fn emit_project(
         &reflect_described,
         &hoisted_field_inits,
     );
+    fields::drop_overwritten_field_inits(&mut hoisted_field_inits, &field_facts);
     let all_deobf: Vec<IrMethod> = lifted_by_class
         .iter()
         .flat_map(|v| v.iter().cloned())

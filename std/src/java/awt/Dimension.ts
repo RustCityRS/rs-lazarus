@@ -1,7 +1,13 @@
 // java.awt.Dimension
-export interface Dimension {
+export class Dimension {
     // java.awt.Dimension.width:I
-    readonly width: number;
+    public width: number;
     // java.awt.Dimension.height:I
-    readonly height: number;
+    public height: number;
+
+    // java.awt.Dimension.<init>(II)V
+    constructor(width: number = 0, height: number = 0) {
+        this.width = width;
+        this.height = height;
+    }
 }

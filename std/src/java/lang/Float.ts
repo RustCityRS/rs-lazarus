@@ -47,6 +47,23 @@ export class Float extends LangNumber implements Comparable<Float> {
         return new Float(value);
     }
 
+    // java.lang.Float.toString(F)Ljava/lang/String;
+    static override toString(value: number): string {
+        const f = Math.fround(value);
+        if (!Number.isFinite(f)) {
+            return String(f);
+        }
+        if (Object.is(f, -0)) {
+            return '-0.0';
+        }
+        const abs = Math.abs(f);
+        if (abs && (abs < 0.001 || abs >= 1e7)) {
+            const [digits, exponent] = f.toExponential().split('e');
+            return (digits.includes('.') ? digits : digits + '.0') + 'E' + Number(exponent);
+        }
+        return Number.isInteger(f) ? f + '.0' : String(f);
+    }
+
     // java.lang.Float.parseFloat(Ljava/lang/String;)F
     static parseFloat(text: string | null): number {
         let value = requireNonNull(text).replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');

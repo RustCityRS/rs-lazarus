@@ -30,6 +30,36 @@ pub struct FieldFacts {
     pub non_null_until_shutdown: HashSet<FieldKey>,
 }
 
+/// Whether a hoisted field initializer is side-effect-free and cannot throw, so it can be
+/// dropped when the constructor unconditionally overwrites the field before any read.
+pub(crate) fn is_pure_hoisted_init(expr: &IrExpr) -> bool {
+    match expr {
+        IrExpr::Null
+        | IrExpr::IntConst(_)
+        | IrExpr::LongConst(_)
+        | IrExpr::FloatConst(_)
+        | IrExpr::DoubleConst(_)
+        | IrExpr::StringConst(_) => true,
+        IrExpr::NewArray { length, .. } => {
+            matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
+        }
+        IrExpr::MultiANewArray { dims, .. } => dims
+            .iter()
+            .all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0)),
+        IrExpr::ArrayInit { elements, .. } => elements.iter().all(is_pure_hoisted_init),
+        _ => false,
+    }
+}
+
+/// Remove hoisted instance field initializers that every constructor path overwrites before
+/// anything can observe them.
+pub(crate) fn drop_overwritten_field_inits(
+    hoisted: &mut HashMap<FieldKey, IrExpr>,
+    facts: &FieldFacts,
+) {
+    hoisted.retain(|k, expr| !(facts.ctor_assigned.contains(k) && is_pure_hoisted_init(expr)));
+}
+
 pub(crate) fn allocation_length(value: &IrExpr) -> Option<i32> {
     let size = match value {
         IrExpr::NewArray { length, .. } => length.as_ref(),
@@ -110,9 +140,6 @@ pub fn find_field_facts(
             record_array_length(&mut lengths, key.clone(), allocation_length(value));
         }
     };
-    for (key, value) in initializers {
-        record_array(key, value);
-    }
     for m in lifted_by_class.iter().flatten() {
         let in_ctor = m.method_name == "<init>"
             && native_ctor
@@ -159,20 +186,6 @@ pub fn find_field_facts(
     }
 
     let mut facts = FieldFacts::default();
-    for cf in classes {
-        if cf.access_flags.is_interface() || jni.contains(&cf.this_class) {
-            continue;
-        }
-        for f in &cf.fields {
-            let k = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
-            if let Some(Some(length)) = lengths.get(&k) {
-                facts.array_lengths.insert(k.clone(), *length);
-            }
-            if !written.contains(&k) {
-                facts.readonly.insert(k);
-            }
-        }
-    }
 
     // A finalizer may receive an instance whose constructor threw. Its inherited
     // fields must also have their JVM defaults on that path.
@@ -234,6 +247,27 @@ pub fn find_field_facts(
                 .extend(assigned.iter().filter(|k| !written.contains(*k)).cloned());
         }
         facts.ctor_assigned.extend(assigned);
+    }
+
+    // Ignore pure hoisted instance initializers that the constructor unconditionally overwrites.
+    for (key, value) in initializers {
+        if !(facts.ctor_assigned.contains(key) && is_pure_hoisted_init(value)) {
+            record_array(key, value);
+        }
+    }
+    for cf in classes {
+        if cf.access_flags.is_interface() || jni.contains(&cf.this_class) {
+            continue;
+        }
+        for f in &cf.fields {
+            let k = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
+            if let Some(Some(length)) = lengths.get(&k) {
+                facts.array_lengths.insert(k.clone(), *length);
+            }
+            if !written.contains(&k) {
+                facts.readonly.insert(k);
+            }
+        }
     }
     facts
 }

@@ -356,3 +356,78 @@ fn reflected_client_static_arrays_stay_readonly_with_known_lengths() {
     assert!(facts.readonly.contains(&key));
     assert_eq!(facts.array_lengths.get(&key), Some(&5000));
 }
+
+#[test]
+fn hoisted_instance_inits_overwritten_in_ctor_are_dropped_and_ignore_dead_array_lengths() {
+    let flag = field("Widget", "enabled", "Z");
+    let keep = field("Widget", "kept", "Z");
+    let flags = field("Widget", "flags", "[I");
+    let ctor = method(
+        "Widget",
+        "<init>",
+        "(Z)V",
+        vec![
+            IrStmt::PutField {
+                receiver: IrExpr::This("Widget".into()),
+                field: flag.clone(),
+                value: IrExpr::Local(
+                    LocalVar {
+                        slot: 1,
+                        bucket: TypeBucket::Int,
+                    },
+                    IrType::Int,
+                ),
+            },
+            IrStmt::PutField {
+                receiver: IrExpr::This("Widget".into()),
+                field: flags.clone(),
+                value: IrExpr::NewArray {
+                    elem: lazarus_ir::ArrayElemType::Int,
+                    length: Box::new(IrExpr::IntConst(8)),
+                },
+            },
+        ],
+        None,
+    );
+    let mut class = class_for(&ctor, &[]);
+    class.fields = vec![
+        field_info(flag.clone(), 0),
+        field_info(keep.clone(), 0),
+        field_info(flags.clone(), 0),
+    ];
+
+    let flag_key = ("Widget".into(), "enabled".into(), "Z".into());
+    let keep_key = ("Widget".into(), "kept".into(), "Z".into());
+    let flags_key = ("Widget".into(), "flags".into(), "[I".into());
+    let mut hoisted = std::collections::HashMap::new();
+    hoisted.insert(flag_key.clone(), IrExpr::IntConst(1));
+    hoisted.insert(keep_key.clone(), IrExpr::IntConst(1));
+    hoisted.insert(
+        flags_key.clone(),
+        IrExpr::NewArray {
+            elem: lazarus_ir::ArrayElemType::Int,
+            length: Box::new(IrExpr::IntConst(3)),
+        },
+    );
+
+    let constructors = [("Widget".into(), "(Z)V".into())].into();
+    let facts = find_field_facts(
+        &[class],
+        &[vec![ctor]],
+        &constructors,
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &hoisted,
+    );
+    super::drop_overwritten_field_inits(&mut hoisted, &facts);
+
+    assert!(facts.ctor_assigned.contains(&flag_key));
+    assert!(facts.ctor_assigned.contains(&flags_key));
+    assert!(!facts.ctor_assigned.contains(&keep_key));
+    assert!(!hoisted.contains_key(&flag_key));
+    assert!(!hoisted.contains_key(&flags_key));
+    assert!(hoisted.contains_key(&keep_key));
+    // Dead hoisted `new int[3]` must not mask the constructor's `new int[8]`.
+    assert_eq!(facts.array_lengths.get(&flags_key), Some(&8));
+}

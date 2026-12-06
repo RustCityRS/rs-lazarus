@@ -254,10 +254,18 @@ impl<'a> About<'a> {
         out.push_str(". `ws` sets another URL.\n");
         out.push_str("- Files (cache, settings) are kept in the browser's storage for the site.\n");
         out.push_str("- Threads take turns on the page's main thread.\n");
-        if std.join("natives/jagdx").is_dir() {
+        let has_gl = has_gl_driver(&std);
+        let has_dx = has_dx_driver(&std);
+        if has_gl && has_dx {
             out.push_str("- OpenGL and Direct3D draw with WebGPU.\n");
-        } else if std.join("gpu").is_dir() {
+        } else if has_dx {
+            out.push_str("- Direct3D draws with WebGPU.\n");
+        } else if has_gl {
             out.push_str("- OpenGL draws with WebGPU.\n");
+        } else if std.join("web/scaler.ts").is_file() {
+            out.push_str(
+                "- Software rendering draws to a 2D canvas; scaling uses WebGPU when available.\n",
+            );
         }
         if has_wasm("sw3d") || has_wasm("hw3d") || std.join("natives/jaclib").is_dir() {
             out.push_str("- Native libraries are WebAssembly or TypeScript.\n");
@@ -303,7 +311,8 @@ impl<'a> About<'a> {
              when it reaches that call.",
             mapping = self.mapping_file(),
         );
-        if out_dir.join("src").join("std").join("gpu").is_dir() {
+        let std = out_dir.join("src").join("std");
+        if has_gl_driver(&std) || has_dx_driver(&std) {
             out.push_str(" A graphics call that the WebGPU driver does not cover also throws.");
         }
         out.push_str(
@@ -359,6 +368,20 @@ impl<'a> About<'a> {
              \n",
         );
     }
+}
+
+/// Whether the client uses the WebGPU OpenGL driver (JOGL or `jaggl`).
+/// Software-only clients still vendor `std/gpu/worker/` (and sometimes `std/gpu/compat.ts`)
+/// without the graphics driver.
+fn has_gl_driver(std: &Path) -> bool {
+    std.join("gpu/WebGpuGL.ts").is_file()
+        || std.join("javax/media/opengl").is_dir()
+        || std.join("natives/jaggl").is_dir()
+}
+
+/// Whether the client uses the WebGPU Direct3D driver (`jagdx`).
+fn has_dx_driver(std: &Path) -> bool {
+    std.join("natives/jagdx").is_dir()
 }
 
 /// `text` for a Markdown table cell.
@@ -474,31 +497,64 @@ mod tests {
     }
 
     #[test]
-    fn limitations_name_the_mapping_and_the_driver_only_with_a_gpu() {
+    fn limitations_and_differences_distinguish_scaler_only_from_gl_and_dx() {
         let about = about();
         let dir = std::env::temp_dir().join(format!("lazarus-notice-{}", std::process::id()));
-        let mut out = String::new();
-        about.write_limitations(&dir, &mut out);
-        assert!(
-            out.contains("(`clients/rs2/225/mapping.tsv` in rs-lazarus)"),
-            "{out}"
-        );
-        assert!(
-            out.contains("client fails when it reaches that call. The fix"),
-            "{out}"
-        );
-        assert!(!out.contains("WebGPU"), "{out}");
-        assert!(out.ends_with("a client uses.\n\n"), "{out}");
+        let _ = std::fs::remove_dir_all(&dir);
 
-        std::fs::create_dir_all(dir.join("src/std/gpu")).unwrap();
-        let mut out = String::new();
-        about.write_limitations(&dir, &mut out);
-        std::fs::remove_dir_all(&dir).unwrap();
+        // Software-only client with worker status + WebGPU scaler, but no GL/DX driver.
+        std::fs::create_dir_all(dir.join("src/std/gpu/worker")).unwrap();
+        std::fs::create_dir_all(dir.join("src/std/web")).unwrap();
+        std::fs::write(dir.join("src/std/web/scaler.ts"), "").unwrap();
+
+        let mut lim = String::new();
+        about.write_limitations(&dir, &mut lim);
         assert!(
-            out.contains(
+            lim.contains("(`clients/rs2/225/mapping.tsv` in rs-lazarus)"),
+            "{lim}"
+        );
+        assert!(
+            lim.contains("client fails when it reaches that call. The fix"),
+            "{lim}"
+        );
+        assert!(!lim.contains("WebGPU"), "{lim}");
+        assert!(lim.ends_with("a client uses.\n\n"), "{lim}");
+
+        let mut diff = String::new();
+        about.write_differences(&dir, &mut diff);
+        assert!(
+            diff.contains(
+                "- Software rendering draws to a 2D canvas; scaling uses WebGPU when available.\n"
+            ),
+            "{diff}"
+        );
+        assert!(!diff.contains("OpenGL"), "{diff}");
+        assert!(!diff.contains("Direct3D"), "{diff}");
+
+        // OpenGL client (WebGPU GL driver, no Direct3D).
+        std::fs::write(dir.join("src/std/gpu/WebGpuGL.ts"), "").unwrap();
+        let mut lim = String::new();
+        about.write_limitations(&dir, &mut lim);
+        assert!(
+            lim.contains(
                 "call. A graphics call that the WebGPU driver does not cover also throws. The fix"
             ),
-            "{out}"
+            "{lim}"
+        );
+        let mut diff = String::new();
+        about.write_differences(&dir, &mut diff);
+        assert!(diff.contains("- OpenGL draws with WebGPU.\n"), "{diff}");
+        assert!(!diff.contains("Direct3D"), "{diff}");
+        assert!(!diff.contains("Software rendering"), "{diff}");
+
+        // OpenGL + Direct3D client.
+        std::fs::create_dir_all(dir.join("src/std/natives/jagdx")).unwrap();
+        let mut diff = String::new();
+        about.write_differences(&dir, &mut diff);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            diff.contains("- OpenGL and Direct3D draw with WebGPU.\n"),
+            "{diff}"
         );
     }
 

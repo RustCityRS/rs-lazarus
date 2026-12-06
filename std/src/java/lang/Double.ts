@@ -43,6 +43,11 @@ export class Double extends LangNumber implements Comparable<Double> {
         return new Double(Number(value.replace(/[fFdD]$/, '')));
     }
 
+    // java.lang.Double.parseDouble(Ljava/lang/String;)D
+    static parseDouble(text: string | null): number {
+        return Double.valueOf(text).doubleValue();
+    }
+
     // java.lang.Double.toString(D)Ljava/lang/String;
     static override toString(value: number): string {
         if (!Number.isFinite(value)) {

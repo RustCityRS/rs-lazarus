@@ -1,3 +1,4 @@
+import { ClassLoader } from './ClassLoader';
 import { IllegalArgumentException } from './IllegalArgumentException';
 import { InterruptedException } from './InterruptedException';
 import { ObjectOps } from '../../jvm';
@@ -25,6 +26,7 @@ export class Thread implements Runnable {
     private wakeSleep?: () => void;
     private alive = false;
     private completion: Promise<void> | null = null;
+    private contextClassLoader: ClassLoader | null = new ClassLoader();
 
     // java.lang.Thread.<init>(Ljava/lang/Runnable;Ljava/lang/String;)V
     // java.lang.Thread.<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V
@@ -56,6 +58,16 @@ export class Thread implements Runnable {
     // java.lang.Thread.getName()Ljava/lang/String;
     getName(): string {
         return this.name;
+    }
+
+    // java.lang.Thread.getContextClassLoader()Ljava/lang/ClassLoader;
+    getContextClassLoader(): ClassLoader | null {
+        return this.contextClassLoader;
+    }
+
+    // java.lang.Thread.setContextClassLoader(Ljava/lang/ClassLoader;)V
+    setContextClassLoader(cl: ClassLoader | null): void {
+        this.contextClassLoader = cl;
     }
 
     // java.lang.Thread.<init>()V

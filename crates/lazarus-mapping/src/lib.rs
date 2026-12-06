@@ -108,12 +108,19 @@ impl NameResolver {
 
         // 1. Resolve class names (deterministic sorted order). Reserve explicit class and
         // relocation names before choosing symbols for packaged classes from the bytecode.
+        // Identity mappings written by `init-mapping` for packaged classes (e.g.
+        // `org/bouncycastle/... -> org/bouncycastle/...`) stay treated as preserved so
+        // symbol-collision disambiguation (such as x509/Certificate vs tls/Certificate)
+        // behaves identically before and after `init-mapping`.
         let mut reserved_paths: HashSet<String> = mappings
             .classes
-            .values()
-            .map(|cm| cm.mapped_name.as_str())
-            .filter(|path| !path.is_empty())
-            .map(sanitize_class_path)
+            .iter()
+            .filter(|(obf, cm)| {
+                !cm.mapped_name.is_empty()
+                    && !(obf.contains('/')
+                        && sanitize_class_path(&cm.mapped_name) == sanitize_class_path(obf))
+            })
+            .map(|(_, cm)| sanitize_class_path(&cm.mapped_name))
             .collect();
         let mut reserved_symbols: HashSet<String> = reserved_paths
             .iter()
@@ -144,12 +151,13 @@ impl NameResolver {
                 .map(|cm| cm.mapped_name.clone())
                 .filter(|s| !s.is_empty());
 
-            let preserved = raw_mapped.is_none() && obf.contains('/');
+            let preserved = obf.contains('/')
+                && raw_mapped
+                    .as_deref()
+                    .is_none_or(|path| sanitize_class_path(path) == sanitize_class_path(obf));
             let mapped_path = match raw_mapped {
+                _ if preserved => deduplicate_path(sanitize_class_path(obf), &mut reserved_paths),
                 Some(path) => sanitize_class_path(&path),
-                None if preserved => {
-                    deduplicate_path(sanitize_class_path(obf), &mut reserved_paths)
-                }
                 None => {
                     let id = next_class_id;
                     next_class_id += 1;
@@ -1193,6 +1201,24 @@ mod tests {
         assert_eq!(
             resolver.classes["second/Certificate"].ts_name,
             "second_Certificate"
+        );
+    }
+
+    #[test]
+    fn skeleton_roundtrip_disambiguates_colliding_packaged_classes() {
+        let first = dummy_class("org/x509/Certificate", None, vec![], vec![]);
+        let second = dummy_class("org/tls/Certificate", None, vec![], vec![]);
+        let classes = [first, second];
+        let initial = NameResolver::build(&classes, &MappingSet::empty());
+        let skeleton = initial.export_skeleton(&classes);
+        let reloaded = NameResolver::build(&classes, &skeleton);
+        assert_eq!(
+            reloaded.classes["org/x509/Certificate"].ts_name,
+            "Certificate"
+        );
+        assert_eq!(
+            reloaded.classes["org/tls/Certificate"].ts_name,
+            "tls_Certificate"
         );
     }
 
