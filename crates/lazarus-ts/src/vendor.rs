@@ -849,6 +849,104 @@ fn c_sources(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Deterministic 128-bit content-hashed cache for compiled WASM kernels. Hashes the `zig` version,
+/// kernel name, extra compiler args, and every `.c`/`.h` file under `subdirs` of `csrc_dir`, so
+/// repeated builds against unchanged C sources reuse the `.wasm` bytes atomically.
+fn cached_wasm<F>(
+    zig: &Path,
+    csrc_dir: &Path,
+    name: &str,
+    subdirs: &[&str],
+    extra_key: &[String],
+    out_file: &Path,
+    build: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Result<()>,
+{
+    fn fnv_mix(h1: &mut u64, h2: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h1 ^= b as u64;
+            *h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+            *h2 ^= (b as u64).wrapping_add(0x9e);
+            *h2 = h2.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        *h1 ^= 0xff;
+        *h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        *h2 ^= 0xff;
+        *h2 = h2.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+
+    fn collect_ch_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_ch_files(&path, out);
+            } else if matches!(path.extension().and_then(|e| e.to_str()), Some("c" | "h")) {
+                out.push(path);
+            }
+        }
+    }
+
+    let cache_path = (|| -> Option<PathBuf> {
+        let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+        let zig_ver = Command::new(zig)
+            .arg("version")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        fnv_mix(&mut h1, &mut h2, &zig_ver.stdout);
+        fnv_mix(&mut h1, &mut h2, name.as_bytes());
+        for a in extra_key {
+            fnv_mix(&mut h1, &mut h2, a.as_bytes());
+        }
+        let mut files = Vec::new();
+        for sub in subdirs {
+            collect_ch_files(&csrc_dir.join(sub), &mut files);
+        }
+        files.sort();
+        for path in files {
+            let rel = path.strip_prefix(csrc_dir).unwrap_or(&path);
+            fnv_mix(&mut h1, &mut h2, rel.to_string_lossy().as_bytes());
+            let data = std::fs::read(&path).ok()?;
+            fnv_mix(&mut h1, &mut h2, &data);
+        }
+        Some(
+            std::env::temp_dir()
+                .join("lazarus-wasm-cache")
+                .join(format!("{name}-{h1:016x}{h2:016x}.wasm")),
+        )
+    })();
+
+    if let Some(ref cached) = cache_path
+        && cached.is_file()
+        && std::fs::copy(cached, out_file).is_ok()
+    {
+        return Ok(());
+    }
+
+    build()?;
+
+    if let Some(cached) = cache_path
+        && let Some(parent) = cached.parent()
+        && std::fs::create_dir_all(parent).is_ok()
+    {
+        let tmp = parent.join(format!(
+            ".{name}-{}-{:?}.tmp",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        if std::fs::copy(out_file, &tmp).is_ok() && std::fs::rename(&tmp, &cached).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    Ok(())
+}
+
 fn build_jni_library(zig: &Path, csrc_dir: &Path, out_wasm: &Path, lib: &JniLibrary) -> Result<()> {
     let dir = csrc_dir.join(lib.csrc_dir);
     let jni_dir = csrc_dir.join("jni");
@@ -917,10 +1015,18 @@ fn build_jni_library(zig: &Path, csrc_dir: &Path, out_wasm: &Path, lib: &JniLibr
     }
     args.extend(exports);
     args.extend(sources.iter().map(|p| p.to_string_lossy().into_owned()));
-    args.push("-o".to_string());
-    args.push(out_file.to_string_lossy().into_owned());
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_zig_cc(zig, &arg_refs, &format!("{}.wasm", lib.name))
+
+    let mut subdirs = vec![lib.csrc_dir, "jni"];
+    if lib.shared_memory {
+        subdirs.push("native-memory");
+    }
+    cached_wasm(zig, csrc_dir, lib.name, &subdirs, &args, &out_file, || {
+        let mut full_args = args.clone();
+        full_args.push("-o".to_string());
+        full_args.push(out_file.to_string_lossy().into_owned());
+        let arg_refs: Vec<&str> = full_args.iter().map(String::as_str).collect();
+        run_zig_cc(zig, &arg_refs, &format!("{}.wasm", lib.name))
+    })
 }
 
 fn build_js5_bzip(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
@@ -929,61 +1035,70 @@ fn build_js5_bzip(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
     if !output_c.is_file() {
         return Ok(());
     }
-    let inc = dir.join("bzip2");
-    let obj = out_wasm.join(".js5-bzip.o");
     let out_file = out_wasm.join("js5-bzip.wasm");
+    cached_wasm(
+        zig,
+        csrc_dir,
+        "js5-bzip",
+        &["js5-bzip"],
+        &[],
+        &out_file,
+        || {
+            let inc = dir.join("bzip2");
+            let obj = out_wasm.join(".js5-bzip.o");
+            let inc_s = inc.to_string_lossy();
+            let src_s = output_c.to_string_lossy();
+            let obj_s = obj.to_string_lossy();
+            let out_s = out_file.to_string_lossy();
 
-    let inc_s = inc.to_string_lossy();
-    let src_s = output_c.to_string_lossy();
-    let obj_s = obj.to_string_lossy();
-    let out_s = out_file.to_string_lossy();
-
-    let res = (|| -> Result<()> {
-        run_zig_cc(
-            zig,
-            &[
-                "-target",
-                "wasm32-wasi",
-                "-O3",
-                "-flto",
-                "-mbulk-memory",
-                "-fno-ident",
-                "-DBZ_NO_STDIO",
-                "-I",
-                &inc_s,
-                "-c",
-                &src_s,
-                "-o",
-                &obj_s,
-            ],
-            "js5-bzip.o",
-        )?;
-        run_zig_cc(
-            zig,
-            &[
-                "-target",
-                "wasm32-freestanding",
-                "-O3",
-                "-flto",
-                "-mbulk-memory",
-                "-nostdlib",
-                "-Wl,--no-entry",
-                "-Wl,--strip-all",
-                "-Wl,-z,stack-size=16384",
-                "-Wl,--export-memory",
-                "-Wl,--export=staging",
-                "-Wl,--export=output_state",
-                "-Wl,--export=write_output",
-                "-Wl,--export=decompress_stream",
-                &obj_s,
-                "-o",
-                &out_s,
-            ],
-            "js5-bzip.wasm",
-        )
-    })();
-    let _ = std::fs::remove_file(&obj);
-    res
+            let res = (|| -> Result<()> {
+                run_zig_cc(
+                    zig,
+                    &[
+                        "-target",
+                        "wasm32-wasi",
+                        "-O3",
+                        "-flto",
+                        "-mbulk-memory",
+                        "-fno-ident",
+                        "-DBZ_NO_STDIO",
+                        "-I",
+                        &inc_s,
+                        "-c",
+                        &src_s,
+                        "-o",
+                        &obj_s,
+                    ],
+                    "js5-bzip.o",
+                )?;
+                run_zig_cc(
+                    zig,
+                    &[
+                        "-target",
+                        "wasm32-freestanding",
+                        "-O3",
+                        "-flto",
+                        "-mbulk-memory",
+                        "-nostdlib",
+                        "-Wl,--no-entry",
+                        "-Wl,--strip-all",
+                        "-Wl,-z,stack-size=16384",
+                        "-Wl,--export-memory",
+                        "-Wl,--export=staging",
+                        "-Wl,--export=output_state",
+                        "-Wl,--export=write_output",
+                        "-Wl,--export=decompress_stream",
+                        &obj_s,
+                        "-o",
+                        &out_s,
+                    ],
+                    "js5-bzip.wasm",
+                )
+            })();
+            let _ = std::fs::remove_file(&obj);
+            res
+        },
+    )
 }
 
 /// The IJG libjpeg 6b sources a decoder links (`std/csrc/image-decode/jpeg-6b`): jerror.c and
@@ -1025,111 +1140,123 @@ fn build_image_decode(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()
     if !decoder_c.is_file() {
         return Ok(());
     }
-    let jpeg_dir = dir.join("jpeg-6b");
-    let zlib_dir = csrc_dir.join("js5-inflate").join("zlib");
-    let mut sources = vec![decoder_c];
-    sources.extend(LIBJPEG_DECODER.iter().map(|f| jpeg_dir.join(f)));
-    sources.extend(
-        [
-            "inflate.c",
-            "inftrees.c",
-            "inffast.c",
-            "adler32.c",
-            "zutil.c",
-        ]
-        .iter()
-        .map(|f| zlib_dir.join(f)),
-    );
-    let obj_dir = out_wasm.join("image-decode-obj");
-    std::fs::create_dir_all(&obj_dir)?;
-    let includes = [&dir, &jpeg_dir, &zlib_dir].map(|d| d.to_string_lossy().into_owned());
-    let objects: Vec<_> = sources
-        .iter()
-        .map(|s| {
-            obj_dir
-                .join(s.file_stem().unwrap_or_default())
-                .with_extension("o")
-        })
-        .collect();
-    let res = (|| -> Result<()> {
-        std::thread::scope(|scope| -> Result<()> {
-            let jobs: Vec<_> = sources
+    let out_file = out_wasm.join("image-decode.wasm");
+    cached_wasm(
+        zig,
+        csrc_dir,
+        "image-decode",
+        &["image-decode", "js5-inflate/zlib"],
+        &[],
+        &out_file,
+        || {
+            let jpeg_dir = dir.join("jpeg-6b");
+            let zlib_dir = csrc_dir.join("js5-inflate").join("zlib");
+            let mut sources = vec![decoder_c.clone()];
+            sources.extend(LIBJPEG_DECODER.iter().map(|f| jpeg_dir.join(f)));
+            sources.extend(
+                [
+                    "inflate.c",
+                    "inftrees.c",
+                    "inffast.c",
+                    "adler32.c",
+                    "zutil.c",
+                ]
                 .iter()
-                .zip(&objects)
-                .map(|(source, object)| {
-                    let includes = &includes;
-                    scope.spawn(move || {
-                        let src = source.to_string_lossy();
-                        let obj = object.to_string_lossy();
-                        run_zig_cc(
-                            zig,
-                            &[
-                                "-target",
-                                "wasm32-wasi",
-                                "-O3",
-                                "-flto",
-                                "-mbulk-memory",
-                                "-fno-ident",
-                                "-Wno-shift-negative-value",
-                                "-DZ_SOLO",
-                                "-DNO_GZIP",
-                                "-DZLIB_CONST",
-                                "-I",
-                                &includes[0],
-                                "-I",
-                                &includes[1],
-                                "-I",
-                                &includes[2],
-                                "-c",
-                                &src,
-                                "-o",
-                                &obj,
-                            ],
-                            "image-decode.wasm",
-                        )
-                    })
+                .map(|f| zlib_dir.join(f)),
+            );
+            let obj_dir = out_wasm.join("image-decode-obj");
+            std::fs::create_dir_all(&obj_dir)?;
+            let includes = [&dir, &jpeg_dir, &zlib_dir].map(|d| d.to_string_lossy().into_owned());
+            let objects: Vec<_> = sources
+                .iter()
+                .map(|s| {
+                    obj_dir
+                        .join(s.file_stem().unwrap_or_default())
+                        .with_extension("o")
                 })
                 .collect();
-            for job in jobs {
-                job.join().map_err(|_| {
-                    crate::EmitError::Io(std::io::Error::other("image-decode compile panicked"))
-                })??;
-            }
-            Ok(())
-        })?;
-        let out_file = out_wasm.join("image-decode.wasm");
-        let out_s = out_file.to_string_lossy().into_owned();
-        let object_s: Vec<String> = objects
-            .iter()
-            .map(|o| o.to_string_lossy().into_owned())
-            .collect();
-        let mut args: Vec<&str> = vec![
-            "-target",
-            "wasm32-freestanding",
-            "-O3",
-            "-flto",
-            "-mbulk-memory",
-            "-nostdlib",
-            "-Wl,--no-entry",
-            "-Wl,--strip-all",
-            "-Wl,-z,stack-size=65536",
-            "-Wl,--export-memory",
-            "-Wl,--export=input",
-            "-Wl,--export=output",
-            "-Wl,--export=width",
-            "-Wl,--export=height",
-            "-Wl,--export=components",
-            "-Wl,--export=jpeg_error",
-            "-Wl,--export=decode_png",
-            "-Wl,--export=decode_jpeg",
-        ];
-        args.extend(object_s.iter().map(String::as_str));
-        args.push("-o");
-        args.push(&out_s);
-        run_zig_cc(zig, &args, "image-decode.wasm")
-    })();
-    let _ = std::fs::remove_dir_all(&obj_dir);
-    res
+            let res = (|| -> Result<()> {
+                std::thread::scope(|scope| -> Result<()> {
+                    let jobs: Vec<_> = sources
+                        .iter()
+                        .zip(&objects)
+                        .map(|(source, object)| {
+                            let includes = &includes;
+                            scope.spawn(move || {
+                                let src = source.to_string_lossy();
+                                let obj = object.to_string_lossy();
+                                run_zig_cc(
+                                    zig,
+                                    &[
+                                        "-target",
+                                        "wasm32-wasi",
+                                        "-O3",
+                                        "-flto",
+                                        "-mbulk-memory",
+                                        "-fno-ident",
+                                        "-Wno-shift-negative-value",
+                                        "-DZ_SOLO",
+                                        "-DNO_GZIP",
+                                        "-DZLIB_CONST",
+                                        "-I",
+                                        &includes[0],
+                                        "-I",
+                                        &includes[1],
+                                        "-I",
+                                        &includes[2],
+                                        "-c",
+                                        &src,
+                                        "-o",
+                                        &obj,
+                                    ],
+                                    "image-decode.wasm",
+                                )
+                            })
+                        })
+                        .collect();
+                    for job in jobs {
+                        job.join().map_err(|_| {
+                            crate::EmitError::Io(std::io::Error::other(
+                                "image-decode compile panicked",
+                            ))
+                        })??;
+                    }
+                    Ok(())
+                })?;
+                let out_s = out_file.to_string_lossy().into_owned();
+                let object_s: Vec<String> = objects
+                    .iter()
+                    .map(|o| o.to_string_lossy().into_owned())
+                    .collect();
+                let mut args: Vec<&str> = vec![
+                    "-target",
+                    "wasm32-freestanding",
+                    "-O3",
+                    "-flto",
+                    "-mbulk-memory",
+                    "-nostdlib",
+                    "-Wl,--no-entry",
+                    "-Wl,--strip-all",
+                    "-Wl,-z,stack-size=65536",
+                    "-Wl,--export-memory",
+                    "-Wl,--export=input",
+                    "-Wl,--export=output",
+                    "-Wl,--export=width",
+                    "-Wl,--export=height",
+                    "-Wl,--export=components",
+                    "-Wl,--export=jpeg_error",
+                    "-Wl,--export=decode_png",
+                    "-Wl,--export=decode_jpeg",
+                ];
+                args.extend(object_s.iter().map(String::as_str));
+                args.push("-o");
+                args.push(&out_s);
+                run_zig_cc(zig, &args, "image-decode.wasm")
+            })();
+            let _ = std::fs::remove_dir_all(&obj_dir);
+            res
+        },
+    )
 }
 
 fn build_js5_inflate(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()> {
@@ -1138,54 +1265,63 @@ fn build_js5_inflate(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<()>
     if !inflater_c.is_file() {
         return Ok(());
     }
-    let zdir = dir.join("zlib");
     let out_file = out_wasm.join("js5-inflate.wasm");
+    cached_wasm(
+        zig,
+        csrc_dir,
+        "js5-inflate",
+        &["js5-inflate"],
+        &[],
+        &out_file,
+        || {
+            let zdir = dir.join("zlib");
+            let z_s = zdir.to_string_lossy();
+            let inf_s = inflater_c.to_string_lossy();
+            let out_s = out_file.to_string_lossy();
+            let z_files: Vec<String> = [
+                "inflate.c",
+                "inftrees.c",
+                "inffast.c",
+                "adler32.c",
+                "zutil.c",
+            ]
+            .iter()
+            .map(|f| zdir.join(f).to_string_lossy().into_owned())
+            .collect();
 
-    let z_s = zdir.to_string_lossy();
-    let inf_s = inflater_c.to_string_lossy();
-    let out_s = out_file.to_string_lossy();
-    let z_files: Vec<String> = [
-        "inflate.c",
-        "inftrees.c",
-        "inffast.c",
-        "adler32.c",
-        "zutil.c",
-    ]
-    .iter()
-    .map(|f| zdir.join(f).to_string_lossy().into_owned())
-    .collect();
+            let mut args: Vec<&str> = vec![
+                "-target",
+                "wasm32-freestanding",
+                "-O3",
+                "-flto",
+                "-mbulk-memory",
+                "-nostdlib",
+                "-DZ_SOLO",
+                "-DNO_GZIP",
+                "-DZLIB_CONST",
+                "-fno-ident",
+                "-Wl,--no-entry",
+                "-Wl,--strip-all",
+                "-Wl,-z,stack-size=16384",
+                "-Wl,--export-memory",
+                "-Wl,--export=init",
+                "-Wl,--export=staging",
+                "-Wl,--export=inflate_raw",
+                "-Wl,--export=written",
+                "-Wl,--export=reset",
+                "-I",
+                &z_s,
+                &inf_s,
+            ];
+            for f in &z_files {
+                args.push(f);
+            }
+            args.push("-o");
+            args.push(&out_s);
 
-    let mut args: Vec<&str> = vec![
-        "-target",
-        "wasm32-freestanding",
-        "-O3",
-        "-flto",
-        "-mbulk-memory",
-        "-nostdlib",
-        "-DZ_SOLO",
-        "-DNO_GZIP",
-        "-DZLIB_CONST",
-        "-fno-ident",
-        "-Wl,--no-entry",
-        "-Wl,--strip-all",
-        "-Wl,-z,stack-size=16384",
-        "-Wl,--export-memory",
-        "-Wl,--export=init",
-        "-Wl,--export=staging",
-        "-Wl,--export=inflate_raw",
-        "-Wl,--export=written",
-        "-Wl,--export=reset",
-        "-I",
-        &z_s,
-        &inf_s,
-    ];
-    for f in &z_files {
-        args.push(f);
-    }
-    args.push("-o");
-    args.push(&out_s);
-
-    run_zig_cc(zig, &args, "js5-inflate.wasm")
+            run_zig_cc(zig, &args, "js5-inflate.wasm")
+        },
+    )
 }
 
 /// NESSIE's Whirlpool 3.0 reference code behind a begin/update/finish adapter over a 16 KB input
@@ -1195,55 +1331,65 @@ fn build_js5_whirlpool(zig: &Path, csrc_dir: &Path, out_wasm: &Path) -> Result<(
     if !adapter.is_file() {
         return Ok(());
     }
-    let obj = out_wasm.join(".js5-whirlpool.o");
     let out_file = out_wasm.join("js5-whirlpool.wasm");
-    let adapter_s = adapter.to_string_lossy();
-    let obj_s = obj.to_string_lossy();
-    let out_s = out_file.to_string_lossy();
-    // Compiled against wasi-libc's headers (it includes <string.h>) but linked without a libc:
-    // it calls nothing that -mbulk-memory does not turn into an instruction.
-    let res = (|| -> Result<()> {
-        run_zig_cc(
-            zig,
-            &[
-                "-target",
-                "wasm32-wasi",
-                "-O3",
-                "-flto",
-                "-mbulk-memory",
-                "-fno-ident",
-                "-c",
-                &adapter_s,
-                "-o",
-                &obj_s,
-            ],
-            "js5-whirlpool.o",
-        )?;
-        run_zig_cc(
-            zig,
-            &[
-                "-target",
-                "wasm32-freestanding",
-                "-O3",
-                "-flto",
-                "-mbulk-memory",
-                "-nostdlib",
-                "-Wl,--no-entry",
-                "-Wl,--strip-all",
-                "-Wl,-z,stack-size=8192",
-                "-Wl,--export-memory",
-                "-Wl,--export=begin",
-                "-Wl,--export=update",
-                "-Wl,--export=finish",
-                &obj_s,
-                "-o",
-                &out_s,
-            ],
-            "js5-whirlpool.wasm",
-        )
-    })();
-    let _ = std::fs::remove_file(&obj);
-    res
+    cached_wasm(
+        zig,
+        csrc_dir,
+        "js5-whirlpool",
+        &["js5-whirlpool"],
+        &[],
+        &out_file,
+        || {
+            let obj = out_wasm.join(".js5-whirlpool.o");
+            let adapter_s = adapter.to_string_lossy();
+            let obj_s = obj.to_string_lossy();
+            let out_s = out_file.to_string_lossy();
+            // Compiled against wasi-libc's headers (it includes <string.h>) but linked without a libc:
+            // it calls nothing that -mbulk-memory does not turn into an instruction.
+            let res = (|| -> Result<()> {
+                run_zig_cc(
+                    zig,
+                    &[
+                        "-target",
+                        "wasm32-wasi",
+                        "-O3",
+                        "-flto",
+                        "-mbulk-memory",
+                        "-fno-ident",
+                        "-c",
+                        &adapter_s,
+                        "-o",
+                        &obj_s,
+                    ],
+                    "js5-whirlpool.o",
+                )?;
+                run_zig_cc(
+                    zig,
+                    &[
+                        "-target",
+                        "wasm32-freestanding",
+                        "-O3",
+                        "-flto",
+                        "-mbulk-memory",
+                        "-nostdlib",
+                        "-Wl,--no-entry",
+                        "-Wl,--strip-all",
+                        "-Wl,-z,stack-size=8192",
+                        "-Wl,--export-memory",
+                        "-Wl,--export=begin",
+                        "-Wl,--export=update",
+                        "-Wl,--export=finish",
+                        &obj_s,
+                        "-o",
+                        &out_s,
+                    ],
+                    "js5-whirlpool.wasm",
+                )
+            })();
+            let _ = std::fs::remove_file(&obj);
+            res
+        },
+    )
 }
 
 fn locate_ffmpeg(explicit: Option<&str>) -> Option<PathBuf> {

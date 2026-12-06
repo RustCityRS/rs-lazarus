@@ -1,6 +1,7 @@
 import type BrowserGlCanvas from '../BrowserGlCanvas';
 import { GLX as E } from '../GlEnums';
-import { GLContext, type GLDrawable, type GLCapabilities } from '../GlTypes';
+import { GLContext, type GL, type GLDrawable, type GLCapabilities } from '../GlTypes';
+import { toJoglView } from '../GraphicsDriver';
 import WebGpuGL from '../WebGpuGL';
 import { GlControl, glOps, type OpenGlDriver } from './render-abi';
 import { GlClientArrays, usesClientArrays } from './client-arrays';
@@ -188,8 +189,15 @@ class RemoteContext extends GLContext {
         this.drawable.dropContext();
     }
 
+    private jogl: GL | null = null;
+
     /** javax.media.opengl.GLContext.getGL()Ljavax/media/opengl/GL;. */
-    getGL(): OpenGlDriver {
+    getGL(): GL {
+        return (this.jogl ??= toJoglView(this.gl));
+    }
+
+    /** Host only: the bigint-handle OpenGlDriver used by jaggl. */
+    driver(): OpenGlDriver {
         return this.gl;
     }
 }
@@ -249,7 +257,7 @@ export class RemoteDrawable implements GLDrawable {
     }
 
     /** javax.media.opengl.GLDrawable.createContext, also used by jaggl's init and prepareSurface. */
-    createContext(_share: GLContext | null): GLContext {
+    createContext(_share: GLContext | null): RemoteContext {
         if (!this.attach()) {
             throw new Error('Unable to create OpenGL worker drawable');
         }

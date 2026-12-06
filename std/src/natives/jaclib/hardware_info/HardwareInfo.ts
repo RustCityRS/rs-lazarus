@@ -9,5 +9,9 @@ export const HardwareInfo: ScriptClass = {
         'getDXDiagDisplayDevicesProps()[[Ljava/lang/String;': () => null,
         'getDXDiagSystemProps()[Ljava/lang/String;': () => null,
         'getOpenGLProps()[Ljava/lang/String;': () => null,
+        // 614..623 legacy CPUID queries
+        'getPackedBasicCPUInfo()I': () => 0,
+        'getPackedProcessorInfo()I': () => 0,
+        'isPentium4()Z': () => false,
     },
 };

@@ -2464,6 +2464,55 @@ JNIEXPORT jboolean JNICALL Java_sw3d_Model_hasMovingTextures(JNIEnv *env, jobjec
     return model != NULL && model->movingTextures ? JNI_TRUE : JNI_FALSE;
 }
 
+/** 669..679: returns a copy of the per-face transparency array (or null when opaque). */
+JNIEXPORT jbyteArray JNICALL Java_sw3d_Model_getFaceAlphas(JNIEnv *env, jobject self) {
+    Model *model = modelOf(env, self);
+    if (model == NULL || model->faceAlpha == NULL) {
+        return NULL;
+    }
+    jbyteArray out = (*env)->NewByteArray(env, model->faceCount);
+    if (out != NULL && model->faceCount > 0) {
+        (*env)->SetByteArrayRegion(env, out, 0, model->faceCount, (const jbyte *) model->faceAlpha);
+    }
+    return out;
+}
+
+/** 669..679: overwrites or composes per-face transparency with `alpha` over optional `base`. */
+JNIEXPORT void JNICALL Java_sw3d_Model_setFaceAlphas(JNIEnv *env, jobject self, jbyte alpha, jbyteArray base) {
+    Model *model = modelOf(env, self);
+    if (model == NULL || model->faceCount <= 0) {
+        return;
+    }
+    if (model->faceAlpha == NULL) {
+        model->faceAlpha = sbufAlloc((size_t) model->faceCount, sizeof(signed char));
+        if (model->faceAlpha == NULL) {
+            return;
+        }
+    } else {
+        signed char *uniqueAlpha = sbufEnsureUnique(model->faceAlpha);
+        if (uniqueAlpha == NULL) {
+            return;
+        }
+        model->faceAlpha = uniqueAlpha;
+    }
+    int n = model->faceCount;
+    if (base == NULL) {
+        memset(model->faceAlpha, (unsigned char) alpha, (size_t) n);
+    } else {
+        jsize baseLen = (*env)->GetArrayLength(env, base);
+        if (baseLen < n) {
+            n = (int) baseLen;
+        }
+        (*env)->GetByteArrayRegion(env, base, 0, n, (jbyte *) model->faceAlpha);
+        int invAlpha = 255 - ((unsigned char) alpha);
+        for (int i = 0; i < n; i++) {
+            int invBase = 255 - ((unsigned char) model->faceAlpha[i]);
+            model->faceAlpha[i] = (signed char) (255 - (invBase * invAlpha) / 255);
+        }
+    }
+    unlight(model);
+}
+
 /**
  * Gives every face wearing one texture another one.
  *

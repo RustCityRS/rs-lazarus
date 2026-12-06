@@ -49,7 +49,8 @@ use lazarus_ir::{
     find_param_int_ranges, find_readonly_params, find_unused_dummy_params, find_zkm_flow_flags,
     fold_post_deobf_opaque_predicates, hoist_field_initializers, hoist_late_static_initializers,
     inline_bitwise_op_wrappers, is_known_non_null_jdk_method, lift_method_named,
-    simplify_int_obfuscations, strip_dead_write_only_fields, strip_monitors,
+    simplify_int_obfuscations, strip_dead_class_literal_caches, strip_dead_write_only_fields,
+    strip_monitors,
 };
 use lazarus_mapping::{
     MappingSet, NameResolver, ResolvedClass, ResolvedMethod, sanitize_member_ident,
@@ -383,6 +384,11 @@ pub fn emit_project(
             }
         }
     }
+    dead_fields.extend(strip_dead_class_literal_caches(
+        classes,
+        &mut lifted_by_class,
+        &hierarchy,
+    ));
 
     let ctor_plans = compute_ctor_plans(
         classes,
@@ -548,6 +554,7 @@ pub fn emit_project(
             &mut internal_classes,
             &mut cyclic_classes,
             &clinit_plan.callbacks,
+            &clinit_plan.intern_factories,
             &async_methods,
             &mut hoisted_field_inits,
         )
@@ -750,6 +757,15 @@ pub fn emit_project(
         .collect();
 
     let mut uses_jogl = false;
+    let archive_uses_jogl = classes_owned.iter().any(|cf| {
+        cf.constant_pool.entries.iter().any(|e| match e {
+            lazarus_classfile::ConstantPoolEntry::Class { name_index } => cf
+                .constant_pool
+                .utf8(*name_index)
+                .is_ok_and(crate::jdk_map::is_jogl_class),
+            _ => false,
+        })
+    });
     let mut described: Vec<ClassDescription> = Vec::new();
     let mut jni_registered: Vec<ClassDescription> = Vec::new();
     let mut emitted_classes: Vec<(&str, &ResolvedClass, ImportCollector, String)> =
@@ -796,6 +812,7 @@ pub fn emit_project(
             options,
             &generics,
             &field_facts,
+            archive_uses_jogl,
         )?;
         if imports
             .ext_values
@@ -1293,6 +1310,158 @@ fn detect_bzip2_decompress_methods(classes: &[ClassFile]) -> BTreeSet<(String, S
     result
 }
 
+/// Early JOGL HD builds without an archived `loader_gl.jar` (`503, 504, 506, 508`) ship an
+/// unsigned `SignLink.run()` that only handles opcodes 1, 2, 4, 8, 9 and throws `Exception` on
+/// opcode 10 (`loadGlNatives`) / 11 (`unloadGlNatives`). Since the browser runtime initializes
+/// the WebGPU JOGL backend via `initJoglWebGpu()`, accept opcodes 10 and 11 as no-ops so HD starts.
+fn allow_unsigned_jogl_signlink_natives(stmts: &mut [StructuredStmt]) {
+    fn extract_eq_const(cond: &IrCondition) -> Option<(&IrExpr, i32)> {
+        match cond {
+            IrCondition::IntCmp {
+                op: CmpOp::Eq,
+                lhs,
+                rhs: IrExpr::IntConst(v),
+            } => Some((lhs, *v)),
+            IrCondition::IntCmp {
+                op: CmpOp::Eq,
+                lhs: IrExpr::IntConst(v),
+                rhs,
+            } => Some((rhs, *v)),
+            _ => None,
+        }
+    }
+
+    fn is_ne_const(cond: &IrCondition, target: &IrExpr, val: i32) -> bool {
+        match cond {
+            IrCondition::IntCmp {
+                op: CmpOp::Ne,
+                lhs,
+                rhs: IrExpr::IntConst(v),
+            } => *v == val && lhs == target,
+            IrCondition::IntCmp {
+                op: CmpOp::Ne,
+                lhs: IrExpr::IntConst(v),
+                rhs,
+            } => *v == val && rhs == target,
+            _ => false,
+        }
+    }
+
+    fn try_patch_chain(stmt: &mut StructuredStmt) -> bool {
+        let Some((target, first_val)) = (match stmt {
+            StructuredStmt::If { cond, .. } => extract_eq_const(cond).map(|(e, v)| (e.clone(), v)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let mut seen = HashSet::new();
+        seen.insert(first_val);
+        let mut cur = stmt;
+        loop {
+            let StructuredStmt::If { else_body, .. } = cur else {
+                return false;
+            };
+            if else_body.len() == 1
+                && let StructuredStmt::If { cond, .. } = &else_body[0]
+                && let Some((e, v)) = extract_eq_const(cond)
+                && *e == target
+            {
+                seen.insert(v);
+                cur = &mut else_body[0];
+                continue;
+            }
+            // Must be the unsigned SignLink chain `{1, 2, 4, 8}` with no opcode `10` handler.
+            if !seen.contains(&1)
+                || !seen.contains(&2)
+                || !seen.contains(&4)
+                || !seen.contains(&8)
+                || seen.contains(&10)
+            {
+                return false;
+            }
+            // Final else block begins with `if (opcode != 9) { throw new Exception(); }` followed
+            // by the opcode 9 (`getDeclaredField`) body.
+            let is_guard_9 = matches!(
+                else_body.first(),
+                Some(StructuredStmt::If {
+                    cond,
+                    then_body,
+                    else_body: inner_else,
+                }) if is_ne_const(cond, &target, 9)
+                    && inner_else.is_empty()
+                    && matches!(then_body.as_slice(), [StructuredStmt::Throw(_)])
+            );
+            if !is_guard_9 || else_body.len() < 2 {
+                return false;
+            }
+            let guard = else_body.remove(0);
+            let StructuredStmt::If {
+                then_body: throw_body,
+                ..
+            } = guard
+            else {
+                unreachable!()
+            };
+            let body_9 = std::mem::take(else_body);
+            *else_body = vec![StructuredStmt::If {
+                cond: IrCondition::IntCmp {
+                    op: CmpOp::Eq,
+                    lhs: target.clone(),
+                    rhs: IrExpr::IntConst(9),
+                },
+                then_body: body_9,
+                else_body: vec![StructuredStmt::If {
+                    cond: IrCondition::And(
+                        Box::new(IrCondition::IntCmp {
+                            op: CmpOp::Ne,
+                            lhs: target.clone(),
+                            rhs: IrExpr::IntConst(10),
+                        }),
+                        Box::new(IrCondition::IntCmp {
+                            op: CmpOp::Ne,
+                            lhs: target,
+                            rhs: IrExpr::IntConst(11),
+                        }),
+                    ),
+                    then_body: throw_body,
+                    else_body: Vec::new(),
+                }],
+            }];
+            return true;
+        }
+    }
+
+    for stmt in stmts {
+        if try_patch_chain(stmt) {
+            return;
+        }
+        match stmt {
+            StructuredStmt::Loop { body }
+            | StructuredStmt::While { body, .. }
+            | StructuredStmt::DoWhile { body, .. }
+            | StructuredStmt::For { body, .. } => allow_unsigned_jogl_signlink_natives(body),
+            StructuredStmt::TryCatch { try_body, catches } => {
+                allow_unsigned_jogl_signlink_natives(try_body);
+                for c in catches {
+                    allow_unsigned_jogl_signlink_natives(&mut c.body);
+                }
+            }
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                allow_unsigned_jogl_signlink_natives(then_body);
+                allow_unsigned_jogl_signlink_natives(else_body);
+            }
+            StructuredStmt::Labeled { body, .. } => {
+                allow_unsigned_jogl_signlink_natives(std::slice::from_mut(body.as_mut()));
+            }
+            _ => {}
+        }
+    }
+}
+
 struct ProvideSignlinkRef {
     shell_ts_name: String,
     provide_method_name: String,
@@ -1339,25 +1508,44 @@ fn detect_provide_signlink(
             if !internal_classes.contains(inner) {
                 continue;
             }
-            let ctor_desc = "(Ljava/applet/Applet;ILjava/lang/String;I)V";
             let Some(&sl_cf) = class_by_name.get(inner) else {
                 continue;
             };
-            if !sl_cf
-                .methods
-                .iter()
-                .any(|cm| cm.name == "<init>" && cm.descriptor == ctor_desc)
-            {
+            // Match either the 4-arg Signlink constructor `(Applet, storeId, gameName, indexCount)`
+            // (514-610) or the earlier 5-arg `(signed, Applet, storeId, gameName, indexCount)` (503-513).
+            let ctor_candidates: &[(&str, usize, &[&str])] = &[
+                (
+                    "(Ljava/applet/Applet;ILjava/lang/String;I)V",
+                    3,
+                    &["applet", "32", "'runescape'", "64"],
+                ),
+                (
+                    "(ZLjava/applet/Applet;ILjava/lang/String;I)V",
+                    4,
+                    &["true", "applet", "32", "'runescape'", "64"],
+                ),
+            ];
+            let Some(&(ctor_desc, index_param, raw_args)) =
+                ctor_candidates.iter().find(|&&(desc, _, _)| {
+                    sl_cf
+                        .methods
+                        .iter()
+                        .any(|cm| cm.name == "<init>" && cm.descriptor == desc)
+                })
+            else {
                 continue;
-            }
+            };
             // Only wire `providesignlink` when the Signlink constructor actually uses its indexCount
-            // parameter (param index 3), distinguishing real disk-caching Signlink from unsigned stubs.
+            // parameter, distinguishing real disk-caching Signlink from unsigned stubs.
             let mkey = (
                 inner.to_string(),
                 "<init>".to_string(),
                 ctor_desc.to_string(),
             );
-            if dropped_params.get(&mkey).is_some_and(|d| d.contains(&3)) {
+            if dropped_params
+                .get(&mkey)
+                .is_some_and(|d| d.contains(&index_param))
+            {
                 continue;
             }
             let shell_ts = resolver.classes[&owner].ts_name.clone();
@@ -1368,7 +1556,7 @@ fn detect_provide_signlink(
             let sl_ts = resolver.classes[inner].ts_name.clone();
             let is_async = async_methods.contains(&mkey);
             let plan = ctor_plans.get(inner);
-            let args_vec: Vec<&str> = ["applet", "32", "'runescape'", "64"]
+            let args_vec: Vec<&str> = raw_args
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !dropped_params.get(&mkey).is_some_and(|d| d.contains(i)))
@@ -2178,6 +2366,8 @@ struct ClinitPlan {
     eval_first: BTreeSet<(String, String)>,
     /// Keep the original field assignments and callback together until first use.
     callbacks: BTreeSet<String>,
+    /// Pure literal factories backed only by an encapsulated intern cache.
+    intern_factories: HashSet<MethodKey>,
 }
 
 /// Promote initializers whose dependencies can all be bound before the class definition.
@@ -2254,6 +2444,72 @@ fn promote_clinits_by_def_graph(
             hoisted_calls_by_class.entry(owner.clone()).or_default(),
         );
     }
+    // Hoisted constructor/method calls (e.g. `static X = new Self(...)`) run during module
+    // evaluation of `owner`, so any internal class their bodies construct or reference must be
+    // defined before `owner`.
+    for (owner, initial_calls) in &hoisted_calls_by_class {
+        let mut deps = hoisted_deps_by_class.remove(owner).unwrap_or_default();
+        let mut visited_methods: HashSet<MethodKey> = HashSet::new();
+        let mut worklist: std::collections::VecDeque<MethodKey> = initial_calls
+            .iter()
+            .map(|(_, o, n, d)| (o.clone(), n.clone(), d.clone()))
+            .collect();
+        while let Some(mk) = worklist.pop_front() {
+            if !visited_methods.insert(mk.clone()) {
+                continue;
+            }
+            if internal_classes.contains(&mk.0) && &mk.0 != owner {
+                deps.insert(mk.0.clone());
+            }
+            if mk.1 == "<init>"
+                && &mk.0 != owner
+                && let Some(nested) = hoisted_calls_by_class.get(&mk.0)
+            {
+                for (_, o, n, d) in nested {
+                    let nmk = (o.clone(), n.clone(), d.clone());
+                    if !visited_methods.contains(&nmk) {
+                        worklist.push_back(nmk);
+                    }
+                }
+            }
+            if let Some(&ir) = method_index.get(&mk) {
+                let mut mdeps = HashSet::new();
+                collect_method_value_deps(ir, internal_classes, &mut mdeps);
+                for d in mdeps {
+                    if &d != owner {
+                        deps.insert(d);
+                    }
+                }
+                let mut next_calls = Vec::new();
+                collect_method_direct_calls(ir, &mut next_calls);
+                for (_, o, n, d) in next_calls {
+                    if internal_classes.contains(&o) {
+                        if &o != owner {
+                            deps.insert(o.clone());
+                        }
+                        let nmk = (o, n, d);
+                        if !visited_methods.contains(&nmk) {
+                            worklist.push_back(nmk);
+                        }
+                    }
+                }
+            }
+        }
+        let mut supers: Vec<String> = Vec::new();
+        for d in &deps {
+            let mut cur = hierarchy.superclass(d);
+            while let Some(sup) = cur {
+                if internal_classes.contains(sup) && sup != owner {
+                    supers.push(sup.to_string());
+                }
+                cur = hierarchy.superclass(sup);
+            }
+        }
+        deps.extend(supers);
+        if !deps.is_empty() {
+            hoisted_deps_by_class.insert(owner.clone(), deps);
+        }
+    }
 
     // Seed the guaranteed-acyclic definition-time DAG with inheritance + already-hoisted edges.
     let mut def_dag: HashMap<String, HashSet<String>> = HashMap::new();
@@ -2316,7 +2572,19 @@ fn promote_clinits_by_def_graph(
 
     // Find classes touched transitively by each initializer. If it reaches a callback in
     // external code, its dependencies cannot be established from this JAR.
-    let mutable_accesses = initialization::mutable_static_accesses(lifted_by_class, hierarchy);
+    let intern_caches = initialization::find_intern_caches(
+        classes,
+        lifted_by_class,
+        hierarchy,
+        internal_classes,
+        async_methods,
+        hoisted_field_inits,
+    );
+    let mutable_accesses = initialization::mutable_static_accesses(
+        lifted_by_class,
+        hierarchy,
+        &intern_caches.cache_fields,
+    );
     let mut reach_info = HashMap::new();
     let mut callbacks = BTreeSet::new();
     for cf in classes {
@@ -2486,6 +2754,7 @@ fn promote_clinits_by_def_graph(
         after_class,
         eval_first,
         callbacks,
+        intern_factories: intern_caches.factories,
     }
 }
 
@@ -2511,11 +2780,19 @@ fn unscatter_cyclic_clinit_statics(
     internal_classes: &mut BTreeSet<String>,
     classes_with_clinit: &mut BTreeSet<String>,
     callbacks: &BTreeSet<String>,
+    intern_factories: &HashSet<MethodKey>,
     async_methods: &BTreeSet<MethodKey>,
     hoisted_field_inits: &mut HashMap<StaticFieldKey, IrExpr>,
 ) -> bool {
     const STATICS_OBF: &str = "$Statics";
-    let first_use = initialization::first_use_owners(classes, lifted_by_class, hoisted_field_inits);
+    let static_free_ctors = lazarus_ir::find_static_free_ctors(classes, lifted_by_class);
+    let first_use = initialization::first_use_owners_with_intern(
+        classes,
+        lifted_by_class,
+        hoisted_field_inits,
+        intern_factories,
+        &static_free_ctors,
+    );
 
     // Index classes by obf name
     let class_idx: HashMap<String, usize> = classes
@@ -3739,6 +4016,7 @@ fn hoist_promoted_static_field_inits(
     native_ctors: &HashSet<(String, String)>,
     hoisted_field_inits: &mut HashMap<StaticFieldKey, IrExpr>,
 ) {
+    let static_free_ctors = lazarus_ir::find_static_free_ctors(classes, lifted_by_class);
     for (cf, class_irs) in classes.iter_mut().zip(lifted_by_class) {
         // These initializers need their exported class binding before invoking other methods.
         if !native_static_blocks.contains(&cf.this_class) || after_class.contains(&cf.this_class) {
@@ -3748,11 +4026,69 @@ fn hoist_promoted_static_field_inits(
             native_static_blocks.remove(&cf.this_class);
             continue;
         };
-        if clinit.blocks.len() != 1
-            || !matches!(clinit.blocks[0].terminator, IrTerminator::Return(None))
-        {
+        if clinit.blocks.is_empty() || !clinit.blocks[0].exception_edges.is_empty() {
             continue;
         }
+        let entry_id = clinit.blocks[0].id;
+        let entry_is_loop_target = clinit.blocks.iter().any(|b| {
+            b.terminator.successors().into_iter().any(|s| s == entry_id)
+                || b.exception_edges
+                    .iter()
+                    .any(|e| e.handler_block == entry_id)
+        });
+        if entry_is_loop_target {
+            continue;
+        }
+
+        // Count writes to each static field of `cf` across the entire `<clinit>` so a leading
+        // prefix store is never hoisted if later code in `<clinit>` overwrites the same field.
+        let mut clinit_writes: HashMap<(String, String), usize> = HashMap::new();
+        for b in &clinit.blocks {
+            for st in &b.stmts {
+                if let IrStmt::PutStatic { field, .. } = st
+                    && field.owner == cf.this_class
+                {
+                    *clinit_writes
+                        .entry((field.name.clone(), field.descriptor.clone()))
+                        .or_default() += 1;
+                }
+                for e in lazarus_ir::temps::stmt_exprs(st) {
+                    lazarus_ir::temps::visit_exprs_pub(e, &mut |x| {
+                        if let IrExpr::PostIncStatic { field, .. } = x
+                            && field.owner == cf.this_class
+                        {
+                            *clinit_writes
+                                .entry((field.name.clone(), field.descriptor.clone()))
+                                .or_default() += 2;
+                        }
+                    });
+                }
+            }
+        }
+
+        let owner = cf.this_class.as_str();
+        let instance_inits_quiet = cf
+            .fields
+            .iter()
+            .filter(|f| !f.access_flags.is_static())
+            .filter_map(|f| {
+                hoisted_field_inits.get(&(
+                    cf.this_class.clone(),
+                    f.name.clone(),
+                    f.descriptor.clone(),
+                ))
+            })
+            .all(|e| {
+                let mut ok = true;
+                lazarus_ir::temps::visit_exprs_pub(e, &mut |x| {
+                    if let IrExpr::GetStatic { field, .. } | IrExpr::PostIncStatic { field, .. } = x
+                        && field.owner == owner
+                    {
+                        ok = false;
+                    }
+                });
+                ok
+            });
 
         let declared_statics: HashSet<(String, String)> = cf
             .fields
@@ -3761,6 +4097,8 @@ fn hoist_promoted_static_field_inits(
             .map(|f| (f.name.clone(), f.descriptor.clone()))
             .collect();
 
+        let is_single_return = clinit.blocks.len() == 1
+            && matches!(clinit.blocks[0].terminator, IrTerminator::Return(None));
         let b0 = &mut clinit.blocks[0];
         // Fields already hoisted before this pass are always initialized before any `<clinit>` stmt
         let mut seen: HashSet<StaticFieldKey> = hoisted_field_inits
@@ -3774,19 +4112,16 @@ fn hoist_promoted_static_field_inits(
             .collect();
         let initialized_before_pass = initialized_earlier.clone();
         let mut pending: Vec<(StaticFieldKey, IrExpr)> = Vec::new();
-        let mut all_ok = true;
 
         for st in &b0.stmts {
             let IrStmt::PutStatic { field, value } = st else {
-                all_ok = false;
                 break;
             };
             if field.owner != cf.this_class {
-                all_ok = false;
                 break;
             }
-            if !declared_statics.contains(&(field.name.clone(), field.descriptor.clone())) {
-                all_ok = false;
+            let nd = (field.name.clone(), field.descriptor.clone());
+            if !declared_statics.contains(&nd) || clinit_writes.get(&nd) != Some(&1) {
                 break;
             }
             let key = (
@@ -3795,7 +4130,6 @@ fn hoist_promoted_static_field_inits(
                 field.descriptor.clone(),
             );
             if !seen.insert(key.clone()) {
-                all_ok = false;
                 break;
             }
             if !expr_is_post_hoistable(
@@ -3807,15 +4141,16 @@ fn hoist_promoted_static_field_inits(
                 classes_with_clinit,
                 async_methods,
                 native_ctors,
+                &static_free_ctors,
+                instance_inits_quiet,
             ) {
-                all_ok = false;
                 break;
             }
-            initialized_earlier.insert((field.name.clone(), field.descriptor.clone()));
+            initialized_earlier.insert(nd);
             pending.push((key, value.clone()));
         }
 
-        if all_ok {
+        if !pending.is_empty() {
             // Reorder the static fields inside `cf.fields` to match `<clinit>` execution order so
             // self-aliases like `field_1798 = Class.field_1802` always see `field_1802` declared
             // and initialized strictly earlier. Fields hoisted by the earlier pure-constant pass
@@ -3841,7 +4176,19 @@ fn hoist_promoted_static_field_inits(
                         .is_some_and(|&i| i > own)
                 })
             });
-            if reads_later_field {
+            let touches_lazy_clinit = pending.iter().any(|(_, value)| {
+                let mut touches = false;
+                lazarus_ir::temps::visit_exprs_pub(value, &mut |x| {
+                    if let IrExpr::GetStatic { field, .. } = x
+                        && field.owner != cf.this_class
+                        && classes_with_clinit.contains(&field.owner)
+                    {
+                        touches = true;
+                    }
+                });
+                touches
+            });
+            if reads_later_field || touches_lazy_clinit {
                 let mut pending_rank: HashMap<(String, String), usize> = HashMap::new();
                 for f in cf.fields.iter().filter(|f| f.access_flags.is_static()) {
                     let nd = (f.name.clone(), f.descriptor.clone());
@@ -3871,12 +4218,66 @@ fn hoist_promoted_static_field_inits(
                 }
             }
 
+            let count = pending.len();
             for (k, v) in pending {
                 hoisted_field_inits.insert(k, v);
             }
-            b0.stmts.clear();
-            native_static_blocks.remove(&cf.this_class);
+            b0.stmts.drain(..count);
+            if is_single_return && b0.stmts.is_empty() {
+                native_static_blocks.remove(&cf.this_class);
+            }
         }
+    }
+}
+
+fn post_hoistable_arg(
+    e: &IrExpr,
+    owner: &str,
+    expected_is_bool: Option<bool>,
+    allow_bool_static: bool,
+    initialized_earlier: &HashSet<(String, String)>,
+    internal_classes: &BTreeSet<String>,
+) -> bool {
+    match e {
+        IrExpr::Null
+        | IrExpr::IntConst(_)
+        | IrExpr::LongConst(_)
+        | IrExpr::FloatConst(_)
+        | IrExpr::DoubleConst(_)
+        | IrExpr::StringConst(_) => true,
+        IrExpr::NewArray { length, .. } => {
+            matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
+        }
+        IrExpr::ArrayInit { elem, elements } => {
+            let elem_allow_bool = !matches!(elem, ArrayElemType::Boolean);
+            elements.iter().all(|el| {
+                post_hoistable_arg(
+                    el,
+                    owner,
+                    None,
+                    elem_allow_bool,
+                    initialized_earlier,
+                    internal_classes,
+                )
+            })
+        }
+        IrExpr::GetStatic { field, .. } => {
+            let is_bool = field.descriptor == "Z";
+            if (!allow_bool_static && is_bool)
+                || expected_is_bool.is_some_and(|want| want != is_bool)
+            {
+                return false;
+            }
+            if field.owner == owner {
+                initialized_earlier.contains(&(field.name.clone(), field.descriptor.clone()))
+            } else {
+                // `owner` is already promoted to a native `static { ... }` block (`!after_class`),
+                // so every cross-class dependency (including lazy classes) is already ordered
+                // before `owner` and cannot cycle back to `owner`.
+                internal_classes.contains(&field.owner)
+            }
+        }
+        _ => false,
     }
 }
 
@@ -3890,6 +4291,8 @@ fn expr_is_post_hoistable(
     classes_with_clinit: &BTreeSet<String>,
     async_methods: &BTreeSet<MethodKey>,
     native_ctors: &HashSet<(String, String)>,
+    static_free_ctors: &HashSet<(String, String)>,
+    instance_inits_quiet: bool,
 ) -> bool {
     match e {
         IrExpr::Null
@@ -3904,28 +4307,19 @@ fn expr_is_post_hoistable(
         IrExpr::MultiANewArray { dims, .. } => dims
             .iter()
             .all(|d| matches!(d, IrExpr::IntConst(n) if *n >= 0)),
-        IrExpr::ArrayInit { elements, .. } => elements.iter().all(|el| {
-            matches!(
-                el,
-                IrExpr::Null
-                    | IrExpr::IntConst(_)
-                    | IrExpr::LongConst(_)
-                    | IrExpr::FloatConst(_)
-                    | IrExpr::DoubleConst(_)
-                    | IrExpr::StringConst(_)
-                    | IrExpr::NewArray { .. }
-                    | IrExpr::ArrayInit { .. }
-            ) && expr_is_post_hoistable(
-                el,
-                owner,
-                "Ljava/lang/Object;",
-                initialized_earlier,
-                internal_classes,
-                classes_with_clinit,
-                async_methods,
-                native_ctors,
-            )
-        }),
+        IrExpr::ArrayInit { elem, elements } => {
+            let elem_allow_bool = !matches!(elem, ArrayElemType::Boolean);
+            elements.iter().all(|el| {
+                post_hoistable_arg(
+                    el,
+                    owner,
+                    None,
+                    elem_allow_bool,
+                    initialized_earlier,
+                    internal_classes,
+                )
+            })
+        }
         IrExpr::NewExternal { class, args, .. } => {
             matches!(
                 class.as_str(),
@@ -3950,20 +4344,28 @@ fn expr_is_post_hoistable(
             ctor_desc,
             args,
         } => {
-            class != owner
-                && native_ctors.contains(&(class.clone(), ctor_desc.clone()))
-                && args.iter().all(|a| match a {
-                    IrExpr::Null
-                    | IrExpr::IntConst(_)
-                    | IrExpr::LongConst(_)
-                    | IrExpr::FloatConst(_)
-                    | IrExpr::DoubleConst(_)
-                    | IrExpr::StringConst(_) => true,
-                    IrExpr::NewArray { length, .. } => {
-                        matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
-                    }
-                    _ => false,
-                })
+            let key = (class.clone(), ctor_desc.clone());
+            let ctor_ok = native_ctors.contains(&key)
+                && (class != owner || (static_free_ctors.contains(&key) && instance_inits_quiet));
+            if !ctor_ok {
+                return false;
+            }
+            let param_fts = parse_method_descriptor(ctor_desc)
+                .map(|md| md.params)
+                .unwrap_or_default();
+            args.iter().enumerate().all(|(idx, a)| {
+                let expected_is_bool = param_fts
+                    .get(idx)
+                    .map(|pft| matches!(pft, FieldType::Base(BaseType::Boolean)));
+                post_hoistable_arg(
+                    a,
+                    owner,
+                    expected_is_bool,
+                    true,
+                    initialized_earlier,
+                    internal_classes,
+                )
+            })
         }
         IrExpr::Invoke {
             kind: InvokeKind::Static,
@@ -3994,6 +4396,8 @@ fn expr_is_post_hoistable(
                         classes_with_clinit,
                         async_methods,
                         native_ctors,
+                        static_free_ctors,
+                        instance_inits_quiet,
                     )
                 });
             }
@@ -4073,18 +4477,29 @@ fn topological_class_order<'a>(
             }
         }
     }
-    // Also ensure any class instantiated in a hoisted static field initializer evaluates first.
+    // Also ensure any class instantiated or statically read in a hoisted static field initializer
+    // evaluates first.
     for ((owner, _, _), expr) in hoisted_field_inits {
-        if let IrExpr::NewObject { class: target, .. } = expr
-            && internal_classes.contains(target)
-            && target != owner
-            && let (Some(owner_cf), Some(target_cf)) =
-                (by_name.get(owner.as_str()), by_name.get(target.as_str()))
-        {
-            if deps
-                .entry(owner_cf.this_class.as_str())
-                .or_default()
-                .insert(target_cf.this_class.as_str())
+        let mut targets: Vec<String> = Vec::new();
+        lazarus_ir::temps::visit_exprs_pub(expr, &mut |x| match x {
+            IrExpr::NewObject { class: target, .. } => targets.push(target.clone()),
+            IrExpr::GetStatic { field, .. } => targets.push(field.owner.clone()),
+            IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                method,
+                ..
+            } => targets.push(method.owner.clone()),
+            _ => {}
+        });
+        for target in &targets {
+            if internal_classes.contains(target)
+                && target != owner
+                && let (Some(owner_cf), Some(target_cf)) =
+                    (by_name.get(owner.as_str()), by_name.get(target.as_str()))
+                && deps
+                    .entry(owner_cf.this_class.as_str())
+                    .or_default()
+                    .insert(target_cf.this_class.as_str())
             {
                 rdeps
                     .entry(target_cf.this_class.as_str())
@@ -5748,7 +6163,7 @@ fn compute_async_methods_from_ir(
         }
         (cur, name.clone(), desc.clone())
     };
-    let mut sync: BTreeSet<MethodKey> = sync_methods(mappings)
+    let explicit_sync: BTreeSet<MethodKey> = sync_methods(mappings)
         .iter()
         .filter(|k| {
             let known = irs_by_key.contains_key(*k);
@@ -5759,6 +6174,15 @@ fn compute_async_methods_from_ir(
         })
         .cloned()
         .collect();
+    // Static initializers run inside synchronous `static { deferClassInitialization(...); }`
+    // blocks and can never `await`. Treating `<clinit>` as `sync` detaches any void async call
+    // (e.g. dead opaque-predicate branches in 669+ clients) instead of emitting illegal `await`.
+    let mut sync = explicit_sync.clone();
+    for k in irs_by_key.keys() {
+        if k.1 == "<clinit>" {
+            sync.insert(k.clone());
+        }
+    }
     let (async_set, reason, maybe) = loop {
         let (async_set, reason) = async_closure(
             &async_seeds,
@@ -5788,15 +6212,20 @@ fn compute_async_methods_from_ir(
             break (async_set, reason, maybe);
         }
         for (k, call) in refused {
-            eprintln!(
-                "warning: sync row {}.{}{} stays async: it uses the result of {}.{}{}, which waits",
-                k.0, k.1, k.2, call.0, call.1, call.2
-            );
+            if explicit_sync.contains(&k) {
+                eprintln!(
+                    "warning: sync row {}.{}{} stays async: it uses the result of {}.{}{}, which waits",
+                    k.0, k.1, k.2, call.0, call.1, call.2
+                );
+            }
             sync.remove(&k);
         }
     };
     // What a `sync` method starts without waiting for: worth knowing when choosing the rows.
     for k in &sync {
+        if !explicit_sync.contains(k) {
+            continue;
+        }
         let mut detached: BTreeSet<MethodKey> = BTreeSet::new();
         for call in calls_in(irs_by_key[k], true) {
             if internal_classes.contains(call.0.as_str()) {
@@ -7641,6 +8070,7 @@ fn emit_class(
     options: &EmitOptions,
     generics: &generics::Generics,
     field_facts: &fields::FieldFacts,
+    archive_uses_jogl: bool,
 ) -> Result<(ImportCollector, String, usize, usize, usize)> {
     let rc = &resolver.classes[&cf.this_class];
     let mut occupied_names: HashSet<String> = resolver
@@ -8432,6 +8862,13 @@ fn emit_class(
             dropped_params.get(&key),
         );
         let mut structured = lazarus_cfg::structure_method_with_config_opcode(ir, opcode);
+        if archive_uses_jogl
+            && m.name == "run"
+            && m.descriptor == "()V"
+            && cf.interfaces.iter().any(|i| i == "java/lang/Runnable")
+        {
+            allow_unsigned_jogl_signlink_natives(&mut structured);
+        }
         let is_disp = matches!(structured.as_slice(), [StructuredStmt::Dispatch { .. }]);
         if is_disp {
             m_disp += 1;
@@ -8563,6 +9000,7 @@ fn emit_class(
                 wide_static_nulls: &wide_static_nulls,
                 force_wide_null: force_wide_null.clone(),
                 wide_null_needed: HashSet::new(),
+                break_narrowed_fields: HashMap::new(),
                 generics,
                 generic_temps: HashMap::new(),
                 optional_shared: &optional_shared,
@@ -9911,10 +10349,19 @@ impl NonNullState {
     fn apply_cond_facts(&mut self, cond: &IrCondition, holds: bool) {
         let mut literals = BTreeSet::new();
         if let Some(field) = compared_int_field(cond, holds, &mut literals) {
-            self.narrowed_int_fields
-                .entry((field.owner.clone(), field.name.clone()))
-                .and_modify(|known| known.retain(|v| literals.contains(v)))
-                .or_insert(literals);
+            let key = (field.owner.clone(), field.name.clone());
+            // When `emit_cond` already widened this comparison (`(f as number) === K`) because
+            // `known` excluded `literals`, TypeScript did not narrow `f`; keep `known` intact.
+            match self.narrowed_int_fields.get_mut(&key) {
+                Some(known) => {
+                    if known.iter().any(|v| literals.contains(v)) {
+                        known.retain(|v| literals.contains(v));
+                    }
+                }
+                None => {
+                    self.narrowed_int_fields.insert(key, literals);
+                }
+            }
         }
         match cond {
             IrCondition::IntCmp { op, lhs, rhs } => {
@@ -9923,10 +10370,32 @@ impl NonNullState {
                     match (lhs, rhs) {
                         (IrExpr::Local(lv, _), IrExpr::IntConst(v))
                         | (IrExpr::IntConst(v), IrExpr::Local(lv, _)) => {
-                            self.narrowed_int_locals.insert(*lv, BTreeSet::from([*v]));
+                            if self
+                                .narrowed_int_locals
+                                .get(lv)
+                                .is_none_or(|known| known.contains(v))
+                            {
+                                self.narrowed_int_locals.insert(*lv, BTreeSet::from([*v]));
+                            }
                         }
                         _ => {}
                     }
+                }
+            }
+            IrCondition::RefCmp { eq, lhs, rhs }
+                if matches!(lhs, IrExpr::Null) || matches!(rhs, IrExpr::Null) =>
+            {
+                let expr = if matches!(lhs, IrExpr::Null) {
+                    rhs
+                } else {
+                    lhs
+                };
+                if !matches!(expr, IrExpr::Null) {
+                    let synth = IrCondition::IsNull {
+                        is_null: *eq,
+                        expr: expr.clone(),
+                    };
+                    self.apply_cond_facts(&synth, holds);
                 }
             }
             IrCondition::IsNull { is_null, expr } => {
@@ -9935,7 +10404,11 @@ impl NonNullState {
                 if proved_non_null {
                     match expr {
                         IrExpr::Local(lv, _) => {
-                            self.locals.insert(*lv);
+                            // If `lv` was already in `null_locals`, `emit_cond` widened it to
+                            // `(lv as unknown)` so TypeScript still narrows `lv` to `null`.
+                            if !self.null_locals.contains(lv) {
+                                self.locals.insert(*lv);
+                            }
                         }
                         IrExpr::Temp(id, _) => {
                             self.temps.insert(*id);
@@ -9967,6 +10440,11 @@ impl NonNullState {
                                 .insert((field.owner.clone(), field.name.clone()));
                         }
                         _ => {}
+                    }
+                } else if let IrExpr::Local(lv, _) = expr {
+                    // If `lv` was already non-null, `emit_cond` widened it to `(lv as unknown)`.
+                    if !self.locals.contains(lv) {
+                        self.null_locals.insert(*lv);
                     }
                 }
             }
@@ -10120,6 +10598,8 @@ struct MethodEmitCtx<'a> {
     /// TypeScript would type the non-null side as `never`; the method is emitted again with these
     /// locals in `force_wide_null`.
     wide_null_needed: HashSet<LocalVar>,
+    /// Field literal narrowings active at `break $Ln;` statements, merged after `$Ln: ...` ends.
+    break_narrowed_fields: HashMap<u32, HashMap<(String, String), BTreeSet<i32>>>,
     /// Generic containers (see `generics`).
     generics: &'a generics::Generics,
     /// Temps of the emitted body the analysis did not see (a hoisted field read), holding
@@ -11168,7 +11648,16 @@ impl<'a> MethodEmitCtx<'a> {
                 } else {
                     default_value_for_ir_type(ty)
                 };
-                let _ = writeln!(out, "        let {vname}: {ts_ty} = {def};");
+                if def == "null" && ts_ty.ends_with(" | null") {
+                    if self.force_wide_null.contains(lv) {
+                        let _ = writeln!(out, "        let {vname}: {ts_ty} = null as {ts_ty};");
+                    } else {
+                        let _ = writeln!(out, "        let {vname}: {ts_ty} = null;");
+                        self.non_null.null_locals.insert(*lv);
+                    }
+                } else {
+                    let _ = writeln!(out, "        let {vname}: {ts_ty} = {def};");
+                }
             }
         }
 
@@ -11531,8 +12020,17 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(())
             }
             StructuredStmt::TryCatch { try_body, catches } => {
+                let before = self.non_null.clone();
                 let res = self.emit_try_catch(try_body, catches, indent, out);
+                let mut preserved = before;
+                invalidate_non_null_in_stmts(try_body, &mut preserved);
+                for c in catches {
+                    invalidate_non_null_in_stmts(&c.body, &mut preserved);
+                }
                 self.non_null.clear();
+                self.non_null.null_locals = preserved.null_locals;
+                self.non_null.narrowed_int_fields = preserved.narrowed_int_fields;
+                self.non_null.narrowed_int_locals = preserved.narrowed_int_locals;
                 res
             }
             StructuredStmt::Switch {
@@ -11594,20 +12092,41 @@ impl<'a> MethodEmitCtx<'a> {
                     labels.push(*inner);
                     cur = inner_body.as_ref();
                 }
-                if matches!(cur, StructuredStmt::For { .. }) {
+                let res = if matches!(cur, StructuredStmt::For { .. }) {
                     self.emit_for_stmt(cur, &labels, indent, out)
                 } else {
-                    for l in labels {
+                    for &l in &labels {
                         let _ = writeln!(out, "{pad}$L{l}:");
                     }
                     self.emit_structured_stmt(cur, indent, out)
+                };
+                for l in labels {
+                    if let Some(fields) = self.break_narrowed_fields.remove(&l) {
+                        for (k, vals) in fields {
+                            self.non_null
+                                .narrowed_int_fields
+                                .entry(k)
+                                .and_modify(|cur_vals| cur_vals.extend(vals.iter().copied()))
+                                .or_insert(vals);
+                        }
+                    }
                 }
+                res
             }
             StructuredStmt::Break => {
                 let _ = writeln!(out, "{pad}break;");
                 Ok(())
             }
             StructuredStmt::BreakLabel(label) => {
+                if !self.non_null.narrowed_int_fields.is_empty() {
+                    let entry = self.break_narrowed_fields.entry(*label).or_default();
+                    for (k, vals) in &self.non_null.narrowed_int_fields {
+                        entry
+                            .entry(k.clone())
+                            .and_modify(|cur_vals| cur_vals.extend(vals.iter().copied()))
+                            .or_insert_with(|| vals.clone());
+                    }
+                }
                 let _ = writeln!(out, "{pad}break $L{label};");
                 Ok(())
             }
@@ -12614,8 +13133,12 @@ impl<'a> MethodEmitCtx<'a> {
                     let needs_annot = !is_const
                         || matches!(value, IrExpr::Null | IrExpr::NewArray { .. })
                         || (target_ty == IrType::Int && matches!(value, IrExpr::Ternary { .. }))
-                        || (matches!(value, IrExpr::Local(_, _) | IrExpr::GetField { .. })
-                            && matches!(target_ty, IrType::Array(_) | IrType::Ref(_)))
+                        || (matches!(
+                            value,
+                            IrExpr::Local(_, _)
+                                | IrExpr::GetField { .. }
+                                | IrExpr::CheckCast { .. }
+                        ) && matches!(target_ty, IrType::Array(_) | IrType::Ref(_)))
                         || matches!(target_ty, IrType::Ref(ref c) if c == "java/lang/Object")
                         || (matches!(value, IrExpr::ArrayLoad { .. })
                             && matches!(target_ty, IrType::Float | IrType::Double))
@@ -12935,6 +13458,22 @@ impl<'a> MethodEmitCtx<'a> {
                     .field_annotation_arg(&field.owner, &field.name, &field.descriptor)
                     .cloned();
                 let v = self.alloc_with_arg(arg.as_ref(), value, v);
+                let v = if matches!(receiver, IrExpr::This(_))
+                    && matches!(value, IrExpr::Null)
+                    && self.wide_static_nulls.contains(&(st as *const IrStmt))
+                {
+                    let cls = &self.resolver.classes[&self.cf.this_class].ts_name;
+                    let owner_ts = if self.generics.pairs.contains_key(&self.cf.this_class) {
+                        format!("{cls}<First, Second>")
+                    } else if self.generics.bound.contains_key(&self.cf.this_class) {
+                        format!("{cls}<T>")
+                    } else {
+                        cls.clone()
+                    };
+                    format!("(null as {owner_ts}[{}])", quote_ts_string(&fname))
+                } else {
+                    v
+                };
                 let v_clean = strip_outer_parens_safe(&v);
                 let fkey = (
                     field.owner.clone(),
@@ -13343,6 +13882,26 @@ impl<'a> MethodEmitCtx<'a> {
                 Ok(format!("{l} {sym} {r}"))
             }
             IrCondition::RefCmp { eq, lhs, rhs } => {
+                if matches!(lhs, IrExpr::Null) || matches!(rhs, IrExpr::Null) {
+                    let expr = if matches!(lhs, IrExpr::Null) {
+                        rhs
+                    } else {
+                        lhs
+                    };
+                    if matches!(expr, IrExpr::Null) {
+                        return Ok(if *eq { "true" } else { "false" }.to_string());
+                    }
+                    self.note_known_null_use(expr);
+                    let e = self.emit_expr(expr)?;
+                    let sym = if *eq { "===" } else { "!==" };
+                    let widen = self.expr_is_ts_non_null(expr)
+                        || matches!(expr, IrExpr::Local(lv, _) if self.non_null.null_locals.contains(lv));
+                    return Ok(if widen {
+                        format!("({e} as unknown) {sym} null")
+                    } else {
+                        format!("{e} {sym} null")
+                    });
+                }
                 let mut l = self.emit_expr(lhs)?;
                 let mut r = self.emit_expr(rhs)?;
                 // Comparing polymorphic `this` against a concrete subclass field (e.g. `Player === this`
@@ -13369,7 +13928,15 @@ impl<'a> MethodEmitCtx<'a> {
                 self.note_known_null_use(expr);
                 let e = self.emit_expr(expr)?;
                 let sym = if *is_null { "===" } else { "!==" };
-                Ok(format!("{e} {sym} null"))
+                // Widen when TypeScript already narrows `expr` to non-null (or literal `null`) so
+                // an obfuscator's dead null-check branch does not narrow `expr` to `never`.
+                let widen = self.expr_is_ts_non_null(expr)
+                    || matches!(expr, IrExpr::Local(lv, _) if self.non_null.null_locals.contains(lv));
+                if widen {
+                    Ok(format!("({e} as unknown) {sym} null"))
+                } else {
+                    Ok(format!("{e} {sym} null"))
+                }
             }
             IrCondition::And(a, b) => {
                 let sa = self.emit_cond(a)?;
@@ -13502,14 +14069,15 @@ impl<'a> MethodEmitCtx<'a> {
             }
             IrExpr::ArrayLength(arr) => {
                 let a = self.emit_expr(arr)?;
-                if matches!(self.actual_ts_ir_type(arr), IrType::Array(_)) {
+                let narrowed_null = matches!(&**arr, IrExpr::Local(lv, _) if self.non_null.null_locals.contains(lv));
+                if !narrowed_null && matches!(self.actual_ts_ir_type(arr), IrType::Array(_)) {
                     if self.expr_is_ts_non_null(arr) {
                         Ok(format!("{}.length", wrap_for_postfix(&a)))
                     } else {
                         Ok(format!("{}!.length", wrap_for_postfix(&a)))
                     }
                 } else {
-                    Ok(format!("({a} as ArrayLike<unknown>).length"))
+                    Ok(format!("({a} as unknown as ArrayLike<unknown>).length"))
                 }
             }
             IrExpr::GetStatic { field, .. } => {
@@ -13543,7 +14111,8 @@ impl<'a> MethodEmitCtx<'a> {
                     Ok("({} as unknown)".to_string())
                 } else {
                     self.imports.use_jdk_val(cls);
-                    Ok(format!("new {}()", self.imports.jdk_value_symbol(cls)))
+                    let sym = self.imports.jdk_value_symbol(cls);
+                    Ok(format!("(Object.create({sym}.prototype) as {sym})"))
                 }
             }
             IrExpr::NewExternal {
@@ -14461,6 +15030,20 @@ impl<'a> MethodEmitCtx<'a> {
                     && matches!(recv_expr, IrExpr::This(_))
                     && mref.owner != self.cf.this_class
                 {
+                    if mref.name == "<init>"
+                        && args.is_empty()
+                        && self.ctor_plans.get(&mref.owner).is_some_and(|p| {
+                            matches!(
+                                p,
+                                ClassCtorPlan::SingleNative {
+                                    is_zero_arg: true,
+                                    ..
+                                } | ClassCtorPlan::DefaultEmpty
+                            )
+                        })
+                    {
+                        return Ok(format!("/* super.<init>({}) */ void 0", mref.owner));
+                    }
                     format!("super.{ts_mname}({args_joined})")
                 } else {
                     let recv = self.emit_receiver(recv_expr, &mref.owner)?;
@@ -14522,10 +15105,14 @@ impl<'a> MethodEmitCtx<'a> {
             return Ok(format!("super.$jdkInit({args_joined})"));
         }
 
-        // 1b. External `<init>` on a cross-block receiver (e.g. Java 1.4 `class$` branch between NEW and INVOKESPECIAL)
+        // 1b. External `<init>` on a cross-block receiver (e.g. ternary/try between NEW and INVOKESPECIAL)
         if kind == InvokeKind::Special && mref.name == "<init>" {
+            if mref.owner == "java/lang/Object" {
+                return Ok("/* Object.<init>() */ void 0".to_string());
+            }
             let recv = self.emit_receiver(receiver.unwrap(), &mref.owner)?;
-            return Ok(format!("{recv}.$jdkInit({args_joined})"));
+            let constructed = self.emit_new_external(&mref.owner, &mref.descriptor, args)?;
+            return Ok(format!("Object.assign({recv} as object, {constructed})"));
         }
 
         // 2. `java/lang/String` lowered to static `StringOps` helpers
@@ -14797,6 +15384,25 @@ impl<'a> MethodEmitCtx<'a> {
                 self.imports,
             );
             let target = IrType::Ref(expected_owner.to_string());
+            let arg = self
+                .generics
+                .expr_arg(&self.method_key(), receiver, &self.generic_temps)
+                .filter(|arg| {
+                    (!generics::map_or_entry(expected_owner)
+                        || matches!(arg, generics::Arg::Map { .. }))
+                        && (!matches!(arg, generics::Arg::Var)
+                            || (!self.method.access_flags.is_static()
+                                && self.generics.bound.contains_key(&self.cf.this_class)))
+                });
+            let expected_ts = generic_ts(
+                expected_ts,
+                &target,
+                arg,
+                self.generics,
+                self.resolver,
+                self.internal_classes,
+                self.imports,
+            );
             Ok(self.ts_cast(&raw, &recv_ty, &target, &expected_ts))
         } else if self.expr_is_ts_non_null(receiver) {
             Ok(wrap_for_postfix(&raw))
@@ -17737,14 +18343,23 @@ fn collect_sr_expr(e: &IrExpr, out: &mut BTreeSet<StackReg>) {
 fn quote_ts_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
-    for ch in s.chars() {
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
             '\\' => out.push_str("\\\\"),
             '\'' => out.push_str("\\'"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\0"),
+            '\0' => {
+                // In strict mode (ES modules), `\0` followed by any ASCII digit is a forbidden
+                // legacy octal escape (TS1487).
+                if chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    out.push_str("\\u0000");
+                } else {
+                    out.push_str("\\0");
+                }
+            }
             // A lone surrogate kept by the class-file reader goes back out as its own code unit.
             c if let Some(unit) = lazarus_classfile::mutf8::lone_surrogate_of(c) => {
                 let _ = write!(out, "\\u{unit:04x}");

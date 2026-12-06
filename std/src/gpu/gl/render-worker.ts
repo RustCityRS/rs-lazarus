@@ -29,7 +29,10 @@ class ReplayContext {
 
     /** Retains the same GL object and vertex storage for the lifetime of this JOGL/jaggl context. */
     constructor(readonly context: GLContext) {
-        this.driver = context.getGL() as unknown as ReplayContext['driver'];
+        const drv = 'driver' in context && typeof (context as { driver?: () => unknown }).driver === 'function'
+            ? (context as { driver: () => unknown }).driver()
+            : context.getGL();
+        this.driver = drv as unknown as ReplayContext['driver'];
     }
 }
 

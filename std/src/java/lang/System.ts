@@ -145,6 +145,13 @@ export class System {
         }
     }
 
+    // java.lang.System.loadLibrary(Ljava/lang/String;)V
+    static loadLibrary(libname: string | null): void {
+        if (libname !== null) {
+            System.$loadHook?.(libname);
+        }
+    }
+
     // java.lang.System.getSecurityManager()Ljava/lang/SecurityManager;
     static getSecurityManager(): SecurityManager | null {
         return null;

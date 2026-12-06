@@ -463,7 +463,7 @@ function resolvePipelineChoice(root: PipelineVariants, s: GlState, stages: Index
     const lighting = (flags & ServerFlag.Lighting) !== 0;
     const tracked = (flags & ServerFlag.ColorMaterial) !== 0 && s.colorMaterialFace !== E.GL_BACK;
     const fog = !(flags & ServerFlag.Fog) ? 0 : s.fog.mode === E.GL_LINEAR ? 1 : s.fog.mode === E.GL_EXP ? 2 : 3;
-    const otherBlend = blend && (s.blendSrc !== E.GL_SRC_ALPHA || s.blendDst !== E.GL_ONE_MINUS_SRC_ALPHA);
+    const otherBlend = blend && (s.blendSrc !== E.GL_SRC_ALPHA || s.blendDst !== E.GL_ONE_MINUS_SRC_ALPHA || s.blendOp !== 'add');
     const otherRef = alpha !== E.GL_ALWAYS && alpha !== E.GL_NEVER && s.alphaRef !== 0;
     // Common alpha blending and a zero cutoff need only the raster key. Other
     // factors and cutoffs get their own branches with their exact GL values.
@@ -483,7 +483,10 @@ function resolvePipelineChoice(root: PipelineVariants, s: GlState, stages: Index
         (+otherBlend << 18) |
         (+otherRef << 19);
     let choice = variant(root, raster + sampleCount * 0x200000);
-    if (otherBlend) choice = variant(choice, s.blendSrc * 65536 + s.blendDst);
+    if (otherBlend) {
+        const opCode = s.blendOp === 'add' ? 0 : s.blendOp === 'subtract' ? 1 : s.blendOp === 'reverse-subtract' ? 2 : s.blendOp === 'min' ? 3 : 4;
+        choice = variant(choice, s.blendSrc * 65536 + s.blendDst + opCode * 0x100000000);
+    }
     if (otherRef) choice = variant(choice, s.alphaRef);
     for (const stage of stages) {
         const unit = s.units[stage.unit];
@@ -737,7 +740,7 @@ export default class IndexedRenderer {
             block.pipelineLayouts.set(textureLayout, layout);
         }
         const cull = s.isEnabled(E.GL_CULL_FACE) ? (s.cullFaceMode === E.GL_FRONT ? 'front' : 'back') : 'none';
-        const blendState: GPUBlendComponent = { srcFactor: blendFactors[s.blendSrc], dstFactor: blendFactors[s.blendDst], operation: 'add' };
+        const blendState: GPUBlendComponent = { srcFactor: blendFactors[s.blendSrc], dstFactor: blendFactors[s.blendDst], operation: s.blendOp };
         const descriptor: GPURenderPipelineDescriptor = {
             label: 'gl-indexed',
             layout,
@@ -750,7 +753,7 @@ export default class IndexedRenderer {
                         format,
                         writeMask: ui ? GPUColorWrite.ALL : s.colorMask & (alphaBits ? GPUColorWrite.ALL : GPUColorWrite.RED | GPUColorWrite.GREEN | GPUColorWrite.BLUE),
                         // The UI layer keeps premultiplied colour for its composite (ImmediateRenderer's UI blend).
-                        blend: !blend ? undefined : ui ? UI_BLEND : { color: blendState, alpha: { srcFactor: blendFactors[s.blendSrcAlpha], dstFactor: blendFactors[s.blendDstAlpha] } }
+                        blend: !blend ? undefined : ui ? UI_BLEND : { color: blendState, alpha: { srcFactor: blendFactors[s.blendSrcAlpha], dstFactor: blendFactors[s.blendDstAlpha], operation: s.blendOp } }
                     }
                 ]
             },
@@ -1173,7 +1176,7 @@ export default class IndexedRenderer {
             (flags & ServerFlag.Depth) === 0 &&
             !s.alphaToCoverageEnabled(target.sampleCount) &&
             (s.colorMask === 15 || (s.colorMask === 7 && target.alphaBits === 0)) &&
-            ((flags & ServerFlag.Blend) === 0 || (s.blendSrc === E.GL_SRC_ALPHA && s.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && (!s.separateAlpha || target.alphaBits === 0))) &&
+            ((flags & ServerFlag.Blend) === 0 || (s.blendSrc === E.GL_SRC_ALPHA && s.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && s.blendOp === 'add' && (!s.separateAlpha || target.alphaBits === 0))) &&
             (program === null
                 ? !(s.linearlyMagnified(0) && s.modelviewRotated())
                 : !target.bottomUp && target.alphaBits === 0 && program.screenSprite?.(s) === true);

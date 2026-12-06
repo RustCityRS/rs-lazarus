@@ -644,7 +644,7 @@ pub(crate) fn visit_cond_exprs(c: &IrCondition, f: &mut dyn FnMut(&IrExpr)) {
     }
 }
 
-pub(crate) fn stmt_exprs(s: &IrStmt) -> Vec<&IrExpr> {
+pub fn stmt_exprs(s: &IrStmt) -> Vec<&IrExpr> {
     match s {
         IrStmt::AssignLocal { value, .. }
         | IrStmt::AssignTemp { value, .. }

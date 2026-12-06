@@ -68,7 +68,7 @@ field	ab	j	[Lna;			jagex3/game/script/ScriptRunner.stringStack
 field	ab	k	I			field17	obfuscator junk field (call counter)
 field	ab	l	Lab;			prev	
 field	ab	m	Lna;			jagex3/ui/LocalisedText.frenchMembersObject	
-field	ab	n	Lih;			jagex3/sound/AreaSoundManager.locs	
+field	ab	n	Lih;			jagex3/game/audio/AreaSoundManager.locs	
 field	ab	o	I			field18	obfuscator junk field (call counter)
 method	ab	a	(I)Z			isLinked	
 param	ab	a	(I)Z	1		dummy	
@@ -1066,7 +1066,7 @@ field	ba	z	Lna;			jagex3/ui/LocalisedText.loadedUpdateList
 field	ba	A	Lna;			host	
 field	ba	B	I			jagex3/gameshell/GameShell.m_delTime	
 field	ba	C	I			field806	obfuscator junk field (call counter)
-field	ba	D	Lvh;			jagex3/sound/AudioEngine.musicPlayer	
+field	ba	D	Lvh;			jagex3/game/audio/AudioEngine.musicPlayer	
 field	ba	E	Lna;			jagex3/ui/LocalisedText.germanLevel	
 method	ba	e	(I)V			jagex3/configdecoder/NpcType.clearHeadModelCache	
 param	ba	e	(I)V	0		dummy	
@@ -1174,7 +1174,7 @@ field	bd	e	I			field39	obfuscator junk field (call counter)
 field	bd	f	Lcb;			type	
 field	bd	g	Lve;			jagex3/configdecoder/IdkType.m_pModels	
 field	bd	h	[I			values	
-field	bd	i	I			jagex3/sound/MidiManager.status	
+field	bd	i	I			jagex3/midi2/MidiManager.status	
 method	bd	a	(Z)[Lmm;			jagex3/graphics/SpriteLoader.toSoftwareSprites	home from client-ts, not cross-checked
 param	bd	a	(Z)[Lmm;	0		dummy	
 local	bd	a	(Z)[Lmm;	1	12	sprites	
@@ -1928,7 +1928,7 @@ field	cb	cb	Lna;			jagex3/title/TitleScreen.titleBgName
 field	cb	db	Lna;			jagex3/ui/LocalisedText.loadedTitleScreen	
 field	cb	fb	Lna;			jagex3/ui/Minimenu.opIndexSeparator	
 field	cb	gb	Lna;			jagex3/ui/LocalisedText.englishLoadedTitleScreen	
-field	cb	hb	Lle;			jagex3/sound/MidiManager.cache	home from client-ts, not cross-checked
+field	cb	hb	Lle;			jagex3/midi2/MidiManager.cache	home from client-ts, not cross-checked
 method	cb	a	(Lwa;[IZ)V			packTransmitValues	
 local	cb	a	(Lwa;[IZ)V	4	29	i	
 local	cb	a	(Lwa;[IZ)V	5	68	width	
@@ -2036,7 +2036,7 @@ param	ce	a	(IIIIIIIIII)V	2		dummy
 param	ce	a	(IIIIIIIIII)V	7		layer	
 local	ce	a	(IIIIIIIIII)V	10	18	change	
 local	ce	a	(IIIIIIIIII)V	11	31	entry	
-method	ce	a	(II)V			jagex3/sound/MidiManager.stop	
+method	ce	a	(II)V			jagex3/midi2/MidiManager.stop	
 method	ce	d	(I)V			clear	
 param	ce	d	(I)V	1		dummy	
 local	ce	d	(I)V	2	33	node	
@@ -2363,7 +2363,7 @@ field	ck	cb	I			roll
 field	ck	eb	Z			jagex3/io/Protocol.sequenceAckPending	
 field	ck	fb	I			pitchAcceleration	
 field	ck	jb	I			m_readyTurnRight	
-method	ck	a	(ILva;Lve;Lve;Lve;)Z			jagex3/sound/MidiManager.init	
+method	ck	a	(ILva;Lve;Lve;Lve;)Z			jagex3/midi2/MidiManager.init	
 method	ck	a	(BI)Leg;			jagex3/configdecoder/SpotType.list	
 param	ck	a	(BI)Leg;	1		id	
 local	ck	a	(BI)Leg;	2	22	tmp2	
@@ -3586,7 +3586,7 @@ field	ef	l	Lna;			jagex3/ui/LocalisedText.frenchLoadingInterfaces
 field	ef	m	Lna;			jagex3/ui/LocalisedText.englishChateffect4	
 field	ef	n	Lna;			jagex3/ui/LocalisedText.skill	
 field	ef	o	Lna;			jagex3/ui/LocalisedText.chateffect4	
-field	ef	p	Lvj;			jagex3/sound/AudioEngine.decimator	
+field	ef	p	Lvj;			jagex3/game/audio/AudioEngine.decimator	
 field	ef	q	Lna;			jagex3/ui/LocalisedText.level	
 field	ef	r	Lbe;			jagex3/ui/ComponentDrag.target	
 field	ef	s	Lna;			jagex3/ui/LocalisedText.englishLevel	
@@ -3615,7 +3615,7 @@ field	eg	p	I			seq
 field	eg	q	I			rotation	
 field	eg	r	I			field126	obfuscator junk field (call counter)
 field	eg	s	[S			recolourDst	
-field	eg	t	I			jagex3/sound/MidiManager.fadeSpeed	
+field	eg	t	I			jagex3/midi2/MidiManager.fadeSpeed	
 field	eg	u	Lna;			jagex3/ui/LocalisedText.defaultChateffect5	
 field	eg	v	I			jagex3/io/Login.createRetryCount	
 field	eg	w	I			jagex3/input/mouse/ClientMouseListener.currentButton	
@@ -4479,12 +4479,12 @@ param	fk	b	(IB)V	1		dummy
 method	fk	a	(I)V			Client.releaseStatics_fk	cleanup the obfuscator made for statics it moved into this class; no original home
 method	fk	b	(I)V			Client.glMovePlayers	identified from its body
 method	fk	c	(I)V			Client.sendVerifyId	identified from its body
-class	fl					jagex3/sound/bgsound	
+class	fl					jagex3/game/audio/bgsound	
 field	fl	p	I			maxZ	
 field	fl	r	I			field924	obfuscator junk field (call counter)
 field	fl	s	I			jagex3/client/OrbitCamera.followPitch	
 field	fl	t	I			minDelay	
-field	fl	u	Z			jagex3/sound/MidiManager.loop	
+field	fl	u	Z			jagex3/midi2/MidiManager.loop	
 field	fl	v	Lb;			loop_L	
 field	fl	w	J			jagex3/gameshell/GameShell.m_killTime	
 field	fl	x	I			plane	
@@ -4539,7 +4539,7 @@ local	fl	a	(IIIIII)V	19	152	xGradient
 local	fl	a	(IIIIII)V	20	161	yGradient	
 local	fl	a	(IIIIII)V	21	181	top	
 local	fl	a	(IIIIII)V	22	175	bottom	
-method	fl	d	(I)V			jagex3/sound/bgsound.releasebgsoundStatics	home from client-ts, not cross-checked
+method	fl	d	(I)V			jagex3/game/audio/bgsound.releasebgsoundStatics	home from client-ts, not cross-checked
 param	fl	d	(I)V	0		dummy	
 method	fl	a	(IB)V			jagex3/configdecoder/SeqType.clean	audit: placed by what its body works on
 class	fm					jagex3/dash3d/TextureOpColour	
@@ -4885,7 +4885,7 @@ field	gd	i	Lna;			jagex3/ui/Minimenu.targetName
 field	gd	j	I			jagex3/ui/Minimenu.objDragCycles	
 field	gd	k	I			field171	obfuscator junk field (call counter)
 field	gd	l	I			jagex3/graphics/SpriteLoader.mapdotsGroupId	
-field	gd	m	Lve;			jagex3/sound/MidiManager.m_pJagFX	
+field	gd	m	Lve;			jagex3/midi2/MidiManager.m_pJagFX	
 field	gd	n	Lqf;			jagex3/title/TitleScreen.m_titleBack	
 field	gd	o	I			field172	obfuscator junk field (call counter)
 method	gd	a	(IIBI)I			jagex3/dash3d/TextureShapeRaster.clamp	
@@ -5671,7 +5671,7 @@ local	hc	a	(IB)Lqc;	12	275	value
 local	hc	a	(IB)Lqc;	13	284	offset	
 method	hc	e	(I)V			jagex3/datastructure/SecondaryByteArrayNode.releaseSecondaryByteArrayNodeStatics	
 param	hc	e	(I)V	0		dummy	
-method	hc	a	(Lkm;Z)V			jagex3/sound/AreaSoundManager.removeNpc	
+method	hc	a	(Lkm;Z)V			jagex3/game/audio/AreaSoundManager.removeNpc	
 local	hc	a	(Lkm;Z)V	2	29	s	
 method	hc	a	(Lve;I)V			jagex3/configdecoder/FluType.init_LIV	
 method	hc	a	(Lna;Z)I			jagex3/worldmap/WorldMapLabels.findExactLabel	
@@ -5710,7 +5710,7 @@ field	he	W	I			field1698	obfuscator junk field (call counter)
 field	he	X	Ljava/lang/Object;			value	
 field	he	Y	I			jagex3/input/mouse/ClientMouseListener.idleCycles	
 field	he	Z	I			field1699	obfuscator junk field (call counter)
-field	he	ab	Lsc;			jagex3/sound/AreaSoundManager.players	
+field	he	ab	Lsc;			jagex3/game/audio/AreaSoundManager.players	
 field	he	bb	Lug;			jagex3/input/mouse/ClientMouseListener.instance	
 field	he	cb	Lve;			jagex3/configdecoder/SpotType.m_pModels	audit: placed by its uses
 field	he	db	Lna;			jagex3/worldmap/WorldMap.empty	
@@ -6388,7 +6388,7 @@ field	id	k	I			Client.minimapClickY
 field	id	l	Ljb;			Client.js5NetQueue	
 field	id	m	I			field285	obfuscator junk field (call counter)
 field	id	c	Lna;			Client.fpsOnCommand	identified by its text and use
-method	id	b	(I)V			jagex3/sound/AudioEngine.tick	
+method	id	b	(I)V			jagex3/game/audio/AudioEngine.tick	
 param	id	b	(I)V	0		dummy	
 method	id	a	(ILll;Ljava/awt/Component;II)Lvh;			jagex3/sound/PCMPlayer.getPlayer	
 method	id	a	(IIBII)V			jagex3/dash3d/TextureShapeRaster.setClip	
@@ -6532,7 +6532,7 @@ local	ih	b	(I)Lab;	2	16	node
 method	ih	a	(I[Lhg;)V			jagex3/datastructure/intrusive/SharedPtrList.setTerrainBatches	
 param	ih	a	(I[Lhg;)V	0		level	
 param	ih	a	(I[Lhg;)V	1		batches	
-method	ih	a	(IIIII)V			jagex3/sound/AreaSoundManager.update	
+method	ih	a	(IIIII)V			jagex3/game/audio/AreaSoundManager.update	
 param	ih	a	(IIIII)V	3		x	
 method	ih	a	(ZLab;)V			pushBack	
 param	ih	a	(ZLab;)V	1		dummy	
@@ -6617,7 +6617,7 @@ param	ij	b	(I)V	1		dummy
 local	ij	b	(I)V	2	30	index	
 local	ij	b	(I)V	3	59	previous	
 method	ij	a	(B)V			jagex3/ui/Minimenu.drawSpriteMenu	audit: placed by what its body works on
-method	ij	a	(Lkm;I)I			jagex3/sound/bgsound.npcSound	
+method	ij	a	(Lkm;I)I			jagex3/game/audio/bgsound.npcSound	
 local	ij	a	(Lkm;I)I	2	26	type	
 field	ij	a	Lna;			jagex3/io/Protocol.duelFriendTag	audit: client-ts declaration with the same text
 method	ij	c	(I)V			Client.releaseStatics_ij	audit: only clears statics; no original home
@@ -6817,7 +6817,7 @@ local	jb	b	(B)Z	10	968	size
 local	jb	b	(B)Z	11	975	compression	
 local	jb	b	(B)Z	13	1009	key	
 local	jb	b	(B)Z	16	1159	headerSize	
-method	jb	a	(ILve;I)Ljk;			jagex3/sound/Patch.load	
+method	jb	a	(ILve;I)Ljk;			jagex3/midi2/Patch.load	
 local	jb	a	(ILve;I)Ljk;	3	18	bytes	
 method	jb	b	(I)I			getPrefetchQueueSize	
 param	jb	b	(I)I	1		dummy	
@@ -7064,7 +7064,7 @@ method	je	i	(I)V			jagex3/dash3d/TextureOpKaleidoscope.releaseTextureOpKaleidosc
 param	je	i	(I)V	0		dummy	
 method	je	j	(I)I			jagex3/worldmap/WorldMap.nextLabel	
 param	je	j	(I)I	0		dummy	
-method	je	k	(I)V			jagex3/sound/AreaSoundManager.refreshMultis	
+method	je	k	(I)V			jagex3/game/audio/AreaSoundManager.refreshMultis	
 param	je	k	(I)V	0		dummy	
 method	je	a	(IB)[I			getMonochromeOutput	
 param	je	a	(IB)[I	1		row	
@@ -7258,8 +7258,8 @@ field	jh	r	I			field344	obfuscator junk field (call counter)
 field	jh	s	I			field345	obfuscator junk field (call counter)
 method	jh	a	(B)V			jagex3/dash3d/Wall.releaseHdStatics	
 param	jh	a	(B)V	0		dummy	
-method	jh	a	(Lve;ZIIZI)V			jagex3/sound/MidiManager.queue	
-method	jh	a	(IZLpb;ILkm;IILe;)V			jagex3/sound/AreaSoundManager.add	
+method	jh	a	(Lve;ZIIZI)V			jagex3/midi2/MidiManager.queue	
+method	jh	a	(IZLpb;ILkm;IILe;)V			jagex3/game/audio/AreaSoundManager.add	
 local	jh	a	(IZLpb;ILkm;IILe;)V	8	31	s	
 method	jh	a	(IILve;Lve;I)Ldd;			Client.loadSoftwareFont	
 param	jh	a	(IILve;Lve;I)Ldd;	0		group	
@@ -7343,7 +7343,7 @@ method	jj	b	(BI)Lna;			jagex3/datastructure/JagString.fromInt
 param	jj	b	(BI)Lna;	0		dummy	
 param	jj	b	(BI)Lna;	1		value	
 method	jj	a	(Z)V			Client.refreshToolbar	audit: placed by what its body works on
-class	jk					jagex3/sound/Patch	
+class	jk					jagex3/midi2/Patch	
 field	jk	p	I			jagex3/ui/ComponentDrag.x	
 field	jk	q	I			field948	obfuscator junk field (call counter)
 field	jk	r	[B			pans	
@@ -7367,7 +7367,7 @@ field	jk	I	[Lwh;			params
 method	jk	e	(B)V			jagex3/configdecoder/BASTypeList.cacheReset	
 method	jk	a	(ILna;)Lbn;			jagex3/worldmap/MapArea.get	
 local	jk	a	(ILna;)Lbn;	2	33	area	
-method	jk	a	(Z)V			jagex3/sound/Patch.releasePatchStatics	
+method	jk	a	(Z)V			jagex3/midi2/Patch.releasePatchStatics	
 param	jk	a	(Z)V	0		dummy	
 method	jk	a	(I[ILle;[B)Z			loadWaves	
 local	jk	a	(I[ILle;[B)Z	7	20	sound	
@@ -7930,17 +7930,17 @@ local	kh	a	(IIIBII)V	6	58	y
 local	kh	a	(IIIBII)V	7	77	row	
 method	kh	a	(I)V			Client.releaseStatics_kh	cleanup the obfuscator made for statics it moved into this class; no original home
 method	kh	b	(I)V			Client.friendsChatLeaveChat	identified from its body
-class	ki					jagex3/sound/MidiParser	
+class	ki					jagex3/midi2/MidiParser	
 field	ki	a	Lwa;			packet	
 field	ki	b	[I			ticks	
 field	ki	c	[I			positions	
 field	ki	d	I			division	
-field	ki	e	[B			jagex3/sound/MidiParser.m_msgLen	
+field	ki	e	[B			jagex3/midi2/MidiParser.m_msgLen	
 field	ki	f	[I			starts	
 field	ki	g	J			time	
 field	ki	h	[I			statuses	
 field	ki	i	I			tempo	
-method	ki	a	()V			jagex3/sound/MidiParser.unload	
+method	ki	a	()V			jagex3/midi2/MidiParser.unload	
 method	ki	a	(I)J			timeFromTick	
 param	ki	a	(I)J	1		ticks	
 method	ki	b	()Z			allTracksFinished	
@@ -8014,7 +8014,7 @@ method	kk	b	(Lwa;I)V			jagex3/ui/Preferences.decode2
 local	kk	b	(Lwa;I)V	2	39	version	
 local	kk	b	(Lwa;I)V	3	61	required	
 local	kk	b	(Lwa;I)V	4	743	level	
-method	kk	a	(I)Z			jagex3/sound/MidiManager.isPlaying	
+method	kk	a	(I)Z			jagex3/midi2/MidiManager.isPlaying	
 method	kk	a	(IIB)V			jagex3/ui/DelayedStateChange.serverColour	audit: placed by what its body works on
 method	kk	a	(ZLjava/awt/event/KeyEvent;)I			jagex3/input/keyboard/ClientKeyboardListener.getKeyChar	audit: placed by what its body works on
 field	kk	i	I			jagex3/ui/Minimenu.skinBottomCornerSprite	audit: placed by its uses
@@ -8140,7 +8140,7 @@ field	km	Hc	Lna;			jagex3/util/CookieStatics.feb	audit: member of the month tabl
 field	km	Sc	Lna;			jagex3/io/Protocol.tradeTag	audit: client-ts declaration with the same text
 field	km	Tc	Lna;			jagex3/util/CookieStatics.apr	audit: member of the month table of that class
 field	km	Wc	Lna;			jagex3/util/CookieStatics.jun	audit: member of the month table of that class
-method	km	c	(Z)Z			jagex3/sound/MidiManager.load	audit: placed by what its body works on
+method	km	c	(Z)Z			jagex3/midi2/MidiManager.load	audit: placed by what its body works on
 field	km	tc	Lna;			jagex3/util/CookieStatics.dec	audit: client-ts declaration with the same text
 field	km	vc	Lna;			jagex3/util/CookieStatics.jul	audit: member of the month table of that class
 field	km	xc	Lna;			jagex3/util/CookieStatics.may	audit: member of the month table of that class
@@ -8185,7 +8185,7 @@ field	la	j	I			field384	obfuscator junk field (call counter)
 field	la	k	Lna;			jagex3/ui/LocalisedText.frenchLoadingWordpack	
 method	la	a	(Lwa;Z)V			Client.writeUid	
 local	la	a	(Lwa;Z)V	3	59	i	
-method	la	a	(ILe;)I			jagex3/sound/bgsound.playerSound	
+method	la	a	(ILe;)I			jagex3/game/audio/bgsound.playerSound	
 method	la	a	(IJ)V			Client.addIgnore	
 param	la	a	(IJ)V	0		dummy	
 param	la	a	(IJ)V	1		id	
@@ -8354,7 +8354,7 @@ field	ld	c	I			jagex3/ui/Minimenu.tooltipX	audit: placed by its uses
 class	le					jagex3/sound/WaveCache	
 field	le	a	I			field393	obfuscator junk field (call counter)
 field	le	b	Lve;			synths	
-field	le	c	Lrf;			jagex3/sound/MidiManager.track	home from client-ts, not cross-checked
+field	le	c	Lrf;			jagex3/midi2/MidiManager.track	home from client-ts, not cross-checked
 field	le	d	Lsc;			compressed	
 field	le	e	I			jagex3/configdecoder/QuickChatPhraseTypeList.localCount	
 field	le	f	I			field394	obfuscator junk field (call counter)
@@ -8498,7 +8498,7 @@ class	lh					jagex3/worldmap/SubArea
 field	lh	p	I			field972	obfuscator junk field (call counter)
 field	lh	q	I			field973	obfuscator junk field (call counter)
 field	lh	r	I			field974	obfuscator junk field (call counter)
-field	lh	s	Lvh;			jagex3/sound/AudioEngine.effectsPlayer	
+field	lh	s	Lvh;			jagex3/game/audio/AudioEngine.effectsPlayer	
 field	lh	u	I			jagex3/input/mouse/ClientMouseListener.volatileX	
 field	lh	w	I			maxX	
 field	lh	x	Lna;			jagex3/ui/LocalisedText.germanChateffect4	
@@ -8535,7 +8535,7 @@ field	li	r	I			field411	obfuscator junk field (call counter)
 field	li	s	F			diffuse	
 field	li	t	I			jagex4/dash3d/Environment.currentSunZ	
 field	li	u	Lna;			jagex3/ui/LocalisedText.englishExamine	
-field	li	v	Lva;			jagex3/sound/AudioEngine.music	
+field	li	v	Lva;			jagex3/game/audio/AudioEngine.music	
 field	li	w	Lsc;			jagex3/datastructure/JagString.internTable	
 field	li	x	I			jagex3/dash3d/Pix3D.clipMaxY	
 method	li	a	(ZI)V			Client.playSong	
@@ -8615,7 +8615,7 @@ local	lk	a	(IIILbe;Z)V	6	17	oldHeight
 local	lk	a	(IIILbe;Z)V	7	575	event	
 method	lk	a	(Lna;BI)Lna;			getParam2	
 local	lk	a	(Lna;BI)Lna;	4	32	node	
-method	lk	a	(ILfl;IIII)V			jagex3/sound/AreaSoundManager.updateSource	
+method	lk	a	(ILfl;IIII)V			jagex3/game/audio/AreaSoundManager.updateSource	
 local	lk	a	(ILfl;IIII)V	6	41	distance	
 local	lk	a	(ILfl;IIII)V	7	261	volume	
 local	lk	a	(ILfl;IIII)V	8	294	tmp8	
@@ -8752,7 +8752,7 @@ field	ma	s	I			field420	obfuscator junk field (call counter)
 field	ma	t	I			writeUidCounter	
 field	ma	v	Z			closed	
 field	ma	w	I			field421	obfuscator junk field (call counter)
-field	ma	x	Lih;			jagex3/sound/AreaSoundManager.npcs	
+field	ma	x	Lih;			jagex3/game/audio/AreaSoundManager.npcs	
 field	ma	y	Z			writeFailed	
 field	ma	z	I			jagex3/dash3d/World.waterColour	
 method	ma	a	(IIBIIII)V			jagex3/dash3d/TextureShapeRaster.drawCircle	home from client-ts, not cross-checked
@@ -9022,7 +9022,7 @@ param	me	a	(II)I	0		dummy
 local	me	a	(II)I	2	28	bit	
 local	me	a	(II)I	6	57	mask	
 field	me	k	I			jagex3/client/CinematicCamera.positionPath	audit: placed by its uses
-class	mf					jagex3/sound/MidiNote	
+class	mf					jagex3/midi2/MidiNote	
 field	mf	p	I			field978	obfuscator junk field (call counter)
 field	mf	q	Lna;			jagex3/ui/LocalisedText.germanOk	
 field	mf	r	I			field979	obfuscator junk field (call counter)
@@ -9060,7 +9060,7 @@ field	mf	X	I			Client.loginScreenInterface
 method	mf	a	(IIIII[[[B[I[I[I[I[IIBII)V			jagex3/dash3d/World.draw	
 local	mf	a	(IIIII[[[B[I[I[I[I[IIBII)V	20	313	tileX	
 local	mf	a	(IIIII[[[B[I[I[I[I[IIBII)V	23	423	top	
-method	mf	c	(I)V			jagex3/sound/MidiNote.releaseMidiNoteStatics	
+method	mf	c	(I)V			jagex3/midi2/MidiNote.releaseMidiNoteStatics	
 param	mf	c	(I)V	0		dummy	
 method	mf	a	(JI)V			Client.friendsChatJoinChat	
 param	mf	a	(JI)V	0		id	
@@ -10160,9 +10160,9 @@ field	nj	a	Z			jagex3/ui/Minimenu.shiftClick
 field	nj	b	I			field485	obfuscator junk field (call counter)
 field	nj	c	Lve;			jagex3/configdecoder/VarBitType.m_pConfigClient	
 field	nj	d	I			field486	obfuscator junk field (call counter)
-field	nj	e	Lva;			jagex3/sound/MidiManager.stream	
+field	nj	e	Lva;			jagex3/midi2/MidiManager.stream	
 field	nj	f	Len;			Client.cacheData	
-field	nj	g	Lve;			jagex3/sound/MidiManager.trackArchive	
+field	nj	g	Lve;			jagex3/midi2/MidiManager.trackArchive	
 field	nj	h	Lih;			jagex3/worldmap/WorldMap.deferredIcons	
 field	nj	i	I			jagex3/dash3d/TextureShapeRaster.clipMinX	
 field	nj	j	[I			Client.mapBuildLocationFile	
@@ -10516,7 +10516,7 @@ field	od	c	Z			jagex3/ui/Preferences.highDetailLighting
 field	od	d	I			field488	obfuscator junk field (call counter)
 field	od	f	Ljd;			Client.mouseTracking	
 field	od	h	Lna;			jagex3/ui/LocalisedText.connectedToUpdateServer	
-field	od	i	I			jagex3/sound/AreaSoundManager.elapsed	
+field	od	i	I			jagex3/game/audio/AreaSoundManager.elapsed	
 field	od	j	I			width	
 field	od	k	I			refresh	
 field	od	l	I			height	
@@ -11619,7 +11619,7 @@ field	qi	x	[I			jagex3/util/PlayerModel.femaleBodyParts
 field	qi	y	I			field1082	obfuscator junk field (call counter)
 field	qi	A	I			jagex3/io/Login.disallowResult	
 field	qi	B	Lna;			jagex3/ui/Minimenu.white	
-field	qi	C	Lei;			jagex3/sound/AudioEngine.effects	
+field	qi	C	Lei;			jagex3/game/audio/AudioEngine.effects	
 method	qi	d	(B)V			jagex3/dash3d/MonochromeImageCacheEntry.releaseMonochromeImageCacheEntryStatics	
 param	qi	d	(B)V	0		dummy	
 method	qi	b	(II)I			jagex3/util/IntUtils.bitLength	home from client-ts, not cross-checked
@@ -11795,7 +11795,7 @@ field	ra	lb	I			field1095	obfuscator junk field (call counter)
 field	ra	mb	I			slope	
 method	ra	b	(Z)V			jagex3/client/ClientProj.releaseHdStatics	
 param	ra	b	(Z)V	0		release	
-method	ra	a	(ILpb;BII)V			jagex3/sound/AreaSoundManager.removeLoc	home from client-ts, not cross-checked
+method	ra	a	(ILpb;BII)V			jagex3/game/audio/AreaSoundManager.removeLoc	home from client-ts, not cross-checked
 local	ra	a	(ILpb;BII)V	5	26	s	
 method	ra	a	(IIIII)V			update	
 param	ra	a	(IIIII)V	1		dummy	
@@ -11841,7 +11841,7 @@ field	rb	b	Lsc;			Client.serverActiveProperties
 field	rb	c	I			field555	obfuscator junk field (call counter)
 field	rb	d	I			field556	obfuscator junk field (call counter)
 field	rb	e	Lna;			jagex3/ui/LocalisedText.germanHidden	
-field	rb	f	Lve;			jagex3/sound/MidiManager.m_pPatches	
+field	rb	f	Lve;			jagex3/midi2/MidiManager.m_pPatches	
 method	rb	a	(I)V			Client.clearTileActorCount	descriptive name, client-ts has no declaration for it
 method	rb	a	(Lwa;Z)Lbn;			jagex3/worldmap/MapArea.decode	identified from its body
 method	rb	a	(Z)V			Client.releaseStatics_rb	cleanup the obfuscator made for statics it moved into this class; no original home
@@ -11902,7 +11902,7 @@ param	rc	a	(Ljava/lang/String;I)V	1		reason
 param	rc	a	(Ljava/lang/String;I)V	2		dummy	
 method	rc	c	(B)V			mainQuit	
 method	rc	c	(I)V			releaseHdStatics	
-method	rc	d	(I)V			jagex3/sound/AudioEngine.setStereo	
+method	rc	d	(I)V			jagex3/game/audio/AudioEngine.setStereo	
 param	rc	d	(I)V	0		dummy	
 method	rc	a	(IZ)V			releaseHdStatics_IZV	
 param	rc	a	(IZ)V	1		dummy	
@@ -11990,7 +11990,7 @@ param	re	b	(I)[Lqf;	0		dummy
 method	re	b	(B)V			jagex3/dash3d/TextureShapeBezier.releaseTextureShapeBezierStatics	
 param	re	b	(B)V	0		dummy	
 method	re	a	(I)V			Client.cleanCaches	audit: placed by what its body works on
-class	rf					jagex3/sound/MidiFile	
+class	rf					jagex3/midi2/MidiFile	
 field	rf	p	Lsc;			instruments	
 field	rf	q	[B			midi	
 method	rf	a	()V			clear	
@@ -12011,7 +12011,7 @@ local	rf	b	()V	11	205	value
 local	rf	b	()V	11	323	tmp11	
 local	rf	b	()V	12	334	instrument	
 local	rf	b	()V	13	350	mask	
-method	rf	a	(Lve;II)Lrf;			jagex3/sound/MidiFile.load	home from client-ts, not cross-checked
+method	rf	a	(Lve;II)Lrf;			jagex3/midi2/MidiFile.load	home from client-ts, not cross-checked
 local	rf	a	(Lve;II)Lrf;	3	9	data	
 class	rg					jagex3/datastructure/SecondaryNode	
 field	rg	p	I			field1101	obfuscator junk field (call counter)
@@ -12054,7 +12054,7 @@ param	rg	a	(IIIIIIIII)V	8		mapMinX
 method	rg	e	(B)V			unlinkSecondary	
 param	rg	e	(B)V	1		dummy	
 method	rg	a	(IZII)I			jagex3/client/ClientBuild.mixColour	audit: placed by what its body works on
-method	rg	a	(Le;I)V			jagex3/sound/AreaSoundManager.updatePlayer	audit: placed by what its body works on
+method	rg	a	(Le;I)V			jagex3/game/audio/AreaSoundManager.updatePlayer	audit: placed by what its body works on
 method	rg	d	(B)Lbn;			jagex3/worldmap/WorldMap.getCurrent	audit: placed by what its body works on
 class	rh					jagex3/dash3d/QuickGround	
 field	rh	a	[I			jagex3/game/script/ScriptRunner.intLocals	
@@ -12646,7 +12646,7 @@ field	sf	f	I			field618	obfuscator junk field (call counter)
 field	sf	g	Lna;			jagex3/ui/Minimenu.yellow	
 field	sf	h	[Lna;			jagex3/ui/DelayedStateChange.varcStrings	
 field	sf	i	I			jagex3/title/TitleFlames.sparks	
-field	sf	j	I			jagex3/sound/MidiManager.trackFileId	
+field	sf	j	I			jagex3/midi2/MidiManager.trackFileId	
 field	sf	k	I			field619	obfuscator junk field (call counter)
 method	sf	a	(ILcd;)V			Client.locChangeSetOld	
 local	sf	a	(ILcd;)V	2	10	key	
@@ -12786,7 +12786,7 @@ field	sj	F	Lrc;			jagex3/gameshell/GameShell.m_activeShell
 field	sj	G	I			field1115	obfuscator junk field (call counter)
 field	sj	H	I			jagex3/client/OrbitCamera.yawOffset	
 field	sj	I	I			field1116	obfuscator junk field (call counter)
-method	sj	a	(Z)V			jagex3/sound/MidiManager.fade	
+method	sj	a	(Z)V			jagex3/midi2/MidiManager.fade	
 method	sj	a	(Lve;B)V			jagex3/configdecoder/VarpType.init_LBV	
 method	sj	a	(Ljava/lang/String;I)Lna;			jagex3/datastructure/JagString.fromJsString	home from client-ts, not cross-checked
 param	sj	a	(Ljava/lang/String;I)Lna;	0		value	
@@ -12805,7 +12805,7 @@ local	sj	a	(ILna;)V	3	56	domain
 local	sj	a	(ILna;)V	4	91	cookie	
 method	sj	d	(I)V			jagex3/datastructure/StringNode.releaseStringNodeStatics	
 param	sj	d	(I)V	0		dummy	
-method	sj	c	(II)V			jagex3/sound/MidiManager.setVolume	
+method	sj	c	(II)V			jagex3/midi2/MidiManager.setVolume	
 param	sj	c	(II)V	0		volume	
 param	sj	c	(II)V	1		dummy	
 method	sj	a	(BII)I			jagex3/client/ClientBuild.adjustLightness	audit: placed by what its body works on
@@ -13300,7 +13300,7 @@ param	td	g	(I)V	1		angle
 method	td	a	(Lek;)Lek;			createShadow	
 param	td	a	(Lek;)Lek;	1		reuse	
 method	td	l	()V			rotate270	
-class	te					jagex3/sound/MidiMixer	
+class	te					jagex3/midi2/MidiMixer	
 field	te	t	I			field1595	obfuscator junk field (call counter)
 field	te	u	I			field1596	obfuscator junk field (call counter)
 field	te	v	I			field1597	obfuscator junk field (call counter)
@@ -13320,7 +13320,7 @@ field	te	L	I			field1605	obfuscator junk field (call counter)
 method	te	d	()Lqb;			substreamNext	
 local	te	d	()Lqb;	1	20	v	
 local	te	d	()Lqb;	1	46	tmp1	
-method	te	d	(I)V			jagex3/sound/MidiMixer.releaseMidiMixerStatics	
+method	te	d	(I)V			jagex3/midi2/MidiMixer.releaseMidiMixerStatics	
 param	te	d	(I)V	0		dummy	
 method	te	b	()Lqb;			substreamStart	
 local	te	b	()Lqb;	1	21	v	
@@ -13581,7 +13581,7 @@ param	th	a	(IIIIIIIIJILga;)V	8		z
 param	th	a	(IIIIIIIIJILga;)V	9		typecode	
 param	th	a	(IIIIIIIIJILga;)V	11		_level	
 param	th	a	(IIIIIIIIJILga;)V	12		_particles	
-method	th	a	(Z)V			jagex3/sound/MidiManager.stopImmediate	
+method	th	a	(Z)V			jagex3/midi2/MidiManager.stopImmediate	
 param	th	a	(Z)V	0		dummy	
 method	th	b	()I			getMinY	
 method	th	a	(BIIIII)V			jagex3/dash3d/TextureShapeRaster.drawLine	audit: placed by what its body works on
@@ -14148,7 +14148,7 @@ field	uh	L	I			scrollY
 field	uh	M	I			combineMode	
 field	uh	N	I			field1609	obfuscator junk field (call counter)
 field	uh	O	Lna;			jagex3/ui/LocalisedText.germanLoadedInterfaces	
-field	uh	P	Lve;			jagex3/sound/MidiManager.m_pVorbis	
+field	uh	P	Lve;			jagex3/midi2/MidiManager.m_pVorbis	
 field	uh	Q	Z			repeatS	
 field	uh	R	I			field1610	obfuscator junk field (call counter)
 field	uh	S	I			mipmapMode	
@@ -14206,7 +14206,7 @@ local	uh	f	(I)V	9	287	dx
 class	ui					jagex3/dash3d/TextureOpTexture	
 field	ui	P	I			field1616	obfuscator junk field (call counter)
 field	ui	Q	I			jagex3/dash3d/TextureOpVoronoiNoise.fourthNearest	
-field	ui	R	I			jagex3/sound/MidiManager.targetVolume	
+field	ui	R	I			jagex3/midi2/MidiManager.targetVolume	
 field	ui	S	I			field1617	obfuscator junk field (call counter)
 field	ui	T	F			jagex4/dash3d/Environment.diffuse	
 field	ui	U	[I			pixels	
@@ -14410,9 +14410,9 @@ param	v	b	(II)I	1		dummy
 param	v	b	(II)I	2		dummy2	
 method	v	c	(II)[B			group	
 param	v	c	(II)[B	2		group	
-method	v	a	(ZIILve;ZII)V			jagex3/sound/MidiManager.play	
+method	v	a	(ZIILve;ZII)V			jagex3/midi2/MidiManager.play	
 field	v	d	Lna;			Client.clientDropCommand	audit: client-ts declaration with the same text
-class	va					jagex3/sound/MidiPlayer	
+class	va					jagex3/midi2/MidiPlayer	
 field	va	t	I			field1635	obfuscator junk field (call counter)
 field	va	u	I			field1636	obfuscator junk field (call counter)
 field	va	v	Lna;			jagex3/ui/LocalisedText.germanCreatedGameworld	
@@ -14549,7 +14549,7 @@ param	va	d	(II)V	1		dummy
 param	va	d	(II)V	2		ch	
 local	va	d	(II)V	3	29	v	
 method	va	a	(ZLrf;I)V			queuePlayFile	
-method	va	e	(B)V			jagex3/sound/MidiPlayer.releaseMidiPlayerStatics	
+method	va	e	(B)V			jagex3/midi2/MidiPlayer.releaseMidiPlayerStatics	
 param	va	e	(B)V	0		dummy	
 method	va	b	([III)V			doMix	
 param	va	b	([III)V	1		out	
@@ -14728,7 +14728,7 @@ local	vd	a	(IIIIBI)V	12	139	horizontal
 method	vd	b	(IIII)Z			jagex3/dash3d/World.wallOccluded	
 method	vd	d	(I)V			jagex4/gl/noise/FractalNoise3D.releaseFractalNoise3DStatics	
 param	vd	d	(I)V	0		dummy	
-method	vd	a	(BZ)V			jagex3/sound/AreaSoundManager.clear	
+method	vd	a	(BZ)V			jagex3/game/audio/AreaSoundManager.clear	
 param	vd	a	(BZ)V	0		dummy	
 param	vd	a	(BZ)V	1		all	
 local	vd	a	(BZ)V	3	27	s	
@@ -15577,7 +15577,7 @@ field	wc	f	I			field767	obfuscator junk field (call counter)
 field	wc	g	I			Client.mapFilesMissing	
 field	wc	h	[[I			jagex3/dash3d/World.minimapRotate	
 field	wc	i	[B			jagex3/js5/DataFile.sectorBuffer	
-method	wc	a	(Le;I)V			jagex3/sound/AreaSoundManager.removePlayer	
+method	wc	a	(Le;I)V			jagex3/game/audio/AreaSoundManager.removePlayer	
 local	wc	a	(Le;I)V	2	22	s	
 method	wc	a	(Lwa;I)V			Client.updateUid	
 method	wc	a	(II)Lpb;			jagex3/configdecoder/LocType.list	
@@ -15733,7 +15733,7 @@ local	wg	a	()V	1	4	gl
 method	wg	a	(I)V			setArgument	
 param	wg	a	(I)V	1		argument	
 local	wg	a	(I)V	2	4	gl	
-class	wh					jagex3/sound/EnvelopeSet	
+class	wh					jagex3/midi2/EnvelopeSet	
 field	wh	a	I			decayKeyScale	
 field	wh	c	[[[Lbj;			jagex3/dash3d/World.underwaterSquares	
 field	wh	d	I			field774	obfuscator junk field (call counter)
@@ -15753,7 +15753,7 @@ field	wh	s	I			Client.loginRetryCount
 field	wh	t	I			field776	obfuscator junk field (call counter)
 field	wh	v	I			field777	obfuscator junk field (call counter)
 field	wh	w	I			field778	obfuscator junk field (call counter)
-method	wh	a	(B)V			jagex3/sound/EnvelopeSet.releaseHdStatics	
+method	wh	a	(B)V			jagex3/midi2/EnvelopeSet.releaseHdStatics	
 param	wh	a	(B)V	0		dummy	
 method	wh	a	(IIII)Z			jagex3/dash3d/World.spriteOccluded	
 method	wh	a	(I)V			jagex3/configdecoder/FloType.clear	
@@ -15777,7 +15777,7 @@ field	wi	V	I			field1684	obfuscator junk field (call counter)
 field	wi	W	I			jagex3/ui/Minimenu.deferredX	
 field	wi	Y	I			field1685	obfuscator junk field (call counter)
 field	wi	Z	I			interpolation	
-field	wi	ab	I			jagex3/sound/MidiManager.trackGroupId	
+field	wi	ab	I			jagex3/midi2/MidiManager.trackGroupId	
 field	wi	bb	I			Client.chatCount	
 field	wi	cb	[S			table	
 field	wi	db	I			jagex3/dash3d/World.viewRadius	

@@ -1,4 +1,5 @@
 import { prototypeImplements, requireNonNull } from '../../jvm';
+import type { InputStream } from '../io/InputStream';
 import { Package } from './Package';
 import { Number as LangNumber } from './Number';
 import { NoSuchFieldException } from './NoSuchFieldException';
@@ -422,6 +423,11 @@ export class Class {
         // An interface the class implements, as its objects' prototype is marked: what the bytecode's own instanceof
         // tests. Most classes are not described (SceneTile.getAnimable filters scenery by the LocObject interface).
         return other.instancePrototype !== null && prototypeImplements(other.instancePrototype, this.name);
+    }
+
+    // java.lang.Class.getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;
+    getResourceAsStream(_name: string | null): InputStream | null {
+        return null;
     }
 }
 

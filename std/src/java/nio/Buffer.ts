@@ -250,7 +250,7 @@ export default abstract class Buffer {
     abstract hasArray(): boolean;
 
     // java.nio.Buffer.array()Ljava/lang/Object;
-    abstract array(): Int8Array | Uint8Array | Int16Array | Int32Array | Float32Array;
+    abstract array(): Int8Array | Uint8Array | Int16Array | Uint16Array | Int32Array | Float32Array | Float64Array | BigInt64Array;
 
     // java.nio.Buffer.arrayOffset()I
     abstract arrayOffset(): number;

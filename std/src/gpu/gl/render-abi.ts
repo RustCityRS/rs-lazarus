@@ -4,7 +4,7 @@ import { glMethods } from '../GlTypes';
 // jaggl's WebGpuGL extensions and host operations are listed by name so property mangling preserves them.
 const extensions = [
     'glAttachObjectARB', 'glBindAttribLocation', 'glBindFramebufferEXT', 'glBindRenderbufferEXT',
-    'glBlendColor', 'glBlendFuncSeparate', 'glBlitFramebufferEXT', 'glBufferDataARBBytes',
+    'glBlendColor', 'glBlendEquation', 'glBlendFuncSeparate', 'glBlitFramebufferEXT', 'glBufferDataARBBytes',
     'glBufferSubDataARBBytes', 'glCheckFramebufferStatusEXT', 'glColorMask', 'glCompileShaderARB',
     'glCompressedTexImage2Dub', 'glCopyTexImage2D', 'glCopyTexSubImage2D', 'glCopyTexSubImage3D',
     'glCreateProgramObjectARB', 'glCreateShaderObjectARB', 'glDeleteFramebuffersEXT', 'glDeleteObjectARB',
@@ -12,10 +12,10 @@ const extensions = [
     'glFramebufferRenderbufferEXT', 'glFramebufferTexture2DEXT', 'glFramebufferTexture3DEXT',
     'glGenFramebuffersEXT', 'glGenRenderbuffersEXT', 'glGenerateMipmapEXT', 'glGetAttribLocation', 'glGetError',
     'glGetInfoLogARB', 'glGetObjectParameterivARB', 'glGetTexImage', 'glGetUniformLocationARB',
-    'glLinkProgramARB', 'glMultMatrixf', 'glMultiTexCoord3f', 'glMultiTexCoord3i', 'glNormal3f',
-    'glPixelTransferf', 'glReadPixels', 'glReadPixelsi', 'glReadPixelsub', 'glRenderbufferStorageEXT',
+    'glLinkProgramARB', 'glLineWidth', 'glMaterialfv', 'glMultMatrixf', 'glMultiTexCoord2i', 'glMultiTexCoord3f', 'glMultiTexCoord3i', 'glNormal3f',
+    'glPixelTransferf', 'glPointSize', 'glReadPixels', 'glReadPixelsi', 'glReadPixelsub', 'glRenderbufferStorageEXT',
     'glRenderbufferStorageMultisampleEXT', 'glShaderSourceARB', 'glShaderSourceRawARB', 'glStencilFunc',
-    'glStencilOp', 'glTexCoord3f', 'glTexCoord3i', 'glTexSubImage2D', 'glTexSubImage3D', 'glUniform1fARB',
+    'glStencilOp', 'glTexCoord2i', 'glTexCoord3f', 'glTexCoord3i', 'glTexSubImage2D', 'glTexSubImage3D', 'glUniform1fARB',
     'glUniform1iARB', 'glUniform2fARB', 'glUniform3fARB', 'glUniform4fARB', 'glUniformMatrix2fvARB',
     'glUniformMatrix3fvARB', 'glUniformMatrix4fvARB', 'glUniformfv', 'glUseProgramObjectARB', 'glVertex2i',
     'glVertex3f', 'glVertexAttribPointer', 'beginBloomCapture', 'resolveBloomCapture', 'releaseBloom',

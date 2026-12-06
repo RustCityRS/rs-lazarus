@@ -314,7 +314,7 @@ field	bf	ay	Lbf;			jagex3/client/LoginState.SOLVE_CHALLENGE	reply 69: image-base
 field	bf	az	Lbf;			jagex3/client/LoginState.SKIP_DATA	
 field	bf	os	[I			Client.regionIds	verify: the client class is root Client (OSRS 1 layout)
 method	bf	av	(J)V			jagex3/util/ThreadUtils.sleep	530 ThreadUtils.sleep: splits sleeps that are a multiple of 10 ms
-method	bf	nt	(II)V			jagex3/sound/MidiManager.setMusicVolume	static: clamps 0..255, fades or restarts the jingle, stores the option
+method	bf	nt	(II)V			jagex3/midi2/MidiManager.setMusicVolume	static: clamps 0..255, fades or restarts the jingle, stores the option
 class	bg					jagex3/ui/InputFieldKeyFilter	per input field key filter: 112 key codes and 192 key chars each with a mode (bit 1 = consume the key, bit 2 = handle it); set up by IfType.createInputField, read by the input field key handler
 field	bg	ak	[I			keyCodeModes	112 entries, default 3
 field	bg	aw	[I			keyCharModes	192 entries, default 3
@@ -567,7 +567,7 @@ method	bo	ag	(J)Ljava/lang/String;			jagex3/datastructure/JagString.fromBase37Di
 method	bo	at	(II)I			jagex3/util/IntUtils.bitNot	static: -x - 1
 method	bo	at	(IIII)V			Client.playSoundEffect	static: when the sound effect volume is on and fewer than 50 are queued, queues sound id with loops and delay via queueSoundEffect
 method	bo	av	(B)V			jagex3/io/ReflectionCheck.resetQueue	static: new empty reflection check queue
-method	bo	aw	(Ljava/util/ArrayList;ZI)V			jagex3/sound/MidiManager.queueTracks	static: clears requestedTracks (unless the flag is set) and adds every MusicTrack with a group and file to requestedTracks and pendingTracks
+method	bo	aw	(Ljava/util/ArrayList;ZI)V			jagex3/midi2/MidiManager.queueTracks	static: clears requestedTracks (unless the flag is set) and adds every MusicTrack with a group and file to requestedTracks and pendingTracks
 class	bp					jagex3/input/mouse/ClientMouseListener	
 field	bp	ab	J			moveTime	MouseEvent.getWhen of the last move/exit (volatile; Client.loop copies it)
 field	bp	ac	I			jagex3/input/mouse/ClientMouseListener.currentY	
@@ -711,7 +711,7 @@ field	bw	kr	Lqn;			jagex3/game/audio/AudioEngine.musicTracks	static scattered: j
 method	bw	ae	(Lvu;IIIIB)Z			jagex3/game/movement/RotatedFootprint.overlapsRectangle	static scattered: quick circle test then exact test of the footprint corners against a rectangle
 method	bw	ak	(Lof;IZLcu;I)V			jagex3/game/config/iftype/Component.prepareChildSlot	static scattered: makes childSlots long enough for the index and clears the existing child there
 method	bw	at	(I)V			jagex3/game/config/enumtype/EnumType.clearRecentUse	static scattered: clears the EnumType recent-use cache
-method	bw	at	(II)V			jagex3/sound/MidiManager.fadeOutAll	static scattered: sets the fade-out speed of every active track and stops the first one
+method	bw	at	(II)V			jagex3/midi2/MidiManager.fadeOutAll	static scattered: sets the fade-out speed of every active track and stops the first one
 method	bw	av	(Lqk;Lqk;B)I			compareOffers	
 method	bw	ay	(ILof;Lof;I)Lof;			jagex3/game/config/iftype/Component.getNthChildOf	static scattered: the n-th child slot after the parent whose layer link equals the parent
 method	bw	iz	(Ljava/lang/String;I)V			jagex3/client/DeveloperConsole.runCommand	static scattered: ::commands (toggleroof, zbuf, displayfps, setdrawdistance, playsong, stopsong ...), forwards to the server below mod level 2
@@ -1376,7 +1376,7 @@ field	cp	at	Ljava/lang/Object;			lock
 field	cp	av	Z			running	
 method	cp	ae	(I)[Ldc;			jagex3/game/clientoptions/AttackOption.values	static scattered: copy of the 5 AttackOption constants
 method	cp	az	(Ljava/lang/String;I)Ljava/lang/String;			jagex3/io/JavaText.removeTags	VERIFY fixed: drops <...> tags, <lt> <gt> <br> become < > newline; not escaping
-method	cp	io	(III)V			jagex3/sound/MidiManager.playJingle	static scattered: if music volume is not 0 and id != -1, plays that track as a jingle (jinglePlaying = true)
+method	cp	io	(III)V			jagex3/midi2/MidiManager.playJingle	static scattered: if music volume is not 0 and id != -1, plays that track as a jingle (jinglePlaying = true)
 method	cp	ob	(I)V			Client.clearAllFriendsChatMembers	verify: the client class is root Client (OSRS 1 layout)
 method	cp	pr	(II)V			jagex3/input/mouse/ClientMouseListener.setIdleCycles	530 ClientMouseListener.setIdleCycles
 method	cp	run	()V			run	
@@ -2044,7 +2044,7 @@ local	ds	av	(II[II)Ldq;	7	86	compressed
 method	ds	ja	(IIIIZI)V			Client.setViewport	static scattered: sets the viewport rectangle and viewportScale from the fov and aspect clamps, resets clipping and optionally clears the area
 class	dt					jagex3/ui/InputFieldSelectionCallback	callback installed by IfType.initInputField on the input field wrapper: queues the component's hook (wrapper field aj); twin of dh InputFieldChangeCallback
 field	dt	val$item	Lof;			item	
-method	dt	ae	(I)[Lpw;			jagex3/toolkit/AlphaMode.values	confirmed: [CUTOUT, OPAQUE, BLEND]
+method	dt	ae	(I)[Lpw;			jagex3/game/scene/entities/WorldEntityDrawLayer.values	returns [DEFAULT, AFTER_ENTITIES, BEFORE_ENTITIES]
 method	dt	av	(B)V			run	queues the input field hook with the component; same name as dh.av
 method	dt	iy	(Ldd;Lcr;II)V			Client.updateEntityMovement	verify: the client class is root Client (OSRS 1 layout)
 class	du					jagex3/sound/Floor	vorbis floor type 1; 1, 530 and 742 agree
@@ -2576,7 +2576,7 @@ method	fl	ih	(Ldd;Lcr;I)V			jagex3/game/scene/entities/PathingEntity.advanceAnim
 class	fm					jagex3/social/clanchat/ClanSettingsDeltaEntry	was ClanChannelDeltaEntry (swapped with adl): ClanSettingsDelta (ge) queues these and applies them to a ClanSettings (acu.k takes Lgq;)
 method	fm	an	(Lvu;IIIIB)Z			jagex3/game/movement/RotatedFootprint.anyCornerWithinRadius	static scattered: true when any corner of the rectangle (x1,z1,x2,z2) lies within radiusSquared of the footprint origin
 method	fm	at	(Lgs;B)V			apply	ClanSettingsDeltaEntry family (742 name)
-method	fm	au	(I)V			jagex3/sound/MidiManager.stopAllTracks	static scattered: stops and releases every MusicTrack in the playing list, then clears it
+method	fm	au	(I)V			jagex3/midi2/MidiManager.stopAllTracks	static scattered: stops and releases every MusicTrack in the playing list, then clears it
 method	fm	av	(DDD)I			jagex3/game/scene/worldmap/HslUtils.getRgb	static scattered: hue, saturation, lightness (doubles 0..1) to packed rgb (leak HslUtils::GetRgb)
 method	fm	av	(I)Lra;			jagex3/util/Quaternion.createPooledIdentity	static scattered: pooled Quaternion reset to identity (not the Vector4 pooled factory t07 named on ft.at)
 method	fm	av	(Lxa;B)V			decode	ClanSettingsDeltaEntry family (742 name)
@@ -2728,7 +2728,7 @@ field	fv	this$0	Lfc;			owner	outer ClanSettingsDelta
 method	fv	at	(Lgs;B)V			apply	ClanSettingsDeltaEntry family (742 name)
 method	fv	av	(Lxa;B)V			decode	ClanSettingsDeltaEntry family (742 name)
 method	fv	aw	(Lxa;B)V			jagex3/client/ClientBuild.skipTileExtraData	static scattered: skips one tile of the optional extra data block after a terrain file (opcode g2: 0 end, 1 g1, <=49 g2s)
-method	fv	it	(Ljava/lang/String;II)V			jagex3/sound/MidiManager.playTrackByName	static scattered: stops the music then plays the named track from the music archive at the given volume (cs2 playsong command and login song)
+method	fv	it	(Ljava/lang/String;II)V			jagex3/midi2/MidiManager.playTrackByName	static scattered: stops the music then plays the named track from the music archive at the given volume (cs2 playsong command and login song)
 class	fw					jagex3/graphics/AnimCurveLoadRange	Callable that runs curve load jobs (fg) workStart..workEnd; spawned by fy (animation) for its thread pool
 field	fw	this$0	Lfy;			owner	
 field	fw	val$curveLoadJobs	[Lfg;			curveLoadJobs	
@@ -2870,7 +2870,7 @@ class	gi					jagex3/game/config/removed/RemovedConfigType8	verify: stub of a rem
 field	gi	ak	Ljava/lang/Thread;			jagex3/js5/Js5DiskRequestHandler.thread	static scattered: daemon thread running Js5DiskRequestHandler, started on the first request
 field	gi	av	Lmc;			jagex3/game/config/removed/RemovedConfigType8.recentUse	verify: 64 entry LRU of the removed type, only ever cleared
 method	gi	ac	(Lky;IIIII)Z			jagex3/game/camera/ClientCamera.rayIntersectsModelBounds	static scattered: separating axis test of the mouse ray (ClientCamera ray fields) against the oriented bounds box of the model at the given position
-method	gi	ae	(I)V			jagex3/sound/MidiManager.clearRequestedTracks	static scattered: requestedTracks.clear()
+method	gi	ae	(I)V			jagex3/midi2/MidiManager.clearRequestedTracks	static scattered: requestedTracks.clear()
 method	gi	jl	(Lki;I)V			jagex3/game/config/iftype/InterfaceList.processComponentMouseEvent	static scattered: handles a queued mouse event on a type 11 (CRM view) or 12 (input field) component: click action url / drag packet, caret placement
 method	gi	kb	(IIIIIIB)Z			Client.setLocAnim	verify: the client class is root Client (OSRS 1 layout)
 method	gi	kc	(Ldd;IIIIII)V			Client.removeGroundObj	verify: the client class is root Client (OSRS 1 layout)
@@ -2886,7 +2886,7 @@ method	gj	at	(Lgs;B)V			apply	ClanSettings.doAddMember
 method	gj	av	(Lxa;B)V			decode	reads optional user hash (unless byte 255), name and join rune day
 method	gj	mu	(III)V			Client.addWorldViewMenuEntries	static scattered: for each world view under the mouse (sorted by depth) adds the walk here menu entry (action 23) or, for the other kind, the compass heading entry (action 60)
 class	gk					jagex3/social/clanchat/ClanChannelDeltaEntry	abstract base of the clan channel delta entries (AddUser, DeleteChannelUser, UpdateChannelBaseSettings, UpdateUserDetails*); apply takes a ClanChannel; 742 age was named InterfaceAnimationWrapper by mistake
-method	gk	ag	(III)V			jagex3/sound/MidiManager.stopMusic	static scattered: sets fade-out delay/speed, clears the playlist and queues fade-out and stop steps (or stops all active tracks at once)
+method	gk	ag	(III)V			jagex3/midi2/MidiManager.stopMusic	static scattered: sets fade-out delay/speed, clears the playlist and queues fade-out and stop steps (or stops all active tracks at once)
 method	gk	as	(B)V			jagex3/game/config/worldentitytype/WorldEntityType.clearIconCache	static: clears WorldEntityType.iconCache
 method	gk	at	(Lgz;B)V			apply	same family name as ClanSettingsDeltaEntry.apply
 method	gk	av	(Lxa;B)V			decode	same family name as ClanSettingsDeltaEntry.decode
@@ -3125,7 +3125,7 @@ method	hd	nq	(B)V			Client.legacyUpdated	audit: placed by what its body works on
 class	he					jagex3/game/config/removed/RemovedConfigType9	verify: stub of a removed config type (SecondaryNode, throwing constructor); only its 64 entry LRU remains and is cleared by Client.resetCaches (numbered by clear order)
 field	he	at	J			jagex3/core/time/SafeTime.m_offset	
 field	he	av	Lmc;			jagex3/game/config/removed/RemovedConfigType9.recentUse	verify: 64 entry LRU of the removed type, only ever cleared
-method	he	an	(IIIII)V			jagex3/sound/MusicTrack.swapPlayingTracks	when two tracks are playing at once: requeues and swaps the two head tracks in the active list
+method	he	an	(IIIII)V			jagex3/midi2/MusicTrack.swapPlayingTracks	when two tracks are playing at once: requeues and swaps the two head tracks in the active list
 method	he	ik	(I)I			Client.getWindowMode	1 windowed, 2 when fullscreen is supported; confirmed
 param	he	ik	(I)I	0		dummy	
 class	hf					jagex3/game/config/flutype/FloorUnderlayType	floor underlay type: opcode 1 rgb, derives HSL (OSRS 1 ec); lt is drafted FluType but extends MapData
@@ -3303,7 +3303,7 @@ class	ht					jagex3/game/config/removed/RemovedConfigType5	verify: stub of a rem
 field	ht	ad	[[[B			jagex3/client/ClientBuild.m_floort1	
 field	ht	av	Lmc;			jagex3/game/config/removed/RemovedConfigType5.recentUse	verify: 64 entry LRU of the removed type, only ever cleared
 method	ht	ag	(I)V			jagex3/social/FriendSystem.showCannotAddSelf	verify: friend/ignore list message helper (MELTypeList is map element types)
-method	ht	av	(Lqm;IB)Lnw;			jagex3/sound/Patch.loadFlat	static scattered: Patch from the flat file of a js5 group, null if absent; 742's Minimenu.getEntryQuestIcons was a mis-pair
+method	ht	av	(Lqm;IB)Lnw;			jagex3/midi2/Patch.loadFlat	static scattered: Patch from the flat file of a js5 group, null if absent; 742's Minimenu.getEntryQuestIcons was a mis-pair
 class	hu					jagex3/game/config/npctype/NPCType	NPC config (config group 9, opcodes 12-17 anims, 30-34 ops, 106 multi); draft Texture was a mis-pair. ey is LocType
 field	hu	ca	[S			retextureSource	
 field	hu	cb	[I			models	opcode 1
@@ -3463,7 +3463,7 @@ local	hy	aw	(I)Ljm;	2	5	parts
 local	hy	aw	(I)Ljm;	3	13	count	
 local	hy	aw	(I)Ljm;	4	106	tmp4	
 local	hy	aw	(I)Ljm;	4	129	model	
-method	hy	ip	(Ljava/util/ArrayList;IIIIB)V			jagex3/sound/MusicTrack.playTracks	static scattered: queues a list of track groups as MusicTracks unless the first is already playing; -1 first entry fades out
+method	hy	ip	(Ljava/util/ArrayList;IIIIB)V			jagex3/midi2/MusicTrack.playTracks	static scattered: queues a list of track groups as MusicTracks unless the first is already playing; -1 first entry fades out
 method	hy	nd	(Lof;B)Lof;			jagex3/game/config/iftype/Component.resolveDragParent	static scattered: InterfaceList.getDragParent(c) else c.dragParent
 class	hz					jagex3/game/config/seqtype/SeqTypeAnimLoadThreadFactory2	ThreadFactory named OSRS Maya Anim Load; extra copy (siblings hh, hq, io, ib); was Js5Loadable (742 mis-pair)
 field	hz	this$0	Liw;			owner	outer SeqType; never read
@@ -3510,7 +3510,7 @@ field	id	av	Lid;			jagex3/util/WearPos.HEAD	id 0
 field	id	aw	Lid;			jagex3/util/WearPos.LEGS	id 7
 field	id	ay	Lid;			jagex3/util/WearPos.HANDS	id 9
 field	id	az	Lid;			jagex3/util/WearPos.JAW	id 11
-method	id	ae	(B)[Low;			jagex3/toolkit/SkyboxTextureMode.values	static scattered: TILED, HORIZONTAL, third mode
+method	id	ae	(B)[Low;			jagex3/game/config/worldentitytype/WorldEntityInteractionMode.values	returns [NONE, EXAMINE_ONLY, ALL]
 method	id	at	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;B)V			jagex3/game/ChatHistory.addChat	shifts the 100 line history and inserts at 0; 530 ChatHistory.addChat
 method	id	av	(Lof;IIIB)V			Client.drawMinimap	static scattered: draws the minimap component (rotated map image, map functions, dots, compass)
 class	ie					jagex3/util/CrmPayloadInt	CRM payload entry holding an int (booleans become 0/1); built by CrmData.parse for json values that are numbers or true/false; read by cc_crmview_getint and the %%name%% url replacement; base jo is the payload item (drafted Statics_jo); 742 ClientCamera is a mis-pair
@@ -3951,7 +3951,7 @@ field	jb	av	I			y	tile height
 field	jb	aw	I			height	tallest model among the tile's sprites (used to lift the objects)
 method	jb	<init>	()V			<init>	
 method	jb	ag	(II)I			jagex3/game/script/ScriptRunner.getDbTupleIndex	static scattered: (packed db column & 15) - 1, the tuple index; siblings tm.av (table) and jk.at (column)
-method	jb	ap	(IIIII)V			jagex3/sound/MidiManager.setMixLevels	static scattered: stores the four level ints (nl.ay/au/az/ad) read when the track mixing chain is rebuilt; unverified meaning
+method	jb	ap	(IIIII)V			jagex3/midi2/MidiManager.setMixLevels	static scattered: stores the four level ints (nl.ay/au/az/ad) read when the track mixing chain is rebuilt; unverified meaning
 method	jb	az	(Lut;Lut;IIII)V			jagex3/game/script/ScriptArray.copy	static scattered: array_copy (8015) with bounds checks; length -1 means the rest of the source; calls ScriptArray.copyRange
 method	jb	mn	(ILjava/lang/String;I)V			jagex3/game/script/ScriptRunner.opPlayer	static scattered: cs2 opplayer (3107): finds the other player by username in the current world and sends the OPPLAYER packet for op 1, 4, 6 or 7; else chats 'Unable to find <name>'
 class	jc					jagex3/game/animation/AnimBase	
@@ -4505,7 +4505,7 @@ local	jw	ak	(IZI)Ljava/lang/String;	8	173	i
 local	jw	ak	(IZI)Ljava/lang/String;	9	199	prev	
 local	jw	ak	(IZI)Ljava/lang/String;	10	216	digit	
 class	jx					jagex3/client/Timer	
-field	jx	ai	I			jagex3/sound/MidiManager.trackGroupId	group half of the queued song's (archive, group, file)
+field	jx	ai	I			jagex3/midi2/MidiManager.trackGroupId	group half of the queued song's (archive, group, file)
 method	jx	ap	(Ljava/lang/String;II)V			Client.setFriendRank	VERIFY confirmed: sends FRIEND_SETRANK with rank and name
 method	jx	at	(III)I			wait_IIII	
 method	jx	av	(I)V			clear	reset the timer; OSRS Timer.clear
@@ -4593,7 +4593,7 @@ field	kd	av	Ljz;			model
 field	kd	aw	I			minTileX	confirmed against World.addSprite
 field	kd	ay	I			minTileZ	
 field	kd	az	I			distance	scratch draw distance set while drawing the tile
-method	kd	aj	(Lqm;IB)V			jagex3/sound/MidiManager.restartQueuedTracks	static; points every queued MusicTrack at the js5, resets their flags, sets volume, fadeVolume 0 and replays them through AudioEngine.playSoundEffects
+method	kd	aj	(Lqm;IB)V			jagex3/midi2/MidiManager.restartQueuedTracks	static; points every queued MusicTrack at the js5, resets their flags, sets volume, fadeVolume 0 and replays them through AudioEngine.playSoundEffects
 method	kd	bb	(ILcu;ZI)I			jagex3/game/script/ScriptRunner.runCcCreateAndOptionCommands	cs2 group: cc_create (100), sound_synth, set/getdeviceoption, set/getgameoption, getdeviceoptionrange
 class	ke					jagex3/dash3d/PointNormal	CONFLICT: kept primary (x, y, z, w; not IntTriple)
 field	ke	ag	I			z	
@@ -5161,7 +5161,7 @@ field	lb	av	I			minLevel	first level covered
 field	lb	aw	I			sourceZoneZ	g1
 field	lb	ay	I			targetZoneZ	g1
 method	lb	ab	(I)V			jagex3/game/network/Login.requestPasswordAppeal	static scattered: account appeal login.ws round trip (data1=req, then data2 with dest=passwordchoice.ws) for the entered username; then shows the result lines
-method	lb	ae	(I)[Lxg;			jagex3/toolkit/x/DataType.getValues	static scattered: {DataType.A, B, C} (a values() copy)
+method	lb	ae	(I)[Lxg;			jagex3/graphics/BlendMode.values	returns [MULTIPLY, NORMAL, REPLACE] (was DataType.getValues)
 method	lb	ae	(III)Loj;			displayToSource	world map SubArea override family (mw + lb, lh, ll, mn); 742/647 SubArea vocabulary
 method	lb	ag	(III)Z			containsDisplay	world map SubArea override family (mw + lb, lh, ll, mn); 742/647 SubArea vocabulary
 method	lb	aj	(Lxa;I)V			decode	world map SubArea override family (mw + lb, lh, ll, mn); 742/647 SubArea vocabulary
@@ -5360,7 +5360,7 @@ method	lm	av	(Lxa;J)V			jagex3/game/network/ConnectionTelemetry.writeCentisecond
 method	lm	ok	(Ljava/lang/String;I)V			jagex3/util/CookieStatics.setCookie	confirmed: sets document.cookie settings=... through BrowserControl
 class	ln					jagex3/unknown/Unknown_ln	Original class identity unknown; static members are mapped individually.
 method	ln	at	(Lxa;Ljava/lang/String;I)I			jagex3/io/PacketT.writeHuffmanString	static scattered: writes smart length then the Huffman-coded cp1252 bytes of a string; returns bytes written
-method	ln	ay	(B)Ljava/util/ArrayList;			jagex3/sound/MidiManager.copyActiveTracks	static scattered: new list holding every active MusicTrack
+method	ln	ay	(B)Ljava/util/ArrayList;			jagex3/midi2/MidiManager.copyActiveTracks	static scattered: new list holding every active MusicTrack
 method	ln	is	(I)V			Client.clearOverheadChat	verify: the client class is root Client (OSRS 1 layout)
 class	lo					jagex3/game/scene/worldmap/StaticMapElement	world map element at a fixed position (MapElement subclass, with lj the loc driven one): holds the element type id, the label and the icon size read from the MELType sprite
 field	lo	aa	Lqm;			jagex3/game/animation/AnimFrameSet.skeletonsJs5	verify: skeletons archive 1
@@ -5936,10 +5936,10 @@ method	mz	ag	(IB)I			jagex3/util/IntUtils.bitCount	home from client-ts, not cros
 param	mz	ag	(IB)I	0		value	
 param	mz	ag	(IB)I	1		dummy	
 method	mz	ap	(CS)Z			jagex3/io/JavaText.isBasicLatinLetter	static; true for A-Z and a-z (dead duplicate of JavaText.isAsciiLetter); dummy short param
-class	na					jagex3/sound/MidiParser	kept primary
+class	na					jagex3/midi2/MidiParser	kept primary
 field	na	ad	[I			statuses	
 field	na	ai	J			time	
-field	na	aj	[B			jagex3/sound/MidiParser.m_msgLen	
+field	na	aj	[B			jagex3/midi2/MidiParser.m_msgLen	
 field	na	ak	Lxa;			packet	
 field	na	ap	[I			ticks	
 field	na	au	[I			starts	
@@ -6013,17 +6013,17 @@ field	nb	bz	I			id
 method	nb	ae	(I)V			jagex3/social/FriendSystem.showIgnoreListFull	verify: friend/ignore list message helper
 method	nb	as	(ILcu;ZI)I			jagex3/game/script/ScriptRunner.runCcOpCommands	cs2 group 1300-1312 + 2000: cc_setop .. cc_setoppriority and the if_ forms
 method	nb	av	(B)I			getId	IdHolder.getId
-class	nc					jagex3/sound/MidiPlayer	
+class	nc					jagex3/midi2/MidiPlayer	
 field	nc	aa	[I			modulation	CC1/33 mod wheel (was portamento); drives the vibrato depth in getRateRaw
 field	nc	ab	[I			initialPrograms	
 field	nc	ac	[I			expression	
 field	nc	ad	I			timeScale	1000000 microseconds per second; 530 timeScale
-field	nc	ae	Ljava/util/concurrent/ThreadPoolExecutor;			jagex3/sound/MidiPlayer.preloadExecutor	one pool shared by all players; threads = processors
+field	nc	ae	Ljava/util/concurrent/ThreadPoolExecutor;			jagex3/midi2/MidiPlayer.preloadExecutor	one pool shared by all players; threads = processors
 field	nc	ah	[I			bends	pitch wheel 14 bit, 8192 = centre (was banks); getRateRaw scales it by sensitivity
 field	nc	ai	[I			volumes	controller 7
 field	nc	aj	Ljava/util/PriorityQueue;			pendingLoads	patch sample loads queued by loadPatches, drained by the preload task (nz)
 field	nc	ak	I			changeTick	0, never read; 530 changeTick
-field	nc	an	Ljava/util/concurrent/atomic/AtomicBoolean;			jagex3/sound/MidiPlayer.preloadCancelled	cancel flag of the running preload task; set when a new one starts
+field	nc	an	Ljava/util/concurrent/atomic/AtomicBoolean;			jagex3/midi2/MidiPlayer.preloadCancelled	cancel flag of the running preload task; set when a new one starts
 field	nc	ap	[I			sampleOffsets	was retriggers; controllers 16/48, read by setSampleOffset
 field	nc	aq	[I			portamento	CC5/37 portamento time (was bends); updateNote shrinks the glide with it
 field	nc	ar	[I			banks	CC0/32 bank select (was modulation); reset copies initialPrograms & ~0x7f, program change adds to it
@@ -6119,7 +6119,7 @@ local	nc	cx	(II)V	2	72	row
 local	nc	cx	(II)V	3	74	i	
 local	nc	cx	(II)V	4	18	c	
 local	nc	cx	(II)V	5	124	event	
-class	nd					jagex3/sound/MidiNote	CONFLICT: kept jagex3
+class	nd					jagex3/midi2/MidiNote	CONFLICT: kept jagex3
 field	nd	ab	I			releaseIndex	index into the release envelope; draft volumeIndex
 field	nd	ac	I			releaseTime	
 field	nd	ad	I			decayTime	
@@ -6144,9 +6144,9 @@ field	nd	az	I			glide
 method	nd	ae	(B)[Lpf;			jagex3/game/config/vartype/constants/VarLifetime.values	static scattered: pf is VarLifetime (temporary, permanent, serverpermanent, one more)
 method	nd	av	(I)V			dropData	
 param	nd	av	(I)V	1		dummy	
-class	ne					jagex3/sound/TrackListener	listener of MidiManager.trackListeners told when a track stops; implemented by Client
+class	ne					jagex3/midi2/TrackListener	listener of MidiManager.trackListeners told when a track stops; implemented by Client
 method	ne	qy	(IIB)V			onTrackFinished	group id and file id of the stopped track; Client.qy sends SOUND_SONGEND
-class	nf					jagex3/sound/MusicTrack	one queued or playing music track: js5, group, file, volume and its MidiPlayer
+class	nf					jagex3/midi2/MusicTrack	one queued or playing music track: js5, group, file, volume and its MidiPlayer
 field	nf	ad	Lnq;			patchNoteSet	
 field	nf	ae	F			fadeVolume	current volume while fading in or out
 field	nf	ag	I			fileId	
@@ -6161,7 +6161,7 @@ field	nf	aw	Z			finished	only ever reset to false; unsure
 field	nf	ay	Z			replaced	set when a new queue replaces the track; it is stopped on the next pass
 field	nf	az	Lds;			waveCache	
 method	nf	av	(Lqm;IIIZI)V			init	
-class	ng					jagex3/sound/EnvelopeSet	
+class	ng					jagex3/midi2/EnvelopeSet	
 field	ng	ae	I			releaseKeyScale	
 field	ng	ag	I			decay	
 field	ng	aj	I			decayKeyScale	
@@ -6179,7 +6179,7 @@ param	nh	av	(IIIII)I	0		fraction
 param	nh	av	(IIIII)I	1		b	
 param	nh	av	(IIIII)I	3		scale	
 method	nh	lc	(Ldd;IIII)V			Client.updateObjStack	verify: the client class is root Client (OSRS 1 layout)
-class	ni					jagex3/sound/PatchLoadComparator	Comparator of MovementMode (nr) pairs by id; ordering of the MidiPlayer pendingLoads PriorityQueue; 742 class_935 was wrong
+class	ni					jagex3/midi2/PatchLoadComparator	Comparator of MovementMode (nr) pairs by id; ordering of the MidiPlayer pendingLoads PriorityQueue; 742 class_935 was wrong
 method	ni	ad	(B)V			jagex3/game/audio/BgSound.registerAll	static: registers every BgSound of every world view
 method	ni	av	(ILjava/lang/String;Ljava/lang/String;I)V			jagex3/game/ChatHistory.addMessage	addChat with no clan
 method	ni	av	(Lnr;Lnr;I)I			compareLoads	id difference
@@ -6189,7 +6189,7 @@ class	nj					jagex3/util/MathUtils	integer and float math helpers: pow, random r
 field	nj	av	[I			jagex3/util/MathUtils.bitMasks	static scattered: table of (1 << n) - 1 for n 0..32; read by IntUtils.bitMask
 method	nj	av	(Lqm;I)V			jagex3/game/config/vartype/VarClientType.initConfig	static scattered: stores the config js5 for VarClientType (hg)
 method	nj	cs	(ILcu;ZB)I			jagex3/game/script/ScriptRunner.runOverlayLimitCommands	cs2 opcodes 7900 (push Client.overlayLimit) and 7901 (pop into overlayLimit, min 0); not in the cache's command table
-class	nk					jagex3/sound/MidiMixer	
+class	nk					jagex3/midi2/MidiMixer	
 field	nk	ag	Lnc;			midi	
 field	nk	at	Ldr;			mixer	
 field	nk	av	Lrt;			voices	
@@ -6211,18 +6211,18 @@ local	nk	au	(I)V	2	59	n
 local	nk	au	(I)V	3	109	v	
 method	nk	av	(Lnd;[IIIIB)V			doMix2	
 method	nk	aw	()I			selfMixCost	override of PCMStream.z
-class	nl					jagex3/sound/MidiManager	music track queue and fade transitions (statics holder with a throwing constructor); OSRS 1 target name
-field	nl	ad	I			jagex3/sound/MidiManager.fadeInSpeed	last 4 args of the music packet / cs2 midi command
+class	nl					jagex3/midi2/MidiManager	music track queue and fade transitions (statics holder with a throwing constructor); OSRS 1 target name
+field	nl	ad	I			jagex3/midi2/MidiManager.fadeInSpeed	last 4 args of the music packet / cs2 midi command
 field	nl	ae	Lqm;			jagex3/game/audio/AudioEngine.musicPatches	js5 archive 15 (instrument patches), set in Client.loadingStep; sibling of AudioEngine.musicSamples
-field	nl	ag	Ljava/util/LinkedList;			jagex3/sound/MidiManager.pendingTracks	tracks waiting to be loaded; the load task peeks the head
-field	nl	an	Ljava/util/ArrayList;			jagex3/sound/MidiManager.activeTracks	tracks currently loaded or playing (at most 3 entries)
-field	nl	ap	Ljava/util/ArrayList;			jagex3/sound/MidiManager.transitionSteps	queue of load, wait, fade and stop steps (RebuildType-named classes sq, sx, sy, sk, sv, sa are these steps)
-field	nl	at	Ljava/util/ArrayList;			jagex3/sound/MidiManager.midiPlayers	players created at startup; each track takes one
-field	nl	au	I			jagex3/sound/MidiManager.fadeOutSpeed	
-field	nl	av	Ljava/util/List;			jagex3/sound/MidiManager.trackListeners	clients notified with the track id when a track stops
-field	nl	aw	Ljava/util/ArrayList;			jagex3/sound/MidiManager.requestedTracks	the playlist last asked for; get(0) is compared to skip replaying the same song
-field	nl	ay	I			jagex3/sound/MidiManager.fadeOutDelay	
-field	nl	az	I			jagex3/sound/MidiManager.fadeInDelay	
+field	nl	ag	Ljava/util/LinkedList;			jagex3/midi2/MidiManager.pendingTracks	tracks waiting to be loaded; the load task peeks the head
+field	nl	an	Ljava/util/ArrayList;			jagex3/midi2/MidiManager.activeTracks	tracks currently loaded or playing (at most 3 entries)
+field	nl	ap	Ljava/util/ArrayList;			jagex3/midi2/MidiManager.transitionSteps	queue of load, wait, fade and stop steps (RebuildType-named classes sq, sx, sy, sk, sv, sa are these steps)
+field	nl	at	Ljava/util/ArrayList;			jagex3/midi2/MidiManager.midiPlayers	players created at startup; each track takes one
+field	nl	au	I			jagex3/midi2/MidiManager.fadeOutSpeed	
+field	nl	av	Ljava/util/List;			jagex3/midi2/MidiManager.trackListeners	clients notified with the track id when a track stops
+field	nl	aw	Ljava/util/ArrayList;			jagex3/midi2/MidiManager.requestedTracks	the playlist last asked for; get(0) is compared to skip replaying the same song
+field	nl	ay	I			jagex3/midi2/MidiManager.fadeOutDelay	
+field	nl	az	I			jagex3/midi2/MidiManager.fadeInDelay	
 method	nl	ht	(Lmj;B)V			Client.writeArchiveCrcsB	static: writes the 7 js5 index crcs into the login packet in the second field order (sibling Client.M_hu_0 is the first order; chosen by Client.F_fh_2)
 class	nm					jagex3/util/DateText	date text tables: month names per language, weekday names, GMT calendar; used by cs2 fromdate (4104)
 field	nm	ag	Ljava/util/Calendar;			jagex3/util/DateText.gmtCalendar	static: Calendar in GMT
@@ -6238,11 +6238,11 @@ method	np	ag	(I)[B			get
 method	np	ag	(Lra;I)Lra;			jagex3/util/Quaternion.createPooledCopy	static scattered: pooled Quaternion copy of the argument (distinct from createPooledIdentity and the unrelated t07 'Vector4.createPooled')
 method	np	an	([BB)V			set	
 method	np	bi	(ILcu;ZB)I			jagex3/game/script/ScriptRunner.runStockMarketCommands	cs2 group 3903-3912: stockmarket_getoffertype .. stockmarket_isofferfinished
-class	nq					jagex3/sound/MidiFile	midi file: reads the track data and the instrument/patch table (OSRS 1 ei MidiFile); draft PatchNoteSet and 530 PatchNoteSet were mis-pairs
+class	nq					jagex3/midi2/MidiFile	midi file: reads the track data and the instrument/patch table (OSRS 1 ei MidiFile); draft PatchNoteSet and 530 PatchNoteSet were mis-pairs
 field	nq	at	[B			midi	encoded Standard MIDI File data consumed by MidiPlayer, as in OSRS 1
 field	nq	av	Lqi;			instruments	HashTable of patch overrides read from the file end
-method	nq	av	(Lqm;II)Lnq;			jagex3/sound/MidiFile.load	static: reads group/file from the archive and parses it as a MidiFile (OSRS 1 MidiFile.load)
-class	nr					jagex3/sound/MidiPreloadRequest	entry of MidiPlayer.pendingLoads (a PriorityQueue): an id plus the sound effect (eq) whose wave is loaded by the preload task nz; 742 MovementMode is a mis-pair
+method	nq	av	(Lqm;II)Lnq;			jagex3/midi2/MidiFile.load	static: reads group/file from the archive and parses it as a MidiFile (OSRS 1 MidiFile.load)
+class	nr					jagex3/midi2/MidiPreloadRequest	entry of MidiPlayer.pendingLoads (a PriorityQueue): an id plus the sound effect (eq) whose wave is loaded by the preload task nz; 742 MovementMode is a mis-pair
 field	nr	at	Leq;			soundEffect	
 field	nr	av	I			id	confirmed (queue priority key)
 field	nr	nk	Z			Client.hideNpcMenuOptions	verify: the client class is root Client (OSRS 1 layout)
@@ -6263,7 +6263,7 @@ method	nu	ay	(CI)Z			jagex3/datastructure/JagString.isLetter
 class	nv					jagex3/unknown/Unknown_nv	Original class identity unknown; static members are mapped individually.
 method	nv	bq	(ILcu;ZI)I			jagex3/game/script/ScriptRunner.runViewportCommands	static scattered: cs2 6200-6223 viewport_setfov, setzoom, clampfov, geteffectivesize, getfov, safearea_get*
 method	nv	ji	(I)V			jagex3/game/scene/entities/ClientProj.updateAll	verify: advances and draws every active ClientProj
-class	nw					jagex3/sound/Patch	
+class	nw					jagex3/midi2/Patch	
 field	nw	ae	[B			gains	
 field	nw	ag	[Leq;			sounds	
 field	nw	aj	[B			pans	
@@ -6275,7 +6275,7 @@ field	nw	aw	[B			groups
 field	nw	ay	[I			sampleIds	
 method	nw	ag	(S)V			clearSampleIds	sets sampleIds to null
 method	nw	at	(Lds;Ljava/util/BitSet;B)Z			loadSamples	loads the wave samples named by the bit set through the WaveCache; true when all are ready (aj/ae are dead copies)
-class	nx					jagex3/sound/PatchNoteUsage	MIDI preload: one patch id (hash key) with the set of notes (0..127) the song plays on it and the position of its first use; PatchNoteSet.F_av table; compared by PatchLoadComparator
+class	nx					jagex3/midi2/PatchNoteUsage	MIDI preload: one patch id (hash key) with the set of notes (0..127) the song plays on it and the position of its first use; PatchNoteSet.F_av table; compared by PatchLoadComparator
 field	nx	ae	[S			jagex3/game/player/PlayerModel.recolourSources2	static: Client.F_ag_8 {-10304, 9104, -1, -1, -1}: source colours paired with recolourDestinations2
 field	nx	at	I			firstUse	position (summed delta) where the patch is first used; becomes the priority of the load
 field	nx	av	Ljava/util/BitSet;			notes	
@@ -6290,7 +6290,7 @@ method	ny	ae	(II)Z			jagex3/util/ServerActiveProperties.canRunScript	static: eve
 method	ny	aw	(I)Lbn;			jagex3/io/WorldList.listStart	verify: resets listCursor, then listNext (worldlist_start)
 method	ny	ml	([Lof;Lof;ZI)V			jagex3/game/config/iftype/InterfaceList.layoutChildren	static: lays out the children of a component (IfType.mj for its child list), then the sub-interface group it holds
 method	ny	nv	(Lof;IIIIIII)V			jagex3/game/config/iftype/Component.processScrollbarInput	static: scrollbar arrow, track and mouse wheel handling for a component; params (component, x, y, height, content height, mouseX, mouseY)
-class	nz					jagex3/sound/MidiPreloadTask	Callable of MidiPlayer (nc): drains MidiPlayer.pendingLoads, loading each request's sound effect wave until cancelled
+class	nz					jagex3/midi2/miditask/MidiPreloadTask	Callable of MidiPlayer (nc): drains MidiPlayer.pendingLoads, loading each request's sound effect wave until cancelled
 field	nz	im	Lqd;			jagex3/constants/Language.current	static scattered: the client language (applet lang param, Client init); compared with Language.ENGLISH for the title world switcher
 field	nz	this$0	Lnc;			player	
 field	nz	val$cancelled	Ljava/util/concurrent/atomic/AtomicBoolean;			cancelled	
@@ -6839,15 +6839,15 @@ param	ov	ae	(I)[Lpq;	0		dummy
 method	ov	av	(I)[Lmm;			jagex3/game/network/protocol/ZoneProt.values	static: values() of mm (13 constants); 742 tiValues was wrong
 param	ov	av	(I)[Lmm;	0		dummy	
 method	ov	ay	(JII)V			jagex3/dash3d/ModelLitImpl.addHoveredTag	static: records an entity tag under the mouse and its nearest distance; called by the model draw methods
-class	ow					jagex3/toolkit/SkyboxTextureMode	enum of how the skybox texture repeats (TILED, HORIZONTAL, STRETCHED); the synthetic holder of the same name merges into it
+class	ow					jagex3/game/config/worldentitytype/WorldEntityInteractionMode	WorldEntityType.interactionMode enum checked by Minimenu.isActionAllowedInWorld (was misnamed SkyboxTextureMode)
 field	ow	ae	I			id	IdHolder id
-field	ow	ag	Low;			jagex3/toolkit/SkyboxTextureMode.STRETCHED	id 2; name guessed from its two flags
-field	ow	aj	Z			stretchVertical	true for HORIZONTAL and STRETCHED
-field	ow	ak	Z			stretchHorizontal	true only for STRETCHED
+field	ow	ag	Low;			jagex3/game/config/worldentitytype/WorldEntityInteractionMode.ALL	id 2: allowExamine=true, allowInteract=true
+field	ow	aj	Z			allowExamine	checked for examine ops (1002/1003/1004/1013) in Minimenu.isActionAllowedInWorld
+field	ow	ak	Z			allowInteract	checked for loc/npc/obj interaction ops in Minimenu.isActionAllowedInWorld
 field	ow	an	I			ordinal	verify: first constructor argument (declaration index)
-field	ow	at	Low;			jagex3/toolkit/SkyboxTextureMode.HORIZONTAL	id 1; one row repeated horizontally, the top/bottom edge colours fill above and below
-field	ow	av	Low;			jagex3/toolkit/SkyboxTextureMode.TILED	id 0, default; texture repeated in both directions
-field	ow	aw	Low;			jagex3/toolkit/SkyboxTextureMode.field1	obfuscator junk field (static copy of STRETCHED never read)
+field	ow	at	Low;			jagex3/game/config/worldentitytype/WorldEntityInteractionMode.EXAMINE_ONLY	id 1: allowExamine=true, allowInteract=false
+field	ow	av	Low;			jagex3/game/config/worldentitytype/WorldEntityInteractionMode.NONE	id 0: allowExamine=false, allowInteract=false
+field	ow	aw	Low;			jagex3/game/config/worldentitytype/WorldEntityInteractionMode.DEFAULT	default WorldEntityType.interactionMode (alias of ALL)
 method	ow	av	(B)I			getId	IdHolder.getId
 class	ox					jagex3/unknown/Unknown_ox	Original class identity unknown; static members are mapped individually.
 method	ox	at	(IIII)I			jagex3/game/load/TitleFlames.blendColour	static scattered: per-channel linear blend of two rgb ints by a 0..64 factor; used by createPalette
@@ -7351,12 +7351,12 @@ field	pv	at	Lpv;			jagex3/client/ModeWhat.BUILDLIVE	id 3
 field	pv	av	Lpv;			jagex3/client/ModeWhat.LIVE	id 0
 method	pv	<clinit>	()V			<clinit>	
 method	pv	ia	(Lcr;B)V			jagex3/game/scene/entities/PathingEntity.updateExactMove	static scattered: when the exact move ends interpolates x/z between exact start and end over the tick range, then clears movementDelay and sets the orientation
-class	pw					jagex3/toolkit/AlphaMode	alpha pass of a world entity: CUTOUT 0, OPAQUE 1, BLEND 2 (the synthetic AlphaMode holder merges into it); names carried from 742 by position, ids from the jar
+class	pw					jagex3/game/scene/entities/WorldEntityDrawLayer	WorldEntity scene draw pass / priority enum (was misnamed AlphaMode from 742)
 field	pw	ae	I			id	IdHolder id
-field	pw	ag	Lpw;			jagex3/toolkit/AlphaMode.BLEND	id 2 (names from 742; not independently confirmed)
+field	pw	ag	Lpw;			jagex3/game/scene/entities/WorldEntityDrawLayer.BEFORE_ENTITIES	id 2: drawn first in Client.addWorldEntities before DEFAULT and NPCs/players
 field	pw	an	I			ordinal	
-field	pw	at	Lpw;			jagex3/toolkit/AlphaMode.OPAQUE	id 1
-field	pw	av	Lpw;			jagex3/toolkit/AlphaMode.CUTOUT	id 0
+field	pw	at	Lpw;			jagex3/game/scene/entities/WorldEntityDrawLayer.AFTER_ENTITIES	id 1: drawn after NPCs/players/projectiles/spotanims; checks entity containment
+field	pw	av	Lpw;			jagex3/game/scene/entities/WorldEntityDrawLayer.DEFAULT	id 0: default WorldEntity draw layer
 method	pw	av	(B)I			getId	IdHolder.getId
 class	px					jagex3/client/ClientRevisionConstants	Declares the compile-time client revision and other build constants.
 class	py					jagex3/game/script/ScriptTriggerKey	Constructs client-script trigger keys from event, id and category.
@@ -7525,7 +7525,7 @@ method	qm	<clinit>	()V			<clinit>
 method	qm	ag	(II)V			prefetchGroup	verify: one name per override family
 method	qm	an	(IB)V			loadGroup	empty here, overridden by the network loader; kept (742 postDecode is wrong)
 method	qm	at	(Ljava/lang/String;I)I			jagex3/util/Alignment.parse	static scattered: json alignment string: centre=1, bottom/right=2, else 0; callers are the json scene config class jk
-method	qm	av	(IIIII)Lrl;			jagex3/toolkit/ModelBillboard.obtainPooled	static scattered: pooled rl (x, y, w, h) from a pool of 8, or new
+method	qm	av	(IIIII)Lrl;			jagex3/util/Rect.obtainPooled	static scattered: pooled rl (x, y, w, h) from a pool of 8, or new
 method	qm	ay	(II)I			getGroupLoadPercentage	base of the OSRS 1 Js5RemoteLoader.getGroupLoadPercentage override
 param	qm	ay	(II)I	1		group	
 param	qm	ay	(II)I	2		dummy	
@@ -7950,12 +7950,12 @@ method	rx	ax	(Lra;I)V			rotate	rotates by the quaternion in a Vector4 (q v q^-1)
 method	rx	ay	(S)V			normalize	
 method	rx	az	(FFFI)V			addXyz	
 method	rx	toString	()Ljava/lang/String;			toString	
-class	ry					jagex3/toolkit/Matrix4f	float 4x4 matrix (row-vector layout, translation in elements 12..14), not a spline; 742 Matrix4f / osclient-nxt Matrix44T; was BSplineCubic (742 mis-pair)
-field	ry	ae	I			jagex3/toolkit/Matrix4f.poolSize	number of recycled matrices in the pool
-field	ry	ag	[Lry;			jagex3/toolkit/Matrix4f.pool	recycled matrices; obtain pops, release pushes
+class	ry					jagex3/util/Matrix4f	float 4x4 matrix (row-vector layout, translation in elements 12..14), not a spline; 742 Matrix4f / osclient-nxt Matrix44T; was BSplineCubic (742 mis-pair)
+field	ry	ae	I			jagex3/util/Matrix4f.poolSize	number of recycled matrices in the pool
+field	ry	ag	[Lry;			jagex3/util/Matrix4f.pool	recycled matrices; obtain pops, release pushes
 field	ry	aj	[F			elements	16 floats; was rolls (742 mis-pair)
-field	ry	an	I			jagex3/toolkit/Matrix4f.POOL_CAPACITY	16
-field	ry	at	Lry;			jagex3/toolkit/Matrix4f.IDENTITY	built by the static initialiser
+field	ry	an	I			jagex3/util/Matrix4f.POOL_CAPACITY	16
+field	ry	at	Lry;			jagex3/util/Matrix4f.IDENTITY	built by the static initialiser
 method	ry	ab	(I)V			invert	in place, via the determinant
 method	ry	ac	(B)F			determinant	
 method	ry	ad	(Lrf;B)V			setFromTransform	rotation quaternion and translation of a Transform
@@ -7983,7 +7983,7 @@ class	rz					jagex3/datastructure/IndexedPriorityQueueEntry
 field	rz	an	I			jagex3/game/crash/ClientError.clientSubBuild	GameShell.startApp stores its fourth argument here; clienterror.ws sends it as cs
 field	rz	at	I			index	
 field	rz	av	Ljava/lang/Object;			value	
-class	sa					jagex3/sound/StartSongTask	MidiTask whose own constructor names it "StartSongTask"; starts the queued tracks of MidiManager.activeTracks (played with their patch note sets) and marks them finished
+class	sa					jagex3/midi2/miditask/StartSongTask	MidiTask whose own constructor names it "StartSongTask"; starts the queued tracks of MidiManager.activeTracks (played with their patch note sets) and marks them finished
 field	sa	pm	I			Client.zoneUpdateZ	verify: the client class is root Client (OSRS 1 layout)
 method	sa	av	(B)Z			service	verify: one name per override family
 class	sb					jagex3/datastructure/IndexedPriorityQueue	binary heap queue with an entry map (confirmed)
@@ -8073,7 +8073,7 @@ field	sg	av	I			size
 field	sg	aw	Z			jagex3/gameshell/GameShell.m_focus	
 field	sg	cy	I			Client.routeDirection	
 method	sg	av	(Ljava/net/Socket;IIB)Ltd;			jagex3/game/network/BufferedSocket.create	static scattered: new BufferedSocket(socket, a, b) typed as its td base; not GameSocket.create
-class	sh					jagex3/sound/ReorderTracksTask	MidiTask: when both of the first two active tracks are playing, swaps them; 742 CameraOwner was a mis-pair
+class	sh					jagex3/midi2/miditask/ReorderTracksTask	MidiTask: when both of the first two active tracks are playing, swaps them; 742 CameraOwner was a mis-pair
 method	sh	av	(B)Z			service	verify: one name per override family
 method	sh	av	(Ljava/lang/String;B)V			jagex3/game/ChatHistory.addConsoleMessage	static: adds a message of chat type 30 (console) with no sender
 method	sh	cz	(Lwh;Ljava/lang/Object;B)V			jagex3/game/config/vartype/BaseVarType.pushValueOfType	static: pushes an Integer on the int stack or a String on the string stack by var type
@@ -8116,7 +8116,7 @@ method	sj	aw	(I)I			getFrameCycle
 method	sj	ax	(S)V			randomiseStart	random start frame (and frame cycle for non-skeletal seqs)
 method	sj	ay	(B)V			restart	frame, frameCycle and loopCount to 0
 method	sj	az	(I)I			getLoadWaitCycles	
-class	sk					jagex3/sound/FadeOutTask	music task: fades the track's volume down over fadeDuration steps then stops it (leak FadeOutTask); was RebuildType-named
+class	sk					jagex3/midi2/miditask/FadeOutTask	music task: fades the track's volume down over fadeDuration steps then stops it (leak FadeOutTask); was RebuildType-named
 field	sk	ab	I			jagex3/gameshell/GameShell.m_drawPos	
 field	sk	at	I			fadeDuration	steps of the fade; 0 = fade by the track's own step
 field	sk	av	Lnf;			track	MusicTrack faded out
@@ -8241,13 +8241,13 @@ local	so	an	(IIIII)V	6	76	ids
 local	so	an	(IIIII)V	7	83	counts	
 local	so	an	(IIIII)V	8	114	i	
 method	so	av	(B)Ljava/lang/String;			getName	
-class	sp					jagex3/sound/FadeInTrackTask	music task: raises one MusicTrack fadeVolume towards its volume in steps of volume/fadeSteps per service call; was WeakHashEntry (742 mis-pair)
+class	sp					jagex3/midi2/miditask/FadeInTrackTask	music task: raises one MusicTrack fadeVolume towards its volume in steps of volume/fadeSteps per service call; was WeakHashEntry (742 mis-pair)
 field	sp	at	I			fadeSteps	divisor of the per-call volume step; was hash (742 mis-pair)
 field	sp	av	Lnf;			track	MusicTrack picked from MidiManager lists by index
 field	sp	oi	Ltd;			Client.keptSocket	verify: the client class is root Client (OSRS 1 layout)
 method	sp	av	(B)Z			service	verify: one name per override family
 method	sp	om	(I)V			jagex3/game/audio/AreaSoundManager.refreshMultiSounds	kept: refreshes multi-loc entries of every world view and the sound lists
-class	sq					jagex3/sound/DelayFadeTask	music task: waits delay ticks (string DelayFadeTask); was RebuildType-named
+class	sq					jagex3/midi2/miditask/DelayFadeTask	music task: waits delay ticks (string DelayFadeTask); was RebuildType-named
 field	sq	at	I			delay	
 field	sq	av	J			elapsed	ticks waited so far
 method	sq	av	(B)Z			service	verify: one name per override family
@@ -8259,13 +8259,13 @@ method	sr	an	(I)V			clear	count = 0
 method	sr	at	(IB)I			get	
 method	sr	av	(IB)V			add	append
 class	ss					jagex3/game/animation/SeqAnimationUpdater	static helper advancing a SeqAnimationState by a delta, notifying a SeqFrameListener
-class	st					jagex3/sound/AddRequestTask	music task (string AddRequestTask): moves queued tracks to the playing list with a MidiPlayer
+class	st					jagex3/midi2/miditask/AddRequestTask	music task (string AddRequestTask): moves queued tracks to the playing list with a MidiPlayer
 method	st	at	(I)Lnc;			acquireMidiPlayer	least used MidiPlayer, stopped and reset if it was idle
 method	st	av	(B)Z			service	verify: one name per override family
 class	su					jagex3/graphics/SoftwareFont	
 method	su	at	([BIIIIII)V			drawGlyphAlpha	overrides PixfontGeneric.drawGlyphAlpha
 method	su	av	([BIIIII)V			drawGlyph	overrides PixfontGeneric.drawGlyph
-class	sv					jagex3/sound/ConcurrentMidiTask	music task: runs a list of sub tasks side by side (string ConcurrentMidiTask); was RebuildType-named
+class	sv					jagex3/midi2/miditask/ConcurrentMidiTask	music task: runs a list of sub tasks side by side (string ConcurrentMidiTask); was RebuildType-named
 field	sv	av	Ljava/util/ArrayList;			tasks	
 method	sv	as	([BI)V			jagex3/graphics/SpriteLoader.decodeSpriteSheet	static scattered: decodes the sprite archive meta data (count at the end, per sprite x/y offsets, width, height, palette) into SpriteLoader arrays
 method	sv	av	(B)Z			service	verify: one name per override family
@@ -8275,19 +8275,19 @@ field	sw	ag	I			x	was world
 field	sw	at	I			y	was rank
 field	sw	av	C			character	
 field	sw	ph	Lxt;			Client.imageCompass	verify: the client class is root Client (OSRS 1 layout)
-class	sx					jagex3/sound/LoadSongTask	music transition step (string LoadSongTask): loads patches and wave cache for every active track, then starts them; MidiTask subclass
+class	sx					jagex3/midi2/miditask/LoadSongTask	music transition step (string LoadSongTask): loads patches and wave cache for every active track, then starts them; MidiTask subclass
 field	sx	at	Lqm;			samplesArchive	js5 archive 14 (music samples); passed as the vorbis js5 of the WaveCache
 field	sx	av	Lqm;			patchesArchive	js5 archive 15 (music patches); read by PatchNoteSet
 field	sx	aw	Lqm;			synthsArchive	js5 archive 4 (sound effects/synths); first argument of the WaveCache
 field	sx	ut	I			jagex3/game/camera/CinematicCamera.moveToAcceleration	static scattered: CAM_MOVETO last byte; camera moves by acceleration*(target-current)/1000 + moveToStep (client.uv)
 method	sx	am	(B)V			jagex3/game/load/TitleScreen.drawBackground	static scattered: clears the redraw flag and draws the two background sprites at offsetX and the logo centred at x=382+offsetX, y=18
 method	sx	av	(B)Z			service	verify: one name per override family
-class	sy					jagex3/sound/StopTracksTask	music task: stops and releases the listed MusicTracks one by one and removes them from the active list; one of the MidiManager.transitionSteps
+class	sy					jagex3/midi2/miditask/StopTracksTask	music task: stops and releases the listed MusicTracks one by one and removes them from the active list; one of the MidiManager.transitionSteps
 field	sy	av	Ljava/util/ArrayList;			tracks	tracks to stop
-field	sy	ry	I			jagex3/sound/StopTracksTask.field2	obfuscator junk field (opaque predicate / dummy arithmetic)
+field	sy	ry	I			jagex3/midi2/miditask/StopTracksTask.field2	obfuscator junk field (opaque predicate / dummy arithmetic)
 method	sy	al	(IIB)Z			jagex3/game/config/loctype/LocType.hasLocShape	static scattered: loc id has the given shape (11 maps to 10, 5..8 to 4)
 method	sy	av	(B)Z			service	verify: one name per override family
-class	sz					jagex3/sound/MidiTask	abstract music service task (AddRequestTask st, ConcurrentMidiTask sv, ...) with a name, a next task and an error message; run by Minimenu.isObjOp (midimanager.service); not RebuildType
+class	sz					jagex3/midi2/miditask/MidiTask	abstract music service task (AddRequestTask st, ConcurrentMidiTask sv, ...) with a name, a next task and an error message; run by Minimenu.isObjOp (midimanager.service); not RebuildType
 field	sz	ae	Ljava/lang/String;			errorMessage	
 field	sz	ag	Z			playbackStopped	set by the task that stops every playing track (sa) and copied up by ConcurrentMidiTask; returned by Minimenu.isObjOp; was unusedFlag
 field	sz	aj	Ljava/lang/String;			taskName	set in the subclass constructors, e.g. ConcurrentMidiTask
@@ -8518,7 +8518,7 @@ field	ts	ak	Lhv;			config	WorldEntityType config (offsets, size, anim, flags)
 field	ts	an	Lkb;			position	current coord + orientation
 field	ts	ap	I			moveQueueSize	pending queued moves, max 9
 field	ts	as	Lsj;			idleAnim	base (standing) animation from config
-field	ts	au	Lpw;			alphaMode	render alpha pass: cutout/opaque/blend; set from update packet
+field	ts	au	Lpw;			drawLayer	WorldEntityDrawLayer received in ReceiveWorldEntityPositions
 field	ts	aw	[Lto;			moveQueue	10 entries, newest first; entry = position + loopCycle
 field	ts	ay	I			parentViewId	id of the WorldView it sits in; -1 for the root view
 field	ts	az	I			visibleLevels	bitmask of levels 0..4 that draw; default 31
@@ -8536,11 +8536,11 @@ method	ts	al	(Lkb;IIS)V			queueMove	pushes a position onto moveQueue, stamped wi
 method	ts	am	(III)Lrx;			localToParent	entity transform applied to a local x/z (minus centre)
 method	ts	an	(I)Z			isPlaceholder	render state set by updateRenderTransform(true)
 method	ts	ao	(III)Lrx;			parentToLocal	inverse of the entity transform applied to a parent view x/z, then offset by the centre
-method	ts	ap	(S)Lpw;			getAlphaMode	
+method	ts	ap	(S)Lpw;			getDrawLayer	
 method	ts	ar	(Lkb;I)V			moveTo	queues a move if the target is inside the scene, else teleports
 method	ts	as	(I)I			getCenterZ	view size z * 64 + config z offset
 method	ts	at	(I)Lsj;			getActionAnim	action anim if no delay and it has a seq that is still running, else null
-method	ts	au	(Lpw;I)V			setAlphaMode	
+method	ts	au	(Lpw;I)V			setDrawLayer	
 method	ts	av	(I)I			getLevel	level of the parent view; root view level if parentViewId is -1
 method	ts	aw	(Lhv;I)V			setConfig	also sets sub view offsets and idle anim
 method	ts	aw	(Ljava/lang/String;I)V			jagex3/social/FriendSystem.sendAddIgnore	verify: sends IGNORELIST_ADD

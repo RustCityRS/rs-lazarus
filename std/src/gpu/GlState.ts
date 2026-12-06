@@ -623,6 +623,7 @@ export default class GlState {
     blendDst: number = E.GL_ZERO;
     blendSrcAlpha: number = E.GL_ONE;
     blendDstAlpha: number = E.GL_ZERO;
+    blendOp: GPUBlendOperation = 'add';
     readonly blendColor = vec4(0, 0, 0, 0);
     stencilFunc: number = E.GL_ALWAYS;
     stencilMask = -1;

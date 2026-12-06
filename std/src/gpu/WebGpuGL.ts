@@ -168,7 +168,7 @@ function clientBytes(buffer: Buffer): Uint8Array {
     return bufferByteView(buffer, buffer.position(), buffer.capacity());
 }
 
-export default class WebGpuGL implements GL {
+export default class WebGpuGL implements Omit<GL, import('../javax/media/opengl/GL').JoglArbShaderMethod> {
     readonly profile: CapsProfile;
     readonly state: GlState;
     private readonly missingEntryPoints: Set<string> | null;
@@ -949,6 +949,23 @@ export default class WebGpuGL implements GL {
             this.state.blendDst = dst;
             this.state.blendSrcAlpha = srcAlpha;
             this.state.blendDstAlpha = dstAlpha;
+        });
+    }
+
+    // 555..578 jaggl/opengl.glBlendEquation(I)V
+    glBlendEquation(mode: number): void {
+        const op: GPUBlendOperation | undefined =
+            mode === 0x8006 ? 'add' :
+            mode === 0x800a ? 'subtract' :
+            mode === 0x800b ? 'reverse-subtract' :
+            mode === 0x8007 ? 'min' :
+            mode === 0x8008 ? 'max' :
+            undefined;
+        if (op === undefined) {
+            return this.state.setError(E.GL_INVALID_ENUM);
+        }
+        this.emit(() => {
+            this.state.blendOp = op;
         });
     }
 
@@ -2859,6 +2876,28 @@ export default class WebGpuGL implements GL {
         }
     }
 
+    // javax.media.opengl.GL.glTexCoord2i(II)V
+    glTexCoord2i(s: GLint, t: GLint): void {
+        this.glTexCoord2f(s, t);
+    }
+
+    // javax.media.opengl.GL.glMultiTexCoord2i(III)V
+    glMultiTexCoord2i(target: GLenum, s: GLint, t: GLint): void {
+        this.glMultiTexCoord2f(target, s, t);
+    }
+
+    // javax.media.opengl.GL.glLineWidth(F)V
+    glLineWidth(_width: GLfloat): void {
+    }
+
+    // javax.media.opengl.GL.glPointSize(F)V
+    glPointSize(_size: GLfloat): void {
+    }
+
+    // javax.media.opengl.GL.glMaterialfv(II[FI)V
+    glMaterialfv(_face: GLenum, _pname: GLenum, _params: Float32Array | null, _params_offset: number): void {
+    }
+
     // javax.media.opengl.GL.glTexCoordPointer(IIILjava/nio/Buffer;)V
     glTexCoordPointer(size: GLint, type: GLenum, stride: GLsizei, ptr: Buffer | null): void;
 
@@ -3422,7 +3461,8 @@ export default class WebGpuGL implements GL {
         this.glslUniformMatrix(location, 2, count, transpose, value, offset);
     }
 
-    glGenFramebuffersEXT(n: GLsizei, framebuffers: Int32Array, offset: number): void {
+    glGenFramebuffersEXT(n: GLsizei, framebuffers: Int32Array | null, offset: number): void {
+        if (framebuffers === null) return;
         for (let i = 0; i < n; i++) {
             const name = this.nextFramebuffer++;
             this.framebuffers.set(name, new FramebufferObject(name));
@@ -3467,7 +3507,8 @@ export default class WebGpuGL implements GL {
         return name;
     }
 
-    glDeleteFramebuffersEXT(n: GLsizei, framebuffers: Int32Array, offset: number): void {
+    glDeleteFramebuffersEXT(n: GLsizei, framebuffers: Int32Array | null, offset: number): void {
+        if (framebuffers === null) return;
         for (let i = 0; i < n; i++) {
             const fbo = this.framebuffers.get(framebuffers[offset + i]);
             if (fbo === undefined) {
@@ -3595,7 +3636,8 @@ export default class WebGpuGL implements GL {
         return fbo === null ? E.GL_FRAMEBUFFER_COMPLETE_EXT : fbo.status();
     }
 
-    glGenRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array, offset: number): void {
+    glGenRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array | null, offset: number): void {
+        if (renderbuffers === null) return;
         for (let i = 0; i < n; i++) {
             const name = this.nextRenderbuffer++;
             this.renderbuffers.set(name, new RenderbufferObject(name));
@@ -3603,7 +3645,8 @@ export default class WebGpuGL implements GL {
         }
     }
 
-    glDeleteRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array, offset: number): void {
+    glDeleteRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array | null, offset: number): void {
+        if (renderbuffers === null) return;
         for (let i = 0; i < n; i++) {
             const rb = this.renderbuffers.get(renderbuffers[offset + i]);
             if (rb === undefined) {

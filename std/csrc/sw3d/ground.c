@@ -2580,3 +2580,22 @@ int groundTileFaceSize(const void *at, int face) {
 
     return tile->size[face * 3];
 }
+
+/** 583..617: bilinearly interpolated ground height at world coordinates (across, along). */
+JNIEXPORT jint JNICALL Java_sw3d_Ground_getHeight(JNIEnv *env, jobject self, jint across, jint along) {
+    Ground *ground = (Ground *) (intptr_t) nativeIdOf(env, self);
+    if (ground == NULL || ground->heights == NULL) {
+        return 0;
+    }
+    return (jint) averageHeight(ground, across, along);
+}
+
+/** 583..617: corner height at tile grid coordinates (x, z). */
+JNIEXPORT jint JNICALL Java_sw3d_Ground_getTileHeight(JNIEnv *env, jobject self, jint x, jint z) {
+    Ground *ground = (Ground *) (intptr_t) nativeIdOf(env, self);
+    if (ground == NULL || ground->heights == NULL
+        || x < 0 || z < 0 || x > ground->sizeX || z > ground->sizeZ) {
+        return 0;
+    }
+    return (jint) heightAt(ground, x, z);
+}

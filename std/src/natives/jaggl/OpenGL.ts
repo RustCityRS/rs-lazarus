@@ -37,7 +37,7 @@ const JAGGL_EXTENSIONS = [
 ];
 
 /** One context's GL, plus what the address-taking calls need to know about its buffer objects. */
-class Context extends OpenGLContext {
+export class Context extends OpenGLContext {
     readonly driver: OpenGlDriver;
     private arrayBuffer = 0;
     private elementBuffer = 0;
@@ -374,7 +374,7 @@ class Context extends OpenGLContext {
 
 // ---- Surfaces ------------------------------------------------------------------------------
 
-interface Surface {
+export interface Surface {
     readonly drawable: GLDrawable;
     readonly context: GLContext;
     readonly gl: Context;
@@ -402,11 +402,22 @@ function gl(): Context {
     return current;
 }
 
+export function getCurrentContext(): Context | null {
+    return current;
+}
+
+export function releaseCurrentContext(surface: Surface | null | undefined): void {
+    if (surface !== null && surface !== undefined && current === surface.gl) {
+        surface.context.release();
+        current = null;
+    }
+}
+
 /**
  * A drawable and context on a canvas, supersampled: rendered at display resolution, with the GL
  * window (and so the client's coordinates) at the canvas size.
  */
-function createSurface(canvas: object | null, samples: number): Surface | null {
+export function createSurface(canvas: object | null, samples: number): Surface | null {
     if (canvas === null) return null;
     const caps = new GLCapabilities();
     caps.setSampleBuffers(samples >= 2);
@@ -415,7 +426,7 @@ function createSurface(canvas: object | null, samples: number): Surface | null {
     if (remote) {
         remote.setRealized(true);
         const context = remote.createContext(null);
-        return { drawable: remote, context, gl: new Context(context.getGL() as OpenGlDriver) };
+        return { drawable: remote, context, gl: new Context(context.driver()) };
     }
     const created = createCanvasGlContext(canvas, { samples, supersample: true });
     if (created === null) return null;
@@ -423,7 +434,7 @@ function createSurface(canvas: object | null, samples: number): Surface | null {
 }
 
 /** Makes a surface's context current; false when its canvas cannot take one yet. */
-function makeCurrent(surface: Surface | undefined): boolean {
+export function makeCurrent(surface: Surface | undefined): boolean {
     if (surface === undefined) return false;
     let result: number;
     try {
@@ -436,7 +447,7 @@ function makeCurrent(surface: Surface | undefined): boolean {
     return true;
 }
 
-function dropSurface(surface: Surface): void {
+export function dropSurface(surface: Surface): void {
     if (current === surface.gl) {
         surface.context.release();
         current = null;
@@ -616,10 +627,14 @@ const natives: Record<string, ScriptNative> = {
     'releasePbuffer(J)V': () => {},
     'glMapBufferARB(II)J': (_cls: unknown, target: number) => gl().mapBuffer(target),
     'glUnmapBufferARB(I)Z': (_cls: unknown, target: number) => gl().unmapBuffer(target),
+    // 581..604 jaggl/OpenGL.glBufferSubDataARB(III[BI)V
+    'glBufferSubDataARB(III[BI)V': (_cls: unknown, target: number, offset: number, size: number, bytes: Int8Array | null, dataOffset: number) => {
+        if (bytes !== null) gl().glBufferSubDataARBub(target, offset, size, bytes, dataOffset);
+    },
 };
 
 /** The number of parameters in a method descriptor. */
-function arity(descriptor: string): number {
+export function arity(descriptor: string): number {
     let n = 0;
     for (let i = 1; descriptor[i] !== ')'; i++) {
         while (descriptor[i] === '[') i++;

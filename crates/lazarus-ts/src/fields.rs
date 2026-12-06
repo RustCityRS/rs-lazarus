@@ -163,11 +163,7 @@ pub fn find_field_facts(
         if cf.access_flags.is_interface() || jni.contains(&cf.this_class) {
             continue;
         }
-        let reflected = reflected.contains(&cf.this_class);
         for f in &cf.fields {
-            if reflected && f.access_flags.is_static() {
-                continue;
-            }
             let k = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
             if let Some(Some(length)) = lengths.get(&k) {
                 facts.array_lengths.insert(k.clone(), *length);

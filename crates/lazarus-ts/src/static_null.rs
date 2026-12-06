@@ -11,6 +11,12 @@ use crate::bounds::SafeAccesses;
 use crate::fields::{FieldKey, children, stmt_exprs, term_exprs};
 use crate::{raw_array_load, raw_array_store};
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Cleared<'a> {
+    Static(&'a MemberRef),
+    ThisField(&'a MemberRef),
+}
+
 pub(super) fn widened_writes(
     method: &IrMethod,
     body: &[StructuredStmt],
@@ -19,20 +25,28 @@ pub(super) fn widened_writes(
     nullable_field_key: &dyn Fn(&MemberRef) -> Option<FieldKey>,
     is_array_fill: &dyn Fn(&StructuredStmt) -> bool,
 ) -> HashSet<*const IrStmt> {
-    let cleared: HashSet<_> = method
-        .blocks
-        .iter()
-        .flat_map(|b| &b.stmts)
-        .filter_map(|s| match s {
+    let mut cleared_static = HashSet::new();
+    let mut cleared_this = HashSet::new();
+    for s in method.blocks.iter().flat_map(|b| &b.stmts) {
+        match s {
             IrStmt::PutStatic {
                 field,
                 value: IrExpr::Null,
-            } => Some(field),
-            _ => None,
-        })
-        .collect();
+            } => {
+                cleared_static.insert(field);
+            }
+            IrStmt::PutField {
+                receiver: IrExpr::This(_),
+                field,
+                value: IrExpr::Null,
+            } => {
+                cleared_this.insert(field);
+            }
+            _ => {}
+        }
+    }
     let mut writes = HashSet::new();
-    if cleared.is_empty() {
+    if cleared_static.is_empty() && cleared_this.is_empty() {
         return writes;
     }
     // Shutdown methods can clear hundreds of fields without observing any of them.
@@ -52,17 +66,27 @@ pub(super) fn widened_writes(
                 {
                     read_members.insert(key);
                 }
-                if let IrExpr::GetStatic { field, .. } = e
-                    && let Some(field) = cleared.get(field)
-                {
-                    observed.insert(*field);
+                match e {
+                    IrExpr::GetStatic { field, .. } => {
+                        if let Some(&field) = cleared_static.get(field) {
+                            observed.insert(Cleared::Static(field));
+                        }
+                    }
+                    IrExpr::GetField {
+                        receiver, field, ..
+                    } if matches!(receiver.as_ref(), IrExpr::This(_)) => {
+                        if let Some(&field) = cleared_this.get(field) {
+                            observed.insert(Cleared::ThisField(field));
+                        }
+                    }
+                    _ => {}
                 }
             });
         }
     }
-    for field in observed {
+    for target in observed {
         let mut uses = Uses {
-            field,
+            target,
             safe_accesses,
             fixed_ctor_params,
             nullable_field_key,
@@ -85,7 +109,7 @@ struct Exits {
 }
 
 struct Uses<'a> {
-    field: &'a MemberRef,
+    target: Cleared<'a>,
     safe_accesses: &'a SafeAccesses,
     fixed_ctor_params: &'a dyn Fn(&str) -> bool,
     nullable_field_key: &'a dyn Fn(&MemberRef) -> Option<FieldKey>,
@@ -97,12 +121,22 @@ struct Uses<'a> {
 
 impl Uses<'_> {
     fn direct_read(&self, expr: &IrExpr) -> bool {
-        matches!(expr, IrExpr::GetStatic { field, .. } if field == self.field)
+        match (self.target, expr) {
+            (Cleared::Static(target), IrExpr::GetStatic { field, .. }) => field == target,
+            (
+                Cleared::ThisField(target),
+                IrExpr::GetField {
+                    receiver, field, ..
+                },
+            ) => matches!(receiver.as_ref(), IrExpr::This(_)) && field == target,
+            _ => false,
+        }
     }
 
     fn reads(&self, expr: &IrExpr) -> bool {
         match expr {
             IrExpr::GetStatic { .. } => self.direct_read(expr),
+            IrExpr::GetField { .. } if self.direct_read(expr) => true,
             // The checked primitive helpers accept null and return a fixed scalar type.
             // A raw index or a generic object load still depends on the array's type.
             IrExpr::ArrayLoad { elem, array, index }
@@ -132,10 +166,7 @@ impl Uses<'_> {
         match cond {
             // Checking a literal null against null is well typed. Any dereference in the
             // branch is a separate read and will already have made the write live.
-            IrCondition::IsNull {
-                expr: IrExpr::GetStatic { .. },
-                ..
-            } => false,
+            IrCondition::IsNull { expr, .. } if self.direct_read(expr) => false,
             IrCondition::IsNull { expr, .. } => self.reads(expr),
             IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
                 self.reads(lhs) || self.reads(rhs)
@@ -147,13 +178,27 @@ impl Uses<'_> {
     }
 
     fn ir(&mut self, s: &IrStmt, after: bool) -> bool {
-        if let IrStmt::PutStatic { field, value } = s
-            && field == self.field
-        {
-            if after && matches!(value, IrExpr::Null) {
-                self.writes.insert(s);
+        match (self.target, s) {
+            (Cleared::Static(target), IrStmt::PutStatic { field, value }) if field == target => {
+                if after && matches!(value, IrExpr::Null) {
+                    self.writes.insert(s);
+                }
+                return self.reads(value);
             }
-            return self.reads(value);
+            (
+                Cleared::ThisField(target),
+                IrStmt::PutField {
+                    receiver: IrExpr::This(_),
+                    field,
+                    value,
+                },
+            ) if field == target => {
+                if after && matches!(value, IrExpr::Null) {
+                    self.writes.insert(s);
+                }
+                return self.reads(value);
+            }
+            _ => {}
         }
         match s {
             // Copying null to a nullable destination type-checks. If the method also reads
@@ -376,7 +421,7 @@ mod tests {
     fn widened(body: &[StructuredStmt]) -> HashSet<*const IrStmt> {
         let mut writes = HashSet::new();
         Uses {
-            field: &field(),
+            target: Cleared::Static(&field()),
             safe_accesses: &SafeAccesses::default(),
             fixed_ctor_params: &|class| class == "DataFile",
             nullable_field_key: &|_| None,
@@ -458,6 +503,49 @@ mod tests {
             }],
         }];
         assert_eq!(widened(&body).len(), 1);
+    }
+
+    #[test]
+    fn this_field_clear_reaching_a_dereference_is_widened() {
+        let this_expr = IrExpr::This("Cache".into());
+        let clear_this = StructuredStmt::Ir(IrStmt::PutField {
+            receiver: this_expr.clone(),
+            field: field(),
+            value: IrExpr::Null,
+        });
+        let load_this = IrExpr::GetField {
+            receiver: Box::new(this_expr),
+            field: field(),
+            ty: IrType::Array(Box::new(ArrayElemType::Int)),
+        };
+        let body = vec![
+            clear_this,
+            StructuredStmt::If {
+                cond: IrCondition::IsNull {
+                    is_null: true,
+                    expr: load_this.clone(),
+                },
+                then_body: vec![StructuredStmt::Return(Some(IrExpr::IntConst(0)))],
+                else_body: vec![],
+            },
+            StructuredStmt::Return(Some(IrExpr::ArrayLength(Box::new(load_this)))),
+        ];
+        let mut writes = HashSet::new();
+        Uses {
+            target: Cleared::ThisField(&field()),
+            safe_accesses: &SafeAccesses::default(),
+            fixed_ctor_params: &|_| false,
+            nullable_field_key: &|_| None,
+            is_array_fill: &|_| false,
+            read_members: &HashSet::new(),
+            writes: &mut writes,
+            labels: Vec::new(),
+        }
+        .block(&body, false, Exits::default());
+        let StructuredStmt::Ir(expected) = &body[0] else {
+            unreachable!()
+        };
+        assert_eq!(writes, HashSet::from([expected as *const _]));
     }
 }
 

@@ -351,7 +351,7 @@ export default class ImmediateRenderer {
         const depthTest = (flags & ServerFlag.Depth) !== 0;
         // Supersampled window: 2D drawing without depth goes to the logical-resolution UI layer, which composites
         // premultiplied, so only unblended or standard alpha-blended draws can use it.
-        const standardBlend = !blending || (state.blendSrc === E.GL_SRC_ALPHA && state.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && (!state.separateAlpha || targets.alphaBits === 0));
+        const standardBlend = !blending || (state.blendSrc === E.GL_SRC_ALPHA && state.blendDst === E.GL_ONE_MINUS_SRC_ALPHA && state.blendOp === 'add' && (!state.separateAlpha || targets.alphaBits === 0));
         // A GLSL program samples the texture of each unit its samplers name (of the sampler's target), enabled or not.
         const program = this.untextured ? null : gl.glslProgram;
         const uniforms = program?.fragmentUniforms;
@@ -543,6 +543,7 @@ export default class ImmediateRenderer {
         signature[7] = sampleCount;
         signature[19] = targetFormat;
         signature[20] = alphaToCoverage;
+        signature[21] = blending && state.blendOp;
         signature[8] = (useUiLayer ? 8 : targets.alphaBits) * 16 + state.colorMask;
         signature[9] = alpha;
         signature[10] = alpha === E.GL_NEVER || alpha === E.GL_ALWAYS ? 0 : state.alphaRef;
@@ -588,14 +589,14 @@ export default class ImmediateRenderer {
                 const opaqueUi = useUiLayer && !blending;
                 const code = program !== null ? glslImmediateShader(test => program.fragmentShader(test), alpha, state.alphaRef) : immediateShader(stages, alpha, state.alphaRef, targetFormat === 'rgba16float' || targetFormat === 'rgba32float', opaqueUi);
                 const module = gpu.device.createShaderModule({ label: program !== null ? 'gl-immediate-glsl' : 'gl-immediate', code });
-                const colorBlend: GPUBlendComponent = { srcFactor: blendFactors[state.blendSrc], dstFactor: blendFactors[state.blendDst], operation: 'add' };
+                const colorBlend: GPUBlendComponent = { srcFactor: blendFactors[state.blendSrc], dstFactor: blendFactors[state.blendDst], operation: state.blendOp };
                 const blendState: GPUBlendState | undefined = blending
                     ? useUiLayer
                         ? {
                             color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
                             alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
                         }
-                        : { color: colorBlend, alpha: { srcFactor: blendFactors[state.blendSrcAlpha], dstFactor: blendFactors[state.blendDstAlpha] } }
+                        : { color: colorBlend, alpha: { srcFactor: blendFactors[state.blendSrcAlpha], dstFactor: blendFactors[state.blendDstAlpha], operation: state.blendOp } }
                     : undefined;
                 let textureLayout: GPUBindGroupLayout | null = null;
                 let uniformLayout: GPUBindGroupLayout | undefined;

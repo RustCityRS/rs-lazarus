@@ -73,9 +73,11 @@ All moves are mapping-only (`restructure.py`). Nothing else in the repo depends 
   `jagex3/worldmap/` (MapArea, SubArea, MapElementInstance, WorldMapLabels, WorldMapFont, WorldMap),
   `jagex3/util/` also holds PlayerModel and ServerActiveProperties (oldscape `ServerActive`),
   `jagex3/constants/LocShape`;
-- folders named like a runetek5 top-level folder go under `jagex3/game/` (`game/movement`,
-  `game/script`); Isaac lives in `jagex3/encryption/`; `js5/` and `ui/` stay at the root, beside
-  `game/` (like osclient-nxt `libs/js5`, `libs/ui` beside `libs/game`).
+- folders named like a runetek5 top-level folder go under `jagex3/game/` (`game/audio`,
+  `game/movement`, `game/script`); `jagex3/midi2/` holds the MIDI2 classes (`EnvelopeSet`,
+  `MidiFile`, `MidiManager`, `MidiMixer`, `MidiNote`, `MidiParser`, `MidiPlayer`, `Patch`)
+  beside `jagex3/sound/`; Isaac lives in `jagex3/encryption/`; `js5/` and `ui/` stay at the root,
+  beside `game/` (like osclient-nxt `libs/js5`, `libs/ui` beside `libs/game`).
 
 **647 and later (runetek5)**, root `jagex5/`, following osclient-nxt `libs/game/runetek5` rather
 than oldscape:
@@ -91,17 +93,22 @@ than oldscape:
   - `compression/huffman/` (Huffman, WordPack);
   - `scene/` (StaticPointLight) and `scene/worldmap/` (WorldMap*, MapArea, SubArea,
     StaticMapElements, MapElementInstance);
+  - `audio/` (`BgSound`, `QueuedSoundEffect`, `AreaSoundManager`, `AudioEngine`);
   - `movement/` (CollisionMap, was ClipMap; RouteFinding), `load/` (the loading screen, was
     `title/`), `fullscreen/`, `player/` (PlayerModel), `inventories/` (ClientInvCache), `script/`;
   - ChatLine/ChatHistory sit directly in `game/`.
 - `jagex5/encryption/` holds Isaac and Whirlpool (user, 2026-12-03);
-- `jagex5/game/compression/` holds BZip2State and BZip2Decompressor beside `huffman/` (in 530:
-  `jagex3/game/compression/`, with BZip2State and BZip2DecompressorStatics) (user, 2026-12-03);
+- `jagex5/game/compression/` holds BZip2State and BZip2Decompressor beside `huffman/` and `lzma/`
+  (in 530: `jagex3/game/compression/`, with BZip2State and BZip2DecompressorStatics) (user, 2026-12-03);
+- `jagex3/sound/` and `jagex3/midi2/` hold the RuneTek 3 sound and MIDI2 engines in revisions
+  that still use them (647, 742), matching `osclient-nxt` `libs/oldscape/jagex3/{sound,midi2}`;
+  revisions that replaced them with the new audio library (910+) use
+  `jagex5/audio/{api,backend,stream,vorbis}` (user, 2026-12-05);
 - `jagex5/encryption/Isaac`; `jagex5/social/{clanchat,friendschat}/` (clan classes and their delta
   entries; FriendChatUser/Channel, PrivateChatMode = oldscape FriendPrivacy), and
   `social/FriendEventNode`; `jagex5/stockmarket/`; `jagex5/util/` (incl. ServerActiveProperties);
   `jagex4/gl/noise/` (the noise classes, like 530's).
-- Kept as they were: dash3d, toolkit (incl. toolkit/gl), statics, client, io, js5, ui, sound.
+- Kept as they were: dash3d, toolkit (incl. toolkit/gl), statics, client, io, js5, ui.
 - Class names stay unless asked (`SpotType` is not renamed to runetek5's `EffectAnimType`).
 - Real jar packages (`jaclib/`, `jaggl/`, `jagdx/`, `jagtheora/`, `jagex3/jagmisc`,
   `jagex3/graphics2/hw`) keep their names.
@@ -116,6 +123,8 @@ classes in the default package use `class_N`.
 `Component` is in `config/iftype/`, `NPCEntity` is in `scene/entities/`, and
 `ServerProt` is in `network/protocol/`. Use those folders for related Java helpers as
 well. Keep each helper's name when it represents a separate part of the subsystem.
+MIDI2 classes live in `jagex3/midi2/` (and `jagex3/midi2/miditask/`) beside `jagex3/sound/`
+and `jagex3/game/audio/`.
 
 **A revision outside these eras:** follow the nearest era's layout, and agree any new layout with
 the user before moving classes (`restructure.py` dry-runs first).

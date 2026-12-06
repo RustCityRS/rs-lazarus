@@ -199,6 +199,21 @@ JNIEXPORT void JNICALL Java_sw3d_Surface_presentRect(JNIEnv *env, jobject self, 
     presentPart(surface, x, y, width, height, x + dx, y + dy);
 }
 
+/** 583..627: whole-canvas flip at (0, 0). */
+JNIEXPORT void JNICALL Java_sw3d_Surface_presentAll(JNIEnv *env, jobject self) {
+    Surface *surface = (Surface *) (intptr_t) nativeIdOf(env, self);
+    if (surface != NULL) {
+        surfacePresent(surface, 0, 0);
+    }
+}
+
+/** 583..627: dirty-rectangle flip at (x, y, width, height) with zero offset. */
+JNIEXPORT void JNICALL Java_sw3d_Surface_presentRegion(JNIEnv *env, jobject self, jint x, jint y,
+                                   jint width, jint height) {
+    Surface *surface = (Surface *) (intptr_t) nativeIdOf(env, self);
+    presentPart(surface, x, y, width, height, x, y);
+}
+
 JNIEXPORT void JNICALL Java_sw3d_Surface_dispose(JNIEnv *env, jobject self, jboolean immediate) {
     (void) immediate;
 

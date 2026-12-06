@@ -418,8 +418,17 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setProjectionMatrix(JNIEnv *env, jobjec
     fogFromHere();
 }
 
+static int viewportX = 0;
+static int viewportY = 0;
+static int viewportW = 0;
+static int viewportH = 0;
+
 /** 742 Rasterizer_n::SetViewport maps normalized coordinates into the requested pixel rectangle. */
 static void setViewport(int x, int y, int width, int height) {
+    viewportX = x;
+    viewportY = y;
+    viewportW = width;
+    viewportH = height;
     view.halfWidth = width * 0.5f;
     view.halfHeight = height * 0.5f;
     view.centreX = x + view.halfWidth;
@@ -437,6 +446,16 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setViewport(JNIEnv *env, jobject self, 
     (void) env;
     (void) self;
     setViewport(x, y, w, h);
+}
+
+/** 669..679: reads back the current viewport rectangle [x, y, width, height]. */
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_getViewport(JNIEnv *env, jobject self, jintArray bounds) {
+    (void) self;
+    if (bounds == NULL) {
+        return;
+    }
+    jint out[4] = { viewportX, viewportY, viewportW, viewportH };
+    (*env)->SetIntArrayRegion(env, bounds, 0, 4, out);
 }
 
 /** 742 toolkit::resetviewport uses the current framebuffer's dimensions, including offscreen targets. */

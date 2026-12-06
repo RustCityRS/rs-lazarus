@@ -1,4 +1,5 @@
 import type { AudioFormat } from './AudioFormat';
+import { DataLine } from './DataLine';
 import { PcmOut, pcmOutEnabled } from '../../../web/pcm-out';
 
 function wallClockSec(): number {
@@ -10,7 +11,7 @@ function wallClockSec(): number {
 // from its own buffer and reports how far it has played; until it plays (no user gesture yet), a
 // wall clock paces writes. Where the host has no worklet (a page that is not a secure context):
 // Web Audio API scheduled PCM buffers with an exact 1.0x monotonic playhead clock.
-export class SourceDataLine {
+export class SourceDataLine extends DataLine {
     private static readonly COALESCE_FRAMES = 1024;
 
     private ctx: AudioContext | null = null;
@@ -32,6 +33,7 @@ export class SourceDataLine {
 
     // Browser implementation of the javax.sound.sampled.SourceDataLine opened by javax.sound.sampled.AudioSystem.
     constructor(format: AudioFormat | null, bufferBytes: number) {
+        super();
         this.format = format;
         this.bufferBytes = bufferBytes;
     }
@@ -124,7 +126,7 @@ export class SourceDataLine {
     }
 
     // javax.sound.sampled.SourceDataLine.open(Ljavax/sound/sampled/AudioFormat;I)V
-    open(format?: AudioFormat | null, bufferSize?: number): void {
+    override open(format?: AudioFormat | null, bufferSize?: number): void {
         if (format !== undefined && format !== null) {
             this.format = format;
         }
@@ -144,7 +146,7 @@ export class SourceDataLine {
     }
 
     // javax.sound.sampled.DataLine.start()V
-    start(): void {
+    override start(): void {
         this.running = true;
         const ctx = this.ensureContext();
         if (ctx && ctx.state === 'suspended') {
@@ -160,13 +162,13 @@ export class SourceDataLine {
     }
 
     // javax.sound.sampled.DataLine.stop()V
-    stop(): void {
+    override stop(): void {
         this.running = false;
         this.pendingFrames = 0;
     }
 
     // javax.sound.sampled.DataLine.flush()V
-    flush(): void {
+    override flush(): void {
         this.out?.flush();
         const now = this.syncClock();
         this.playEndSec = now;
@@ -175,12 +177,12 @@ export class SourceDataLine {
     }
 
     // javax.sound.sampled.DataLine.drain()V
-    drain(): void {
+    override drain(): void {
         this.flushPendingToAudio();
     }
 
     // javax.sound.sampled.Line.close()V
-    close(): void {
+    override close(): void {
         this.running = false;
         this.opened = false;
         this.pendingFrames = 0;
@@ -195,7 +197,7 @@ export class SourceDataLine {
     }
 
     // javax.sound.sampled.DataLine.available()I
-    available(): number {
+    override available(): number {
         if (!this.opened) {
             return 0;
         }

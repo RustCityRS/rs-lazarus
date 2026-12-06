@@ -302,6 +302,18 @@ impl ClassHierarchy {
                 "javax/sound/midi/ShortMessage",
                 "javax/sound/midi/MidiMessage",
             ),
+            (
+                "java/security/InvalidParameterException",
+                "java/lang/IllegalArgumentException",
+            ),
+            ("java/nio/CharBuffer", "java/nio/Buffer"),
+            ("java/nio/DoubleBuffer", "java/nio/Buffer"),
+            ("java/nio/LongBuffer", "java/nio/Buffer"),
+            ("javax/sound/sampled/DataLine", "javax/sound/sampled/Line"),
+            (
+                "javax/sound/sampled/SourceDataLine",
+                "javax/sound/sampled/DataLine",
+            ),
         ];
         for (sub, sup) in jdk_edges {
             hierarchy

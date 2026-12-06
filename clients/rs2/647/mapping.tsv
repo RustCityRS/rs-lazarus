@@ -230,7 +230,7 @@ param	aa	a	(I)V	0		dummy
 method	aa	a	(II)I			jagex5/dash3d/World3D.getWaterFogColour	
 param	aa	a	(II)I	0		x	
 param	aa	a	(II)I	1		z	
-method	aa	a	(IILjava/awt/Component;ILoq;)Lnr;			jagex5/sound/PCMPlayer.getPlayer	
+method	aa	a	(IILjava/awt/Component;ILoq;)Lnr;			jagex3/sound/PCMPlayer.getPlayer	
 param	aa	a	(IILjava/awt/Component;ILoq;)Lnr;	1		frames	
 param	aa	a	(IILjava/awt/Component;ILoq;)Lnr;	2		component	
 param	aa	a	(IILjava/awt/Component;ILoq;)Lnr;	3		channel	
@@ -386,7 +386,7 @@ method	ada	c	(II)[I			marker
 param	ada	c	(II)[I	2		index	
 method	ada	a	(Lmc;II)V			decode	
 param	ada	a	(Lmc;II)V	1		packet	
-method	ada	g	(I)V			jagex5/sound/AudioEngine.shutdownPlayers	
+method	ada	g	(I)V			jagex5/game/audio/AudioEngine.shutdownPlayers	
 method	ada	a	(IC)C			jagex5/io/JavaText.ligatureSecondChar	
 method	ada	b	(B)V			postDecode	
 method	ada	h	(I)V			jagex5/dash3d/TextureOpCurve.releaseStatics	
@@ -973,7 +973,7 @@ local	ao	a	([IIILsu;)Lqn;	21	553	tmp21
 local	ao	a	([IIILsu;)Lqn;	22	263	y	
 local	ao	a	([IIILsu;)Lqn;	22	611	tmp22	
 local	ao	a	([IIILsu;)Lqn;	23	272	z	
-method	ao	a	(ZIILwm;ILeka;B)V			jagex5/sound/MidiManager.queueWithPendingStream	
+method	ao	a	(ZIILwm;ILeka;B)V			jagex3/midi2/MidiManager.queueWithPendingStream	
 param	ao	a	(ZIILwm;ILeka;B)V	0		loop	
 param	ao	a	(ZIILwm;ILeka;B)V	1		group	
 param	ao	a	(ZIILwm;ILeka;B)V	2		file	
@@ -1064,7 +1064,7 @@ field	ar	g	I			field3	obfuscator junk field (call counter)
 field	ar	h	I			Client.loopCycle	
 field	ar	i	J			ownerHash	
 field	ar	j	I			field4	obfuscator junk field (call counter)
-field	ar	k	I			jagex5/sound/MidiManager.status	
+field	ar	k	I			jagex3/midi2/MidiManager.status	
 method	ar	a	(I)V			jagex5/social/clanchat/ClanSettingsDelta.releaseClanSettingsDeltaStatics	
 param	ar	a	(I)V	0		dummy	
 method	ar	a	(BLim;)V			applyToClanSettings	
@@ -1510,8 +1510,8 @@ method	bea	a	(I)V			jagex5/toolkit/gl/PerlinNoiseField.releaseStatics
 class	bf					jagex5/statics/Statics_bf	holder: statics the obfuscator relocated here from other classes
 field	bf	a	I			jagex5/ui/Minimenu.sideSpriteId	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 7)
 field	bf	b	I			Client.maxLocModelsMissing	
-field	bf	c	Lnr;			jagex5/sound/AudioEngine.musicPlayer	
-method	bf	a	(I)V			jagex5/sound/AudioEngine.releaseBfStatics	
+field	bf	c	Lnr;			jagex5/game/audio/AudioEngine.musicPlayer	
+method	bf	a	(I)V			jagex5/game/audio/AudioEngine.releaseBfStatics	
 param	bf	a	(I)V	0		dummy	
 class	bfa					jagex5/datastructure/LongNode	
 field	bfa	l	I			field1	obfuscator junk field (call counter)
@@ -1582,7 +1582,7 @@ param	bg	a	([IB[Ljava/lang/String;)V	1		dummy
 param	bg	a	([IB[Ljava/lang/String;)V	2		keys	
 method	bg	a	(Z)I			getValue	
 param	bg	a	(Z)I	1		dummy	
-class	bga					jagex5/sound/Mapping	
+class	bga					jagex3/sound/Mapping	
 field	bga	a	I			mux	
 field	bga	b	[I			residues	
 field	bga	c	[I			floors	
@@ -1610,7 +1610,7 @@ field	bha	f	S			tileX0
 field	bha	g	B			plane	
 field	bha	h	S			tileX1	
 field	bha	i	B			type	
-field	bha	j	Lwm;			jagex5/sound/MidiManager.m_pPatches	
+field	bha	j	Lwm;			jagex3/midi2/MidiManager.m_pPatches	
 field	bha	k	I			field1	obfuscator junk field (call counter)
 field	bha	l	[S			screenX	
 field	bha	m	[I			cornerZ	
@@ -1670,7 +1670,7 @@ field	bj	g	[S			jagex5/game/player/PlayerModel.stellardawnBodyColourSource2
 field	bj	h	I			field2	obfuscator junk field (call counter)
 field	bj	i	Lhd;			entity	
 field	bj	j	[S			jagex5/dash3d/AnimableNode.recolourTableJ	
-method	bj	a	(ILft;)V			jagex5/sound/AreaSoundManager.removeNpc	
+method	bj	a	(ILft;)V			jagex5/game/audio/AreaSoundManager.removeNpc	
 param	bj	a	(ILft;)V	1		npc	
 local	bj	a	(ILft;)V	2	34	s	
 method	bj	a	(I)V			jagex5/dash3d/AnimableNode.releaseStatics	
@@ -1756,7 +1756,7 @@ param	bm	a	(IB)[I	2		dummy
 local	bm	a	(IB)[I	3	36	output	
 local	bm	a	(IB)[I	4	73	input	
 local	bm	a	(IB)[I	5	99	x	
-method	bm	a	(IIIII)V			jagex5/sound/AreaSoundManager.update	
+method	bm	a	(IIIII)V			jagex5/game/audio/AreaSoundManager.update	
 param	bm	a	(IIIII)V	0		plane	
 param	bm	a	(IIIII)V	1		elapsed	
 param	bm	a	(IIIII)V	2		dummy	
@@ -1949,7 +1949,7 @@ local	bs	b	(B)Lko;	2	32	node
 class	bt					jagex5/game/network/protocol/ZoneProt	
 field	bt	a	I			field1	obfuscator junk field (call counter)
 field	bt	b	I			field2	obfuscator junk field (call counter)
-field	bt	c	I			jagex5/sound/PCMPlayer.threadPriority	
+field	bt	c	I			jagex3/sound/PCMPlayer.threadPriority	
 method	bt	a	(IJ)V			jagex5/util/ThreadUtils.sleepInternal	
 param	bt	a	(IJ)V	0		dummy	
 param	bt	a	(IJ)V	1		milliseconds	
@@ -2320,7 +2320,7 @@ field	cba	a	Loha;			Client.orthoTransform	placed by hand: only used when OrthoSc
 field	cba	b	J			jagex5/util/ClientError.errorReportUserId	placed by hand: sent as u= in the client error report when there is no display name
 field	cba	c	I			field1	obfuscator junk field (call counter)
 method	cba	a	(I)V			Client.releaseCbaStatics	
-method	cba	a	(Z)V			jagex5/sound/MidiManager.fade	
+method	cba	a	(Z)V			jagex3/midi2/MidiManager.fade	
 class	cc					jagex5/datastructure/CacheEntryFactory	
 field	cc	a	I			field1	obfuscator junk field (call counter)
 field	cc	b	Lgh;			jagex5/game/config/quickchatphrasetype/QuickChatDynamicCommand.ACC_GETMEANCOMBATLEVEL	
@@ -2350,7 +2350,7 @@ field	cca	h	Lfca;			jagex5/ui/Minimenu.lowPriorityEntries
 field	cca	i	Lje;			cursorTypeList	
 field	cca	j	I			field5	obfuscator junk field (call counter)
 field	cca	k	Luc;			jagex5/dash3d/Environment.defaultEnvironment	
-field	cca	l	I			jagex5/sound/MidiManager.trackFileId	
+field	cca	l	I			jagex3/midi2/MidiManager.trackFileId	
 field	cca	m	I			jagex5/gameshell/GameShell.leftMargin	
 field	cca	n	Lfca;			jagex5/io/ClientMessage.pending	
 field	cca	o	Ltn;			jagex5/toolkit/x/PixelFormat.ALPHA	
@@ -4168,14 +4168,14 @@ local	client	d	()V	7	421	tmp7
 local	client	d	()V	7	462	tmp7	
 local	client	d	()V	7	592	hint	
 method	client	a	(Ljava/lang/String;)Ljava/lang/Class;			Client.classForName	compiler-generated class literal helper
-class	cm					jagex5/sound/Filter	
-field	cm	a	F			jagex5/sound/Filter.linearGain	
+class	cm					jagex3/sound/Filter	
+field	cm	a	F			jagex3/sound/Filter.linearGain	
 field	cm	b	[I			pairs	
-field	cm	c	[[F			jagex5/sound/Filter.workspace	
+field	cm	c	[[F			jagex3/sound/Filter.workspace	
 field	cm	d	[[[I			frequencies	
-field	cm	e	[[I			jagex5/sound/Filter.coefficients	
+field	cm	e	[[I			jagex3/sound/Filter.coefficients	
 field	cm	f	[I			unity	
-field	cm	g	I			jagex5/sound/Filter.gain	
+field	cm	g	I			jagex3/sound/Filter.gain	
 field	cm	h	[[[I			magnitudes	
 method	cm	a	(IIF)F			phase	
 param	cm	a	(IIF)F	1		direction	
@@ -4183,7 +4183,7 @@ param	cm	a	(IIF)F	2		pair
 param	cm	a	(IIF)F	3		t	
 local	cm	a	(IIF)F	4	38	tmp4	
 local	cm	a	(IIF)F	4	45	value	
-method	cm	a	()V			jagex5/sound/Filter.clear	
+method	cm	a	()V			jagex3/sound/Filter.clear	
 method	cm	a	(IF)I			compute	
 param	cm	a	(IF)I	1		direction	
 param	cm	a	(IF)I	2		t	
@@ -4200,7 +4200,7 @@ local	cm	a	(Lmc;Lnj;)V	4	60	mask
 local	cm	a	(Lmc;Lnj;)V	6	69	tmp6	
 local	cm	a	(Lmc;Lnj;)V	6	135	d	
 local	cm	a	(Lmc;Lnj;)V	7	141	pair	
-method	cm	a	(F)F			jagex5/sound/Filter.frequency	
+method	cm	a	(F)F			jagex3/sound/Filter.frequency	
 param	cm	a	(F)F	0		octave	
 method	cm	b	(IIF)F			amplitude	
 param	cm	b	(IIF)F	1		direction	
@@ -4291,7 +4291,7 @@ local	cp	a	(I)I	3	484	tmp3
 local	cp	a	(I)I	3	2622	component	
 local	cp	a	(I)I	4	514	ids	
 local	cp	a	(I)I	5	546	factory	
-method	cp	a	(III)V			jagex5/sound/MidiManager.setChannelVolumeArg	
+method	cp	a	(III)V			jagex3/midi2/MidiManager.setChannelVolumeArg	
 param	cp	a	(III)V	0		channel	
 param	cp	a	(III)V	1		volume	
 param	cp	a	(III)V	2		dummy	
@@ -4712,7 +4712,7 @@ method	dda	a	(I)V			release
 method	dda	b	(I)Z			isRenderable	
 method	dda	a	(B)V			jagex5/toolkit/x/ModelVertexBufferCache.releaseStatics	
 method	dda	c	(I)[Lf;			jagex5/game/network/protocol/LoginProt.values	
-method	dda	d	(I)Z			jagex5/sound/MidiManager.isPlaying	
+method	dda	d	(I)Z			jagex3/midi2/MidiManager.isPlaying	
 class	de					jagex5/game/clientoptions/options/AntiAliasingClientOption	
 field	de	g	Lkka;			jagex5/toolkit/x/TexTransformMode.COUNT2	
 field	de	h	I			field1	obfuscator junk field (call counter)
@@ -5637,7 +5637,7 @@ param	eb	a	(IIII)[B	4		sizeX
 method	eb	a	(ZZ)V			jagex5/client/DeveloperConsole.submit	
 param	eb	a	(ZZ)V	0		script	
 param	eb	a	(ZZ)V	1		dummy	
-method	eb	a	(ILwm;IIZI)V			jagex5/sound/MidiManager.queueTrack	
+method	eb	a	(ILwm;IIZI)V			jagex3/midi2/MidiManager.queueTrack	
 param	eb	a	(ILwm;IIZI)V	0		file	
 param	eb	a	(ILwm;IIZI)V	1		archive	
 param	eb	a	(ILwm;IIZI)V	2		volume	
@@ -5650,7 +5650,7 @@ method	eb	a	(BIB)V			writeSample
 param	eb	a	(BIB)V	2		index	
 local	eb	a	(BIB)V	4	38	at	
 class	eba					jagex5/game/config/idktype/IdkTypeList	
-field	eba	a	Z			jagex5/sound/MidiManager.loop	
+field	eba	a	Z			jagex3/midi2/MidiManager.loop	
 field	eba	b	I			field1	obfuscator junk field (call counter)
 field	eba	c	Luw;			jagex5/game/network/protocol/ServerProt.FRIENDLIST_LOADED	
 field	eba	d	I			field2	obfuscator junk field (call counter)
@@ -6171,7 +6171,7 @@ local	ek	a	(Lmc;BI)V	7	327	tmp7
 local	ek	a	(Lmc;BI)V	7	619	key	
 local	ek	a	(Lmc;BI)V	8	367	tmp8	
 local	ek	a	(Lmc;BI)V	8	639	value	
-class	eka					jagex5/sound/MidiPlayer	
+class	eka					jagex3/midi2/MidiPlayer	
 field	eka	p	[I			banks	
 field	eka	q	[[Leu;			heldGroups	
 field	eka	r	I			field1	obfuscator junk field (call counter)
@@ -6230,7 +6230,7 @@ field	eka	sb	I			field38	obfuscator junk field (call counter)
 field	eka	tb	[I			flags	
 field	eka	ub	[[Leu;			keys	
 field	eka	vb	I			m_globalVolume	
-field	eka	wb	Z			jagex5/sound/PCMPlayer.m_stereo	
+field	eka	wb	Z			jagex3/sound/PCMPlayer.m_stereo	
 field	eka	xb	I			field39	obfuscator junk field (call counter)
 field	eka	yb	[I			jagex5/toolkit/x/XModel.cornerZ	
 field	eka	zb	I			field40	obfuscator junk field (call counter)
@@ -6248,7 +6248,7 @@ field	eka	Kb	Z			stopForChange
 field	eka	Lb	I			changeTick	
 field	eka	Mb	Ljr;			queued	
 method	eka	b	(I)V			queueStopFile	
-method	eka	e	(I)V			jagex5/sound/MidiPlayer.releaseStatics	
+method	eka	e	(I)V			jagex3/midi2/MidiPlayer.releaseStatics	
 method	eka	a	(Z)V			queueDropPatches	
 method	eka	a	(B)V			updateMidi	
 local	eka	a	(B)V	2	13	track	
@@ -6858,7 +6858,7 @@ method	es	b	(I)V			load
 param	es	b	(I)V	1		dummy	
 method	es	a	(I)Z			isCached	
 param	es	a	(I)Z	1		dummy	
-method	es	e	(I)V			jagex5/sound/AudioEngine.setStereo	
+method	es	e	(I)V			jagex5/game/audio/AudioEngine.setStereo	
 param	es	e	(I)V	0		channel	
 method	es	a	(ZI)V			draw	
 param	es	a	(ZI)V	1		_refresh	
@@ -6912,7 +6912,7 @@ method	et	g	(I)I			getQueuedBufferCount
 param	et	g	(I)I	1		dummy	
 method	et	a	(I)V			dispose	
 param	et	a	(I)V	1		dummy	
-class	eu					jagex5/sound/MidiNote	
+class	eu					jagex3/midi2/MidiNote	
 field	eu	l	I			field1	obfuscator junk field (call counter)
 field	eu	m	I			channel	
 field	eu	n	I			volumeIndex	
@@ -6939,7 +6939,7 @@ field	eu	H	Luda;			params
 field	eu	I	I			glide	
 method	eu	a	(B)V			dropData	
 param	eu	a	(B)V	1		dummy	
-method	eu	b	(B)V			jagex5/sound/MidiNote.releaseStatics	
+method	eu	b	(B)V			jagex3/midi2/MidiNote.releaseStatics	
 param	eu	b	(B)V	0		dummy	
 method	eu	b	(II)I			jagex5/game/config/seqtype/SeqTypeList.groupId	
 param	eu	b	(II)I	0		dummy	
@@ -7044,7 +7044,7 @@ param	ew	a	(Llq;Z[[[BIB)Z	1		underwater
 param	ew	a	(Llq;Z[[[BIB)Z	2		roofMarks	
 param	ew	a	(Llq;Z[[[BIB)Z	3		roofPlane	
 param	ew	a	(Llq;Z[[[BIB)Z	4		stamp	
-method	ew	a	(BILih;II)V			jagex5/sound/AreaSoundManager.removeLoc	
+method	ew	a	(BILih;II)V			jagex5/game/audio/AreaSoundManager.removeLoc	
 local	ew	a	(BILih;II)V	5	25	s	
 method	ew	a	(B)V			jagex5/dash3d/World3D.releaseEwStatics	
 param	ew	a	(B)V	0		dummy	
@@ -7275,7 +7275,7 @@ method	fca	b	(B)Lko;			prev
 local	fca	b	(B)Lko;	2	21	node	
 method	fca	h	(I)Lko;			tail	
 local	fca	h	(I)Lko;	2	24	node	
-class	fd					jagex5/sound/MixerController	
+class	fd					jagex3/sound/MixerController	
 field	fd	l	I			remaining	
 method	fd	a	(Lof;)I			update	
 param	fd	a	(Lof;)I	1		mixer	
@@ -7492,27 +7492,27 @@ local	ff	a	(IIIILoq;I)Ljava/awt/Frame;	6	168	task
 local	ff	a	(IIIILoq;I)Ljava/awt/Frame;	7	48	tmp7	
 local	ff	a	(IIIILoq;I)Ljava/awt/Frame;	7	196	frame	
 local	ff	a	(IIIILoq;I)Ljava/awt/Frame;	8	51	i	
-class	ffa					jagex5/sound/Floor	
-field	ffa	a	[I			jagex5/sound/Floor.xs	
+class	ffa					jagex3/sound/Floor	
+field	ffa	a	[I			jagex3/sound/Floor.xs	
 field	ffa	b	I			multiplier	
 field	ffa	c	[I			dimensions	
-field	ffa	d	[I			jagex5/sound/Floor.ranges	
+field	ffa	d	[I			jagex3/sound/Floor.ranges	
 field	ffa	e	[I			xList	
 field	ffa	f	[I			partitions	
-field	ffa	g	[Z			jagex5/sound/Floor.enabled	
+field	ffa	g	[Z			jagex3/sound/Floor.enabled	
 field	ffa	h	[I			subclasses	
 field	ffa	i	[[I			books	
-field	ffa	j	[F			jagex5/sound/Floor.inverseDb	
-field	ffa	k	[I			jagex5/sound/Floor.ys	
+field	ffa	j	[F			jagex3/sound/Floor.inverseDb	
+field	ffa	k	[I			jagex3/sound/Floor.ys	
 field	ffa	l	[I			masterbooks	
-method	ffa	a	([II)I			jagex5/sound/Floor.lowNeighbor	
+method	ffa	a	([II)I			jagex3/sound/Floor.lowNeighbor	
 param	ffa	a	([II)I	0		xs	
 param	ffa	a	([II)I	1		index	
 local	ffa	a	([II)I	3	6	at	
 local	ffa	a	([II)I	4	10	max	
 local	ffa	a	([II)I	5	13	i	
 local	ffa	a	([II)I	6	22	value	
-method	ffa	b	([II)I			jagex5/sound/Floor.highNeighbor	
+method	ffa	b	([II)I			jagex3/sound/Floor.highNeighbor	
 param	ffa	b	([II)I	0		xs	
 param	ffa	b	([II)I	1		index	
 local	ffa	b	([II)I	3	6	at	
@@ -7581,7 +7581,7 @@ local	ffa	a	([FI)V	10	107	room
 local	ffa	a	([FI)V	10	317	tmp10	
 local	ffa	a	([FI)V	10	367	tmp10	
 local	ffa	a	([FI)V	12	129	inside	
-method	ffa	b	()V			jagex5/sound/Floor.clear	
+method	ffa	b	()V			jagex3/sound/Floor.clear	
 class	fg					jagex5/game/clientoptions/options/IdleAnimsClientOption	
 field	fg	g	I			field1	obfuscator junk field (call counter)
 field	fg	h	Ltq;			jagex5/game/config/skyboxtype/SkyboxTypeList.groundItemModelCache	
@@ -7721,7 +7721,7 @@ field	fj	c	I			field2	obfuscator junk field (call counter)
 field	fj	d	I			field3	obfuscator junk field (call counter)
 field	fj	e	[[B			jagex5/client/ClientPlayer.debugBallast	
 field	fj	f	Lwm;			loadingSprites	
-field	fj	g	I			jagex5/sound/MidiManager.fadeSpeed	
+field	fj	g	I			jagex3/midi2/MidiManager.fadeSpeed	
 field	fj	h	I			Client.runenergy	
 field	fj	i	Lbba;			news	
 method	fj	a	(Lrh;B)Lol;			create	
@@ -7749,7 +7749,7 @@ method	fja	a	(IIFZIIBII)[[I			jagex5/dash3d/TextureOpPerlinNoise.generateWaterNo
 local	fja	a	(IIFZIIBII)[[I	9	17	table	
 local	fja	a	(IIFZIIBII)[[I	10	48	noise	
 local	fja	a	(IIFZIIBII)[[I	11	101	row	
-method	fja	a	(BIIZLwm;II)V			jagex5/sound/MidiManager.play	
+method	fja	a	(BIIZLwm;II)V			jagex3/midi2/MidiManager.play	
 method	fja	a	(Z)V			jagex5/ui/Preferences.releaseFjaStatics	
 class	fk					jagex5/toolkit/java/JavaBillboardData	
 field	fk	a	I			radiusY	
@@ -7797,7 +7797,7 @@ method	fk	a	(Lfk;B)V			set
 param	fk	a	(Lfk;B)V	1		data	
 param	fk	a	(Lfk;B)V	2		dummy	
 class	fka					jagex5/io/GameBrokenInputStream	
-field	fka	a	Lwm;			jagex5/sound/MidiManager.m_pVorbis	
+field	fka	a	Lwm;			jagex3/midi2/MidiManager.m_pVorbis	
 field	fka	b	Lut;			jagex5/ui/DelayedStateChange.delayed	
 field	fka	c	Lgh;			jagex5/game/config/quickchatphrasetype/QuickChatDynamicCommand.ENUM_STRING	
 field	fka	d	I			field1	obfuscator junk field (call counter)
@@ -7961,7 +7961,7 @@ field	fs	D	I			amplitudeRatio
 field	fs	E	Lgh;			jagex5/game/config/quickchatphrasetype/QuickChatDynamicCommand.OBJTRADEDIALOG	
 method	fs	b	(I)V			reset	
 param	fs	b	(I)V	1		dummy	
-method	fs	a	(Ljha;I)V			jagex5/sound/AreaSoundManager.updatePlayer	
+method	fs	a	(Ljha;I)V			jagex5/game/audio/AreaSoundManager.updatePlayer	
 param	fs	a	(Ljha;I)V	0		player	
 param	fs	a	(Ljha;I)V	1		plane	
 method	fs	a	(IBI)V			writeSample	
@@ -9349,16 +9349,16 @@ field	gfa	j	[[I			jagex5/dash3d/World3D.blendFaceVertexB
 field	gfa	k	I			field2	obfuscator junk field (call counter)
 method	gfa	b	(I)V			jagex5/toolkit/gl/GLSpriteRelated.releaseStatics	
 method	gfa	c	(I)V			jagex5/util/RunetekColour.buildHslToRgbTable	
-method	gfa	a	(B)V			jagex5/sound/MidiManager.stopImmediate	
+method	gfa	a	(B)V			jagex3/midi2/MidiManager.stopImmediate	
 class	gg					jagex5/statics/Statics_gg	holder: statics the obfuscator relocated here from other classes
 field	gg	a	I			jagex5/dash3d/TextureOp.height	
-field	gg	b	Lfca;			jagex5/sound/AreaSoundManager.npcs	
+field	gg	b	Lfca;			jagex5/game/audio/AreaSoundManager.npcs	
 field	gg	c	I			jagex5/dash3d/World3D.transparentEntityCount	
 field	gg	d	I			field1	obfuscator junk field (call counter)
 field	gg	e	I			jagex5/dash3d/TextureOp.width	
 method	gg	a	(III)Z			jagex5/toolkit/ModelFunctionMask.hasFlag2048Sixth	
 param	gg	a	(III)Z	0		maskA	
-method	gg	a	(B)V			jagex5/sound/AreaSoundManager.releaseGgStatics	
+method	gg	a	(B)V			jagex5/game/audio/AreaSoundManager.releaseGgStatics	
 param	gg	a	(B)V	0		dummy	
 class	gga					jagex5/dash3d/MonochromeImageCacheEntry	
 field	gga	l	I			slot	
@@ -10502,7 +10502,7 @@ method	haa	a	(I)V			jagex5/game/config/lighttype/LightType.releaseStatics
 method	haa	a	(Lmc;Z)V			decode	
 param	haa	a	(Lmc;Z)V	1		packet	
 local	haa	a	(Lmc;Z)V	3	6	opcode	
-method	haa	a	(BLjha;)V			jagex5/sound/AreaSoundManager.removePlayer	
+method	haa	a	(BLjha;)V			jagex5/game/audio/AreaSoundManager.removePlayer	
 param	haa	a	(BLjha;)V	1		player	
 local	haa	a	(BLjha;)V	2	36	s	
 method	haa	a	(BILmc;)V			decodeType	
@@ -10731,7 +10731,7 @@ local	hda	b	(II)V	5	50	node
 local	hda	b	(II)V	6	60	anim	
 method	hda	c	(II)Ljava/lang/String;			Client.niceNumber	
 param	hda	c	(II)Ljava/lang/String;	1		count	
-method	hda	a	(ILkm;)V			jagex5/sound/PCMPlayer.resetWantMix	
+method	hda	a	(ILkm;)V			jagex3/sound/PCMPlayer.resetWantMix	
 param	hda	a	(ILkm;)V	1		stream	
 local	hda	a	(ILkm;)V	2	39	child	
 method	hda	a	(I)I			jagex5/ui/Preferences.benchmarkRasterizer	
@@ -11094,7 +11094,7 @@ field	hl	o	Lfca;			jagex5/ui/Minimenu.highPriorityEntries
 field	hl	p	I			field7	obfuscator junk field (call counter)
 field	hl	q	I			field8	obfuscator junk field (call counter)
 field	hl	r	I			field9	obfuscator junk field (call counter)
-field	hl	s	Lwm;			jagex5/sound/MidiManager.trackArchive	
+field	hl	s	Lwm;			jagex3/midi2/MidiManager.trackArchive	
 field	hl	t	I			field10	obfuscator junk field (call counter)
 field	hl	u	I			field11	obfuscator junk field (call counter)
 field	hl	v	Z			enabled	
@@ -11599,7 +11599,7 @@ method	hr	a	(Lmc;II)V			decode
 param	hr	a	(Lmc;II)V	1		packet	
 method	hr	g	(I)V			jagex5/dash3d/TextureOpStripes.releaseStatics	
 param	hr	g	(I)V	0		dummy	
-method	hr	a	(IBI)V			jagex5/sound/MidiManager.setChannelVolume	
+method	hr	a	(IBI)V			jagex3/midi2/MidiManager.setChannelVolume	
 param	hr	a	(IBI)V	0		channel	
 param	hr	a	(IBI)V	1		dummy	
 param	hr	a	(IBI)V	2		volume	
@@ -12014,7 +12014,7 @@ method	ia	a	(Luaa;ILuaa;)V			Client.sendIfButtonD
 param	ia	a	(Luaa;ILuaa;)V	0		target	
 param	ia	a	(Luaa;ILuaa;)V	1		dummy	
 param	ia	a	(Luaa;ILuaa;)V	2		source	
-class	iaa					jagex5/sound/CodeBook	
+class	iaa					jagex3/sound/CodeBook	
 field	iaa	a	[[F			vectors	
 field	iaa	b	I			dimensions	
 field	iaa	c	[I			lengths	
@@ -12022,7 +12022,7 @@ field	iaa	d	I			entries
 field	iaa	e	[I			values	
 field	iaa	f	[I			tree	
 method	iaa	a	()I			scalar	
-method	iaa	a	(II)I			jagex5/sound/CodeBook.lookupValues	
+method	iaa	a	(II)I			jagex3/sound/CodeBook.lookupValues	
 param	iaa	a	(II)I	0		entries	
 param	iaa	a	(II)I	1		dimensions	
 local	iaa	a	(II)I	2	13	n	
@@ -12057,7 +12057,7 @@ field	ib	f	I			jagex5/io/Login.serverType
 field	ib	g	Lpf;			alignX	
 field	ib	h	I			field2	obfuscator junk field (call counter)
 field	ib	i	I			jagex5/toolkit/x/XGroundRenderer.groundChunkDrawCount	
-field	ib	j	Lof;			jagex5/sound/AudioEngine.effects	
+field	ib	j	Lof;			jagex5/game/audio/AudioEngine.effects	
 field	ib	k	I			offsetY	
 field	ib	l	I			offsetX	
 field	ib	m	I			field3	obfuscator junk field (call counter)
@@ -12158,7 +12158,7 @@ field	ie	r	I			Client.js5ConnectStage
 field	ie	s	I			field2	obfuscator junk field (call counter)
 method	ie	a	(Z)V			jagex5/io/PingRequest.releaseStatics	
 param	ie	a	(Z)V	0		dummy	
-method	ie	a	(I)V			jagex5/sound/AudioEngine.tick	
+method	ie	a	(I)V			jagex5/game/audio/AudioEngine.tick	
 param	ie	a	(I)V	0		dummy	
 method	ie	a	(IZLfda;)V			Client.glRouteMove	
 class	iea					jagex5/toolkit/x/TexCoordGen	
@@ -12169,7 +12169,7 @@ field	iea	d	I			field3	obfuscator junk field (call counter)
 method	iea	a	(I)V			jagex5/game/scene/worldmap/WorldMap.freeSceneMemory	
 local	iea	a	(I)V	1	24	level	
 method	iea	toString	()Ljava/lang/String;			toString	
-method	iea	a	(ZI)V			jagex5/sound/MidiManager.setVolume	
+method	iea	a	(ZI)V			jagex3/midi2/MidiManager.setVolume	
 param	iea	a	(ZI)V	1		volume	
 class	ifa					jagex5/toolkit/x/XWaterEffect	
 field	ifa	q	I			field1	obfuscator junk field (call counter)
@@ -12424,7 +12424,7 @@ local	ih	a	(ZI)Z	6	43	i
 local	ih	a	(ZI)Z	7	60	j	
 method	ih	c	(B)V			postDecode	
 param	ih	c	(B)V	1		dummy	
-class	iha					jagex5/sound/WaveStream	
+class	iha					jagex3/sound/WaveStream	
 field	iha	p	I			leftStep	
 field	iha	q	Z			pingPong	
 field	iha	r	I			targetGain	
@@ -12447,7 +12447,7 @@ param	iha	a	([IIIII)I	3		boundary
 param	iha	a	([IIIII)I	4		end	
 param	iha	a	([IIIII)I	5		adjacent	
 local	iha	a	([IIIII)I	6	11	limit	
-method	iha	a	(I[B[IIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixForwards1To1Stereo	
+method	iha	a	(I[B[IIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixForwards1To1Stereo	
 param	iha	a	(I[B[IIIIIIIILiha;)I	0		_sample	
 param	iha	a	(I[B[IIIIIIIILiha;)I	1		samples	
 param	iha	a	(I[B[IIIIIIIILiha;)I	2		buffer	
@@ -12465,7 +12465,7 @@ local	iha	b	(I)V	2	15	end
 method	iha	d	()Lkm;			substreamNext	
 method	iha	e	()V			skipRampNounLink	
 method	iha	a	()I			selfMixCost	
-method	iha	a	(II[B[IIIIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixBackwardsRampStereo	
+method	iha	a	(II[B[IIIIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixBackwardsRampStereo	
 param	iha	a	(II[B[IIIIIIIIIILiha;II)I	0		interpolated	
 param	iha	a	(II[B[IIIIIIIIIILiha;II)I	1		index	
 param	iha	a	(II[B[IIIIIIIIIILiha;II)I	2		samples	
@@ -12484,7 +12484,7 @@ param	iha	a	(II[B[IIIIIIIIIILiha;II)I	14		step
 param	iha	a	(II[B[IIIIIIIIIILiha;II)I	15		adjacent	
 local	iha	a	(II[B[IIIIIIIIIILiha;II)I	0	98	sample	
 local	iha	a	(II[B[IIIIIIIIIILiha;II)I	10	65	stop	
-method	iha	b	(II[B[IIIIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixForwardsRampStereo	
+method	iha	b	(II[B[IIIIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixForwardsRampStereo	
 param	iha	b	(II[B[IIIIIIIIIILiha;II)I	0		_interpolated	
 param	iha	b	(II[B[IIIIIIIIIILiha;II)I	1		index	
 param	iha	b	(II[B[IIIIIIIIIILiha;II)I	2		samples	
@@ -12531,7 +12531,7 @@ method	iha	f	()Z			finaliseRamp
 local	iha	f	()Z	1	5	gain	
 local	iha	f	()Z	2	16	left	
 local	iha	f	()Z	3	14	right	
-method	iha	a	(I[B[IIIIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixForwards1To1RampStereo	
+method	iha	a	(I[B[IIIIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixForwards1To1RampStereo	
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	0		_sample	
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	1		samples	
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	2		buffer	
@@ -12545,7 +12545,7 @@ param	iha	a	(I[B[IIIIIIIIIILiha;)I	9		limit
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	10		end	
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	11		boundary	
 param	iha	a	(I[B[IIIIIIIIIILiha;)I	12		stream	
-method	iha	a	([B[IIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixForwards1To1RampMono	
+method	iha	a	([B[IIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixForwards1To1RampMono	
 param	iha	a	([B[IIIIIIIILiha;)I	0		samples	
 param	iha	a	([B[IIIIIIIILiha;)I	1		buffer	
 param	iha	a	([B[IIIIIIIILiha;)I	2		position	
@@ -12558,10 +12558,10 @@ param	iha	a	([B[IIIIIIIILiha;)I	8		boundary
 param	iha	a	([B[IIIIIIIILiha;)I	9		stream	
 method	iha	f	(I)V			setVolumeFine	
 param	iha	f	(I)V	1		gain	
-method	iha	b	(II)I			jagex5/sound/WaveStream.getRVol	
+method	iha	b	(II)I			jagex3/sound/WaveStream.getRVol	
 param	iha	b	(II)I	0		gain	
 param	iha	b	(II)I	1		pan	
-method	iha	a	(II[B[IIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixForwardsRampMono	
+method	iha	a	(II[B[IIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixForwardsRampMono	
 param	iha	a	(II[B[IIIIIIIILiha;II)I	0		_interpolated	
 param	iha	a	(II[B[IIIIIIIILiha;II)I	1		index	
 param	iha	a	(II[B[IIIIIIIILiha;II)I	2		samples	
@@ -12578,10 +12578,10 @@ param	iha	a	(II[B[IIIIIIIILiha;II)I	12		step
 param	iha	a	(II[B[IIIIIIIILiha;II)I	13		adjacent	
 local	iha	a	(II[B[IIIIIIIILiha;II)I	0	84	sample	
 method	iha	g	()Z			isfinished	
-method	iha	c	(II)I			jagex5/sound/WaveStream.getLVol	
+method	iha	c	(II)I			jagex3/sound/WaveStream.getLVol	
 param	iha	c	(II)I	0		gain	
 param	iha	c	(II)I	1		pan	
-method	iha	b	(I[B[IIIIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixBackwards1To1RampStereo	
+method	iha	b	(I[B[IIIIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixBackwards1To1RampStereo	
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	0		_sample	
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	1		samples	
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	2		buffer	
@@ -12595,7 +12595,7 @@ param	iha	b	(I[B[IIIIIIIIIILiha;)I	9		limit
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	10		end	
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	11		boundary	
 param	iha	b	(I[B[IIIIIIIIIILiha;)I	12		stream	
-method	iha	a	([B[IIIIIIILiha;)I			jagex5/sound/WaveStream.doMixForwards1To1Mono	
+method	iha	a	([B[IIIIIIILiha;)I			jagex3/sound/WaveStream.doMixForwards1To1Mono	
 param	iha	a	([B[IIIIIIILiha;)I	0		samples	
 param	iha	a	([B[IIIIIIILiha;)I	1		buffer	
 param	iha	a	([B[IIIIIIILiha;)I	2		position	
@@ -12606,7 +12606,7 @@ param	iha	a	([B[IIIIIIILiha;)I	6		end
 param	iha	a	([B[IIIIIIILiha;)I	7		boundary	
 param	iha	a	([B[IIIIIIILiha;)I	8		stream	
 method	iha	h	()Z			isramping	
-method	iha	b	([B[IIIIIIILiha;)I			jagex5/sound/WaveStream.doMixBackwards1To1Mono	
+method	iha	b	([B[IIIIIIILiha;)I			jagex3/sound/WaveStream.doMixBackwards1To1Mono	
 param	iha	b	([B[IIIIIIILiha;)I	0		samples	
 param	iha	b	([B[IIIIIIILiha;)I	1		buffer	
 param	iha	b	([B[IIIIIIILiha;)I	2		position	
@@ -12616,7 +12616,7 @@ param	iha	b	([B[IIIIIIILiha;)I	5		limit
 param	iha	b	([B[IIIIIIILiha;)I	6		end	
 param	iha	b	([B[IIIIIIILiha;)I	7		boundary	
 param	iha	b	([B[IIIIIIILiha;)I	8		stream	
-method	iha	a	(Lnga;III)Liha;			jagex5/sound/WaveStream.newRateRawFineVolPan	
+method	iha	a	(Lnga;III)Liha;			jagex3/sound/WaveStream.newRateRawFineVolPan	
 param	iha	a	(Lnga;III)Liha;	0		source	
 param	iha	a	(Lnga;III)Liha;	1		step	
 param	iha	a	(Lnga;III)Liha;	2		gain	
@@ -12627,7 +12627,7 @@ param	iha	g	(I)V	1		volume
 method	iha	d	(II)V			setVolPanFine	
 param	iha	d	(II)V	1		gain	
 param	iha	d	(II)V	2		pan	
-method	iha	b	(II[B[IIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixForwardsStereo	
+method	iha	b	(II[B[IIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixForwardsStereo	
 param	iha	b	(II[B[IIIIIIIILiha;II)I	0		_interpolated	
 param	iha	b	(II[B[IIIIIIIILiha;II)I	1		index	
 param	iha	b	(II[B[IIIIIIIILiha;II)I	2		samples	
@@ -12645,7 +12645,7 @@ param	iha	b	(II[B[IIIIIIIILiha;II)I	13		adjacent
 local	iha	b	(II[B[IIIIIIIILiha;II)I	0	199	sample	
 local	iha	b	(II[B[IIIIIIIILiha;II)I	1	172	edgeSample	
 method	iha	i	()V			setMLRVol	
-method	iha	a	(II[B[IIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixBackwardsMono	
+method	iha	a	(II[B[IIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixBackwardsMono	
 param	iha	a	(II[B[IIIIIIILiha;II)I	0		interpolated	
 param	iha	a	(II[B[IIIIIIILiha;II)I	1		index	
 param	iha	a	(II[B[IIIIIIILiha;II)I	2		samples	
@@ -12664,7 +12664,7 @@ method	iha	h	(I)V			setRateRaw
 param	iha	h	(I)V	1		speed	
 method	iha	i	(I)V			setPan	
 param	iha	i	(I)V	1		pan	
-method	iha	c	(II[B[IIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixBackwardsStereo	
+method	iha	c	(II[B[IIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixBackwardsStereo	
 param	iha	c	(II[B[IIIIIIIILiha;II)I	0		interpolated	
 param	iha	c	(II[B[IIIIIIIILiha;II)I	1		index	
 param	iha	c	(II[B[IIIIIIIILiha;II)I	2		samples	
@@ -12683,7 +12683,7 @@ local	iha	c	(II[B[IIIIIIIILiha;II)I	0	80	sample
 local	iha	c	(II[B[IIIIIIIILiha;II)I	8	47	stop	
 method	iha	a	(Z)V			setReverse	
 param	iha	a	(Z)V	1		backwards	
-method	iha	d	(II[B[IIIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixBackwardsRampMono	
+method	iha	d	(II[B[IIIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixBackwardsRampMono	
 param	iha	d	(II[B[IIIIIIIILiha;II)I	0		interpolated	
 param	iha	d	(II[B[IIIIIIIILiha;II)I	1		index	
 param	iha	d	(II[B[IIIIIIIILiha;II)I	2		samples	
@@ -12700,7 +12700,7 @@ param	iha	d	(II[B[IIIIIIIILiha;II)I	12		step
 param	iha	d	(II[B[IIIIIIIILiha;II)I	13		adjacent	
 local	iha	d	(II[B[IIIIIIIILiha;II)I	0	86	sample	
 method	iha	j	()I			getRateRaw	
-method	iha	b	(II[B[IIIIIIILiha;II)I			jagex5/sound/WaveStream.doMixForwardsMono	
+method	iha	b	(II[B[IIIIIIILiha;II)I			jagex3/sound/WaveStream.doMixForwardsMono	
 param	iha	b	(II[B[IIIIIIILiha;II)I	0		_interpolated	
 param	iha	b	(II[B[IIIIIIILiha;II)I	1		index	
 param	iha	b	(II[B[IIIIIIILiha;II)I	2		samples	
@@ -12727,7 +12727,7 @@ local	iha	a	(I)V	5	158	end
 local	iha	a	(I)V	6	164	span	
 local	iha	a	(I)V	7	647	reverseLoops	
 local	iha	a	(I)V	7	727	forwardLoops	
-method	iha	b	([B[IIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixBackwards1To1RampMono	
+method	iha	b	([B[IIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixBackwards1To1RampMono	
 param	iha	b	([B[IIIIIIIILiha;)I	0		samples	
 param	iha	b	([B[IIIIIIIILiha;)I	1		buffer	
 param	iha	b	([B[IIIIIIIILiha;)I	2		position	
@@ -12750,7 +12750,7 @@ local	iha	a	(III)V	6	57	max
 method	iha	c	()I			priority	
 local	iha	c	()I	1	10	tmp1	
 local	iha	c	()I	1	22	priority	
-method	iha	b	(I[B[IIIIIIIILiha;)I			jagex5/sound/WaveStream.doMixBackwards1To1Stereo	
+method	iha	b	(I[B[IIIIIIIILiha;)I			jagex3/sound/WaveStream.doMixBackwards1To1Stereo	
 param	iha	b	(I[B[IIIIIIIILiha;)I	0		_sample	
 param	iha	b	(I[B[IIIIIIIILiha;)I	1		samples	
 param	iha	b	(I[B[IIIIIIIILiha;)I	2		buffer	
@@ -12763,7 +12763,7 @@ param	iha	b	(I[B[IIIIIIIILiha;)I	8		end
 param	iha	b	(I[B[IIIIIIIILiha;)I	9		boundary	
 param	iha	b	(I[B[IIIIIIIILiha;)I	10		stream	
 class	ii					jagex5/toolkit/x/XTexture3D	client-ts interface name; implemented by the GLX and D3D 3D textures
-class	iia					jagex5/sound/PcmStreamQueue	
+class	iia					jagex3/sound/PcmStreamQueue	
 field	iia	p	I			field1	obfuscator junk field (call counter)
 field	iia	q	I			field2	obfuscator junk field (call counter)
 field	iia	r	I			field3	obfuscator junk field (call counter)
@@ -12807,7 +12807,7 @@ param	iia	a	(IZ)V	2		paused
 method	iia	c	(Z)I			count	
 method	iia	d	(Z)D			time	
 method	iia	b	()Lkm;			substreamStart	
-method	iia	e	(I)V			jagex5/sound/PcmStreamQueue.releaseStatics	
+method	iia	e	(I)V			jagex3/sound/PcmStreamQueue.releaseStatics	
 method	iia	a	(IDI)Lpt;			allocateBuffer	
 param	iia	a	(IDI)Lpt;	2		time	
 param	iia	a	(IDI)Lpt;	4		length	
@@ -12897,13 +12897,13 @@ field	ija	L	I			field7	obfuscator junk field (call counter)
 field	ija	M	I			cpuInfo5	
 field	ija	N	I			jagex5/dash3d/OcclusionManager.scaleY	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 1)
 field	ija	O	I			osType	
-method	ija	a	(Ljha;I)I			jagex5/sound/BgSound.playerSound	
+method	ija	a	(Ljha;I)I			jagex5/game/audio/BgSound.playerSound	
 param	ija	a	(Ljha;I)I	0		player	
 local	ija	a	(Ljha;I)I	3	31	bas	
 method	ija	a	(B)I			getDetailsPacketSize	
-method	ija	a	(ZIII)V			jagex5/sound/PCMPlayer.init	
+method	ija	a	(ZIII)V			jagex3/sound/PCMPlayer.init	
 method	ija	a	(I)V			jagex5/client/PlatformInfo.releaseStatics	
-method	ija	a	(Lft;B)I			jagex5/sound/BgSound.npcSound	
+method	ija	a	(Lft;B)I			jagex5/game/audio/BgSound.npcSound	
 param	ija	a	(Lft;B)I	0		npc	
 local	ija	a	(Lft;B)I	3	24	type	
 local	ija	a	(Lft;B)I	5	60	bas	
@@ -13051,7 +13051,7 @@ param	il	b	(IIII)V	2		item
 param	il	b	(IIII)V	3		dummy	
 local	il	b	(IIII)V	4	30	change	
 method	il	b	(I)V			load	
-method	il	a	(Leka;IZ)V			jagex5/sound/AudioEngine.setMusicStream	
+method	il	a	(Leka;IZ)V			jagex5/game/audio/AudioEngine.setMusicStream	
 param	il	a	(Leka;IZ)V	0		stream	
 param	il	a	(Leka;IZ)V	1		dummy	
 param	il	a	(Leka;IZ)V	2		dummy2	
@@ -13251,7 +13251,7 @@ field	io	g	I			field3	obfuscator junk field (call counter)
 field	io	h	I			field4	obfuscator junk field (call counter)
 field	io	i	I			field5	obfuscator junk field (call counter)
 field	io	j	Lkh;			cursor	
-field	io	k	Lph;			jagex5/sound/AudioEngine.decimator	
+field	io	k	Lph;			jagex5/game/audio/AudioEngine.decimator	
 field	io	l	[Lkh;			buckets	
 method	io	a	(Z)V			jagex5/datastructure/SecondaryHashTable.releaseStatics	
 param	io	a	(Z)V	0		dummy	
@@ -16600,7 +16600,7 @@ field	jka	p	I			field1	obfuscator junk field (call counter)
 method	jka	a	(I)V			jagex5/dash3d/ColourImageCacheEntry.releaseStatics	
 class	jl					jagex5/game/load/AnimatedProgressBarConfig	
 field	jl	z	I			field1	obfuscator junk field (call counter)
-field	jl	B	I			jagex5/sound/AreaSoundManager.elapsed	
+field	jl	B	I			jagex5/game/audio/AreaSoundManager.elapsed	
 field	jl	C	I			Client.CLIENT_CODE_WORLD_MAP_OVERVIEW	
 field	jl	D	I			field2	obfuscator junk field (call counter)
 field	jl	E	I			jagex5/dash3d/MinimapBuilder.minimapLevel	
@@ -16652,7 +16652,7 @@ param	jn	a	(B)V	0		dummy
 method	jn	b	(B)V			cacheRemoveSoftReferences	
 param	jn	b	(B)V	1		dummy	
 method	jn	a	(I)V			cacheReset	
-class	jo					jagex5/sound/NativeAudioDevice	
+class	jo					jagex3/sound/NativeAudioDevice	
 method	jo	a	(II)I			position	
 param	jo	a	(II)I	2		channel	
 method	jo	b	(II)V			flush	
@@ -16755,11 +16755,11 @@ method	jq	a	([I[FIIIIIFF)V			drawFlatScanline
 param	jq	a	([I[FIIIIIFF)V	5		dummy	
 method	jq	a	([I[FIIIIIFFFFFFFF)V			drawGouraudScanlineArgb	
 param	jq	a	([I[FIIIIIFFFFFFFF)V	5		dummy	
-class	jr					jagex5/sound/MidiFile	
+class	jr					jagex3/midi2/MidiFile	
 field	jr	l	Lrda;			instruments	
 field	jr	m	[B			midi	
 method	jr	a	()V			clear	
-method	jr	a	(Lwm;II)Ljr;			jagex5/sound/MidiFile.load	
+method	jr	a	(Lwm;II)Ljr;			jagex3/midi2/MidiFile.load	
 param	jr	a	(Lwm;II)Ljr;	0		archive	
 param	jr	a	(Lwm;II)Ljr;	1		group	
 param	jr	a	(Lwm;II)Ljr;	2		file	
@@ -17103,7 +17103,7 @@ field	kb	d	I			field2	obfuscator junk field (call counter)
 field	kb	e	[B			buffer	
 field	kb	f	I			field3	obfuscator junk field (call counter)
 field	kb	g	I			field4	obfuscator junk field (call counter)
-field	kb	h	I			jagex5/sound/PCMPlayer.m_frequency	
+field	kb	h	I			jagex3/sound/PCMPlayer.m_frequency	
 field	kb	i	I			field5	obfuscator junk field (call counter)
 field	kb	j	Z			jagex5/dash3d/World3D.highWaterDetail	
 field	kb	k	I			field6	obfuscator junk field (call counter)
@@ -17161,7 +17161,7 @@ local	kc	a	(IZ)Llv;	4	21	tmp4
 local	kc	a	(IZ)Llv;	4	78	data	
 method	kc	a	(I)V			jagex5/game/config/enumtype/EnumTypeList.releaseStatics	
 param	kc	a	(I)V	0		dummy	
-class	kca					jagex5/sound/Patch	
+class	kca					jagex3/midi2/Patch	
 field	kca	l	[[[I			jagex5/client/CinematicCamera.paths	
 field	kca	m	[Lpu;			jagex5/game/clientoptions/options/VolumeClientOption.crosses	
 field	kca	n	Lwm;			Client.shadersArchive	
@@ -17188,11 +17188,11 @@ local	kca	a	([BLqj;I[I)Z	8	20	i
 local	kca	a	([BLqj;I[I)Z	9	48	coded	
 method	kca	b	(II)Z			jagex5/toolkit/ModelFunctionMask.isSet356	
 method	kca	a	(B)V			dropWaveIds	
-method	kca	a	(I)V			jagex5/sound/Patch.releaseStatics	
+method	kca	a	(I)V			jagex3/midi2/Patch.releaseStatics	
 method	kca	c	(II)I			jagex5/game/config/enumtype/EnumTypeList.groupId	
 param	kca	c	(II)I	1		id	
 class	kd					jagex5/io/Js5NetQueueRequest	
-field	kd	x	Lwm;			jagex5/sound/MidiManager.m_pJagFX	
+field	kd	x	Lwm;			jagex3/midi2/MidiManager.m_pJagFX	
 field	kd	y	I			field1	obfuscator junk field (call counter)
 field	kd	z	I			field2	obfuscator junk field (call counter)
 field	kd	A	I			blockPosition	
@@ -17228,8 +17228,8 @@ local	kd	b	(II)V	9	67	lower
 local	kd	b	(II)V	10	78	lowerGround	
 method	kd	e	(I)V			jagex5/io/Js5NetQueueRequest.releaseStatics	
 param	kd	e	(I)V	0		dummy	
-class	kda					jagex5/sound/MidiParser	
-field	kda	a	[B			jagex5/sound/MidiParser.m_msgLen	
+class	kda					jagex3/midi2/MidiParser	
+field	kda	a	[B			jagex3/midi2/MidiParser.m_msgLen	
 field	kda	b	Lmc;			packet	
 field	kda	c	I			division	
 field	kda	d	[I			statuses	
@@ -17268,7 +17268,7 @@ local	kda	e	(I)I	2	16	tmp2
 local	kda	e	(I)I	2	26	status	
 local	kda	e	(I)I	3	79	length	
 method	kda	e	()Z			allTracksFinished	
-method	kda	f	()V			jagex5/sound/MidiParser.unload	
+method	kda	f	()V			jagex3/midi2/MidiParser.unload	
 method	kda	g	()I			nextTrackToPlay	
 local	kda	g	()I	2	8	track	
 local	kda	g	()I	3	11	min	
@@ -17754,7 +17754,7 @@ param	kl	a	(IIILha;III)V	5		z
 param	kl	a	(IIILha;III)V	6		colour	
 param	kl	a	(IIILha;III)V	7		x	
 method	kl	a	(Ljava/lang/String;B)Ljava/lang/String;			jagex5/util/Signlink.formatNativeLibName	
-class	km					jagex5/sound/PCMStream	
+class	km					jagex3/sound/PCMStream	
 field	km	l	I			schedulerWeight	
 field	km	m	Z			active	
 field	km	n	Ltfa;			sound	
@@ -17926,9 +17926,9 @@ field	ku	J	I			field13	obfuscator junk field (call counter)
 field	ku	K	Ljava/math/BigInteger;			Client.rsaExponent	
 field	ku	L	Lwu;			jagex5/game/script/ScriptTriggerType.IF_KEY	
 field	ku	M	[I			jagex5/ui/DelayedStateChange.varcs	
-field	ku	N	[I			jagex5/sound/MidiManager.channelVolumes	
+field	ku	N	[I			jagex3/midi2/MidiManager.channelVolumes	
 field	ku	O	[Ljava/lang/String;			Client.friendUsername	
-method	ku	a	(Leka;B)Leka;			jagex5/sound/MidiManager.createStream	
+method	ku	a	(Leka;B)Leka;			jagex3/midi2/MidiManager.createStream	
 param	ku	a	(Leka;B)Leka;	0		parent	
 param	ku	a	(Leka;B)Leka;	1		dummy	
 method	ku	b	(II)Z			jagex5/toolkit/ModelFunctionMask.isRange7To9	
@@ -18007,7 +18007,7 @@ method	kv	e	()V			stop
 method	kv	f	()Z			isIdle	
 method	kv	run	()V			run	
 class	kw					jagex5/statics/Statics_kw	holder: statics the obfuscator relocated here from other classes
-field	kw	a	Lnr;			jagex5/sound/MidiManager.musicChannel	
+field	kw	a	Lnr;			jagex3/midi2/MidiManager.musicChannel	
 field	kw	b	Ltq;			jagex5/client/HintArrow.modelCache	
 field	kw	c	I			field1	obfuscator junk field (call counter)
 field	kw	d	I			field2	obfuscator junk field (call counter)
@@ -18063,7 +18063,7 @@ local	l	a	(ZIILuaa;)V	4	36	param
 local	l	a	(ZIILuaa;)V	4	176	tmp4	
 method	l	a	(Z)V			jagex5/toolkit/gl/GLShader.releaseStatics	
 param	l	a	(Z)V	0		dummy	
-method	l	a	(IBJIILwm;IZ)V			jagex5/sound/MidiManager.queue	
+method	l	a	(IBJIILwm;IZ)V			jagex3/midi2/MidiManager.queue	
 class	la					jagex5/statics/Statics_la	holder: statics the obfuscator relocated here from other classes
 field	la	a	I			field1	obfuscator junk field (call counter)
 field	la	b	Ldl;			jagex5/social/friendschat/PrivateChatMode.FRIENDS	
@@ -18200,7 +18200,7 @@ param	lb	a	(Lwm;II)Lne;	0		archive
 local	lb	a	(Lwm;II)Lne;	4	28	data	
 method	lb	a	(I)V			jagex5/social/clanchat/UpdateChannelBaseSettings.releaseUpdateChannelBaseSettingsStatics	
 param	lb	a	(I)V	0		dummy	
-method	lb	a	(IIILjha;ILft;ILih;)V			jagex5/sound/AreaSoundManager.add	
+method	lb	a	(IIILjha;ILft;ILih;)V			jagex5/game/audio/AreaSoundManager.add	
 local	lb	a	(IIILjha;ILft;ILih;)V	8	17	s	
 local	lb	a	(IIILjha;ILft;ILih;)V	9	74	tmp9	
 local	lb	a	(IIILjha;ILft;ILih;)V	9	361	sizeX	
@@ -18441,50 +18441,50 @@ param	le	a	(ZLjava/lang/String;IIZ)V	4		stockmarketOnly
 method	le	a	(ZZ)Z			jagex5/toolkit/ModelFunctionMask.boolOr	
 param	le	a	(ZZ)Z	0		a	
 param	le	a	(ZZ)Z	1		b	
-class	lea					jagex5/sound/JagVorbis	
-field	lea	l	Z			jagex5/sound/JagVorbis.m_gotHeaders	
-field	lea	m	[I			jagex5/sound/JagVorbis.m_modeMapping	
-field	lea	n	[I			jagex5/sound/JagVorbis.m_bitrev1	
-field	lea	o	[Lbga;			jagex5/sound/JagVorbis.m_mapping	
-field	lea	p	[F			jagex5/sound/JagVorbis.block	
-field	lea	q	[F			jagex5/sound/JagVorbis.m_C1	
-field	lea	r	[F			jagex5/sound/JagVorbis.m_A0	
-field	lea	s	I			jagex5/sound/JagVorbis.byteIndex	
+class	lea					jagex3/sound/JagVorbis	
+field	lea	l	Z			jagex3/sound/JagVorbis.m_gotHeaders	
+field	lea	m	[I			jagex3/sound/JagVorbis.m_modeMapping	
+field	lea	n	[I			jagex3/sound/JagVorbis.m_bitrev1	
+field	lea	o	[Lbga;			jagex3/sound/JagVorbis.m_mapping	
+field	lea	p	[F			jagex3/sound/JagVorbis.block	
+field	lea	q	[F			jagex3/sound/JagVorbis.m_C1	
+field	lea	r	[F			jagex3/sound/JagVorbis.m_A0	
+field	lea	s	I			jagex3/sound/JagVorbis.byteIndex	
 field	lea	t	I			sampleRate	
-field	lea	u	I			jagex5/sound/JagVorbis.bitIndex	
-field	lea	v	[Liaa;			jagex5/sound/JagVorbis.m_codebook	
+field	lea	u	I			jagex3/sound/JagVorbis.bitIndex	
+field	lea	v	[Liaa;			jagex3/sound/JagVorbis.m_codebook	
 field	lea	w	[F			previous	
-field	lea	x	[Lsga;			jagex5/sound/JagVorbis.m_residue	
-field	lea	y	[B			jagex5/sound/JagVorbis.data	
+field	lea	x	[Lsga;			jagex3/sound/JagVorbis.m_residue	
+field	lea	y	[B			jagex3/sound/JagVorbis.data	
 field	lea	z	Z			previousSilent	
 field	lea	A	[[B			packets	
-field	lea	B	[F			jagex5/sound/JagVorbis.m_B0	
-field	lea	C	[I			jagex5/sound/JagVorbis.m_bitrev0	
+field	lea	B	[F			jagex3/sound/JagVorbis.m_B0	
+field	lea	C	[I			jagex3/sound/JagVorbis.m_bitrev0	
 field	lea	D	I			previousSize	
 field	lea	F	I			previousTail	
-field	lea	G	I			jagex5/sound/JagVorbis.m_blocksize0	
-field	lea	H	[F			jagex5/sound/JagVorbis.m_B1	
-field	lea	I	[Z			jagex5/sound/JagVorbis.m_modeBlockflag	
+field	lea	G	I			jagex3/sound/JagVorbis.m_blocksize0	
+field	lea	H	[F			jagex3/sound/JagVorbis.m_B1	
+field	lea	I	[Z			jagex3/sound/JagVorbis.m_modeBlockflag	
 field	lea	J	I			loopEnd	
-field	lea	L	I			jagex5/sound/JagVorbis.m_blocksize1	
-field	lea	M	[Lffa;			jagex5/sound/JagVorbis.m_floor	
-field	lea	N	[F			jagex5/sound/JagVorbis.m_C0	
+field	lea	L	I			jagex3/sound/JagVorbis.m_blocksize1	
+field	lea	M	[Lffa;			jagex3/sound/JagVorbis.m_floor	
+field	lea	N	[F			jagex3/sound/JagVorbis.m_C0	
 field	lea	O	I			loopStart	
-field	lea	P	[F			jagex5/sound/JagVorbis.m_A1	
+field	lea	P	[F			jagex3/sound/JagVorbis.m_A1	
 field	lea	Q	Z			pingPong	
 field	lea	R	I			sampleCount	
 field	lea	S	I			writeIndex	
 field	lea	T	I			packetIndex	
 field	lea	U	[B			pcm	
-method	lea	a	(I)F			jagex5/sound/JagVorbis.float32Unpack	
+method	lea	a	(I)F			jagex3/sound/JagVorbis.float32Unpack	
 param	lea	a	(I)F	0		value	
 local	lea	a	(I)F	1	5	mantissa	
 local	lea	a	(I)F	3	18	exponent	
-method	lea	a	(Lwm;I)Llea;			jagex5/sound/JagVorbis.loadSound	
+method	lea	a	(Lwm;I)Llea;			jagex3/sound/JagVorbis.loadSound	
 param	lea	a	(Lwm;I)Llea;	0		archive	
 param	lea	a	(Lwm;I)Llea;	1		id	
 local	lea	a	(Lwm;I)Llea;	2	25	data	
-method	lea	a	([B)V			jagex5/sound/JagVorbis.processHeaders	
+method	lea	a	([B)V			jagex3/sound/JagVorbis.processHeaders	
 param	lea	a	([B)V	0		data	
 local	lea	a	([B)V	1	33	large	
 local	lea	a	([B)V	2	50	n	
@@ -18505,9 +18505,9 @@ local	lea	a	([B)V	12	292	reverse
 local	lea	a	([B)V	12	605	tmp12	
 local	lea	a	([B)V	13	302	bits	
 local	lea	a	([B)V	13	622	i	
-method	lea	a	()I			jagex5/sound/JagVorbis.readBit	
+method	lea	a	()I			jagex3/sound/JagVorbis.readBit	
 local	lea	a	()I	0	14	bit	
-method	lea	b	(I)I			jagex5/sound/JagVorbis.readBits	
+method	lea	b	(I)I			jagex3/sound/JagVorbis.readBits	
 param	lea	b	(I)I	0		count	
 local	lea	b	(I)I	1	2	value	
 local	lea	b	(I)I	2	4	shift	
@@ -18558,12 +18558,12 @@ local	lea	e	(I)[F	36	1314	tmp36
 local	lea	e	(I)[F	39	901	k	
 local	lea	e	(I)[F	39	1441	tmp39	
 local	lea	e	(I)[F	39	1750	tmp39	
-method	lea	a	(Lwm;II)Llea;			jagex5/sound/JagVorbis.load	
+method	lea	a	(Lwm;II)Llea;			jagex3/sound/JagVorbis.load	
 param	lea	a	(Lwm;II)Llea;	0		archive	
 param	lea	a	(Lwm;II)Llea;	1		group	
 param	lea	a	(Lwm;II)Llea;	2		file	
 local	lea	a	(Lwm;II)Llea;	3	27	data	
-method	lea	a	(Lwm;)Z			jagex5/sound/JagVorbis.getHeaders	
+method	lea	a	(Lwm;)Z			jagex3/sound/JagVorbis.getHeaders	
 param	lea	a	(Lwm;)Z	0		archive	
 local	lea	a	(Lwm;)Z	1	15	setup	
 method	lea	b	([B)V			decodeJagVorbis	
@@ -18574,7 +18574,7 @@ local	lea	b	([B)V	4	90	i
 local	lea	b	([B)V	5	96	length	
 local	lea	b	([B)V	6	103	part	
 local	lea	b	([B)V	6	127	bytes	
-method	lea	a	([BI)V			jagex5/sound/JagVorbis.setBitPos	
+method	lea	a	([BI)V			jagex3/sound/JagVorbis.setBitPos	
 param	lea	a	([BI)V	0		data	
 param	lea	a	([BI)V	1		index	
 method	lea	a	([I)Lnga;			toWaveMultistep	
@@ -18584,7 +18584,7 @@ local	lea	a	([I)Lnga;	2	225	bytes
 local	lea	a	([I)Lnga;	3	86	index	
 local	lea	a	([I)Lnga;	5	112	j	
 local	lea	a	([I)Lnga;	6	128	value	
-method	lea	b	()V			jagex5/sound/JagVorbis.clear	
+method	lea	b	()V			jagex3/sound/JagVorbis.clear	
 class	lf					jagex5/game/config/structtype/StructTypeList	
 field	lf	a	I			field1	obfuscator junk field (call counter)
 field	lf	b	I			field2	obfuscator junk field (call counter)
@@ -18820,8 +18820,8 @@ field	lj	a	I			Client.activeMapFunctionCount
 field	lj	b	I			jagex5/gameshell/GameShell.m_drawPos	
 field	lj	c	I			jagex5/io/AccountCreation.reply	
 field	lj	d	Lqf;			jagex5/ui/Minimenu.openGroup	
-field	lj	e	Lnr;			jagex5/sound/AudioEngine.effectsPlayer	
-method	lj	a	(I)V			jagex5/sound/AudioEngine.releaseLjStatics	
+field	lj	e	Lnr;			jagex5/game/audio/AudioEngine.effectsPlayer	
+method	lj	a	(I)V			jagex5/game/audio/AudioEngine.releaseLjStatics	
 param	lj	a	(I)V	0		dummy	
 class	lja					jagex5/media/VideoTrackNode	
 field	lja	l	Z			paused	
@@ -18876,7 +18876,7 @@ param	ll	a	(Lwm;Lwm;Lwm;Lwm;B)V	1		fonts
 param	ll	a	(Lwm;Lwm;Lwm;Lwm;B)V	2		models	
 param	ll	a	(Lwm;Lwm;Lwm;Lwm;B)V	3		archive	
 param	ll	a	(Lwm;Lwm;Lwm;Lwm;B)V	4		dummy	
-method	ll	a	(ZLwm;IIJII)V			jagex5/sound/MidiManager.queueWithOffset	
+method	ll	a	(ZLwm;IIJII)V			jagex3/midi2/MidiManager.queueWithOffset	
 param	ll	a	(ZLwm;IIJII)V	0		loop	
 param	ll	a	(ZLwm;IIJII)V	1		archive	
 param	ll	a	(ZLwm;IIJII)V	2		group	
@@ -18899,7 +18899,7 @@ field	lm	i	F			jagex5/toolkit/x/XModel.view13
 field	lm	j	I			field1	obfuscator junk field (call counter)
 method	lm	a	(B)V			jagex5/toolkit/x/XSpriteRelated.releaseStatics	
 param	lm	a	(B)V	0		dummy	
-method	lm	a	(ILte;IIII)V			jagex5/sound/AreaSoundManager.updateSource	
+method	lm	a	(ILte;IIII)V			jagex5/game/audio/AreaSoundManager.updateSource	
 param	lm	a	(ILte;IIII)V	1		s	
 param	lm	a	(ILte;IIII)V	2		elapsed	
 param	lm	a	(ILte;IIII)V	3		x	
@@ -18929,7 +18929,7 @@ field	ln	c	I			field2	obfuscator junk field (call counter)
 field	ln	d	I			sprite	
 field	ln	e	I			jagex5/dash3d/RoofModeStatics.markStamp	
 field	ln	f	I			field3	obfuscator junk field (call counter)
-method	ln	b	(B)V			jagex5/sound/AreaSoundManager.refreshMultis	
+method	ln	b	(B)V			jagex5/game/audio/AreaSoundManager.refreshMultis	
 method	ln	a	()V			jagex5/dash3d/World3D.drawSceneDebugOverlay	
 local	ln	a	()V	0	3	x	
 local	ln	a	()V	1	6	y	
@@ -20673,7 +20673,7 @@ method	mv	a	(B)V			postDecode
 param	mv	a	(B)V	1		dummy	
 method	mv	a	(ILht;Z)Lsu;			getWearModel	
 class	mw					jagex5/toolkit/x/XBlendMode	
-field	mw	a	Leka;			jagex5/sound/MidiManager.stream	
+field	mw	a	Leka;			jagex3/midi2/MidiManager.stream	
 field	mw	b	I			field1	obfuscator junk field (call counter)
 field	mw	c	I			field2	obfuscator junk field (call counter)
 field	mw	d	Ljaa;			jagex5/toolkit/x/XProjectionMode.NONE	
@@ -20959,7 +20959,7 @@ method	ng	a	(B)V			bindTexture
 param	ng	a	(B)V	1		dummy	
 method	ng	a	(BLqt;)V			setFilter	
 param	ng	a	(BLqt;)V	2		filter	
-class	nga					jagex5/sound/Wave	
+class	nga					jagex3/sound/Wave	
 field	nga	m	I			rate	
 field	nga	n	I			loopEnd	
 field	nga	o	I			loopStart	
@@ -21107,7 +21107,7 @@ param	nia	a	(Lha;[Lsba;Z)V	1		toolkit
 param	nia	a	(Lha;[Lsba;Z)V	2		sources	
 param	nia	a	(Lha;[Lsba;Z)V	3		keepMissing	
 local	nia	a	(Lha;[Lsba;Z)V	5	37	emitter	
-class	nj					jagex5/sound/Envelope	
+class	nj					jagex3/sound/Envelope	
 field	nj	a	I			end	
 field	nj	b	[I			durations	
 field	nj	c	I			length	
@@ -21431,7 +21431,7 @@ local	nq	a	(IIIII)V	7	31	error
 local	nq	a	(IIIII)V	8	53	delta	
 method	nq	e	(I)V			jagex5/game/clientoptions/options/FogClientOption.releaseStatics	
 param	nq	e	(I)V	0		dummy	
-class	nr					jagex5/sound/PCMPlayer	
+class	nr					jagex3/sound/PCMPlayer	
 field	nr	a	I			field1	obfuscator junk field (call counter)
 field	nr	b	Lhh;			Client.js5DiskQueue	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 4)
 field	nr	c	I			field2	obfuscator junk field (call counter)
@@ -21466,7 +21466,7 @@ field	nr	E	J			checkAt
 field	nr	F	I			extraFrames	
 field	nr	G	I			maxDrain	
 method	nr	a	()V			close	
-method	nr	a	(I)V			jagex5/sound/PCMPlayer.releaseStatics	
+method	nr	a	(I)V			jagex3/sound/PCMPlayer.releaseStatics	
 param	nr	a	(I)V	0		dummy	
 method	nr	a	(CI)Z			jagex5/io/JavaText.isValidChar	
 param	nr	a	(CI)Z	1		c	
@@ -21564,7 +21564,7 @@ param	nt	a	([I[IIZI)J	4		female
 param	nt	a	([I[IIZI)J	5		bas	
 local	nt	a	([I[IIZI)J	6	29	table	
 local	nt	a	([I[IIZI)J	10	215	i	
-method	nt	a	(Lwm;II)Lkca;			jagex5/sound/Patch.load	
+method	nt	a	(Lwm;II)Lkca;			jagex3/midi2/Patch.load	
 local	nt	a	(Lwm;II)Lkca;	3	16	bytes	
 method	nt	a	(B)V			jagex5/game/inventories/ClientInvCache.releaseStatics	
 param	nt	a	(B)V	0		dummy	
@@ -22466,7 +22466,7 @@ local	oea	a	(IIIIII[Luaa;IIZI)V	38	1785	scanPercent
 local	oea	a	(IIIIII[Luaa;IIZI)V	39	1796	verifiedPercent	
 local	oea	a	(IIIIII[Luaa;IIZI)V	40	1839	progress	
 method	oea	a	(I)V			jagex5/toolkit/BitOps.releaseOeaStatics	
-class	of					jagex5/sound/Mixer	
+class	of					jagex3/sound/Mixer	
 field	of	p	Lfca;			streams	
 field	of	q	Lfca;			listeners	
 field	of	r	I			untilListener	
@@ -22771,7 +22771,7 @@ field	oja	p	Ljava/lang/String;			text
 field	oja	q	I			color	
 field	oja	r	I			plane	
 field	oja	s	Lam;			Client.activeSkybox	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 3)
-field	oja	t	Ljr;			jagex5/sound/MidiManager.track	
+field	oja	t	Ljr;			jagex3/midi2/MidiManager.track	
 field	oja	u	I			height	
 field	oja	v	I			jagex5/client/OrbitCamera.transitionX	
 method	oja	a	(B)V			jagex5/dash3d/WorldOverlayText.releaseStatics	
@@ -22988,7 +22988,7 @@ field	os	i	I			field5	obfuscator junk field (call counter)
 field	os	j	I			flags	
 field	os	k	I			country	
 field	os	l	I			jagex5/client/OrbitCamera.yawOffset	
-field	os	m	Lqj;			jagex5/sound/MidiManager.cache	
+field	os	m	Lqj;			jagex3/midi2/MidiManager.cache	
 field	os	n	I			jagex5/client/ClientEntity.spotAnimSlotCount	
 method	os	a	(I)Z			isPVP	
 param	os	a	(I)Z	1		dummy	
@@ -23176,7 +23176,7 @@ local	pa	a	(BLvba;)I	3	26	text
 local	pa	a	(BLvba;)I	5	145	tmp5	
 local	pa	a	(BLvba;)I	5	224	tmp5	
 local	pa	a	(BLvba;)I	5	317	width	
-method	pa	a	(ZI)V			jagex5/sound/MidiManager.stop	
+method	pa	a	(ZI)V			jagex3/midi2/MidiManager.stop	
 param	pa	a	(ZI)V	0		dummy	
 param	pa	a	(ZI)V	1		fade	
 method	pa	a	(BLuaa;I)Ljava/lang/String;			jagex5/ui/Minimenu.getIftypeOpName	
@@ -23249,11 +23249,11 @@ method	pba	a	(III)V			jagex5/ui/DelayedStateChange.setComponentFont
 param	pba	a	(III)V	0		id	
 local	pba	a	(III)V	3	20	change	
 method	pba	b	(I)V			load	
-class	pc					jagex5/sound/JagFX	
+class	pc					jagex3/sound/JagFX	
 field	pc	a	[Lra;			tones	
 field	pc	b	I			end	
 field	pc	c	I			start	
-method	pc	a	(Lwm;II)Lpc;			jagex5/sound/JagFX.load	
+method	pc	a	(Lwm;II)Lpc;			jagex3/sound/JagFX.load	
 param	pc	a	(Lwm;II)Lpc;	0		archive	
 param	pc	a	(Lwm;II)Lpc;	1		group	
 param	pc	a	(Lwm;II)Lpc;	2		file	
@@ -23278,7 +23278,7 @@ field	pca	e	I			field3	obfuscator junk field (call counter)
 field	pca	f	I			field4	obfuscator junk field (call counter)
 field	pca	g	F			jagex5/toolkit/gl/GLToolkit.bloomThreshold	
 field	pca	h	I			field5	obfuscator junk field (call counter)
-field	pca	i	Leka;			jagex5/sound/MidiManager.pendingStream	
+field	pca	i	Leka;			jagex3/midi2/MidiManager.pendingStream	
 method	pca	read	()I			read	
 method	pca	a	(I)V			jagex5/io/BrokenInputStream.releaseStatics	
 method	pca	a	(BLds;)I			jagex5/toolkit/x/glx/GLXTexture.dataTypeToGl	
@@ -23471,7 +23471,7 @@ field	pga	l	I			field7	obfuscator junk field (call counter)
 field	pga	m	I			field8	obfuscator junk field (call counter)
 field	pga	n	I			Client.verifyId	
 method	pga	b	(I)V			jagex5/toolkit/gl/GLHeapVertexArrayBuffer.releaseStatics	
-method	pga	c	(I)Z			jagex5/sound/MidiManager.load	
+method	pga	c	(I)Z			jagex3/midi2/MidiManager.load	
 local	pga	c	(I)Z	1	73	stream	
 local	pga	c	(I)Z	1	371	tmp1	
 method	pga	a	(Luaa;III)V			Client.dragTryPickup	
@@ -23483,7 +23483,7 @@ method	pga	a	(I)I			getStride
 method	pga	a	(B)J			getAddress	
 method	pga	b	(B)I			getId	
 method	pga	c	(B)V			jagex5/gameshell/GameShell.recreateInputCanvas	
-class	ph					jagex5/sound/Decimator	
+class	ph					jagex3/sound/Decimator	
 field	ph	a	[[I			table	
 field	ph	b	I			field1	obfuscator junk field (call counter)
 field	ph	c	I			outputRate	
@@ -23495,7 +23495,7 @@ field	ph	h	I			field4	obfuscator junk field (call counter)
 field	ph	i	I			field5	obfuscator junk field (call counter)
 method	ph	a	(I)V			jagex5/ui/Minimenu.resetMenuNodes	
 local	ph	a	(I)V	1	23	group	
-method	ph	a	(B)V			jagex5/sound/Decimator.releaseStatics	
+method	ph	a	(B)V			jagex3/sound/Decimator.releaseStatics	
 param	ph	a	(B)V	0		dummy	
 method	ph	a	(I[S)[S			resampleShorts	
 param	ph	a	(I[S)[S	1		dummy	
@@ -23536,7 +23536,7 @@ field	pha	a	I			field1	obfuscator junk field (call counter)
 field	pha	b	I			field2	obfuscator junk field (call counter)
 field	pha	c	Liea;			jagex5/toolkit/x/TexCoordGen.EYE_LINEAR	
 field	pha	d	Lvba;			jagex5/ui/Minimenu.cancelEntryNode	
-method	pha	a	(Lwm;Leka;Lwm;ILwm;Lnr;)Z			jagex5/sound/MidiManager.init	
+method	pha	a	(Lwm;Leka;Lwm;ILwm;Lnr;)Z			jagex3/midi2/MidiManager.init	
 method	pha	a	(I)V			jagex5/ui/Minimenu.releasePhaStatics	
 class	pi					jagex5/dash3d/SceneRenderUnit	
 field	pi	g	Z			queuedForRender	
@@ -23877,7 +23877,7 @@ field	pr	d	I			field3	obfuscator junk field (call counter)
 method	pr	a	(IIIIIIBLjava/lang/String;)V			Client.spawnWorldOverlayText	
 method	pr	a	(I)V			Client.releasePrStatics	
 param	pr	a	(I)V	0		dummy	
-method	pr	b	(I)Z			jagex5/sound/MidiManager.isTransitioning	
+method	pr	b	(I)Z			jagex3/midi2/MidiManager.isTransitioning	
 param	pr	b	(I)Z	0		dummy	
 method	pr	a	(B)V			jagex5/dash3d/Environment.markReset	
 param	pr	a	(B)V	0		dummy	
@@ -23908,7 +23908,7 @@ param	ps	a	([BBI)[B	0		source
 param	ps	a	([BBI)[B	1		dummy	
 param	ps	a	([BBI)[B	2		length	
 local	ps	a	([BBI)[B	3	12	result	
-class	pt					jagex5/sound/AudioBuffer	
+class	pt					jagex3/sound/AudioBuffer	
 field	pt	r	Luw;			jagex5/game/network/protocol/ServerProt.UPDATE_FRIENDLIST	
 field	pt	s	Z			jagex5/io/Login.usingSavedSession	
 field	pt	t	I			field1	obfuscator junk field (call counter)
@@ -23922,7 +23922,7 @@ param	pt	a	(I)J	1		dummy
 method	pt	b	(II)Z			jagex5/toolkit/ModelFunctionMask.isRange12To17	
 method	pt	a	(Lfda;I)V			Client.updateHeadIconAngles	
 param	pt	a	(Lfda;I)V	1		dummy	
-method	pt	b	(I)V			jagex5/sound/AudioBuffer.releaseStatics	
+method	pt	b	(I)V			jagex3/sound/AudioBuffer.releaseStatics	
 param	pt	b	(I)V	0		dummy	
 method	pt	e	(I)V			jagex5/client/OrbitCamera.nudgeYawLeft	
 param	pt	e	(I)V	0		dummy	
@@ -24015,7 +24015,7 @@ method	pw	a	(Z)I			getValue
 param	pw	a	(Z)I	1		dummy	
 method	pw	c	(I)V			jagex5/game/clientoptions/options/CustomCursorsClientOption.releaseStatics	
 param	pw	c	(I)V	0		dummy	
-class	q					jagex5/sound/PlayerTask	
+class	q					jagex3/sound/PlayerTask	
 field	q	a	[Lnr;			players	
 field	q	b	Z			stopping	
 field	q	c	I			field1	obfuscator junk field (call counter)
@@ -24058,7 +24058,7 @@ local	qa	a	([Lkga;Ljc;Z)Lhia;	4	53	program
 method	qa	b	(B)V			jagex5/social/clanchat/AddUser.releaseAddUserStatics	
 param	qa	b	(B)V	0		dummy	
 method	qa	a	(ILmc;)V			decode	
-class	qaa					jagex5/sound/MidiMixer	
+class	qaa					jagex3/midi2/MidiMixer	
 field	qaa	p	I			field1	obfuscator junk field (call counter)
 field	qaa	q	I			field2	obfuscator junk field (call counter)
 field	qaa	r	Lrn;			jagex5/game/network/protocol/ClientProt.OPLOC4	
@@ -24073,7 +24073,7 @@ field	qaa	z	Lrn;			jagex5/game/network/protocol/ClientProt.WINDOW_STATUS
 field	qaa	A	Leka;			midi	
 field	qaa	B	Lof;			mixer	
 field	qaa	C	Luw;			jagex5/game/network/protocol/ServerProt.MESSAGE_QUICKCHAT_FRIENDCHAT	
-method	qaa	b	(I)V			jagex5/sound/MidiMixer.releaseStatics	
+method	qaa	b	(I)V			jagex3/midi2/MidiMixer.releaseStatics	
 method	qaa	a	()I			selfMixCost	
 method	qaa	d	()Lkm;			substreamNext	
 local	qaa	d	()Lkm;	1	21	v	
@@ -24560,7 +24560,7 @@ field	qi	o	I			field7	obfuscator junk field (call counter)
 field	qi	p	I			jagex5/dash3d/SceneEntity.cameraTileZ	
 field	qi	q	I			field8	obfuscator junk field (call counter)
 field	qi	r	I			Client.playerLevel	
-method	qi	a	(Z)V			jagex5/sound/MidiManager.resetChannelVolumes	
+method	qi	a	(Z)V			jagex3/midi2/MidiManager.resetChannelVolumes	
 param	qi	a	(Z)V	0		dummy	
 method	qi	b	(B)Z			isOrthoEnabled	
 param	qi	b	(B)Z	1		dummy	
@@ -24598,7 +24598,7 @@ method	qia	a	(ZLeh;)V			enqueueGround
 param	qia	a	(ZLeh;)V	2		request	
 method	qia	a	(BLlq;)V			enqueueStatic	
 param	qia	a	(BLlq;)V	2		entity	
-class	qj					jagex5/sound/WaveCache	
+class	qj					jagex3/sound/WaveCache	
 field	qj	a	I			field1	obfuscator junk field (call counter)
 field	qj	b	I			field2	obfuscator junk field (call counter)
 field	qj	c	Lwm;			vorbis	
@@ -24615,7 +24615,7 @@ field	qj	m	I			jagex5/ui/Minimenu.nodeEntryCount
 field	qj	n	Lrda;			compressed	
 field	qj	o	J			jagex5/io/Login.serverTimeOffset	
 field	qj	p	Lrda;			decoded	
-method	qj	a	(B)V			jagex5/sound/WaveCache.releaseStatics	
+method	qj	a	(B)V			jagex3/sound/WaveCache.releaseStatics	
 param	qj	a	(B)V	0		dummy	
 method	qj	a	(B[III)Lnga;			getJagFx2	
 local	qj	a	(B[III)Lnga;	5	25	tmp5	
@@ -25109,14 +25109,14 @@ field	qn	f	I			field1	obfuscator junk field (call counter)
 field	qn	g	[I			centerY	
 field	qn	h	[[F			matrices	
 method	qn	a	(II[II[J)V			jagex5/toolkit/ModelTextureMatrix.quicksortByLongKey	
-class	qo					jagex5/sound/NativePcmPlayer	
+class	qo					jagex3/sound/NativePcmPlayer	
 field	qo	H	I			channel	
-field	qo	I	Ljo;			jagex5/sound/NativePcmPlayer.device	
+field	qo	I	Ljo;			jagex3/sound/NativePcmPlayer.device	
 method	qo	b	()V			write	
 method	qo	c	(I)V			open	
 param	qo	c	(I)V	1		capacity	
 method	qo	d	()V			discardBufferInner	
-method	qo	e	()V			jagex5/sound/NativePcmPlayer.clear	
+method	qo	e	()V			jagex3/sound/NativePcmPlayer.clear	
 method	qo	a	()V			close	
 method	qo	c	()I			alreadyWritten	
 method	qo	a	(Ljava/awt/Component;)V			subclassInit	
@@ -25476,7 +25476,7 @@ field	qw	n	I			jagex5/game/load/AwtLoadingScreen.originX
 field	qw	o	I			jagex5/dash3d/ParticleSystem.emitterTotal	
 field	qw	p	I			value	
 field	qw	q	Lwm;			jagex5/toolkit/BillboardRaw.archive	
-field	qw	r	I			jagex5/sound/MidiManager.fadeInStep	
+field	qw	r	I			jagex3/midi2/MidiManager.fadeInStep	
 field	qw	s	I			field2	obfuscator junk field (call counter)
 field	qw	t	Z			jagex5/io/Login.nameChecked	
 method	qw	a	(B)V			jagex5/datastructure/IntNode.releaseStatics	
@@ -25496,37 +25496,37 @@ field	r	r	I			jagex5/io/Login.lastLoginDay
 field	r	s	Ljn;			Client.lightTypeList	
 method	r	a	(Z)V			jagex5/toolkit/ModelShadow.releaseModelShadowStatics	
 param	r	a	(Z)V	0		dummy	
-class	ra					jagex5/sound/Tone	
+class	ra					jagex3/sound/Tone	
 field	ra	a	Lnj;			filterEnvelope	
 field	ra	b	I			delay	
-field	ra	c	[I			jagex5/sound/Tone.sine	
-field	ra	d	[I			jagex5/sound/Tone.noise	
+field	ra	c	[I			jagex3/sound/Tone.sine	
+field	ra	d	[I			jagex3/sound/Tone.noise	
 field	ra	e	Lnj;			attack	
 field	ra	f	Lnj;			volume	
 field	ra	g	I			start	
 field	ra	h	Lnj;			volumeMod	
 field	ra	i	Lcm;			filter	
 field	ra	j	I			duration	
-field	ra	k	[I			jagex5/sound/Tone.samples	
+field	ra	k	[I			jagex3/sound/Tone.samples	
 field	ra	l	Lnj;			pitchMod	
 field	ra	m	Lnj;			pitch	
 field	ra	n	Lnj;			volumeModAmount	
 field	ra	o	I			decay	
 field	ra	p	Lnj;			pitchModAmount	
-field	ra	q	[I			jagex5/sound/Tone.pitchStarts	
-field	ra	r	[I			jagex5/sound/Tone.pitchSteps	
-field	ra	s	[I			jagex5/sound/Tone.gains	
+field	ra	q	[I			jagex3/sound/Tone.pitchStarts	
+field	ra	r	[I			jagex3/sound/Tone.pitchSteps	
+field	ra	s	[I			jagex3/sound/Tone.gains	
 field	ra	t	[I			pitches	
 field	ra	u	[I			volumes	
-field	ra	v	[I			jagex5/sound/Tone.offsets	
+field	ra	v	[I			jagex3/sound/Tone.offsets	
 field	ra	w	Lnj;			release	
 field	ra	x	[I			delays	
-field	ra	y	[I			jagex5/sound/Tone.phases	
+field	ra	y	[I			jagex3/sound/Tone.phases	
 method	ra	a	(Lmc;)V			decode	
 param	ra	a	(Lmc;)V	1		p	
 local	ra	a	(Lmc;)V	3	214	i	
 local	ra	a	(Lmc;)V	4	225	v	
-method	ra	a	()V			jagex5/sound/Tone.clear	
+method	ra	a	()V			jagex3/sound/Tone.clear	
 method	ra	a	(III)I			wave	
 param	ra	a	(III)I	1		phase	
 param	ra	a	(III)I	2		amplitude	
@@ -26559,7 +26559,7 @@ field	ro	g	F			entry30
 field	ro	h	I			field2	obfuscator junk field (call counter)
 field	ro	i	F			entry10	
 field	ro	j	F			entry32	
-field	ro	k	Lrda;			jagex5/sound/AreaSoundManager.players	
+field	ro	k	Lrda;			jagex5/game/audio/AreaSoundManager.players	
 field	ro	l	I			jagex5/io/Login.accountSize	
 field	ro	m	I			field3	obfuscator junk field (call counter)
 field	ro	n	I			field4	obfuscator junk field (call counter)
@@ -26668,7 +26668,7 @@ method	rp	a	(Z)Z			isSupported
 param	rp	a	(Z)Z	1		dummy	
 method	rp	f	(I)V			jagex5/game/load/LoadingScreenAssets.resetSpriteCache	
 param	rp	f	(I)V	0		dummy	
-method	rp	g	(I)Leka;			jagex5/sound/MidiManager.getStream	
+method	rp	g	(I)Leka;			jagex3/midi2/MidiManager.getStream	
 param	rp	g	(I)Leka;	0		dummy	
 method	rp	a	(BII)V			setEffectParams	
 method	rp	a	(ILsfa;I)V			applyEffectTexture	
@@ -26995,13 +26995,13 @@ field	saa	h	[S			vertexY
 field	saa	i	S			numFaces	
 field	saa	j	[S			faceTextureScale	
 field	saa	k	[I			faceMinimapColour	
-class	sb					jagex5/sound/DevicePcmPlayer	
+class	sb					jagex3/sound/DevicePcmPlayer	
 field	sb	H	I			lineCapacity	
 field	sb	I	[B			bytes	
 field	sb	J	Ljavax/sound/sampled/SourceDataLine;			line	
 field	sb	K	Z			soundMax	
 field	sb	L	Ljavax/sound/sampled/AudioFormat;			format	
-field	sb	M	Ljava/lang/Class;			jagex5/sound/DevicePcmPlayer.class$SourceDataLine	compiler-generated cache for a class literal (javax.sound.sampled.SourceDataLine)
+field	sb	M	Ljava/lang/Class;			jagex3/sound/DevicePcmPlayer.class$SourceDataLine	compiler-generated cache for a class literal (javax.sound.sampled.SourceDataLine)
 method	sb	c	()I			alreadyWritten	
 method	sb	a	()V			close	
 method	sb	c	(I)V			open	
@@ -27013,7 +27013,7 @@ local	sb	b	()V	3	28	value
 method	sb	a	(Ljava/awt/Component;)V			subclassInit	
 param	sb	a	(Ljava/awt/Component;)V	1		_component	
 method	sb	d	()V			discardBufferInner	
-method	sb	a	(Ljava/lang/String;)Ljava/lang/Class;			jagex5/sound/DevicePcmPlayer.classForName	compiler-generated class literal helper
+method	sb	a	(Ljava/lang/String;)Ljava/lang/Class;			jagex3/sound/DevicePcmPlayer.classForName	compiler-generated class literal helper
 class	sba					jagex5/toolkit/ModelEmitter	
 field	sba	a	I			emitVertexBY	
 field	sba	b	I			emitVertexAX	
@@ -27372,7 +27372,7 @@ param	sg	a	(I)V	0		dummy
 method	sg	a	(IZ)V			jagex5/toolkit/sse/NativeFinalizerQueue.setShuttingDown	
 param	sg	a	(IZ)V	0		dummy	
 param	sg	a	(IZ)V	1		value	
-class	sga					jagex5/sound/Residue	
+class	sga					jagex3/sound/Residue	
 field	sga	a	[I			books	
 field	sga	b	I			partitionSize	
 field	sga	c	I			type	
@@ -27615,7 +27615,7 @@ field	sm	R	Z			frameDirty
 field	sm	S	I			field9	obfuscator junk field (call counter)
 field	sm	T	Lkc;			Client.enumTypeList	
 field	sm	U	F			jagex5/toolkit/gl/GLModel.view13	
-field	sm	V	J			jagex5/sound/MidiManager.seekPosition	
+field	sm	V	J			jagex3/midi2/MidiManager.seekPosition	
 method	sm	c	(Z)V			jagex5/media/TheoraStream.releaseStatics	
 param	sm	c	(Z)V	0		dummy	
 method	sm	a	(ILha;)Lpu;			getFrameSprite	
@@ -27740,7 +27740,7 @@ field	sr	c	I			jagex5/dash3d/OcclusionManager.width
 field	sr	d	Lwm;			Client.loadingSpritesArchive	
 method	sr	a	(B)V			Client.releaseSrStatics	
 param	sr	a	(B)V	0		dummy	
-method	sr	a	(IIIIILwm;Z)V			jagex5/sound/MidiManager.transition	
+method	sr	a	(IIIIILwm;Z)V			jagex3/midi2/MidiManager.transition	
 class	ss					jagex5/toolkit/java/SoftwareUnderwaterTileTextured	
 field	ss	a	[I			vertexColour	
 field	ss	b	S			numFaces	
@@ -27878,7 +27878,7 @@ field	sv	p	[I			jagex5/dash3d/TextureOp.normalisedX
 field	sv	q	I			count	
 field	sv	r	Luw;			jagex5/game/network/protocol/ServerProt.CLIENT_SETVARCSTR_LARGE	
 field	sv	s	D			jagex5/client/OrthoSceneCache.rotationSinPitch	placed by hand: rotation matrix element, named for the formula setOrientation stores in it
-method	sv	a	(ZI)V			jagex5/sound/AreaSoundManager.clear	
+method	sv	a	(ZI)V			jagex5/game/audio/AreaSoundManager.clear	
 param	sv	a	(ZI)V	0		all	
 local	sv	a	(ZI)V	2	19	s	
 method	sv	a	(I)V			jagex5/dash3d/ClientObjNode.releaseStatics	
@@ -28130,7 +28130,7 @@ field	td	a	I			field1	obfuscator junk field (call counter)
 field	td	b	Ljava/util/Random;			jagex5/ui/Minimenu.tooltipRandom	
 field	td	c	Ljava/lang/String;			name	
 field	td	d	Lrn;			jagex5/game/network/protocol/ClientProt.OPPLAYER3	
-field	td	e	I			jagex5/sound/MidiManager.trackGroupId	
+field	td	e	I			jagex3/midi2/MidiManager.trackGroupId	
 field	td	f	I			field2	obfuscator junk field (call counter)
 field	td	g	I			field3	obfuscator junk field (call counter)
 field	td	h	Lwm;			archive	
@@ -28176,7 +28176,7 @@ param	tda	a	(Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/
 param	tda	a	(Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V	7		phrase	
 param	tda	a	(Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V	8		type	
 local	tda	a	(Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V	9	16	line	
-class	te					jagex5/sound/BgSound	
+class	te					jagex5/game/audio/BgSound	
 field	te	l	I			field1	obfuscator junk field (call counter)
 field	te	m	Lih;			loc	
 field	te	n	I			maxDelay	
@@ -28248,7 +28248,7 @@ field	tf	h	B			flags
 field	tf	i	S			waterDepth10	
 field	tf	j	S			waterDepth01	
 field	tf	k	S			waterDepth00	
-class	tfa					jagex5/sound/PCMStreamable	
+class	tfa					jagex3/sound/PCMStreamable	
 field	tfa	l	I			position	
 class	tg					jagex5/game/config/flutype/FluType	
 field	tg	a	I			weightedHue	
@@ -28492,7 +28492,7 @@ field	tk	H	I			field2	obfuscator junk field (call counter)
 field	tk	I	I			scale	
 field	tk	J	I			field3	obfuscator junk field (call counter)
 field	tk	K	I			field4	obfuscator junk field (call counter)
-field	tk	L	Lfca;			jagex5/sound/AreaSoundManager.locs	
+field	tk	L	Lfca;			jagex5/game/audio/AreaSoundManager.locs	
 field	tk	M	Lgh;			jagex5/game/config/quickchatphrasetype/QuickChatDynamicCommand.ENUM_STRING_CLAN	
 field	tk	N	I			jagex5/game/scene/worldmap/WorldMap.previousToolkit	
 field	tk	O	Lho;			Client.uidFile	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 11)
@@ -28666,7 +28666,7 @@ field	to	jb	[Lmb;			billboards
 field	to	kb	I			billboardsCount	
 field	to	lb	I			numRenderingFaces	
 field	to	mb	B			verticesBufferState	
-field	to	nb	I			jagex5/sound/MidiManager.targetVolume	
+field	to	nb	I			jagex3/midi2/MidiManager.targetVolume	
 field	to	ob	S			minZ	
 field	to	pb	I			field30	obfuscator junk field (call counter)
 field	to	qb	Z			boudingUpdated	
@@ -29511,7 +29511,7 @@ method	ub	a	(IIIIIIII)V			jagex5/client/OrbitCamera.setCamera
 param	ub	a	(IIIIIIII)V	6		dummy	
 method	ub	a	(B)V			jagex5/io/ProxyAuthException.releaseStatics	
 method	ub	b	(B)V			jagex5/ui/Minimenu.removeInterfaceEntries	
-class	uba					jagex5/sound/DirectAudioSource	
+class	uba					jagex3/sound/DirectAudioSource	
 field	uba	a	Lcom/ms/directX/WaveFormatEx;			format	
 field	uba	b	[[B			stagingBytes	
 field	uba	c	[Z			playing	
@@ -29623,7 +29623,7 @@ param	ud	a	(I)V	0		dummy
 method	ud	a	(IB)Z			jagex5/ui/Minimenu.isLocOp	
 method	ud	e	(B)Ljava/lang/Object;			getValue	
 param	ud	e	(B)Ljava/lang/Object;	1		dummy	
-class	uda					jagex5/sound/EnvelopeSet	
+class	uda					jagex3/midi2/EnvelopeSet	
 field	uda	a	I			vibratoRate	
 field	uda	b	I			vibratoDepth	
 field	uda	c	Lrn;			jagex5/game/network/protocol/ClientProt.RESUME_P_HSLDIALOG	
@@ -29646,7 +29646,7 @@ param	uda	a	(IB)Lk;	0		id
 local	uda	a	(IB)Lk;	2	27	all	
 local	uda	a	(IB)Lk;	3	29	i	
 local	uda	a	(IB)Lk;	4	39	mode	
-method	uda	a	(B)V			jagex5/sound/EnvelopeSet.releaseStatics	
+method	uda	a	(B)V			jagex3/midi2/EnvelopeSet.releaseStatics	
 method	uda	a	(I)V			jagex5/util/RunetekColour.buildHsvToRgbTable	
 method	uda	b	(I)V			jagex5/dash3d/RoofModeStatics.buildAllRoofBoxes	
 local	uda	b	(I)V	1	10	count	
@@ -30016,7 +30016,7 @@ method	uha	d	(B)V			jagex5/dash3d/TextureOpHslAdjust.releaseStatics
 method	uha	a	(Lmc;II)V			decode	
 param	uha	a	(Lmc;II)V	1		packet	
 method	uha	a	(IIIBILmea;)V			Client.queueLocCustomisation	
-class	ui					jagex5/sound/QueuedSoundEffect	
+class	ui					jagex5/game/audio/QueuedSoundEffect	
 field	ui	a	I			position	
 field	ui	b	I			loops	
 field	ui	c	F			jagex5/client/OrbitCamera.pitchVelocity	
@@ -30035,7 +30035,7 @@ field	ui	o	I			volume
 field	ui	p	I			field2	obfuscator junk field (call counter)
 method	ui	a	(I)Z			isLooping	
 param	ui	a	(I)Z	1		dummy	
-method	ui	b	(I)V			jagex5/sound/QueuedSoundEffect.releaseStatics	
+method	ui	b	(I)V			jagex5/game/audio/QueuedSoundEffect.releaseStatics	
 method	ui	a	([IILck;II[I)Lgfa;			jagex5/toolkit/gl/GLSpriteRelated.buildMaskSprite	
 param	ui	a	([IILck;II[I)Lgfa;	0		rowStarts	
 param	ui	a	([IILck;II[I)Lgfa;	1		height	
@@ -30302,7 +30302,7 @@ local	up	a	(I)V	11	397	dx
 local	up	a	(I)V	12	425	dz	
 class	uq					jagex5/toolkit/ModelBillboard	
 field	uq	a	[I			Client.updatedVarcStrings	
-field	uq	b	Lq;			jagex5/sound/PlayerTask.active	
+field	uq	b	Lq;			jagex3/sound/PlayerTask.active	
 field	uq	c	I			scalar	
 field	uq	d	I			face	
 field	uq	e	I			field1	obfuscator junk field (call counter)
@@ -30362,7 +30362,7 @@ field	us	e	I			field3	obfuscator junk field (call counter)
 field	us	f	I			end	
 field	us	g	C			type	
 method	us	a	(IILmc;)V			decodeType	
-method	us	a	(I)V			jagex5/sound/AudioEngine.processAudio	
+method	us	a	(I)V			jagex5/game/audio/AudioEngine.processAudio	
 param	us	a	(I)V	0		dummy	
 method	us	a	(Lmc;I)V			decode	
 param	us	a	(Lmc;I)V	1		packet	
@@ -33980,7 +33980,7 @@ class	wu					jagex5/game/script/ScriptTriggerType
 field	wu	a	I			Client.CLIENT_CODE_AVATAR	
 field	wu	b	I			field1	obfuscator junk field (call counter)
 field	wu	c	I			field2	obfuscator junk field (call counter)
-field	wu	d	Leg;			jagex5/sound/PcmStreamQueue.pool	
+field	wu	d	Leg;			jagex3/sound/PcmStreamQueue.pool	
 field	wu	e	I			id	
 field	wu	f	I			field3	obfuscator junk field (call counter)
 field	wu	g	I			field4	obfuscator junk field (call counter)

@@ -1,5 +1,6 @@
 import { JavaError, requireNonNull } from '../jvm';
 import { type GL, GLCapabilities, type GLCapabilitiesChooser, GLContext, type GLDrawable, GLDrawableFactory, GLException, registerGLDrawableFactory } from './GlTypes';
+import { toJoglView } from './GraphicsDriver';
 import { CAPS_PROFILE_FORMAT, type CapsProfile, validateCapsProfile } from './CapsProfile';
 import { GLX } from './GlEnums';
 import GpuDevice from './GpuDevice';
@@ -286,9 +287,11 @@ export class WebGpuContext extends GLContext {
         this.destroyed = true;
     }
 
+    private jogl: GL | null = null;
+
     // javax.media.opengl.GLContext.getGL()Ljavax/media/opengl/GL;
     getGL(): GL {
-        return this.gl;
+        return (this.jogl ??= toJoglView(this.gl));
     }
 
     // Host only: the driver object (the same object getGL() returns).

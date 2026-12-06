@@ -422,7 +422,7 @@ method	aaq	cp	(Lrs;B)V			jagex5/game/script/ScriptRunner.cc_setposition	CS2 comm
 method	aaq	g	(B)I			Client.getLoadingSpritesCrc	
 param	aaq	g	(B)I	0		dummy	
 method	aaq	k	(ZI)V			draw	LoadingScreenElement.draw override: draws the sprite rotated about its centre and advances the angle by the config rotation
-method	aaq	o	(Laht;I)V			jagex5/sound/AreaSoundManager.updatePlayer	
+method	aaq	o	(Laht;I)V			jagex5/game/audio/AreaSoundManager.updatePlayer	
 param	aaq	o	(Laht;I)V	0		player	
 param	aaq	o	(Laht;I)V	1		plane	
 method	aaq	uq	(Lrs;I)V			jagex5/game/script/ScriptRunner.applet_hasfocus	CS2 command 948
@@ -464,7 +464,7 @@ method	aat	q	(Lml;[[[II)V			updateCollision	gated by Camera collideTerrain/colli
 method	aat	r	(Lfv;IIB)V			getLocalLookatPosition	t27 name for the gs family; writes lookat position relative to the scene origin
 method	aat	w	(I)Lkx;			getTargetOrientation	orientationOffset times the entity yaw rotation when followEntityYaw
 method	aat	y	(I)Lkb;			getCurrentPosition	returns currentPosition (osclient-nxt LookatEntity::GetCurrentLookat)
-class	aau					jagex5/sound/MusicFadeZoneStartCallback	MusicStartCallback (ec) implementor: when the queued track starts, pendingMusicFadeZone becomes musicFadeZone; was TextureOpNoise (wrong 647 match)
+class	aau					jagex3/midi2/MusicFadeZoneStartCallback	MusicStartCallback (ec) implementor: when the queued track starts, pendingMusicFadeZone becomes musicFadeZone; was TextureOpNoise (wrong 647 match)
 method	aau	bc	(IS)Z			jagex5/ui/Minimenu.isComponentAction	static: true for the component menu actions 57, 58, 1007, 25 and 30 (CC_OP, target-on-component, CC_OP low priority, target, continue)
 method	aau	d	(B)[I			jagex5/toolkit/FontCache.getStandardFontGroupIds	
 param	aau	d	(B)[I	0		dummy	
@@ -878,7 +878,7 @@ method	abu	ana	(Lrs;I)V			jagex5/game/script/ScriptRunner.op6703	CS2 command 258
 method	abu	b	(I)J			timeToNextFrame	
 param	abu	b	(I)J	1		dummy	
 method	abu	d	(B)V			reset	Timer family
-method	abu	d	(Llc;IIIZLaic;B)V			jagex5/sound/MidiManager.queueWithPendingStream	moved static: starts the track then stores the pending stream (647 MidiManager.queueWithPendingStream)
+method	abu	d	(Llc;IIIZLaic;B)V			jagex3/midi2/MidiManager.queueWithPendingStream	moved static: starts the track then stores the pending stream (647 MidiManager.queueWithPendingStream)
 method	abu	p	(B)J			currentTime	Timer family (647 currentTime)
 method	abu	r	(J)I			addInterval	
 param	abu	r	(J)I	1		interval	
@@ -930,7 +930,7 @@ method	abw	b	(II)V			addOctave
 method	abw	d	()V			emitSample	
 method	abw	k	()V			reset	
 method	abw	y	(IB)V			writeSample	stores one output byte at the running index; 647 name
-class	abx					jagex5/sound/DevicePcmPlayer	
+class	abx					jagex3/sound/DevicePcmPlayer	
 field	abx	af	Ljavax/sound/sampled/SourceDataLine;			line	
 field	abx	ah	Z			lineClosed	true while the line is closed or unavailable
 field	abx	al	Z			soundMax	
@@ -1040,7 +1040,7 @@ method	acc	x	()Ldt;			getInputFormat	colour data type the filter needs for the c
 class	acd					jagex5/game/config/headbartype/HeadbarQueue	a headbar on an entity: its HeadbarType plus the time-ordered updates (leaks: HeadbarQueue, EventAdd, EventCurrent, ListEmpty)
 field	acd	b	Ltn;			events	
 field	acd	d	Lod;			headbarType	
-method	acd	e	(I)Z			jagex5/sound/MidiManager.load	
+method	acd	e	(I)Z			jagex3/midi2/MidiManager.load	
 local	acd	e	(I)Z	1	117	stream	
 local	acd	e	(I)Z	1	526	tmp1	
 method	acd	fg	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setLineDirection	static helper for if_/cc_setlinedirection: pops 0/1 into IfType.lineDirection and marks the component updated; scattered into class_60
@@ -1058,7 +1058,7 @@ class	acf					jagex5/dash3d/ClientObjNode
 field	acf	b	I			count	
 field	acf	r	I			count	
 method	acf	aeq	(Lrs;I)V			jagex5/game/script/ScriptRunner.worldmap_getmapname	CS2 command 558
-class	acg					jagex5/sound/Patch	
+class	acg					jagex3/midi2/Patch	
 field	acg	a	[B			pans	
 field	acg	b	I			volume	
 field	acg	fy	Llc;			Client.objConfigArchive	
@@ -1129,7 +1129,7 @@ field	ack	hb	Luz;			Client.varNpcTypeList	was skyboxTypeList (uz is not the skyb
 field	ack	ql	I			jagex5/game/scene/worldmap/WorldMap.dragStartCenterX	world map centre x captured when the drag starts (companion qz = centre z)
 method	ack	cl	(III)V			jagex5/game/scene/worldmap/WorldMap.setTargetTile	targetX = x - baseX, targetZ = z - baseZ (647 WorldMap.setTargetTile)
 method	ack	r	(B)V			unlinkParticle	
-method	ack	s	(ILlc;IIIZB)V			jagex5/sound/MidiManager.queue	stores archive, group, file, fadeInStep, loop and the fade-out step, resets pendingStream (647 MidiManager.queue)
+method	ack	s	(ILlc;IIIZB)V			jagex3/midi2/MidiManager.queue	stores archive, group, file, fadeInStep, loop and the fade-out step, resets pendingStream (647 MidiManager.queue)
 class	acl					jagex5/client/NanoTimer	
 field	acl	b	[J			measurements	
 field	acl	d	J			lastTime	
@@ -1162,7 +1162,7 @@ field	acn	d	I			cycle	was hitmarkId; headbar update keyed/ordered by cycle
 field	acn	p	I			cycleOffset	transition length in cycles; the update also lives for type.hold + cycleOffset
 field	acn	r	I			health	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 6)
 method	acn	r	(IIIII)V			set	(cycle, startHealth, health, cycleOffset); the (IIII)V siblings o p x a are uncalled clones
-class	aco					jagex5/sound/MidiFile	
+class	aco					jagex3/midi2/MidiFile	
 field	aco	b	Luw;			instruments	
 field	aco	r	[B			midi	
 method	aco	d	()V			clear	
@@ -1183,7 +1183,7 @@ local	aco	k	()V	12	222	value
 local	aco	k	()V	12	340	tmp12	
 local	aco	k	()V	13	351	instrument	
 local	aco	k	()V	14	366	mask	
-method	aco	n	(Llc;II)Laco;			jagex5/sound/MidiFile.load	
+method	aco	n	(Llc;II)Laco;			jagex3/midi2/MidiFile.load	
 param	aco	n	(Llc;II)Laco;	0		archive	
 param	aco	n	(Llc;II)Laco;	1		group	
 param	aco	n	(Llc;II)Laco;	2		file	
@@ -1253,7 +1253,7 @@ method	act	kx	(Lrs;I)V			jagex5/game/script/ScriptRunner.op2313	CS2 command 153
 class	acu					jagex5/social/clanchat/ClanSettingsDeltaEntry	was ClanChannelDeltaEntry (swapped with adl): ClanSettingsDelta (ge) queues these and applies them to a ClanSettings (acu.k takes Lgq;)
 field	acu	h	Lcy;			jagex5/dash3d/MinimapBuilder.minimapImage	scattered static: the world minimap image sprite built by the minimap scene drawer (adl.r) and drawn rotated by the minimap draw; 647 MinimapBuilder.minimapImage
 method	acu	k	(Lgq;I)V			apply	applies the change to the ClanSettings (647 apply); r/p/o are dead copies
-method	acu	l	(IIIIB)V			jagex5/sound/AreaSoundManager.update	per-frame update of area sounds: re-evaluates every loc, npc and player BgSound against the camera position (plane, x, z, elapsed); static scattered into acu, called at the end of the frame draw
+method	acu	l	(IIIIB)V			jagex5/game/audio/AreaSoundManager.update	per-frame update of area sounds: re-evaluates every loc, npc and player BgSound against the camera position (plane, x, z, elapsed); static scattered into acu, called at the end of the frame draw
 method	acu	lr	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setondrag	CS2 command 666
 method	acu	n	(Laen;I)V			decode	reads the entry from the packet (647 decode); d/b are dead copies
 class	acv					jagex5/ui/ObjSpriteRequest	
@@ -1301,7 +1301,7 @@ param	acy	n	(I)I	1		dummy
 method	acy	o	(FB)V			setLightIntensity	647 setLightIntensity
 method	acy	p	(B)F			getLightIntensity	647 getLightIntensity
 method	acy	r	(I)I			getLightColour	647 getLightColour
-class	acz					jagex5/sound/MidiNote	
+class	acz					jagex3/midi2/MidiNote	
 field	acz	a	I			group	
 field	acz	b	I			channel	
 field	acz	c	I			vibratoPhase	
@@ -1363,52 +1363,52 @@ param	ada	n	(II)V	2		dummy
 method	ada	p	(Laen;B)V			decode	647 decode
 method	ada	r	(Ljava/lang/String;B)I			getUserSlot	647 getUserSlot; case-insensitive display name lookup, -1 if absent
 method	ada	z	(I)V			doDeleteUser2	dead copy of doDeleteUser; was named doDeleteUser while the called b was unnamed
-class	adb					jagex5/sound/MixerController	
+class	adb					jagex3/sound/MixerController	
 field	adb	b	I			remaining	
 method	adb	k	(Laie;)I			update	
 param	adb	k	(Laie;)I	1		mixer	
 method	adb	n	()V			remove	
-class	adc					jagex5/sound/JagVorbis	
+class	adc					jagex3/sound/JagVorbis	
 field	adc	a	I			loopEnd	
-field	adc	af	[F			jagex5/sound/JagVorbis.m_B0	
+field	adc	af	[F			jagex3/sound/JagVorbis.m_B0	
 field	adc	ag	I			packetIndex	next packet to decode; 647 packetIndex
-field	adc	ah	[I			jagex5/sound/JagVorbis.m_bitrev1	
-field	adc	ai	[F			jagex5/sound/JagVorbis.m_A1	
+field	adc	ah	[I			jagex3/sound/JagVorbis.m_bitrev1	
+field	adc	ai	[F			jagex3/sound/JagVorbis.m_A1	
 field	adc	ak	I			lastDecodedCount	samples produced by the last decodePackets call
 field	adc	al	[F			pcm	decoded samples so far (sampleCount floats); 647 pcm
 field	adc	an	I			writeIndex	number of samples decoded; 647 writeIndex
-field	adc	ap	[F			jagex5/sound/JagVorbis.m_B1	
-field	adc	at	[F			jagex5/sound/JagVorbis.m_C0	
-field	adc	av	[F			jagex5/sound/JagVorbis.m_C1	
-field	adc	aw	[I			jagex5/sound/JagVorbis.m_bitrev0	
-field	adc	ax	[F			jagex5/sound/JagVorbis.m_A0	
+field	adc	ap	[F			jagex3/sound/JagVorbis.m_B1	
+field	adc	at	[F			jagex3/sound/JagVorbis.m_C0	
+field	adc	av	[F			jagex3/sound/JagVorbis.m_C1	
+field	adc	aw	[I			jagex3/sound/JagVorbis.m_bitrev0	
+field	adc	ax	[F			jagex3/sound/JagVorbis.m_A0	
 field	adc	b	[[B			packets	
-field	adc	c	Z			jagex5/sound/JagVorbis.m_gotHeaders	
-field	adc	e	[Lmq;			jagex5/sound/JagVorbis.m_floor	
-field	adc	f	[F			jagex5/sound/JagVorbis.block	
-field	adc	g	I			jagex5/sound/JagVorbis.m_blocksize1	
-field	adc	h	[Lmd;			jagex5/sound/JagVorbis.m_codebook	
-field	adc	i	[Z			jagex5/sound/JagVorbis.m_modeBlockflag	
+field	adc	c	Z			jagex3/sound/JagVorbis.m_gotHeaders	
+field	adc	e	[Lmq;			jagex3/sound/JagVorbis.m_floor	
+field	adc	f	[F			jagex3/sound/JagVorbis.block	
+field	adc	g	I			jagex3/sound/JagVorbis.m_blocksize1	
+field	adc	h	[Lmd;			jagex3/sound/JagVorbis.m_codebook	
+field	adc	i	[Z			jagex3/sound/JagVorbis.m_modeBlockflag	
 field	adc	j	Z			previousSilent	
-field	adc	l	I			jagex5/sound/JagVorbis.byteIndex	
-field	adc	m	[Lmm;			jagex5/sound/JagVorbis.m_mapping	
+field	adc	l	I			jagex3/sound/JagVorbis.byteIndex	
+field	adc	m	[Lmm;			jagex3/sound/JagVorbis.m_mapping	
 field	adc	o	I			loopStart	
 field	adc	p	I			sampleCount	
 field	adc	q	I			previousSize	
 field	adc	r	I			sampleRate	
-field	adc	s	[B			jagex5/sound/JagVorbis.data	
-field	adc	t	[I			jagex5/sound/JagVorbis.m_modeMapping	
-field	adc	u	I			jagex5/sound/JagVorbis.bitIndex	
-field	adc	v	I			jagex5/sound/JagVorbis.m_blocksize0	
+field	adc	s	[B			jagex3/sound/JagVorbis.data	
+field	adc	t	[I			jagex3/sound/JagVorbis.m_modeMapping	
+field	adc	u	I			jagex3/sound/JagVorbis.bitIndex	
+field	adc	v	I			jagex3/sound/JagVorbis.m_blocksize0	
 field	adc	w	[F			previous	
 field	adc	x	Z			pingPong	
 field	adc	y	I			previousTail	
-field	adc	z	[Lns;			jagex5/sound/JagVorbis.m_residue	
+field	adc	z	[Lns;			jagex3/sound/JagVorbis.m_residue	
 method	adc	<clinit>	()V			<clinit>	
-method	adc	a	(Llc;)Z			jagex5/sound/JagVorbis.getHeaders	
+method	adc	a	(Llc;)Z			jagex3/sound/JagVorbis.getHeaders	
 param	adc	a	(Llc;)Z	0		archive	
 local	adc	a	(Llc;)Z	1	15	setup	
-method	adc	b	(I)I			jagex5/sound/JagVorbis.readBits	
+method	adc	b	(I)I			jagex3/sound/JagVorbis.readBits	
 param	adc	b	(I)I	0		count	
 local	adc	b	(I)I	1	2	value	
 local	adc	b	(I)I	2	4	shift	
@@ -1416,13 +1416,13 @@ local	adc	b	(I)I	3	21	n
 local	adc	b	(I)I	3	80	tmp3	
 local	adc	b	(I)I	4	28	mask	
 method	adc	c	()Z			hasMoreToDecode	writeIndex < sampleCount - 1
-method	adc	d	()I			jagex5/sound/JagVorbis.readBit	
+method	adc	d	()I			jagex3/sound/JagVorbis.readBit	
 local	adc	d	()I	0	14	bit	
-method	adc	k	([BI)V			jagex5/sound/JagVorbis.setBitPos	
+method	adc	k	([BI)V			jagex3/sound/JagVorbis.setBitPos	
 param	adc	k	([BI)V	0		data	
 param	adc	k	([BI)V	1		index	
 method	adc	l	()Lalw;			toWave	registers in the partial-decode list and returns a Wave over pcm, or null while still too short
-method	adc	n	(I)F			jagex5/sound/JagVorbis.float32Unpack	
+method	adc	n	(I)F			jagex3/sound/JagVorbis.float32Unpack	
 param	adc	n	(I)F	0		value	
 local	adc	n	(I)F	1	6	mantissa	
 local	adc	n	(I)F	3	21	exponent	
@@ -1470,7 +1470,7 @@ local	adc	o	(I)[F	29	715	tmp35
 local	adc	o	(I)[F	29	877	j	
 local	adc	o	(I)[F	30	763	tmp36	
 local	adc	o	(I)[F	32	915	k	
-method	adc	p	([B)V			jagex5/sound/JagVorbis.processHeaders	
+method	adc	p	([B)V			jagex3/sound/JagVorbis.processHeaders	
 param	adc	p	([B)V	0		data	
 local	adc	p	([B)V	1	33	large	
 local	adc	p	([B)V	1	397	tmp2	
@@ -1499,14 +1499,14 @@ local	adc	r	([B)V	4	106	i
 local	adc	r	([B)V	5	115	length	
 local	adc	r	([B)V	6	123	part	
 local	adc	r	([B)V	6	150	bytes	
-method	adc	s	(Llc;I)Ladc;			jagex5/sound/JagVorbis.loadSound	
+method	adc	s	(Llc;I)Ladc;			jagex3/sound/JagVorbis.loadSound	
 param	adc	s	(Llc;I)Ladc;	0		archive	
 param	adc	s	(Llc;I)Ladc;	1		id	
 local	adc	s	(Llc;I)Ladc;	2	24	data	
 method	adc	t	()I			getWriteIndex	
 method	adc	u	(I)I			decodePackets	decodes packets until writeIndex reaches the sample; returns the number of samples added
 method	adc	w	()I			getSampleRate	
-method	adc	x	(Llc;II)Ladc;			jagex5/sound/JagVorbis.load	
+method	adc	x	(Llc;II)Ladc;			jagex3/sound/JagVorbis.load	
 param	adc	x	(Llc;II)Ladc;	0		archive	
 param	adc	x	(Llc;II)Ladc;	1		group	
 param	adc	x	(Llc;II)Ladc;	2		file	
@@ -1536,7 +1536,7 @@ method	ade	d	(B)Lkb;			toVector3	(x, y, z) as floats
 method	ade	id	(IIIIII)I			jagex5/dash3d/World3D.getInterpolatedHeight	647 World3D.getInterpolatedHeight (aq.a): fine height at (x,z), bumping the level when the tile is a bridge (flag 2); relocated by the obfuscator into ade
 method	ade	k	(IIIII)V			set	level, x, y, z
 method	ade	toString	()Ljava/lang/String;			toString	
-class	adf					jagex5/sound/PCMStream	
+class	adf					jagex3/sound/PCMStream	
 field	adf	b	Ladf;			nextStream	
 field	adf	o	Z			active	
 field	adf	p	Ladi;			sound	
@@ -1584,7 +1584,7 @@ method	adh	d	(III)Z			containsDisplay	647 SubArea.containsDisplay; s/l/x/u/o/a/p
 method	adh	k	(IIII)Z			containsSourcePlane	647 SubArea.containsSourcePlane
 method	adh	n	(III)Z			contains	647 SubArea.contains (source rectangle)
 method	adh	r	(II[II)V			sourceToDisplay	647 SubArea.sourceToDisplay
-class	adi					jagex5/sound/PCMStreamable	
+class	adi					jagex3/sound/PCMStreamable	
 field	adi	b	I			position	
 class	adj					jagex5/client/KeyboardEventNode	
 field	adj	l	I			code	
@@ -1636,8 +1636,8 @@ method	adm	n	()V			uploadBuffers	creates the index and vertex buffers and upload
 class	adn					jagex5/datastructure/LongNode	
 field	adn	b	J			value	
 method	adn	ahz	(Lrs;I)V			jagex5/game/script/ScriptRunner.cam_followcoord	CS2 command 630
-class	ado					jagex5/sound/BgSound	
-field	ado	a	Luw;			jagex5/sound/AreaSoundManager.players	
+class	ado					jagex5/game/audio/BgSound	
+field	ado	a	Luw;			jagex5/game/audio/AreaSoundManager.players	
 field	ado	aa	I			delay	ticks until the next random sound
 field	ado	af	Ladc;			loopVorbis	
 field	ado	ag	Ladc;			randomVorbis	
@@ -1660,8 +1660,8 @@ field	ado	i	Lahi;			npc
 field	ado	j	I			movement	
 field	ado	l	I			plane	
 field	ado	m	Ltr;			loc	
-field	ado	o	Ltx;			jagex5/sound/AreaSoundManager.npcs	
-field	ado	p	Ltx;			jagex5/sound/AreaSoundManager.locs	
+field	ado	o	Ltx;			jagex5/game/audio/AreaSoundManager.npcs	
+field	ado	p	Ltx;			jagex5/game/audio/AreaSoundManager.locs	
 field	ado	s	I			minDelay	
 field	ado	t	Laht;			player	
 field	ado	u	I			minX	
@@ -1678,8 +1678,8 @@ field	adp	p	I			x
 field	adp	r	I			screenY	
 field	adp	s	Z			hovered	
 field	adp	x	I			screenX	
-method	adp	u	(IIIIIB)Lno;			jagex5/sound/QueuedSoundEffect.queueSynth	static factory: queues a JagFX synth (type 1) effect unless the option is off or 50 are queued; sibling of queueVorbis
-class	adq					jagex5/sound/AudioBuffer	
+method	adp	u	(IIIIIB)Lno;			jagex5/game/audio/QueuedSoundEffect.queueSynth	static factory: queues a JagFX synth (type 1) effect unless the option is off or 50 are queued; sibling of queueVorbis
+class	adq					jagex3/sound/AudioBuffer	
 field	adq	b	[[S			samples	
 field	adq	r	D			time	
 method	adq	n	(S)J			getPoolKey	(channels << 32) | length: key of the buffer pool; 647 getPoolKey
@@ -1882,7 +1882,7 @@ method	aef	hl	(II)V			jagex5/dash3d/RoofModeStatics.allocateRoofArrays	allocates
 method	aef	n	(Laen;I)Lpe;			jagex5/input/keyboard/KeyBindingType.decode	verify: reconciled across workers
 class	aeg					jagex5/game/movement/DecorRouteDestination	RouteDestination (pg) for the non-wall, non-centrepiece loc shapes in walkToLoc (jl.iy); twin copy of aez (WallRouteDestination), same body (CollisionMap.canReachWall)
 field	aeg	aq	I			jagex5/client/WheelAwareMouseEvent.poolSize	static scattered into aeg: number of events in WheelAwareMouseEvent.pool (aji.o recycle, aji.av allocate)
-field	aeg	g	I			jagex5/sound/MidiManager.fadeInStep	
+field	aeg	g	I			jagex3/midi2/MidiManager.fadeInStep	
 field	aeg	p	I			rotation	same as WallRouteDestination.rotation (aez.p)
 field	aeg	r	Lty;			shape	same as WallRouteDestination.shape (aez.r)
 method	aeg	d	(II)Z			jagex5/game/config/loctype/LocShape.isWall	static scattered into aeg: shape id in WALL_STRAIGHT..WALL_SQUARE_CORNER or WALL_DIAGONAL
@@ -2090,7 +2090,7 @@ method	aen	u	(JII)V			p_x	647 p_x: low (size) bytes of a long, big-endian
 method	aen	w	(Ljava/lang/String;I)V			pjstr2	
 param	aen	w	(Ljava/lang/String;I)V	1		value	
 param	aen	w	(Ljava/lang/String;I)V	2		dummy	
-method	aen	x	(I)V			jagex5/sound/MidiManager.stopImmediate	647 stopImmediate: queueStopFile, clears pending stream and track archive
+method	aen	x	(I)V			jagex3/midi2/MidiManager.stopImmediate	647 stopImmediate: queueStopFile, clears pending stream and track archive
 method	aen	x	(IB)V			p4_alt1	little-endian int (647 p4_alt1)
 method	aen	y	([BIII)V			p_array_buffer	
 local	aen	y	([BIII)V	5	3	i	
@@ -2245,7 +2245,7 @@ field	aet	q	Laen;			writePacket
 field	aet	t	[I			groupIds	
 field	aet	w	Laen;			readPacket	
 field	aet	z	[[B			groupBuffers	
-method	aet	a	(Laht;I)V			jagex5/sound/AreaSoundManager.removePlayer	
+method	aet	a	(Laht;I)V			jagex5/game/audio/AreaSoundManager.removePlayer	
 param	aet	a	(Laht;I)V	0		player	
 method	aet	aq	()V			prefetchGroups2	was prefetchGroups (647 match): dead copy of az; renamed so the two overloads do not clash
 local	aet	aq	()V	1	11	i	
@@ -2280,7 +2280,7 @@ field	aeu	bz	Luw;			jagex5/game/scene/worldmap/WorldMap.hiddenElements
 method	aeu	<clinit>	()V			<clinit>	
 method	aeu	n	(I)[Ljh;			jagex5/client/ClientParameter.values	every ClientParameter, in the order Client.init reads the applet parameters
 class	aev					jagex5/game/clientoptions/options/AutoSetupClientOption	
-field	aev	g	Laie;			jagex5/sound/AudioEngine.effects	
+field	aev	g	Laie;			jagex5/game/audio/AudioEngine.effects	
 method	aev	b	(II)V			set	verify: reconciled across workers
 method	aev	g	(B)V			validate	
 method	aev	h	(B)I			getValue	returns the stored value (afa.e getValue)
@@ -2640,7 +2640,7 @@ field	ag	p	I			hintOffsetZ
 field	ag	r	I			hintOffsetX	scene x in fine units
 field	ag	s	I			blinkRate	npc/player arrows: 0 = always shown, else blinks with this rate
 field	ag	u	I			jagex5/client/HintArrow.modelFeatureFlags	was field1: passed as the feature flags when a Model is built; set (and modelCache cleared) by the setter in ClientOptions; 647 modelFeatureFlags
-field	ag	w	Laco;			jagex5/sound/MidiManager.track	
+field	ag	w	Laco;			jagex3/midi2/MidiManager.track	
 field	ag	x	I			range	read after height for position arrows (types 2..6)
 method	ag	<clinit>	()V			<clinit>	
 method	ag	abu	(Lrs;I)V			jagex5/game/script/ScriptRunner.chat_getfilter_public	CS2 command 426
@@ -3568,7 +3568,7 @@ method	ai	e	(IIIIIIII)V			Client.setPendingMusicFadeZone	static: sets Client.pen
 method	ai	l	(I)V			Client.loadVarcPreferences	
 method	ai	ms	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setonchattransmit	CS2 command 676
 method	ai	u	(Ljava/lang/CharSequence;I)J			jagex5/io/JavaText.hashStringLong	static scattered into ai: 31*h+c over chars as a long; 647 JavaText.hashStringLong
-class	aia					jagex5/sound/MidiMixer	
+class	aia					jagex3/midi2/MidiMixer	
 field	aia	a	Laic;			midi	
 field	aia	s	Laie;			mixer	
 field	aia	x	Ltx;			voices	
@@ -3596,7 +3596,7 @@ field	aib	r	B			memberRank
 method	aib	k	(B)V			Client.resetMinimapState	static scattered: minimapState = 0 and the destination flag x/z cleared; called from resetGameState
 method	aib	k	(Lada;B)V			apply	applies to the ClanChannel (adl.k family, t55 named acu.k apply)
 method	aib	n	(Laen;I)V			decode	same family name as ClanSettingsDeltaEntry.decode (acu.n)
-class	aic					jagex5/sound/MidiPlayer	
+class	aic					jagex3/midi2/MidiPlayer	
 field	aic	a	Luw;			patches	
 field	aic	aa	Laia;			patchStream	
 field	aic	ab	I			changeTick	constant 0 in 742
@@ -3708,7 +3708,7 @@ field	aid	r	Ljava/lang/String;			displayName
 method	aid	k	(Lgq;I)V			apply	override family acu.k
 method	aid	n	(Laen;I)V			decode	override family acu.n
 method	aid	wr	(Lrs;I)V			jagex5/game/script/ScriptRunner.clan_getchatminkick	CS2 command 334
-class	aie					jagex5/sound/Mixer	
+class	aie					jagex3/sound/Mixer	
 field	aie	a	Ltx;			streams	
 field	aie	l	I			untilListener	
 field	aie	s	I			processed	
@@ -3740,7 +3740,7 @@ param	aie	p	([III)V	3		count
 local	aie	p	([III)V	4	57	n	
 local	aie	p	([III)V	5	104	l	
 local	aie	p	([III)V	7	118	next	
-class	aif					jagex5/sound/LoopableSample	
+class	aif					jagex3/sound/LoopableSample	
 field	aif	a	Z			pingPong	
 field	aif	o	I			loopEnd	
 field	aif	p	I			loopStart	
@@ -3821,7 +3821,7 @@ field	aip	b	I			userIndex	g2: index into ClanChannel.users
 method	aip	k	(Lada;B)V			apply	ClanChannelDeltaEntry apply (acu family)
 method	aip	n	(Laen;I)V			decode	ClanChannelDeltaEntry decode (acu family)
 method	aip	vl	(Lrs;I)V			jagex5/game/script/ScriptRunner.friend_getworld	CS2 command 523
-class	aiq					jagex5/sound/WaveStream	
+class	aiq					jagex3/sound/WaveStream	
 field	aiq	a	I			position	WAS loops: it is the sample position <<8 (bounded by sample length << 8, advanced by step*frames); 647 position
 field	aiq	c	Z			pingPong	
 field	aiq	e	I			leftStep	
@@ -3882,7 +3882,7 @@ method	air	adh	(Lrs;I)V			jagex5/game/script/ScriptRunner.activechatphrase_sendc
 method	air	k	(Lgq;I)V			apply	ClanSettingsDeltaEntry.apply
 method	air	n	(Laen;I)V			decode	ClanSettingsDeltaEntry.decode
 method	air	u	(IILem;Lta;IIB)V			Client.drawMinimapPlayers	draws a minimap dot for every visible player, coloured by friend/ignore/team/override
-class	ais					jagex5/sound/PcmStreamQueue	
+class	ais					jagex3/sound/PcmStreamQueue	
 field	ais	a	I			field1	obfuscator junk field (unused constant)
 field	ais	e	Z			endOfStream	
 field	ais	g	I			rightGain	
@@ -3891,7 +3891,7 @@ field	ais	l	Ltx;			buffers
 field	ais	s	I			channels	
 field	ais	u	I			used	
 field	ais	v	I			position	
-field	ais	x	Llx;			jagex5/sound/PcmStreamQueue.pool	
+field	ais	x	Llx;			jagex3/sound/PcmStreamQueue.pool	
 field	ais	z	Z			paused	
 method	ais	<clinit>	()V			<clinit>	
 method	ais	aa	(I)I			count	
@@ -4441,26 +4441,26 @@ field	akn	u	[I			uniformLocations	glGetUniformLocation per program index, filled
 method	akn	n	(I)Z			resolveLocation	CgParameter family (aig.n)
 method	akn	p	(I)I			getLocation	CgParameter family (aig.p)
 method	akn	y	()I			getCurrentLocation	location in the effect's current program; GLXProgram.setFloat etc. call it; akx.y is the D3D twin (name it the same)
-class	ako					jagex5/sound/FloatWaveStream	WaveStream that plays a float-sample wave (alw, from JagVorbis); was Statics_pha. Byte-sample twin is akv (t66)
-field	ako	q	I			jagex5/sound/FloatWaveStream.field1	obfuscator junk static (unused)
-method	ako	da	(FI[F[IIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixMonoRampInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	db	(FI[F[IIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixStereoInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dc	([F[IIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixMonoForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dg	(FI[F[IIIIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixStereoRampInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+class	ako					jagex3/sound/FloatWaveStream	WaveStream that plays a float-sample wave (alw, from JagVorbis); was Statics_pha. Byte-sample twin is akv (t66)
+field	ako	q	I			jagex3/sound/FloatWaveStream.field1	obfuscator junk static (unused)
+method	ako	da	(FI[F[IIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixMonoRampInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	db	(FI[F[IIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixStereoInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dc	([F[IIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixMonoForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dg	(FI[F[IIIIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixStereoRampInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
 method	ako	dh	([IIIIF)I			mixBackward	mixes backward; mirror of mixForward
-method	ako	di	(F[F[IIIIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixStereoRampForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dj	([F[IIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixMonoRampForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dl	(F[F[IIIIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixStereoRampBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dm	(F[F[IIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixStereoBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dn	(FI[F[IIIIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixStereoRampInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	di	(F[F[IIIIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixStereoRampForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dj	([F[IIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixMonoRampForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dl	(F[F[IIIIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixStereoRampBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dm	(F[F[IIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixStereoBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dn	(FI[F[IIIIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixStereoRampInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
 method	ako	dp	([IIIIF)I			mixForward	mixes forward from the position up to the end bound; picks the static mixer for mono/stereo, ramping, interpolation
-method	ako	dq	(FI[F[IIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixMonoInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	ds	([F[IIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixMonoBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dt	(FI[F[IIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixMonoInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	du	(FI[F[IIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixMonoRampInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dv	(FI[F[IIIIIIIILako;IF)I			jagex5/sound/FloatWaveStream.mixStereoInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dw	(F[F[IIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixStereoForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
-method	ako	dx	([F[IIIIIIIILako;)I			jagex5/sound/FloatWaveStream.mixMonoRampBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dq	(FI[F[IIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixMonoInterpolatedForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	ds	([F[IIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixMonoBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dt	(FI[F[IIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixMonoInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	du	(FI[F[IIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixMonoRampInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dv	(FI[F[IIIIIIIILako;IF)I			jagex3/sound/FloatWaveStream.mixStereoInterpolatedBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dw	(F[F[IIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixStereoForward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
+method	ako	dx	([F[IIIIIIIILako;)I			jagex3/sound/FloatWaveStream.mixMonoRampBackward	static mixer loop; mono/stereo = output buffer layout (PCMPlayer.stereo), ramp = volume changes per sample, interpolated = step is not 256
 method	ako	p	([III)V			doMix	override of PCMStream.doMix
 class	akp					jagex5/dash3d/WallDecor	
 field	akp	m	S			offsetX	
@@ -4557,25 +4557,25 @@ method	aku	paint	(Ljava/awt/Graphics;)V			paint
 param	aku	paint	(Ljava/awt/Graphics;)V	1		graphics	
 method	aku	update	(Ljava/awt/Graphics;)V			update	
 param	aku	update	(Ljava/awt/Graphics;)V	1		graphics	
-class	akv					jagex5/sound/ByteWaveStream	was Statics_rg: a real WaveStream subclass mixing 8-bit Wave samples (counterpart ako mixes float samples); NXT WaveStream::DoMix* statics live here
-method	akv	da	(II[B[IIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixForwardsRampMono	NXT WaveStream::DoMixForwardsRampMono; static, stays in its own class
-method	akv	db	(II[B[IIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixForwardsStereo	NXT WaveStream::DoMixForwardsStereo; static, stays in its own class
-method	akv	dc	([B[IIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixForwards1To1Mono	NXT WaveStream::DoMixForwards1To1Mono; static, stays in its own class
-method	akv	dg	(II[B[IIIIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixForwardsRampStereo	NXT WaveStream::DoMixForwardsRampStereo; static, stays in its own class
+class	akv					jagex3/sound/ByteWaveStream	was Statics_rg: a real WaveStream subclass mixing 8-bit Wave samples (counterpart ako mixes float samples); NXT WaveStream::DoMix* statics live here
+method	akv	da	(II[B[IIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixForwardsRampMono	NXT WaveStream::DoMixForwardsRampMono; static, stays in its own class
+method	akv	db	(II[B[IIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixForwardsStereo	NXT WaveStream::DoMixForwardsStereo; static, stays in its own class
+method	akv	dc	([B[IIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixForwards1To1Mono	NXT WaveStream::DoMixForwards1To1Mono; static, stays in its own class
+method	akv	dg	(II[B[IIIIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixForwardsRampStereo	NXT WaveStream::DoMixForwardsRampStereo; static, stays in its own class
 method	akv	dh	([IIIII)I			mixBackwardSto	NXT WaveStream::MixBackwardSto: backward counterpart of dp
-method	akv	di	(I[B[IIIIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixForwards1To1RampStereo	NXT WaveStream::DoMixForwards1To1RampStereo; static, stays in its own class
-method	akv	dj	([B[IIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixForwards1To1RampMono	NXT WaveStream::DoMixForwards1To1RampMono; static, stays in its own class
-method	akv	dl	(I[B[IIIIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixBackwards1To1RampStereo	NXT WaveStream::DoMixBackwards1To1RampStereo; static, stays in its own class
-method	akv	dm	(I[B[IIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixBackwards1To1Stereo	NXT WaveStream::DoMixBackwards1To1Stereo; static, stays in its own class
-method	akv	dn	(II[B[IIIIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixBackwardsRampStereo	NXT WaveStream::DoMixBackwardsRampStereo; static, stays in its own class
+method	akv	di	(I[B[IIIIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixForwards1To1RampStereo	NXT WaveStream::DoMixForwards1To1RampStereo; static, stays in its own class
+method	akv	dj	([B[IIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixForwards1To1RampMono	NXT WaveStream::DoMixForwards1To1RampMono; static, stays in its own class
+method	akv	dl	(I[B[IIIIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixBackwards1To1RampStereo	NXT WaveStream::DoMixBackwards1To1RampStereo; static, stays in its own class
+method	akv	dm	(I[B[IIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixBackwards1To1Stereo	NXT WaveStream::DoMixBackwards1To1Stereo; static, stays in its own class
+method	akv	dn	(II[B[IIIIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixBackwardsRampStereo	NXT WaveStream::DoMixBackwardsRampStereo; static, stays in its own class
 method	akv	dp	([IIIII)I			mixForwardSto	NXT WaveStream::MixForwardSto: forward mix up to a limit, picks the DoMix* variant
-method	akv	dq	(II[B[IIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixForwardsMono	NXT WaveStream::DoMixForwardsMono; static, stays in its own class
-method	akv	ds	([B[IIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixBackwards1To1Mono	NXT WaveStream::DoMixBackwards1To1Mono; static, stays in its own class
-method	akv	dt	(II[B[IIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixBackwardsMono	NXT WaveStream::DoMixBackwardsMono; static, stays in its own class
-method	akv	du	(II[B[IIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixBackwardsRampMono	NXT WaveStream::DoMixBackwardsRampMono; static, stays in its own class
-method	akv	dv	(II[B[IIIIIIIILakv;II)I			jagex5/sound/ByteWaveStream.doMixBackwardsStereo	NXT WaveStream::DoMixBackwardsStereo; static, stays in its own class
-method	akv	dw	(I[B[IIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixForwards1To1Stereo	NXT WaveStream::DoMixForwards1To1Stereo; static, stays in its own class
-method	akv	dx	([B[IIIIIIIILakv;)I			jagex5/sound/ByteWaveStream.doMixBackwards1To1RampMono	NXT WaveStream::DoMixBackwards1To1RampMono; static, stays in its own class
+method	akv	dq	(II[B[IIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixForwardsMono	NXT WaveStream::DoMixForwardsMono; static, stays in its own class
+method	akv	ds	([B[IIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixBackwards1To1Mono	NXT WaveStream::DoMixBackwards1To1Mono; static, stays in its own class
+method	akv	dt	(II[B[IIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixBackwardsMono	NXT WaveStream::DoMixBackwardsMono; static, stays in its own class
+method	akv	du	(II[B[IIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixBackwardsRampMono	NXT WaveStream::DoMixBackwardsRampMono; static, stays in its own class
+method	akv	dv	(II[B[IIIIIIIILakv;II)I			jagex3/sound/ByteWaveStream.doMixBackwardsStereo	NXT WaveStream::DoMixBackwardsStereo; static, stays in its own class
+method	akv	dw	(I[B[IIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixForwards1To1Stereo	NXT WaveStream::DoMixForwards1To1Stereo; static, stays in its own class
+method	akv	dx	([B[IIIIIIIILakv;)I			jagex3/sound/ByteWaveStream.doMixBackwards1To1RampMono	NXT WaveStream::DoMixBackwards1To1RampMono; static, stays in its own class
 method	akv	p	([III)V			doMix	override of PCMStream.doMix
 class	akw					jaclib/peer/nn	unobfuscated in the jar
 class	akx					jagex5/toolkit/x/d3d9/D3DParameter	D3D implementation of CgParameter (aig); GL twin is akn. Keeps the vertex and pixel constant register of the parameter for each program
@@ -4656,7 +4656,7 @@ method	alc	n	(I)I			getSourceIndex	same name as ClientProj.n
 method	alc	o	(I)V			destroyParticles	647 name; pauses the particle system
 method	alc	p	(Lra;Lqa;Lka;I)V			updateParticles	647 name; same as ClientProj.p
 method	alc	r	(Lra;IIB)Lqa;			buildSpotModel	647 name
-class	ald					jagex5/sound/Wave	
+class	ald					jagex3/sound/Wave	
 field	ald	x	[B			samples	
 method	ald	k	(III)Laiq;			createStream	aif.k family
 method	ald	n	()I			getLength	verify: reconciled across workers
@@ -4798,7 +4798,7 @@ class	alu					jagex5/datastructure/HardReferenceNode
 field	alu	a	Ljava/lang/Object;			value	
 method	alu	k	(B)Z			isSoft	ReferenceNode.isSoft override (HardReferenceNode: false)
 method	alu	n	(I)Ljava/lang/Object;			get	ReferenceNode.get override: returns value
-class	alw					jagex5/sound/FloatWave	float-sample wave: sibling of Wave (ald, byte samples); played by FloatWaveStream (ako); was unnamed
+class	alw					jagex3/sound/FloatWave	float-sample wave: sibling of Wave (ald, byte samples); played by FloatWaveStream (ako); was unnamed
 field	alw	x	[F			samples	
 method	alw	k	(III)Laiq;			createStream	family with aif.k, ald.k: FloatWaveStream(this, rate, gain, pan); returns null for empty samples
 method	alw	n	()I			getLength	verify: reconciled across workers
@@ -4842,7 +4842,7 @@ local	an	fk	(I)V	7	132	y
 local	an	fk	(I)V	8	155	insets	
 local	an	fk	(I)V	8	176	graphics	
 method	an	mo	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setonmouserepeat	CS2 command 282
-method	an	p	(Lahi;I)V			jagex5/sound/AreaSoundManager.removeNpc	static: finds the npc's BgSound in AreaSoundManager.npcs, stops its loop stream and unlinks it
+method	an	p	(Lahi;I)V			jagex5/game/audio/AreaSoundManager.removeNpc	static: finds the npc's BgSound in AreaSoundManager.npcs, stops its loop stream and unlinks it
 class	ao					class_319	
 field	ao	a	I			jagex5/client/DeveloperConsole.historyIndex	how many '--> ' history entries up the user has stepped (up/down keys); 647 historyIndex
 field	ao	b	[Ljava/lang/String;			Client.consoleLines	client-ts name without an anchor: paired by lining bytecode up with the client-ts methods that use it (weight 5)
@@ -4938,14 +4938,14 @@ field	ar	d	I			b
 field	ar	k	I			a	
 field	ar	n	I			c	
 class	as					jagex5/client/Unused28	
-field	as	v	I			jagex5/sound/MidiManager.trackFileId	
+field	as	v	I			jagex3/midi2/MidiManager.trackFileId	
 method	as	n	(IIB)Lml;			jagex5/game/movement/CollisionMap.create	static scattered: new CollisionMap with the given size plus a border of 5 on each side and cleared flags
 method	as	r	(I[IB)Z			jagex5/ui/InterfaceList.loadInterface	static scattered: true once the interface group is loaded: decodes it with Interface.load on first use and remembers it
 class	at					jagex5/client/ReceivePlayerPositions	original home of the player info statics (routeSpeeds, lowResPlayers, m_apCache ...); its methods are all dead clones of ones that live elsewhere; was class_324
 field	at	a	I			jagex5/client/ReceivePlayerPositions.lowResCount	static; entries used in lowResIndices; 647 lowResCount
 field	at	b	[B			jagex5/client/ReceivePlayerPositions.routeSpeeds	
 field	at	d	[B			jagex5/client/ReceivePlayerPositions.activityFlags	static byte[2048]; bit 0 = was in the last high resolution list, bit 1 = handled this tick; 647 activityFlags
-field	at	e	Lmj;			jagex5/sound/AudioEngine.effectsPlayer	
+field	at	e	Lmj;			jagex5/game/audio/AudioEngine.effectsPlayer	
 field	at	k	I			field1	obfuscator junk field (call counter)
 field	at	l	I			Client.entityUpdateCount	
 field	at	n	I			field2	obfuscator junk field (call counter)
@@ -4968,7 +4968,7 @@ field	au	n	I			d
 class	av					jagex5/dash3d/ObjIconFactory	
 field	av	d	Ltx;			jagex5/ui/ObjSpriteRequest.queue	queue of ObjSpriteRequest drained by the obj sprite renderer; 647 ObjSpriteRequest.queue
 field	av	k	Ll;			jagex5/ui/ObjSpriteRequest.font	font made on the shared obj sprite toolkit; 647 ObjSpriteRequest statics
-field	av	l	Llc;			jagex5/sound/MidiManager.trackArchive	
+field	av	l	Llc;			jagex3/midi2/MidiManager.trackArchive	
 field	av	n	Lra;			jagex5/ui/ObjSpriteRequest.toolkit	small toolkit created lazily to render queued obj sprites
 method	av	<clinit>	()V			<clinit>	
 method	av	acl	(Lrs;I)V			jagex5/game/script/ScriptRunner.chat_setfilter	CS2 command 868
@@ -4995,7 +4995,7 @@ field	aw	r	I			jagex5/game/load/AwtLoadingScreen.minWidth	RENAMED (was minHeight
 field	aw	u	Ldv;			jagex5/game/load/AwtLoadingScreen.edge	edge sprite of the AWT message box, rotated 90 degrees for each side (647 edge)
 method	aw	apx	(Lrs;I)V			jagex5/game/script/ScriptRunner.op7201	CS2 command 296
 method	aw	ce	(Lrs;I)V			jagex5/game/script/ScriptRunner.op731	CS2 command 731
-method	aw	d	(B)V			jagex5/sound/AudioEngine.restartPlayers	static: shutdownPlayers then creates the music (22050 Hz, stereo from the water detail option) and effects (2048) PCMPlayers; called by detail_stereo
+method	aw	d	(B)V			jagex5/game/audio/AudioEngine.restartPlayers	static: shutdownPlayers then creates the music (22050 Hz, stereo from the water detail option) and effects (2048) PCMPlayers; called by detail_stereo
 method	aw	n	(Lakr;I)Loi;			jagex5/dash3d/AnimableNode.obtain	static: takes an AnimableNode from the free list (nm.b / oi.d), else new; sets entity; 647 AnimableNode.obtain
 method	aw	q	(Lrs;I)V			jagex5/game/script/ScriptRunner.PushConstantString	CS2 command 680
 method	aw	wu	(Lrs;B)V			jagex5/game/script/ScriptRunner.clan_isself	CS2 command 100
@@ -5235,7 +5235,7 @@ field	br	u	J			Client.loadingProgressStart
 method	br	akf	(Lrs;B)V			jagex5/game/script/ScriptRunner.detail_musicvol	CS2 command 913
 method	br	az	(Lrs;I)V			jagex5/game/script/ScriptRunner.PopIntDiscard	CS2 command 922
 method	br	b	(II)V			jagex5/ui/DelayedStateChange.onVarC	DelayedStateChange.find(1, varc).scheduleDelayed(); 647 onVarC
-method	br	b	(Llc;IIIZJ)V			jagex5/sound/MidiManager.queueSilent	queues a track from Js5 group/file with fade-in, loop and seek position, starting at volume 0 (calls queueWithOffset)
+method	br	b	(Llc;IIIZJ)V			jagex3/midi2/MidiManager.queueSilent	queues a track from Js5 group/file with fade-in, loop and seek position, starting at volume 0 (calls queueWithOffset)
 method	br	d	()V			release	verify: reconciled across workers
 method	br	k	()I			getBufferHeight	dp family, see n; a/p clones are dead
 method	br	k	(IB)[[[B			jagex5/game/scene/worldmap/WorldMap.buildTileShapeMasks	
@@ -5713,7 +5713,7 @@ field	client	kl	F			jagex5/client/OrbitCamera.pitchVelocity
 field	client	km	I			jagex5/client/OrbitCamera.driftZoomStep	
 field	client	kp	I			jagex5/client/OrbitCamera.driftYaw	
 field	client	kq	Z			jagex5/client/OrbitCamera.pitchKey	
-field	client	kr	I			jagex5/sound/AreaSoundManager.elapsed	
+field	client	kr	I			jagex5/game/audio/AreaSoundManager.elapsed	
 field	client	ks	F			jagex5/client/OrbitCamera.yawVelocity	
 field	client	ku	I			jagex5/client/OrbitCamera.minimapTicks	
 field	client	kx	I			jagex5/client/OrbitCamera.targetX	
@@ -6096,7 +6096,7 @@ method	cu	k	(B)I			getColour
 method	cu	kw	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_setmouseovercursor	CS2 command 956
 method	cu	n	(B)Ljava/lang/String;			getText	
 method	cu	r	(I)I			getCyclesRemaining	
-method	cu	r	(Llc;IIIZJII)V			jagex5/sound/MidiManager.queueWithOffset	647 MidiManager.queueWithOffset (ll.a ZLwm;IIJII): stores archive, group, file, fadeInStep, loop, seekPosition and targetVolume, clears pendingStream
+method	cu	r	(Llc;IIIZJII)V			jagex3/midi2/MidiManager.queueWithOffset	647 MidiManager.queueWithOffset (ll.a ZLwm;IIJII): stores archive, group, file, fadeInStep, loop, seekPosition and targetVolume, clears pendingStream
 method	cu	r	(Lrs;I)V			jagex5/game/script/ScriptRunner.op424	CS2 command 424
 method	cu	xt	(Lrs;B)V			jagex5/game/script/ScriptRunner.friend_getslotfromname	CS2 command 404
 class	cv					jagex5/client/PlayerVarCache	per-player varp cache (hash table id -> value) read by cs2 PushVarPlayer/PushVarPlayerBit; filled from player update mask 0x80000; sibling of class cc (npc vars)
@@ -6129,7 +6129,7 @@ method	cx	li	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setonmouseover	CS2 co
 method	cx	n	(B)Z			jagex5/io/Login.startGameLogin	static scattered into cx: starts the login on the game connection (serverType 2, Client.loginStream) using the saved credentials or session key; sibling of startLogin (aap.k) which uses the lobby stream
 method	cx	n	(II)Laed;			jagex5/io/GameWorld.getByID	static scattered into cx: world with this id from WorldList.worlds when the list is loaded and the id is in minId..maxId; 647 uja.a GameWorld.getByID
 method	cx	sg	(Lrs;B)V			jagex5/game/script/ScriptRunner.op1028	CS2 command 1028
-method	cx	z	(Ler;IB)V			jagex5/sound/MidiManager.startTrack	static scattered into cx: stops the current midi stream, opens a new one for the track, queues its file and sets the global volume; called by MidiManager.playTrack (fq.t)
+method	cx	z	(Ler;IB)V			jagex3/midi2/MidiManager.startTrack	static scattered into cx: stops the current midi stream, opens a new one for the track, queues its file and sets the global volume; called by MidiManager.playTrack (fq.t)
 class	cy					jagex5/dash3d/Sprite	
 method	cy	ab	(FFFFFFILta;II)V			drawAffineMasked	
 method	cy	af	(IIIIIII)V			drawTiledTinted	
@@ -6288,7 +6288,7 @@ field	dg	o	[I			controlZ	bezier control point z
 field	dg	p	[I			controlY	bezier control point y
 field	dg	r	[I			controlX	bezier control point x
 method	dg	ail	(Lrs;B)V			jagex5/game/script/ScriptRunner.op80	CS2 command 80
-method	dg	c	(IIII)V			jagex5/sound/MidiManager.playJingle	scales the volume by the music option and starts the jingle (sound_jingle)
+method	dg	c	(IIII)V			jagex3/midi2/MidiManager.playJingle	scales the volume by the music option and starts the jingle (sound_jingle)
 method	dg	f	(B)V			Client.handleConnectionLost	when the connection drops: in-game states 7/11 go to state 3 without a lobby stream else 15; states 3,4,18 go back to 6 (login screen)
 method	dg	hw	(I)V			jagex5/dash3d/RoofModeStatics.updateRoofRemoval	remove-roofs mode 2: clears the roof marks, then hides the roof above the camera or along the line to the player (flag 4)
 method	dg	n	(II)V			installPath	writes 2 matrix rows per point (position+roll, control+roll) into Client.paths[index]
@@ -6322,7 +6322,7 @@ method	dj	mn	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setondragcomplete	CS2
 method	dj	n	(II)Ldj;			withFace	
 param	dj	n	(II)Ldj;	1		face	
 param	dj	n	(II)Ldj;	2		dummy	
-method	dj	v	(I)Z			jagex5/sound/MidiManager.isPlaying	true when no fade is pending or the midi stream reports a file playing; 647 MidiManager.isPlaying
+method	dj	v	(I)Z			jagex3/midi2/MidiManager.isPlaying	true when no fade is pending or the midi stream reports a file playing; 647 MidiManager.isPlaying
 class	dk					jagex5/dash3d/ModelUnlit	named from the client-ts class that holds its instance members
 field	dk	a	[S			pointPartMask	
 field	dk	af	[I			textureTransV	
@@ -6394,7 +6394,7 @@ field	dl	tc	I			jagex5/client/CinematicCamera.lookStep	sh.gw P3, the step compan
 field	dl	x	I			Client.cutsceneViewportWidth	header opcode 0 first short; guess width (aspect denominator)
 field	dl	z	I			Client.cutsceneLoadedId	id of the cutscene loaded from the cutscenes archive (-1 none); set by the load-cutscene routine, cleared by the reset
 method	dl	<clinit>	()V			<clinit>	
-method	dl	a	(I)V			jagex5/sound/QueuedSoundEffect.clearQueue	new empty 50-slot queued sound effect array, count 0
+method	dl	a	(I)V			jagex5/game/audio/QueuedSoundEffect.clearQueue	new empty 50-slot queued sound effect array, count 0
 method	dl	a	(IIB)V			jagex5/ui/Minimenu.runDeferred	runs the minimenu action (1) or opens the menu (2) deferred while a component drag was active; 647 Minimenu.deferred
 method	dl	ahc	(Lrs;B)V			jagex5/game/script/ScriptRunner.op893	CS2 command 893
 method	dl	aij	(Lrs;I)V			jagex5/game/script/ScriptRunner.op638	CS2 command 638
@@ -6618,7 +6618,7 @@ method	eb	ef	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setmodelangle	CS2 com
 method	eb	hb	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setobject	CS2 command 603
 method	eb	k	(Lra;IILem;II)V			Client.drawHuePicker	static scattered: draws the saturation x lightness field of one hue (HSL palette) inside a colour-picker component; 647 Client.drawHuePicker
 method	eb	n	([BI)V			decode	
-class	ec					jagex5/sound/MusicStartCallback	callback run when a queued music track takes over (MidiManager.load, or at once with no fade-out); only implementor aau (t92); was class_416
+class	ec					jagex3/midi2/MusicStartCallback	callback run when a queued music track takes over (MidiManager.load, or at once with no fade-out); only implementor aau (t92); was class_416
 field	ec	t	Llc;			jagex5/game/config/iftype/IfType.m_pInterfaces	static: interface definitions Js5, set in StartupStage with m_pSprites; no initialiser
 method	ec	aea	(Lrs;I)V			jagex5/game/script/ScriptRunner.op5233	CS2 command 746
 method	ec	ep	(Lem;Leo;Lrs;B)V			jagex5/game/script/ScriptRunner.setTextAntiMacro	shared body of cc_/if_settextantimacro: pops 0/1 into IfType.textAntiMacro, marks updated, queues DelayedStateChange 22
@@ -6637,18 +6637,18 @@ method	ed	n	(Llc;B)V			jagex5/toolkit/FontCache.initFontGroupIds	looks up the p1
 method	ed	n	(Lux;B)[Luo;			jagex5/client/DisplayMode.queryModes	static: reads the fullscreen display modes (width, height, depth, refresh) of a FullscreenDisplay into DisplayMode objects; DisplayMode.getAvailable filters and caches it
 method	ed	p	(II)Z			jagex5/client/MouseEvent.isButtonType	true for mouse event types 0, 1 and 2 (button press/release kinds); -1 is a move
 class	ee					class_418	
-field	ee	a	I			jagex5/sound/MidiManager.field1	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
-field	ee	b	Laic;			jagex5/sound/MidiManager.stream	
-field	ee	d	Llc;			jagex5/sound/MidiManager.m_pJagFX	
-field	ee	e	I			jagex5/sound/MidiManager.targetVolume	
-field	ee	k	Llc;			jagex5/sound/MidiManager.m_pVorbis	
-field	ee	n	Llc;			jagex5/sound/MidiManager.m_pPatches	
-field	ee	o	I			jagex5/sound/MidiManager.field4	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
-field	ee	p	I			jagex5/sound/MidiManager.field2	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
-field	ee	q	Lms;			jagex5/sound/MidiManager.cache	
-field	ee	r	Lmj;			jagex5/sound/MidiManager.musicChannel	
-field	ee	s	I			jagex5/sound/MidiManager.status	RENAMED (was field8, a 647 junk name): music load state: 0 idle, 1 fading out the old track, 2 loading, 3 fading in; read by Client.ox.h, MidiManager.load, setChannelVolume, ClientOptions
-field	ee	x	I			jagex5/sound/MidiManager.field3	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
+field	ee	a	I			jagex3/midi2/MidiManager.field1	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
+field	ee	b	Laic;			jagex3/midi2/MidiManager.stream	
+field	ee	d	Llc;			jagex3/midi2/MidiManager.m_pJagFX	
+field	ee	e	I			jagex3/midi2/MidiManager.targetVolume	
+field	ee	k	Llc;			jagex3/midi2/MidiManager.m_pVorbis	
+field	ee	n	Llc;			jagex3/midi2/MidiManager.m_pPatches	
+field	ee	o	I			jagex3/midi2/MidiManager.field4	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
+field	ee	p	I			jagex3/midi2/MidiManager.field2	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
+field	ee	q	Lms;			jagex3/midi2/MidiManager.cache	
+field	ee	r	Lmj;			jagex3/midi2/MidiManager.musicChannel	
+field	ee	s	I			jagex3/midi2/MidiManager.status	RENAMED (was field8, a 647 junk name): music load state: 0 idle, 1 fading out the old track, 2 loading, 3 fading in; read by Client.ox.h, MidiManager.load, setChannelVolume, ClientOptions
+field	ee	x	I			jagex3/midi2/MidiManager.field3	obfuscator junk field (opaque predicate / dummy arithmetic); never read or written
 method	ee	<clinit>	()V			<clinit>	status = 0
 method	ee	ago	(Lrs;I)V			jagex5/game/script/ScriptRunner.op159	CS2 command 159
 method	ee	aky	(Lrs;I)V			jagex5/game/script/ScriptRunner.detail_fog_on	CS2 command 976
@@ -6883,7 +6883,7 @@ method	ej	t	(IILip;)V			setTextureAtLocation
 method	ej	u	(Laig;Lko;)V			setMatrix4x4	
 method	ej	v	(Laig;ILip;)V			setTexture	
 method	ej	z	(ILko;)V			setMatrix3x3AtLocation	
-class	ek					jagex5/sound/EnvelopeSet	
+class	ek					jagex3/midi2/EnvelopeSet	
 field	ek	a	I			vibratoRate	
 field	ek	b	I			volumeKeyScale	
 field	ek	d	I			decay	
@@ -7226,7 +7226,7 @@ class	eq					jagex5/toolkit/x/CgProgramDefine	one #define of a CgProgramEntry: n
 field	eq	k	Ljava/lang/String;			value	
 field	eq	m	Ljava/lang/String;			jagex5/io/Login.savedPassword	static: password saved when startup restarts (StaticGroup_15.ag), restored by class_386.a; sibling lk.z savedUsername
 field	eq	n	Ljava/lang/String;			name	
-method	eq	ai	(IB)V			jagex5/sound/MidiManager.preloadTrack	server music preload packet: sends ClientProt SOUND_SONGEND(-1) and starts loading the track id into the pending MusicTrack (er)
+method	eq	ai	(IB)V			jagex3/midi2/MidiManager.preloadTrack	server music preload packet: sends ClientProt SOUND_SONGEND(-1) and starts loading the track id into the pending MusicTrack (er)
 method	eq	b	(Ladx;Ladx;I)V			jagex5/datastructure/LRUHashCache.insertAfter	
 param	eq	b	(Ladx;Ladx;I)V	0		node	
 param	eq	b	(Ladx;Ladx;I)V	1		position	
@@ -7235,7 +7235,7 @@ method	eq	k	(S)Lwn;			jagex5/js5/LoadableType.getNativeLibraryManager	static: th
 method	eq	n	(Lez;I)V			decode	reads name then value
 method	eq	qr	(Lrs;B)V			jagex5/game/script/ScriptRunner.op759	CS2 command 759
 method	eq	qu	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_getinvcount	CS2 command 881
-class	er					jagex5/sound/MusicTrackLoader	loads a music track (MidiFile + wave cache + patches) across frames before it is handed to MidiManager; created by the music packet and by the jingle preload
+class	er					jagex3/midi2/MusicTrackLoader	loads a music track (MidiFile + wave cache + patches) across frames before it is handed to MidiManager; created by the music packet and by the jingle preload
 field	er	a	Lms;			waveCache	
 field	er	b	Llc;			archive	
 field	er	o	Laic;			player	MidiPlayer the track is queued on
@@ -7269,7 +7269,7 @@ method	et	by	(II)Z			jagex5/ui/MiniMenuEntryNode.isPlayerAction	static: action i
 method	et	gg	(Lrs;S)V			jagex5/game/script/ScriptRunner.op524	CS2 command 524
 method	et	n	(II)Ljava/lang/String;			jagex5/io/JavaText.formatImgTag	static: '<img=N>' chat icon tag
 method	et	n	(Lez;B)V			decode	
-class	eu					jagex5/sound/MidiParser	
+class	eu					jagex3/midi2/MidiParser	
 field	eu	b	[I			positions	
 field	eu	d	[I			starts	
 field	eu	k	I			division	
@@ -7277,7 +7277,7 @@ field	eu	n	Laen;			packet
 field	eu	o	I			tempo	
 field	eu	p	[I			statuses	
 field	eu	r	[I			ticks	
-field	eu	s	[B			jagex5/sound/MidiParser.m_msgLen	
+field	eu	s	[B			jagex3/midi2/MidiParser.m_msgLen	
 field	eu	x	J			time	
 method	eu	<clinit>	()V			<clinit>	
 method	eu	a	(I)V			processDeltaTime	
@@ -7555,7 +7555,7 @@ field	fd	k	Lfd;			jagex5/game/camera/ControlMode.CLIENT	id 1; set by Client on i
 field	fd	n	Lfd;			jagex5/game/camera/ControlMode.SERVER	id 0; default for the owner fw.n camera
 field	fd	u	[[S			jagex5/game/player/PlayerModel.bodyColourSources	static: source colours of the 10 body colour slots (recolour sources paired with bodyColourDestinations); read by ObjType.getModel for player worn items; 647 wh.n
 method	fd	ado	(Lrs;I)V			jagex5/game/script/ScriptRunner.op5065	CS2 command 491
-method	fd	g	(IIIIZII)Lno;			jagex5/sound/QueuedSoundEffect.queueVorbis	static factory: queues a vorbis (type 2) or, when the flag is set, speech (type 3) QueuedSoundEffect unless the option is off or 50 are queued; lg.h is the variant with an offset
+method	fd	g	(IIIIZII)Lno;			jagex5/game/audio/QueuedSoundEffect.queueVorbis	static factory: queues a vorbis (type 2) or, when the flag is set, speech (type 3) QueuedSoundEffect unless the option is off or 50 are queued; lg.h is the variant with an offset
 method	fd	ps	(Lrs;I)V			jagex5/game/script/ScriptRunner.op1506	CS2 command 429
 method	fd	st	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_getinvcount	CS2 command 625
 method	fd	tz	(Lrs;I)V			jagex5/game/script/ScriptRunner.coordx	CS2 command 628
@@ -7577,7 +7577,7 @@ local	fe	k	(CI)Z	3	93	i
 method	fe	km	(Lem;I)Lem;			jagex5/game/config/iftype/IfType.getDraggable	static scattered into fe: Client.serverDraggable override if set, else the component's own draggable
 method	fe	zk	(Lrs;I)V			jagex5/game/script/ScriptRunner.multiply	CS2 command 725
 class	ff					jagex5/game/config/skyboxtype/SkyboxSphereTypeList	config group 30 list of fr (SkyboxSphereType); was QuestTypeList (wrong: the real one is qv, config group 35)
-field	ff	h	I			jagex5/sound/MidiManager.fadeOutStep	scattered static: volume step per tick of the music fade-out, set with fadeInStep
+field	ff	h	I			jagex3/midi2/MidiManager.fadeOutStep	scattered static: volume step per tick of the music fade-out, set with fadeInStep
 field	ff	k	Lpt;			sphereCache	647 fl.sphereCache
 field	ff	n	Llc;			configJs5	
 method	ff	ain	(Lrs;I)V			jagex5/game/script/ScriptRunner.op465	CS2 command 465
@@ -7807,9 +7807,9 @@ method	fq	<clinit>	()V			<clinit>
 method	fq	aoz	(Lrs;I)V			jagex5/game/script/ScriptRunner.op6802	CS2 command 11
 method	fq	as	(Lra;IIIIIIB)V			jagex5/ui/Minimenu.drawMenuFrame	fills the panel, the 16px title bar and outlines the body; unsure of exact name
 method	fq	k	(II)V			jagex5/toolkit/Model.setModelBuildFlags	stores the flags used when building cached spot models and empties that cache (same pattern as PlayerModel.setModelBuildFlags, IfType.setInterfaceModelFlags)
-method	fq	k	(Ladc;I)V			jagex5/sound/JagVorbis.registerForDecoding	adds the JagVorbis to the list of streams decoded a little each tick (Client loop calls M_n_6 over the list)
+method	fq	k	(Ladc;I)V			jagex3/sound/JagVorbis.registerForDecoding	adds the JagVorbis to the list of streams decoded a little each tick (Client loop calls M_n_6 over the list)
 method	fq	n	(Ljava/lang/CharSequence;I)J			jagex5/io/JavaText.encodeBase37	647 JavaText.encodeBase37: base-37 packed name
-method	fq	t	(Ler;IB)V			jagex5/sound/MidiManager.playTrack	scales volume by the music option, null stops the track, else starts it
+method	fq	t	(Ler;IB)V			jagex3/midi2/MidiManager.playTrack	scales volume by the music option, null stops the track, else starts it
 method	fq	uy	(Lrs;B)V			jagex5/game/script/ScriptRunner.map_lang	CS2 command 444
 class	fr					jagex5/game/config/skyboxtype/SkyboxSphereType	skybox sphere config (647 ke): decoded into toolkit.SkyboxSphere by the skybox list oq. pi (draft SkyboxSphereType) is really the player VarBitType, see notes
 field	fr	a	I			typeTextureId	opcode 5 (g1)
@@ -7997,7 +7997,7 @@ method	gc	aht	(Lrs;I)V			jagex5/game/script/ScriptRunner.op910	CS2 command 910
 method	gc	akg	(Lrs;I)V			jagex5/game/script/ScriptRunner.detail_stereo	CS2 command 970
 method	gc	k	(I)Lgd;			getNewsFetcher	
 param	gc	k	(I)Lgd;	1		dummy	
-method	gc	l	(II)V			jagex5/sound/MidiManager.resetTrackState	static scattered: clears the current track (archive, group, file, pending stream, fade step, loop) and stores the argument in the music state; callers reset music when switching
+method	gc	l	(II)V			jagex3/midi2/MidiManager.resetTrackState	static scattered: clears the current track (archive, group, file, pending stream, fade step, loop) and stores the argument in the music state; callers reset music when switching
 method	gc	ly	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setontimer	CS2 command 619
 method	gc	n	(Lik;I)Lgm;			create	builds the LoadingScreenElement for a config by its type (647 create)
 method	gc	om	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setOnClanSettingsTransmit	static scattered: shared body of if_/cc_setonclansettingstransmit: pops the hook into IfType.onClanSettingsTransmit and sets has_hooks
@@ -8077,7 +8077,7 @@ field	gj	k	Llc;			modelsJs5
 field	gj	n	Llc;			configJs5	647 configJs5; ctor third arg, read by list for the idk config group
 method	gj	b	(B)V			cacheRemoveSoftReferences	647 cacheRemoveSoftReferences
 method	gj	d	(IB)V			cacheClean	647 cacheClean
-method	gj	f	(III)V			jagex5/sound/MidiManager.setChannelVolume2	obfuscator wrapper: calls MidiManager.setChannelVolume(a, b, 21); called by the packet reader's midi channel volume handler
+method	gj	f	(III)V			jagex3/midi2/MidiManager.setChannelVolume2	obfuscator wrapper: calls MidiManager.setChannelVolume(a, b, 21); called by the packet reader's midi channel volume handler
 method	gj	ij	(Ljava/lang/String;I)V			Client.opPlayerTByName	use-item-on-player by name (CS2 op 3113, targetMode): finds the player in the last-seen list by nameUnfiltered, sends OPPLAYERT, walks to them, else prints UNABLE_TO_FIND; 647 Client.opPlayerByName is the non-T twin
 method	gj	jl	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setOpBase	shared body of if_setopbase (tg.jr) and cc_setopbase (qf.jg): pops the string into IfType.opBaseValue
 method	gj	k	(I)V			cacheReset	647 cacheReset
@@ -8124,7 +8124,7 @@ method	gk	y	(II)Z			jagex5/toolkit/ModelFunctionMask.shouldRetainVertexY
 method	gk	z	(II)Z			jagex5/toolkit/ModelFunctionMask.hasFlag2048Fifth	
 class	gl					jagex5/game/load/LoadingScreenTextElement	
 field	gl	b	Ll;			font	
-field	gl	c	Laic;			jagex5/sound/MidiManager.pendingStream	
+field	gl	c	Laic;			jagex3/midi2/MidiManager.pendingStream	
 field	gl	d	Llc;			fontMetrics	
 field	gl	k	Llc;			loadingSprites	
 field	gl	n	Lic;			config	
@@ -8325,7 +8325,7 @@ method	gv	x	(Ll;Ljava/lang/String;IIII)I			drawString	draws one paragraph inside
 class	gw					jagex5/game/load/ProgressBarElement	
 field	gw	b	Ll;			font	
 field	gw	d	Liy;			config	
-field	gw	i	Z			jagex5/sound/MidiManager.loop	
+field	gw	i	Z			jagex3/midi2/MidiManager.loop	
 field	gw	k	Llc;			fontMetrics	
 field	gw	n	Llc;			loadingSprites	
 field	gw	p	J			lastChange	
@@ -8849,7 +8849,7 @@ local	id	n	(B)I	1	645	baseline
 local	id	n	(B)I	1	757	tmp1	
 local	id	n	(B)I	1	939	tmp1	
 local	id	n	(B)I	2	759	tmp2	
-method	id	r	(IIILtr;B)V			jagex5/sound/AreaSoundManager.removeLoc	static scattered into id: stops and unlinks the BgSound registered in AreaSoundManager.locs for this loc; 647 ew.a AreaSoundManager.removeLoc
+method	id	r	(IIILtr;B)V			jagex5/game/audio/AreaSoundManager.removeLoc	static scattered into id: stops and unlinks the BgSound registered in AreaSoundManager.locs for this loc; 647 ew.a AreaSoundManager.removeLoc
 class	ie					jagex5/datastructure/IndexedPriorityQueueIterator	fail-fast Iterator over the heap array of IndexedPriorityQueue (akl); remove unsupported
 field	ie	bm	Ljava/lang/String;			jagex5/util/Signlink.osArch	
 field	ie	d	I			expectedModCount	IndexedPriorityQueue.modCount at creation
@@ -8859,7 +8859,7 @@ method	ie	ahv	(Lrs;I)V			jagex5/game/script/ScriptRunner.op279	CS2 command 279
 method	ie	dx	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_set2dangle	CS2 command 370
 method	ie	n	(I)I			jagex5/game/ChatHistory.allocateUid	
 param	ie	n	(I)I	0		dummy	
-method	ie	u	(ILlc;IIIZLec;I)V			jagex5/sound/MidiManager.queueTrackWithCallback	fade out the playing track over P0 ticks, then play archive/group/file with a completion callback; P0<=0 starts it at once
+method	ie	u	(ILlc;IIIZLec;I)V			jagex3/midi2/MidiManager.queueTrackWithCallback	fade out the playing track over P0 ticks, then play archive/group/file with a completion callback; P0<=0 starts it at once
 class	if					jagex5/game/load/VerticalAlignment	
 field	if	d	Lif;			jagex5/game/load/VerticalAlignment.BOTTOM	
 field	if	k	Lif;			jagex5/game/load/VerticalAlignment.CENTER	
@@ -10553,7 +10553,7 @@ method	jc	aok	(Lrs;I)V			jagex5/game/script/ScriptRunner.userdetail_lobby_gracee
 method	jc	apn	(Lrs;I)V			jagex5/game/script/ScriptRunner.op791	CS2 command 791
 method	jc	hu	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.ccIfSetClickmask	NXT InterfaceComponents::cc_if_setclickmask(Component, Interface, ScriptState): sets IfType.clickMask for cc_/if_setclickmask
 method	jc	p	(Lrs;B)V			jagex5/game/script/ScriptRunner.op888	CS2 command 888
-method	jc	r	(I)V			jagex5/sound/AudioEngine.shutdownPlayers	closes musicPlayer and effectsPlayer; 647 AudioEngine.shutdownPlayers
+method	jc	r	(I)V			jagex5/game/audio/AudioEngine.shutdownPlayers	closes musicPlayer and effectsPlayer; 647 AudioEngine.shutdownPlayers
 class	jd					jagex5/game/config/vartype/VarpTypeList	
 field	jd	bj	Lsu;			Client.modeWhere	static: ModeWhere of this build (647 hb.l)
 field	jd	d	Lpt;			varplayerCache	
@@ -10611,7 +10611,7 @@ field	jf	n	I			clientCode	opcode 5 (g2)
 method	jf	aak	(Lrs;I)V			jagex5/game/script/ScriptRunner.oc_cost	CS2 command 413
 method	jf	aee	(Lrs;I)V			jagex5/game/script/ScriptRunner.worldmap_listelement_start	CS2 command 897
 method	jf	aev	(Lrs;S)V			jagex5/game/script/ScriptRunner.op5234	CS2 command 441
-method	jf	b	(IIIILtr;Lahi;Laht;B)V			jagex5/sound/AreaSoundManager.add	moved static: builds a BgSound for a loc, npc or player and registers it in locs / npcs / players (647 AreaSoundManager.add)
+method	jf	b	(IIIILtr;Lahi;Laht;B)V			jagex5/game/audio/AreaSoundManager.add	moved static: builds a BgSound for a loc, npc or player and registers it in locs / npcs / players (647 AreaSoundManager.add)
 method	jf	k	(Laen;II)V			decodeType	opcode switch
 method	jf	n	(Laen;I)V			decode	
 param	jf	n	(Laen;I)V	1		packet	
@@ -11006,7 +11006,7 @@ class	jt					jagex5/statics/Statics_jt	holder: statics the obfuscator relocated 
 field	jt	ve	I			Client.searchResultIndex	
 method	jt	ao	(Lrs;I)V			jagex5/game/script/ScriptRunner.PushStringLocal	CS2 command 894
 method	jt	k	(II)V			jagex5/game/config/iftype/IfType.setInterfaceModelFlags	stores the flags and empties IfType.m_modelCache
-method	jt	m	(B)V			jagex5/sound/MidiManager.unloadTrack	clears status, track, cache, trackArchive and pendingStream
+method	jt	m	(B)V			jagex3/midi2/MidiManager.unloadTrack	clears status, track, cache, trackArchive and pendingStream
 method	jt	sn	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_gettargetmask	CS2 command 504
 method	jt	tp	(Lrs;I)V			jagex5/game/script/ScriptRunner.inv_size	CS2 command 765
 method	jt	u	(I)V			jagex5/io/AccountCreation.loop	CREATE_ACCOUNT_CONNECT handshake step on the lobby socket (647 AccountCreation.loop)
@@ -11112,7 +11112,7 @@ method	k	<clinit>	()V			<clinit>
 method	k	cr	(S)I			jagex5/game/scene/worldmap/WorldMap.getZoomLevel	
 param	k	cr	(S)I	0		dummy	
 method	k	ho	(Lrs;I)V			jagex5/game/script/ScriptRunner.op918	CS2 command 918
-method	k	k	(Laic;B)Laic;			jagex5/sound/MidiManager.createStream	
+method	k	k	(Laic;B)Laic;			jagex3/midi2/MidiManager.createStream	
 param	k	k	(Laic;B)Laic;	0		parent	
 param	k	k	(Laic;B)Laic;	1		dummy	
 class	ka					jagex5/util/Matrix43	3x4 float matrix: 3x3 rotation + translation column (NXT jag::math::Matrix43); row-major m00..m23
@@ -11271,7 +11271,7 @@ param	kf	n	(B)[Lkf;	0		dummy
 method	kf	p	(IIII)Z			jagex5/dash3d/MinimapBuilder.areMapScenesLoaded	true when the mapscene sprites of the wall/loc/ground locs on the tile are loaded (Client.isMapSceneLoaded for each)
 class	kg					jagex5/js5/Js5GroupLoadable	
 field	kg	k	Ljava/lang/String;			name	
-field	kg	m	J			jagex5/sound/MidiManager.seekPosition	
+field	kg	m	J			jagex3/midi2/MidiManager.seekPosition	
 field	kg	n	Llc;			archive	
 method	kg	aft	(Lrs;I)V			jagex5/game/script/ScriptRunner.worldmap_getcurrentmap	CS2 command 710
 method	kg	ix	(Laht;IIBI)V			jagex5/client/ClientPlayer.pathTo	static: route-finds from the first path step to (x,z) with RouteFinding.computeWaypointPath and queues each waypoint with pushMove; called by movePlayer
@@ -11460,7 +11460,7 @@ method	kp	xl	(Lrs;I)V			jagex5/game/script/ScriptRunner.activeclansettings_getra
 class	kq					jagex5/client/Unused13	
 method	kq	ab	(III)V			jagex5/ui/DelayedStateChange.setComponentHide	queues DelayedStateChange type 7 (IfType.hidden); 647 setComponentHide
 method	kq	ak	(Lajp;B)Ljava/lang/String;			jagex5/ui/MiniMenuEntryNode.getOpText	entry op text for CS2 pushMinimenuEntry, empty when the menu is open or the node is null
-method	kq	ap	(I)V			jagex5/sound/MidiManager.pollPendingTrack	when the preloading music track (er) finishes loading, sends client message 60 with its id; run once per game tick
+method	kq	ap	(I)V			jagex3/midi2/MidiManager.pollPendingTrack	when the preloading music track (er) finishes loading, sends client message 60 with its id; run once per game tick
 method	kq	b	(Ljava/lang/CharSequence;I)Ljava/lang/String;			jagex5/io/JavaText.normalizeUsername	ke.r(name, null): trims, filters to allowed chars, folds accents and lower-cases; length limit 12
 method	kq	bq	(Lrs;I)V			jagex5/game/script/ScriptRunner.LongBranchGreaterThan	CS2 command 559
 method	kq	n	(CI)I			jagex5/io/JavaText.base64Value	
@@ -11595,7 +11595,7 @@ method	l	d	(S)V			jagex5/toolkit/Font.releaseFontStatics	nulls statics of unrela
 method	l	e	(Ljava/lang/String;II[Lcy;[I[I[IB)V			drawCharsAlpha	per-glyph x/y offset arrays (647 drawCharsAlpha)
 method	l	g	(Ljava/lang/String;II)V			computeJustifySpacing	counts spaces outside tags and sets justifyWidth (647 computeJustifySpacing)
 method	l	h	(Ljava/lang/String;II[Lcy;[ILta;III)V			drawChars	glyph loop with tag parsing (647 drawChars)
-method	l	j	(S)V			jagex5/sound/MidiManager.resetChannelVolumes	
+method	l	j	(S)V			jagex3/midi2/MidiManager.resetChannelVolumes	
 param	l	j	(S)V	0		dummy	
 method	l	k	(Ljava/lang/String;IIIIB)V			drawStringLeft	
 param	l	k	(Ljava/lang/String;IIIIB)V	6		dummy	
@@ -11791,7 +11791,7 @@ field	lg	x	I			m_indexVersion
 field	lg	z	[I			fileCapacities	
 method	lg	ams	(Lrs;I)V			jagex5/game/script/ScriptRunner.op6138	CS2 command 973
 method	lg	bd	(Lrs;I)V			jagex5/game/script/ScriptRunner.PushClanSettingVarbit	CS2 command 787
-method	lg	h	(IIIIIZII)Lno;			jagex5/sound/QueuedSoundEffect.queueAreaVorbis	static factory: vorbis QueuedSoundEffect (type 2, or 3 when the flag is set) gated by the two volume options, at most 50 queued; sibling of queueAreaSynth (rg.v)
+method	lg	h	(IIIIIZII)Lno;			jagex5/game/audio/QueuedSoundEffect.queueAreaVorbis	static factory: vorbis QueuedSoundEffect (type 2, or 3 when the flag is set) gated by the two volume options, at most 50 queued; sibling of queueAreaSynth (rg.v)
 method	lg	ik	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.ccIfSetCachedAppearance	shared body of op1210/op2210 (cc_/if_): pops cache key (IfType.model), headModelId, kind (1 = model type 9 else 8) and the use-local-appearance flag (F_fu); model types 8/9 draw ClientInvCache.getCachedAppearance; guess at the name
 method	lg	k	(IIIB)I			jagex5/util/RegionRotate.regionRotateZ2	static scattered into lg: z of a tile (x, y) inside a rotated 8x8 map block; obfuscator twin of regionRotateZ (pn.b), used by MapBuilder and ClientBuild
 method	lg	n	([BI)V			decode	decodes the index table (version, group/file counts, ids, name hashes, crcs, whirlpools); called from the constructor
@@ -12147,7 +12147,7 @@ local	lu	n	(IIBZI)Lals;	6	10	key
 local	lu	n	(IIBZI)Lals;	8	19	request	
 method	lu	o	(I)Z			service	647 service; abstract, implemented by abm
 method	lu	p	(I)V			recordCRCFailure	647 recordCRCFailure: closes socket, response++, new random xorKey
-method	lu	p	(IB)V			jagex5/sound/MidiManager.setMusicVolume	static; stores fadeInStep while a track is loading, else queueSetGlobalVolume on the stream; no 647 counterpart
+method	lu	p	(IB)V			jagex3/midi2/MidiManager.setMusicVolume	static; stores fadeInStep while a track is loading, else queueSetGlobalVolume on the stream; no 647 counterpart
 method	lu	r	(I)I			getUrgentQueueSize	647 getUrgentQueueSize (d)
 method	lu	r	(I)V			jagex5/game/config/iftype/IfType.evictSoftModelCache	static; IfType.modelCache.removeSoft under its lock (647 IfType.evictSoftModelCache); called from the clear-all-caches routines
 method	lu	rb	(Lrs;I)V			jagex5/game/script/ScriptRunner.op2614	CS2 command 160
@@ -12290,7 +12290,7 @@ method	mb	o	(Lra;Lmb;)V			renderGradientSphereSprite
 method	mb	p	(Lra;Lmb;)V			renderModelSprite	
 method	mb	r	(Lra;Lmb;)Z			buildSprite	
 method	mb	x	(Lra;)V			jagex5/toolkit/SkyboxSphere.buildFalloffSprites	
-class	mc					jagex5/sound/Decimator	
+class	mc					jagex3/sound/Decimator	
 field	mc	b	I			inputRate	
 field	mc	bq	Lah;			jagex5/game/scene/worldmap/WorldMap.font17	SystemFont size 17 built with the other world map fonts
 field	mc	p	[[I			table	
@@ -12338,7 +12338,7 @@ method	mc	p	(IZS)Lacp;			jagex5/game/inventories/ClientInvCache.getCachedAppeara
 param	mc	p	(IZS)Lacp;	1		other	
 local	mc	p	(IZS)Lacp;	3	30	key	
 method	mc	re	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_getmodelangle_x	CS2 command 1026
-class	md					jagex5/sound/CodeBook	
+class	md					jagex3/sound/CodeBook	
 field	md	b	[I			values	
 field	md	d	[I			lengths	
 field	md	k	I			entries	
@@ -12348,7 +12348,7 @@ field	md	r	[[F			vectors
 method	md	b	()[F			vector	
 method	md	d	()I			scalar	
 method	md	k	()V			buildTree	builds the Huffman tree from the entry lengths; 647 iaa.b buildTree
-method	md	n	(II)I			jagex5/sound/CodeBook.lookupValues	
+method	md	n	(II)I			jagex3/sound/CodeBook.lookupValues	
 param	md	n	(II)I	0		entries	
 param	md	n	(II)I	1		dimensions	
 local	md	n	(II)I	2	13	n	
@@ -12361,7 +12361,7 @@ method	me	m	(I)Z			jagex5/io/Login.worldLoginSavedSession	static scattered into 
 method	me	n	(IB)Lfy;			jagex5/game/camera/ProjectionMode.fromId	static scattered into me: the fy (Camera.projectionMode) constant with this id, else null; duplicate of fy.k; fy is class_465 (t94)
 method	me	ng	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setOnMiscTransmit	shared body of if_/cc_setonmisctransmit: pops the hook string into IfType.onmisctransmit and marks the component dirty
 method	me	qn	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_getopbase	CS2 command 546
-method	me	y	(Lno;I)V			jagex5/sound/QueuedSoundEffect.stop	static scattered into me: stops the effect's stream on AudioEngine.effects, or marks it finished when it has none; called by the cutscene sound events
+method	me	y	(Lno;I)V			jagex5/game/audio/QueuedSoundEffect.stop	static scattered into me: stops the effect's stream on AudioEngine.effects, or marks it finished when it has none; called by the cutscene sound events
 class	mf					jagex5/dash3d/RandomLocEffect	random HSL tint (hue, saturation, lightness, strength) applied with Model.PA to loc models flagged LocType.F_cm; held in MapBuild.randomLocEffect, passed to the Loc/FloorObject/BoundaryObject/WallObject constructors
 field	mf	b	I			strength	fourth Model.PA argument (blend weight >> 7); random(6), or random(12) when texturing is off
 field	mf	d	I			lightness	third Model.PA argument; 16 + random(3)
@@ -12377,10 +12377,10 @@ method	mf	gw	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setparam_int	CS2 comm
 method	mf	il	(ZI)V			Client.readNewNpcs	verify: reconciled across workers
 method	mf	jj	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setTargetOpCursor	shared body of if_/cc_settargetopcursor: pops the cursor id into IfType.targetOp
 method	mf	k	(ZZI)V			jagex5/util/RunetekColour.releasePalettes	
-method	mf	o	(S)V			jagex5/sound/AudioEngine.servicePlayers	static scattered into mf: PCMPlayer.service on musicPlayer and effectsPlayer; pair of shutdownPlayers (jc.r)
+method	mf	o	(S)V			jagex5/game/audio/AudioEngine.servicePlayers	static scattered into mf: PCMPlayer.service on musicPlayer and effectsPlayer; pair of shutdownPlayers (jc.r)
 method	mf	sv	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_closesubclient	CS2 command 79
 method	mf	t	(Lrs;I)V			jagex5/game/script/ScriptRunner.op340	CS2 command 340
-class	mg					jagex5/sound/PlayerTask	
+class	mg					jagex3/sound/PlayerTask	
 field	mg	d	Z			stopping	
 field	mg	k	Z			running	
 field	mg	n	[Lmj;			players	
@@ -12390,39 +12390,39 @@ method	mg	n	(Ljava/lang/CharSequence;B)I			jagex5/io/JavaText.utf8Length	static 
 method	mg	rv	(Lrs;S)V			jagex5/game/script/ScriptRunner.if_getheight	CS2 command 128
 class	mh					jagex5/toolkit/x/GraphicsPacketQueue	
 field	mh	in	Lou;			Client.droppedGameSocket	the GameSocket taken off the game ServerConnection (getClientStream then dropConnection) when the connection is dropped; closed and nulled on the next game state change
-field	mh	n	Ljava/util/LinkedList;			jagex5/sound/JagVorbis.pendingStreams	static LinkedList of JagVorbis streams still being decoded; registerForDecoding adds, the per-tick pump decodes a slice and removes finished ones
+field	mh	n	Ljava/util/LinkedList;			jagex3/sound/JagVorbis.pendingStreams	static LinkedList of JagVorbis streams still being decoded; registerForDecoding adds, the per-tick pump decodes a slice and removes finished ones
 method	mh	<clinit>	()V			<clinit>	
-method	mh	aa	(III)I			jagex5/sound/WaveStream.getRVol	
+method	mh	aa	(III)I			jagex3/sound/WaveStream.getRVol	
 param	mh	aa	(III)I	0		gain	
 param	mh	aa	(III)I	1		pan	
 method	mh	amy	(Lrs;B)V			jagex5/game/script/ScriptRunner.date_minutes_fromruneday	CS2 command 663
 method	mh	gn	(Lrs;I)V			jagex5/game/script/ScriptRunner.op2126	CS2 command 326
 method	mh	o	(I)I			jagex5/game/ChatHistory.getLineCount	static; returns the ChatHistory message counter; only caller is the chat_gethistorylength CS2 handler
-class	mi					jagex5/sound/Tone	
+class	mi					jagex3/sound/Tone	
 field	mi	a	Lmz;			attack	
 field	mi	b	Lmz;			pitchModAmount	
 field	mi	d	Lmz;			pitchMod	
 field	mi	e	I			duration	
-field	mi	f	[I			jagex5/sound/Tone.phases	
+field	mi	f	[I			jagex3/sound/Tone.phases	
 field	mi	g	Lnf;			filter	
 field	mi	h	Lmz;			filterEnvelope	
-field	mi	i	[I			jagex5/sound/Tone.noise	
-field	mi	j	[I			jagex5/sound/Tone.pitchSteps	
+field	mi	i	[I			jagex3/sound/Tone.noise	
+field	mi	j	[I			jagex3/sound/Tone.pitchSteps	
 field	mi	k	Lmz;			volume	
 field	mi	l	[I			delays	
-field	mi	m	[I			jagex5/sound/Tone.samples	
+field	mi	m	[I			jagex3/sound/Tone.samples	
 field	mi	n	Lmz;			pitch	
 field	mi	o	Lmz;			release	
 field	mi	p	Lmz;			volumeModAmount	
-field	mi	q	[I			jagex5/sound/Tone.gains	
+field	mi	q	[I			jagex3/sound/Tone.gains	
 field	mi	r	Lmz;			volumeMod	
 field	mi	s	[I			pitches	
-field	mi	t	[I			jagex5/sound/Tone.sine	
+field	mi	t	[I			jagex3/sound/Tone.sine	
 field	mi	u	I			delay	
 field	mi	v	I			decay	
-field	mi	w	[I			jagex5/sound/Tone.pitchStarts	
+field	mi	w	[I			jagex3/sound/Tone.pitchStarts	
 field	mi	x	[I			volumes	
-field	mi	y	[I			jagex5/sound/Tone.offsets	
+field	mi	y	[I			jagex3/sound/Tone.offsets	
 field	mi	z	I			start	
 method	mi	<clinit>	()V			<clinit>	
 method	mi	d	(Laen;)V			decode	
@@ -12462,23 +12462,23 @@ local	mi	n	(II)[I	15	519	out
 local	mi	n	(II)[I	15	652	r	
 local	mi	n	(II)[I	15	935	tmp17	
 local	mi	n	(II)[I	15	1106	tmp17	
-class	mj					jagex5/sound/PCMPlayer	
+class	mj					jagex3/sound/PCMPlayer	
 field	mj	a	[I			samples	
 field	mj	ai	I			maxDrain	
 field	mj	ap	[Ladf;			heads	
 field	mj	av	[Ladf;			tails	
-field	mj	b	I			jagex5/sound/PCMPlayer.threadPriority	
+field	mj	b	I			jagex3/sound/PCMPlayer.threadPriority	
 field	mj	c	Z			fresh	
-field	mj	d	Z			jagex5/sound/PCMPlayer.m_stereo	
+field	mj	d	Z			jagex3/sound/PCMPlayer.m_stereo	
 field	mj	e	J			reopenAt	
 field	mj	g	I			requestedFrames	
 field	mj	h	I			extraFrames	
 field	mj	i	I			written	frames written into the device buffer so far
-field	mj	k	I			jagex5/sound/PCMPlayer.m_frequency	
+field	mj	k	I			jagex3/sound/PCMPlayer.m_frequency	
 field	mj	l	I			budget	
 field	mj	m	I			previousDrain	
-field	mj	n	Z			jagex5/sound/PCMPlayer.audioDisabled	set when closing the line hangs; getPlayer then returns a silent PCMPlayer
-field	mj	r	Lmg;			jagex5/sound/PlayerTask.active	
+field	mj	n	Z			jagex3/sound/PCMPlayer.audioDisabled	set when closing the line hangs; getPlayer then returns a silent PCMPlayer
+field	mj	r	Lmg;			jagex3/sound/PlayerTask.active	
 field	mj	s	Ladf;			stream	
 field	mj	t	J			checkAt	
 field	mj	u	J			streamTime	
@@ -12493,15 +12493,15 @@ method	mj	e	()V			write	abx.e writes the buffer to the line
 method	mj	g	(I)V			open	
 param	mj	g	(I)V	1		_capacity	
 method	mj	h	()I			alreadyWritten	
-method	mj	k	(Ljava/awt/Component;II)Lmj;			jagex5/sound/PCMPlayer.getPlayer	
+method	mj	k	(Ljava/awt/Component;II)Lmj;			jagex3/sound/PCMPlayer.getPlayer	
 param	mj	k	(Ljava/awt/Component;II)Lmj;	0		component	
 param	mj	k	(Ljava/awt/Component;II)Lmj;	1		channel	
 param	mj	k	(Ljava/awt/Component;II)Lmj;	2		frames	
-method	mj	l	(Ladf;)V			jagex5/sound/PCMPlayer.resetWantMix	
+method	mj	l	(Ladf;)V			jagex3/sound/PCMPlayer.resetWantMix	
 param	mj	l	(Ladf;)V	0		stream	
 local	mj	l	(Ladf;)V	1	25	child	
 method	mj	m	()V			discardBufferInner	
-method	mj	n	(IZI)V			jagex5/sound/PCMPlayer.init	frequency, stereo, thread priority
+method	mj	n	(IZI)V			jagex3/sound/PCMPlayer.init	frequency, stereo, thread priority
 method	mj	o	(Z)V			queueQuit	
 param	mj	o	(Z)V	1		dummy	
 local	mj	o	(Z)V	3	10	i	
@@ -12621,7 +12621,7 @@ method	ml	s	(IIII)V			andNotMask
 method	ml	u	(III)V			clearDecorBlock	and-not 0x40000
 method	ml	v	(IIIIIIIB)Z			canReachWall	walls of shape 0/2/9 against a target square
 method	ml	x	(IIIIIZZB)V			removeLocRotated	clears the loc rectangle, swapping the size for odd rotations; 647 calls this addLocRotated though it clears (andNotMask)
-class	mm					jagex5/sound/Mapping	
+class	mm					jagex3/sound/Mapping	
 field	mm	b	[I			residues	
 field	mm	d	[I			floors	
 field	mm	k	I			mux	
@@ -12647,18 +12647,18 @@ method	mo	w	(Lrs;I)V			jagex5/game/script/ScriptRunner.PopVarp	CS2 command 511
 method	mo	xj	(Lrs;I)V			jagex5/game/script/ScriptRunner.unknown_command_3631	CS2 command 859
 class	mp					class_700	
 method	mp	ake	(Lrs;B)V			jagex5/game/script/ScriptRunner.detail_toolkit_default	CS2 command 7
-class	mq					jagex5/sound/Floor	
+class	mq					jagex3/sound/Floor	
 field	mq	a	[I			masterbooks	
 field	mq	b	I			multiplier	
 field	mq	d	[I			xList	
-field	mq	k	[F			jagex5/sound/Floor.inverseDb	
-field	mq	l	[I			jagex5/sound/Floor.ys	
-field	mq	n	[I			jagex5/sound/Floor.ranges	
+field	mq	k	[F			jagex3/sound/Floor.inverseDb	
+field	mq	l	[I			jagex3/sound/Floor.ys	
+field	mq	n	[I			jagex3/sound/Floor.ranges	
 field	mq	o	[I			subclasses	
 field	mq	p	[I			dimensions	
 field	mq	r	[I			partitions	
-field	mq	s	[I			jagex5/sound/Floor.xs	
-field	mq	u	[Z			jagex5/sound/Floor.enabled	
+field	mq	s	[I			jagex3/sound/Floor.xs	
+field	mq	u	[Z			jagex3/sound/Floor.enabled	
 field	mq	x	[[I			books	
 method	mq	<clinit>	()V			<clinit>	
 method	mq	b	(IIII[FI)V			line	
@@ -12686,14 +12686,14 @@ param	mq	d	(IIIII)I	5		x
 local	mq	d	(IIIII)I	7	11	dx	
 local	mq	d	(IIIII)I	9	35	dy	
 local	mq	d	(IIIII)I	10	42	offset	
-method	mq	k	([II)I			jagex5/sound/Floor.highNeighbor	
+method	mq	k	([II)I			jagex3/sound/Floor.highNeighbor	
 param	mq	k	([II)I	0		xs	
 param	mq	k	([II)I	1		index	
 local	mq	k	([II)I	3	6	at	
 local	mq	k	([II)I	4	10	min	
 local	mq	k	([II)I	5	13	i	
 local	mq	k	([II)I	6	25	value	
-method	mq	n	([II)I			jagex5/sound/Floor.lowNeighbor	
+method	mq	n	([II)I			jagex3/sound/Floor.lowNeighbor	
 param	mq	n	([II)I	0		xs	
 param	mq	n	([II)I	1		index	
 local	mq	n	([II)I	3	6	at	
@@ -12731,10 +12731,10 @@ local	mq	p	()Z	11	143	value
 local	mq	p	()Z	12	167	j	
 local	mq	p	()Z	13	189	book	
 method	mq	r	(II)V			sort	647 ffa.a(II)V sort (quicksort of xList with its y companion)
-class	mr					jagex5/sound/DevicePcmPlayerLineCloser	Runnable started by DevicePcmPlayer.closeLineWithTimeout: closes the SourceDataLine on its own thread so the caller can time out
+class	mr					jagex3/sound/DevicePcmPlayerLineCloser	Runnable started by DevicePcmPlayer.closeLineWithTimeout: closes the SourceDataLine on its own thread so the caller can time out
 field	mr	this$0	Labx;			player	the DevicePcmPlayer whose line is closed
 method	mr	run	()V			run	Runnable.run: line.close(), line = null (u is an uncalled copy)
-class	ms					jagex5/sound/WaveCache	
+class	ms					jagex3/sound/WaveCache	
 field	ms	b	Luw;			decoded	
 field	ms	d	Luw;			compressed	
 field	ms	k	Llc;			vorbis	
@@ -12968,7 +12968,7 @@ method	mv	x	(Lrs;B)V			jagex5/game/script/ScriptRunner.op572	CS2 command 572
 method	mv	y	(Ltf;I)V			setLocTypeList	
 method	mv	z	(I)Lqg;			getEnvironments	
 class	mw					jagex5/ui/ScriptCommand	910: com/jagex/game/script/ScriptCommand
-class	mx					jagex5/sound/JagFX	
+class	mx					jagex3/sound/JagFX	
 field	mx	b	I			end	
 field	mx	d	I			start	
 field	mx	k	[Lmi;			tones	
@@ -12982,7 +12982,7 @@ local	mx	b	()[B	8	177	i
 local	mx	b	()[B	9	202	v	
 method	mx	d	()I			optimiseStart	289 JagFX.optimiseStart: smallest tone start (in 20 sample units) used to trim leading silence
 method	mx	k	()Lald;			toPcm	
-method	mx	n	(Llc;II)Lmx;			jagex5/sound/JagFX.load	
+method	mx	n	(Llc;II)Lmx;			jagex3/sound/JagFX.load	
 param	mx	n	(Llc;II)Lmx;	0		archive	
 param	mx	n	(Llc;II)Lmx;	1		group	
 param	mx	n	(Llc;II)Lmx;	2		file	
@@ -13006,7 +13006,7 @@ method	my	k	(I)I			getId	IdentifiedEnum.k
 method	my	kn	(Lem;Leo;Lrs;B)V			jagex5/game/script/ScriptRunner.setMouseOverCursor	shared body of if_setmouseovercursor and cc counterpart (op1314): sets the IfType mouse over cursor
 method	my	o	(ILuw;I)V			jagex5/game/config/bastype/BASType.addAnimId	adds an animation id to the unique-id hash table unless -1 (used by BASType to collect its animation ids)
 method	my	s	(III)V			jagex5/ui/Minimenu.open	647 Minimenu.open (same descriptor): sizes and opens the right-click menu at x,y
-class	mz					jagex5/sound/Envelope	
+class	mz					jagex3/sound/Envelope	
 field	mz	a	I			segment	
 field	mz	b	I			start	
 field	mz	d	[I			peaks	
@@ -13086,19 +13086,19 @@ field	ne	n	Lalf;			point
 method	ne	anm	(Lrs;I)V			jagex5/game/script/ScriptRunner.op6702	CS2 command 331
 method	ne	n	(Lakr;I)Z			accept	implements AnimableFilter.accept
 method	ne	xe	(Lrs;I)V			jagex5/game/script/ScriptRunner.activeclansettings_getallowunaffined	CS2 command 525
-class	nf					jagex5/sound/Filter	
-field	nf	a	F			jagex5/sound/Filter.linearGain	
+class	nf					jagex3/sound/Filter	
+field	nf	a	F			jagex3/sound/Filter.linearGain	
 field	nf	b	[[[I			magnitudes	
 field	nf	d	[[[I			frequencies	
-field	nf	k	I			jagex5/sound/Filter.field1	obfuscator junk field (unused)
-field	nf	l	F			jagex5/sound/Filter.field3	obfuscator junk field (unused)
+field	nf	k	I			jagex3/sound/Filter.field1	obfuscator junk field (unused)
+field	nf	l	F			jagex3/sound/Filter.field3	obfuscator junk field (unused)
 field	nf	n	[I			pairs	
-field	nf	o	[[I			jagex5/sound/Filter.coefficients	
-field	nf	p	[[F			jagex5/sound/Filter.workspace	
+field	nf	o	[[I			jagex3/sound/Filter.coefficients	
+field	nf	p	[[F			jagex3/sound/Filter.workspace	
 field	nf	r	[I			unity	
-field	nf	s	F			jagex5/sound/Filter.field2	obfuscator junk field (unused)
-field	nf	u	F			jagex5/sound/Filter.field4	obfuscator junk field (unused)
-field	nf	x	I			jagex5/sound/Filter.gain	
+field	nf	s	F			jagex3/sound/Filter.field2	obfuscator junk field (unused)
+field	nf	u	F			jagex3/sound/Filter.field4	obfuscator junk field (unused)
+field	nf	x	I			jagex3/sound/Filter.gain	
 method	nf	<clinit>	()V			<clinit>	
 method	nf	b	(IF)I			compute	
 param	nf	b	(IF)I	1		direction	
@@ -13114,7 +13114,7 @@ param	nf	d	(IIF)F	2		pair
 param	nf	d	(IIF)F	3		t	
 local	nf	d	(IIF)F	4	38	tmp4	
 local	nf	d	(IIF)F	4	45	value	
-method	nf	k	(F)F			jagex5/sound/Filter.frequency	
+method	nf	k	(F)F			jagex3/sound/Filter.frequency	
 param	nf	k	(F)F	0		octave	
 method	nf	n	(IIF)F			amplitude	
 param	nf	n	(IIF)F	1		direction	
@@ -13285,7 +13285,7 @@ method	nn	d	(Lajf;I)V			jagex5/io/ReflectionCheck.processChecks	647 ReflectionCh
 method	nn	ga	(J)V			Client.gameDraw	647 Client.gameDraw: per-frame draw (camera, interfaces, minimenu, cursor)
 method	nn	jv	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_setopcursor	CS2 command 748
 method	nn	n	(I)V			jagex5/game/script/ClientScript.resetCache	resets ClientScript cache (cache-clearing statics family)
-class	no					jagex5/sound/QueuedSoundEffect	was class_726: queued sound effect (647 ui QueuedSoundEffect); type 1 synth, 2/3 vorbis
+class	no					jagex5/game/audio/QueuedSoundEffect	was class_726: queued sound effect (647 ui QueuedSoundEffect); type 1 synth, 2/3 vorbis
 field	no	a	I			position	packed tile (plane<<24 | radius | x<<16 | z<<8), 0 = not positional (647 position)
 field	no	b	B			type	1 JagFX synth, 2 vorbis effect, 3 vorbis (ambient volume option); 647 type
 field	no	e	I			sourceMinTileZ	minTileZ of the source entity when it is an Animable; -1 otherwise
@@ -13339,7 +13339,7 @@ method	nq	sm	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_getnextsubid	CS2 comm
 method	nq	ui	(Lrs;I)V			jagex5/game/script/ScriptRunner.op3332	CS2 command 138
 class	nr					jagex5/media/SpriteBuilder	interface implemented only by sa (ToolkitSpriteBuilder); TheoraStream.getFrameSprite builds a sprite through it
 method	nr	n	([IIIIIZB)Ljava/lang/Object;			createSprite	family SpriteBuilder.createSprite (b/k/d/p/r are dead variants)
-class	ns					jagex5/sound/Residue	
+class	ns					jagex3/sound/Residue	
 field	ns	b	I			partitionSize	
 field	ns	d	I			end	
 field	ns	k	I			begin	
@@ -13363,7 +13363,7 @@ local	ns	n	([FIZ)V	11	170	bookIdx
 local	ns	n	([FIZ)V	12	185	id	
 local	ns	n	([FIZ)V	13	204	start	
 local	ns	n	([FIZ)V	14	212	book	
-class	nt					jagex5/sound/PositionalMusic	music volume zone: centre x,z plus full-volume and silent radii; Client.M_z scales the master volume by the local player distance
+class	nt					jagex3/midi2/PositionalMusic	music volume zone: centre x,z plus full-volume and silent radii; Client.M_z scales the master volume by the local player distance
 field	nt	b	I			silentRadius	distance above which the volume is 0
 field	nt	d	I			fullVolumeRadius	distance below which the volume is 256
 field	nt	k	I			z	
@@ -13394,7 +13394,7 @@ method	nu	l	(Ltq;B)V			jagex5/io/Login.setHopTime	static; sets the value read by
 method	nu	n	(Lra;I)Lqa;			loadModel	model from the models archive, upscaled if small; NXT HintTrail.Build analogue (model part)
 method	nu	na	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setonsubchange	CS2 command 314
 method	nu	p	(J)V			jagex5/util/JavaCalendar.setGmtTime	static; GMT Calendar.setTime(new Date(ms)); 647 setGmtTime
-method	nu	q	(I)V			jagex5/sound/AreaSoundManager.stopAllAreaSounds	static; stops every sound effect of type 3 (area sounds)
+method	nu	q	(I)V			jagex5/game/audio/AreaSoundManager.stopAllAreaSounds	static; stops every sound effect of type 3 (area sounds)
 method	nu	qi	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_getid	CS2 command 483
 class	nv					jagex5/game/scene/worldmap/WorldMapTile	
 field	nv	b	B			overlayId	
@@ -13421,7 +13421,7 @@ local	nw	f	(IIB)I	4	37	hash
 method	nw	u	(Ljava/lang/String;B)V			Client.writeConsoleLine	
 param	nw	u	(Ljava/lang/String;B)V	0		text	
 param	nw	u	(Ljava/lang/String;B)V	1		dummy	
-method	nw	x	(Lahi;I)I			jagex5/sound/BgSound.getNpcBackgroundSound	static; picks the npc type walk/ready/run/crawl background sound by the npc current animation (NpcType.m_backgroundSound*); callers are BgSound/AreaSoundManager
+method	nw	x	(Lahi;I)I			jagex5/game/audio/BgSound.getNpcBackgroundSound	static; picks the npc type walk/ready/run/crawl background sound by the npc current animation (NpcType.m_backgroundSound*); callers are BgSound/AreaSoundManager
 class	nx					jagex5/gameshell/WindowConfig	startStandalone argument: canvas size, extra frame size added in frame mode, window title
 field	nx	b	I			extraHeight	added to frameHeight in frame mode
 field	nx	d	I			extraWidth	added to frameWidth in frame mode
@@ -14117,7 +14117,7 @@ field	ox	n	Lox;			jagex5/toolkit/SkyboxTextureMode.TILED	id 0, default; texture 
 method	ox	<clinit>	()V			<clinit>	
 method	ox	c	(Lrs;B)V			jagex5/game/script/ScriptRunner.PushVarp	CS2 command 901
 method	ox	d	(I)V			Client.resetInputRecorders	static; resets both mouse event recorders, the last key event time and the focus flag sent to the server (called on logout/reset)
-method	ox	h	(I)V			jagex5/sound/MidiManager.fade	static; per-tick music fade: fades the playing stream down and stops it, or fades the new one up to the target volume (647 MidiManager.fade)
+method	ox	h	(I)V			jagex3/midi2/MidiManager.fade	static; per-tick music fade: fades the playing stream down and stops it, or fades the new one up to the target volume (647 MidiManager.fade)
 method	ox	k	(I)I			getId	IdentifiedEnum.getId
 method	ox	n	(Llc;I)V			jagex5/dash3d/ParticleSystem.resetSceneState	
 param	ox	n	(Llc;I)V	0		archive	
@@ -14162,7 +14162,7 @@ method	p	alh	(Lrs;I)V			jagex5/game/script/ScriptRunner.detailget_toolkit	CS2 co
 method	p	ez	(B)V			Client.resizeToolkitCanvas	after a canvas size change: recreates the toolkit if it cannot resize, else reattaches and resizes the canvas
 method	p	hl	(Lrs;I)V			jagex5/game/script/ScriptRunner.op307	CS2 command 307
 method	p	hv	(I)V			jagex5/dash3d/MapSpotAnimNode.addStartedSpots	re-adds every started map spot anim to the scene
-method	p	i	(I)Laic;			jagex5/sound/MidiManager.getStream	returns MidiManager.stream; 647 getStream
+method	p	i	(I)Laic;			jagex3/midi2/MidiManager.getStream	returns MidiManager.stream; 647 getStream
 method	p	yz	(Lrs;I)V			jagex5/game/script/ScriptRunner.activeclanchannel_getusercount	CS2 command 23
 class	pa					jagex5/client/Unused32	
 field	pa	as	I			jagex5/ui/Minimenu.backgroundTransparency	static: second formatminimenu argument; menu alpha = 255 - this - hoverAlphaJitter
@@ -14194,7 +14194,7 @@ method	pb	n	(I)Z			Client.isStartupComplete	true unless gameState is 12, 2 or 10
 method	pb	n	(Llc;Llc;Llc;Llc;I)V			jagex5/game/config/iftype/IfType.init	stores the interface, models and sprites archives and allocates the per-group component and loaded tables; 647 IfType.init
 method	pb	sc	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_dragpickup	CS2 command 373
 method	pb	xa	(Lrs;B)V			jagex5/game/script/ScriptRunner.activeclansettings_getaffinedslot	CS2 command 720
-class	pc					jagex5/sound/VorbisRelated	
+class	pc					jagex3/sound/VorbisRelated	
 field	pc	bk	Ljava/awt/EventQueue;			jagex5/gameshell/GameShell.eventQueue	static; AWT system event queue (GameShell start)
 field	pc	d	Laew;			jagex5/game/movement/RectRouteDestination.instance	static singleton filled by the rect destination factory
 field	pc	op	I			jagex5/io/Login.dateOfBirth	static; read from the login reply (g4), returned by userdetail_dob (647 Login.dateOfBirth)
@@ -14239,7 +14239,7 @@ field	pf	k	I			outlineColour
 field	pf	n	I			thickness	
 field	pf	w	[Lcy;			jagex5/game/clientoptions/options/VolumeClientOption.headiconsPk	static: loaded first by loadHudSprites from Client.headiconsPkId, indexed by ClientPlayer.headIcon
 method	pf	ani	(Lrs;B)V			jagex5/game/script/ScriptRunner.op6708	CS2 command 15
-method	pf	n	(Llc;Llc;Llc;Laic;Lmj;I)Z			jagex5/sound/MidiManager.init	
+method	pf	n	(Llc;Llc;Llc;Laic;Lmj;I)Z			jagex3/midi2/MidiManager.init	
 method	pf	toString	()Ljava/lang/String;			toString	jar name
 method	pf	x	(IIFI)I			jagex5/util/RunetekColour.blendRgbFloat	blendRgb(a, b, (int) ratio)
 method	pf	z	(Lrs;B)V			jagex5/game/script/ScriptRunner.op863	CS2 command 863
@@ -14507,7 +14507,7 @@ method	pq	ans	(Lrs;B)V			jagex5/game/script/ScriptRunner.op6508	CS2 command 841
 method	pq	bd	(B)V			jagex5/game/scene/worldmap/WorldMap.checkGridPosition	
 method	pq	ed	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_setmodelanim	CS2 command 163
 method	pq	fg	(I)V			jagex5/client/CinematicCamera.updateMove	static; per-tick step of the camera move-to (CinematicCamera.moveTo target, moveAcceleration) writing OrbitCamera x/y/z/height and the look angles; called from Client.loggedInCycle
-method	pq	n	(B)V			jagex5/sound/JagVorbis.decodePendingStreams	static; for each JagVorbis in pendingStreams decodes ahead (decodeUntil writeIndex + sampleRate/(2*count)); called by AudioEngine.tick
+method	pq	n	(B)V			jagex3/sound/JagVorbis.decodePendingStreams	static; for each JagVorbis in pendingStreams decodes ahead (decodeUntil writeIndex + sampleRate/(2*count)); called by AudioEngine.tick
 method	pq	nh	(Lem;Leo;Lrs;B)V			jagex5/game/script/ScriptRunner.setOnClanTransmit	shared body of if_ and cc_setonclantransmit: pops the hook string/args and clan trigger list into IfType.onclantransmit
 method	pq	tf	(Lrs;I)V			jagex5/game/script/ScriptRunner.sound_vorbis_volume	CS2 command 634
 class	pr					jagex5/datastructure/LruHashTable	
@@ -14853,7 +14853,7 @@ method	qd	n	(Lqf;[IJ)Ljava/lang/String;			decodeValue	647 decodeValue
 class	qe					jagex5/client/NativeMouseListener	implements the jaclib mouse hook listener rt (named NativeAudioDevice, wrong): queues WheelAwareMouseEvents
 field	qe	td	Laaf;			Client.clientCamera	the one ClientCamera, created once in Client.init; target of all cam2 commands
 method	qe	aw	(Lrs;I)V			jagex5/game/script/ScriptRunner.PushVarpBit	CS2 command 952
-method	qe	g	(I)Z			jagex5/sound/MidiManager.isTransitioning	MidiManager.status != 0
+method	qe	g	(I)Z			jagex3/midi2/MidiManager.isTransitioning	MidiManager.status != 0
 method	qe	k	(IIII)V			onMouseEvent	packed x<<16|y, type, arg: queues WheelAwareMouseEvent into Client.nativeMouseEvents
 method	qe	l	(Lrs;S)V			jagex5/game/script/ScriptRunner.op641	CS2 command 641
 method	qe	n	(ZI)V			onNotify	empty body; called for the hook notify(I) callback
@@ -15552,7 +15552,7 @@ method	rg	k	(III)Z			setById	looks up the component by packed id (InterfaceList.
 method	rg	n	(I)Lem;			getComponent	re-fetches the component from its group by id
 method	rg	ob	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_setonvarctransmit	CS2 command 516
 method	rg	pd	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_getmodelangle_x	CS2 command 26
-method	rg	v	(IIIIIIB)Lno;			jagex5/sound/QueuedSoundEffect.queueAreaSynth	static factory: type-1 (synth) QueuedSoundEffect with a packed location arg; called by the SOUND_AREA packet
+method	rg	v	(IIIIIIB)Lno;			jagex5/game/audio/QueuedSoundEffect.queueAreaSynth	static factory: type-1 (synth) QueuedSoundEffect with a packed location arg; called by the SOUND_AREA packet
 method	rg	vc	(Lrs;I)V			jagex5/game/script/ScriptRunner.op3410	CS2 command 542
 class	rh					jagex5/game/scene/LocReference	a loc addressed by tile coordinate, shape and id; ajx (delayed loc event) resolves it in the scene; was class_827
 field	rh	d	I			locId	
@@ -15650,7 +15650,7 @@ field	ro	k	I			result
 field	ro	n	Ljava/lang/String;			address	
 method	ro	a	(IIIILtg;I)V			Client.customiseLoc	static; looks up the loc at plane,x,z,id via MapBuilder.getLoc and sets the customisation on the animated floor/wall/boundary/object variants; called by Client.applyLocChange
 method	ro	alo	(Lrs;I)V			jagex5/game/script/ScriptRunner.unknown_command_6111	CS2 command 722
-method	ro	b	(ZLaic;B)V			jagex5/sound/AudioEngine.setMusicStream	
+method	ro	b	(ZLaic;B)V			jagex5/game/audio/AudioEngine.setMusicStream	
 param	ro	b	(ZLaic;B)V	0		dummy2	
 param	ro	b	(ZLaic;B)V	1		stream	
 param	ro	b	(ZLaic;B)V	2		dummy	
@@ -15668,7 +15668,7 @@ method	rp	ex	(Lrs;S)V			jagex5/game/script/ScriptRunner.if_settext	CS2 command 0
 method	rp	gu	(Lrs;B)V			jagex5/game/script/ScriptRunner.op1125	CS2 command 440
 method	rp	n	(I)[Lph;			jagex5/toolkit/AlphaMode.values	static scattered: the AlphaMode constants as an array
 class	rq					jagex5/toolkit/java/PureJavaToolkitFactory	
-field	rq	t	Lec;			jagex5/sound/MidiManager.startCallback	static scattered: the MusicStartCallback run when the queued track takes over
+field	rq	t	Lec;			jagex3/midi2/MidiManager.startCallback	static scattered: the MusicStartCallback run when the queued track takes over
 method	rq	ahf	(Lrs;I)V			jagex5/game/script/ScriptRunner.op154	CS2 command 154
 method	rq	ahi	(Lrs;I)V			jagex5/game/script/ScriptRunner.op318	CS2 command 318
 method	rq	e	(Ljava/lang/String;CLjava/lang/String;I)Ljava/lang/String;			jagex5/io/JavaText.replaceChar	static scattered: replaces every occurrence of a char in the string with a replacement string
@@ -17413,7 +17413,7 @@ class	th					jagex5/datastructure/SecondaryLinkedListIterator	java.util.Iterator
 field	th	d	Ladx;			lastReturned	node removed by remove()
 field	th	k	Ladx;			cursor	next node to return
 field	th	n	Ltu;			list	
-field	th	u	I			jagex5/sound/MidiManager.trackGroupId	
+field	th	u	I			jagex3/midi2/MidiManager.trackGroupId	
 method	th	a	(B)Ladx;			head	resets, then returns the first node
 method	th	o	(B)V			reset	
 class	ti					jagex5/io/LogoutReason	
@@ -17530,7 +17530,7 @@ method	tn	d	(Lnp;I)V			addFirst	inserts the node right after the sentinel head (
 method	tn	k	(Lnp;I)V			addLast	
 param	tn	k	(Lnp;I)V	1		node	
 param	tn	k	(Lnp;I)V	2		dummy	
-method	tn	m	(I)V			jagex5/sound/MidiManager.resetMusicFade	static scattered into tn: clears Client.musicFadeZone and sets the music master volume back to full (256); called by playJingle and playTrack
+method	tn	m	(I)V			jagex3/midi2/MidiManager.resetMusicFade	static scattered into tn: clears Client.musicFadeZone and sets the music master volume back to full (256); called by playJingle and playTrack
 method	tn	n	(I)V			clear	647 hv.clear: unlinks every node, cursor = null
 method	tn	n	(J)V			jagex5/util/ThreadUtils.sleep	static scattered into tn: ThreadUtils.sleepInternal wrapper; sleeps ms-1 then 1 ms when ms is a multiple of 10 (timer granularity)
 method	tn	o	(B)Lnp;			next	
@@ -17552,7 +17552,7 @@ field	to	o	I			serialId
 field	to	p	Ljava/lang/String;			name	
 field	to	r	Lto;			jagex5/client/ModeWhat.INTBETA	serial 4
 method	to	<clinit>	()V			<clinit>	
-method	to	o	(II)V			jagex5/sound/MidiManager.setMasterVolume	MidiPlayer.setMasterVolume(volume >> 8)
+method	to	o	(II)V			jagex3/midi2/MidiManager.setMasterVolume	MidiPlayer.setMasterVolume(volume >> 8)
 method	to	x	(IIZI)Ljava/lang/String;			jagex5/io/JavaText.intToStringRadix	
 param	to	x	(IIZI)Ljava/lang/String;	0		value	
 param	to	x	(IIZI)Ljava/lang/String;	1		radix	
@@ -18238,14 +18238,14 @@ field	ux	ap	I			jagex5/ui/Minimenu.width	menu width set when the menu opens (x =
 field	ux	k	Ljava/awt/DisplayMode;			previousMode	
 field	ux	n	Ljava/awt/GraphicsDevice;			device	
 field	ux	v	I			jagex5/client/SimpleMouseEvent.poolCapacity	size of the SimpleMouseEvent pool array, stored by SimpleMouseEvent.initPool
-field	ux	z	[I			jagex5/sound/MidiManager.channelVolumes	
+field	ux	z	[I			jagex3/midi2/MidiManager.channelVolumes	
 method	ux	acb	(Lrs;S)V			jagex5/game/script/ScriptRunner.chatcat_getphrasecount	CS2 command 660
 method	ux	b	(Ljava/awt/Frame;I)V			setFullScreenWindow	
 param	ux	b	(Ljava/awt/Frame;I)V	1		frame	
 param	ux	b	(Ljava/awt/Frame;I)V	2		dummy	
 method	ux	d	(I)V			exit	restores the previous display mode and leaves full screen; 647 exit
 method	ux	k	(Ljava/awt/Frame;IIIIB)V			enter	enters full screen at the given mode, picking the nearest refresh rate when 0; 647 enter
-method	ux	k	(Llc;IIIZI)V			jagex5/sound/MidiManager.queueSilentFromStart	static: calls MidiManager.queueSilent (br.b) with seek position 0
+method	ux	k	(Llc;IIIZI)V			jagex3/midi2/MidiManager.queueSilentFromStart	static: calls MidiManager.queueSilent (br.b) with seek position 0
 method	ux	n	(I)[I			listModes	AWT display modes as flat (width, height, bitDepth, refreshRate) quads; 647 listmodes
 class	uy					jagex5/io/ArchiveUtil	
 method	uy	aec	(Lrs;I)V			jagex5/game/script/ScriptRunner.worldmap_getdisableelements	CS2 command 243
@@ -18540,7 +18540,7 @@ method	vh	ajm	(Lrs;I)V			jagex5/game/script/ScriptRunner.op106	CS2 command 106
 method	vh	gx	(Lrs;B)V			jagex5/game/script/ScriptRunner.op2130	CS2 command 467
 method	vh	hp	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setobject_wearcol	CS2 command 162
 method	vh	n	(B)Lni;			jagex5/client/Timer.create	static; NanoTimer, falling back to JagmiscTimer (647 Timer.create)
-method	vh	p	(I)V			jagex5/sound/AudioEngine.tick	static; per game tick audio update: JagVorbis decode step, music volume fade, AudioEngine poll, music volume by camera height (647 AudioEngine.tick); e/z/m/t/c/w/q/v have no callers
+method	vh	p	(I)V			jagex5/game/audio/AudioEngine.tick	static; per game tick audio update: JagVorbis decode step, music volume fade, AudioEngine poll, music volume by camera height (647 AudioEngine.tick); e/z/m/t/c/w/q/v have no callers
 class	vi					jagex5/js5/LoadableType	kind of Loadable (647 dca): JS5_ARCHIVE, JS5_FILE, JS5_GROUP, DLL; LoadableResource checks its loader reports the same type
 field	vi	b	Lvi;			jagex5/js5/LoadableType.DLL	type of NativeLibraryLoadable (kl)
 field	vi	d	Lvi;			jagex5/js5/LoadableType.JS5_FILE	type of Js5FileLoadable (ke)
@@ -18643,7 +18643,7 @@ method	vo	g	()I			getRenderWidth	same as Sprite.g (cy)
 class	vp					jagex5/client/NoiseGeneratorRelated	
 field	vp	b	[I			jagex5/dash3d/TextureOp.heightTable	i<<12 / height lookup built by setSize
 field	vp	d	I			jagex5/dash3d/TextureOp.width	last width setSize built widthTable for; 647 TextureOp.width
-field	vp	h	Lmj;			jagex5/sound/AudioEngine.musicPlayer	
+field	vp	h	Lmj;			jagex5/game/audio/AudioEngine.musicPlayer	
 field	vp	k	I			jagex5/dash3d/TextureOp.height	last height setSize built heightTable for; 647 TextureOp.height
 field	vp	p	Llx;			jagex5/dash3d/TextureOp.permutationCache	16-entry cache of permutation tables by seed (getPermutation); 647 permutationCache
 field	vp	r	[I			jagex5/dash3d/TextureOp.widthTable	i<<12 / width lookup built by setSize (shares heightTable when the sizes match)
@@ -18884,7 +18884,7 @@ param	vy	n	(IB)Lajy;	1		id
 local	vy	n	(IB)Lajy;	3	13	tmp3	
 local	vy	n	(IB)Lajy;	3	90	type	
 local	vy	n	(IB)Lajy;	4	66	bytes	
-method	vy	n	(Llc;II)Lacg;			jagex5/sound/Patch.load	
+method	vy	n	(Llc;II)Lacg;			jagex3/midi2/Patch.load	
 local	vy	n	(Llc;II)Lacg;	3	7	bytes	
 class	vz					jagex5/game/config/vartype/VarClientType	
 field	vz	b	I			persists	
@@ -18933,7 +18933,7 @@ field	wd	b	I			fixedScreen	647 fixedScreen; -1 = none
 field	wd	d	[Lwf;			sequences	per sequence id: shuffle flag and the screen ids (647 splits these into shuffle/fileIds)
 field	wd	k	Llc;			screens	647 screens: archive holding one file per loading screen config
 field	wd	s	I			jagex5/gameshell/GameShell.m_frameWidth	
-method	wd	ak	(IIB)I			jagex5/sound/WaveStream.getLVol	volume * sqrt((16384 - pan) / 8192^2) rounded, or the plain volume when pan < 0; live twin of aiq.bc (dead copy, same name in the draft)
+method	wd	ak	(IIB)I			jagex3/sound/WaveStream.getLVol	volume * sqrt((16384 - pan) / 8192^2) rounded, or the plain volume when pan < 0; live twin of aiq.bc (dead copy, same name in the draft)
 method	wd	b	(I)Z			hasFixedScreen	647 hasFixedScreen
 method	wd	d	(II)[Lwh;			getSequence	647 getSequence: the screen list for a sequence id, shuffled (except the fixed first one) when its shuffle flag is set
 method	wd	ds	(Lrs;I)V			jagex5/game/script/ScriptRunner.cc_settrans	CS2 command 148
@@ -19184,7 +19184,7 @@ field	wo	d	[S			recol	647 ge name
 field	wo	k	[I			models	647 ge name
 field	wo	mu	Lem;			jagex5/ui/Minimenu.highlightComponent	static: component being highlighted, cleared (and repainted) when highlightTicks runs out
 field	wo	n	J			hash	647 ge name
-method	wo	a	(IIB)V			jagex5/sound/MidiManager.setChannelVolume	
+method	wo	a	(IIB)V			jagex3/midi2/MidiManager.setChannelVolume	
 param	wo	a	(IIB)V	0		channel	
 param	wo	a	(IIB)V	1		volume	
 param	wo	a	(IIB)V	2		dummy	
@@ -19308,7 +19308,7 @@ local	wx	cv	(IIIII)V	5	11	aspect
 local	wx	cv	(IIIII)V	6	14	w	
 local	wx	cv	(IIIII)V	7	17	h	
 method	wx	eq	(Lem;Leo;Lrs;B)V			jagex5/game/script/ScriptRunner.ccIfSetTextShadow	shared body of cc_/if_settextshadow: pops 1/0 into IfType.text_shadow and marks the component updated
-method	wx	k	(I)V			jagex5/sound/AreaSoundManager.refreshMultiSounds	static: refreshes every loc and npc BgSound that has a multi-type array
+method	wx	k	(I)V			jagex5/game/audio/AreaSoundManager.refreshMultiSounds	static: refreshes every loc and npc BgSound that has a multi-type array
 method	wx	la	(Ljava/lang/String;ZIILjava/lang/String;ZI)V			Client.searchObjs	static: obj search for the shop/stock-market search (name text, optional param key/value filters, members/noted/placeholder rules); fills Client.searchResults and resultCount and sorts them (shared by searchObjsByStringParam)
 class	wy					jagex5/client/NativeLibraryConfig	WAS jagex5/toolkit/x/TexCoordGen (647 match, wrong): static holder of the os.name/os.arch strings read by NativeLibraryLoader and two scattered statics
 field	wy	fd	Llc;			Client.npcConfigArchive	
@@ -19617,7 +19617,7 @@ field	xu	bx	I			jagex5/ui/Minimenu.headerTextColour	formatminimenu argument 10 (
 method	xu	mk	(Lem;Leo;Lrs;I)V			jagex5/game/script/ScriptRunner.setOnInvTransmit	shared body of if_ and cc_setoninvtransmit: pops the hook string/args and the inv trigger list into IfType.oninvtransmit_hook / invtransmit_list
 method	xu	nk	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_setondialogabort	CS2 command 768
 method	xu	r	(ZI)V			Client.endCutscene	static; flag false: removes every CutsceneEvent, restores the music, clears camera/appearance state, runs the CUTSCENE_END trigger and sends CUTSCENE_FINISHED; called by the CS2 cutscene handlers and CursorType/Client
-class	xv					jagex5/sound/ThreadedPlayerTask	PlayerTask run on its own thread: loops servicing every PCMPlayer then sleeps/flushes
+class	xv					jagex3/sound/ThreadedPlayerTask	PlayerTask run on its own thread: loops servicing every PCMPlayer then sleeps/flushes
 method	xv	ap	(II)V			jagex5/client/WheelAwareMouseEvent.initPool	static, called from Client.mainInit: allocates the WheelAwareMouseEvent pool of the given size (also resets two unrelated counters)
 method	xv	run	()V			run	Runnable.run: while not stopping, service each player
 class	xw					jagex5/dash3d/AnimatedFloorObject	
@@ -21894,7 +21894,7 @@ field	zb	p	I			startRate	g2: CinematicCamera.pathStartRate
 field	zb	r	I			lookSegment	g2: starting segment of the look path (CinematicCamera.lookSegment)
 method	zb	by	(Lrs;I)V			jagex5/game/script/ScriptRunner.LongBranchLessThanOrEquals	CS2 command 107
 method	zb	k	(I)V			execute	dd.k family
-method	zb	u	(Lado;IIIII)V			jagex5/sound/AreaSoundManager.updateSource	static scattered into zb: per BgSound volume/pan for the camera tile (distance falloff, loop and random streams); 647 AreaSoundManager.updateSource
+method	zb	u	(Lado;IIIII)V			jagex5/game/audio/AreaSoundManager.updateSource	static scattered into zb: per BgSound volume/pan for the camera tile (distance falloff, loop and random streams); 647 AreaSoundManager.updateSource
 class	zc					jagex5/game/cutscene/RunClientScriptCutsceneEvent	CutsceneEvent RUN_CLIENTSCRIPT: g string + g2 read; execute runs the cutscene script (trigger type 20 for Client.cutsceneId) with the string and int as arguments
 field	zc	d	I			intArg	
 field	zc	k	Ljava/lang/String;			stringArg	
@@ -21933,7 +21933,7 @@ method	zg	UA	(CIIIZ)V			drawChar
 method	zg	m	(CIIIZLta;II)V			drawChar2	
 class	zh					jagex5/game/cutscene/CutsceneEntityDelEvent	CutsceneEvent subclass for CutsceneEventType.ENTITY_DEL: removes (resets) the cutscene entity with this index
 field	zh	k	I			entityIndex	index into the cutscene entity table
-field	zh	z	Lmc;			jagex5/sound/AudioEngine.decimator	
+field	zh	z	Lmc;			jagex5/game/audio/AudioEngine.decimator	
 method	zh	k	(I)V			execute	CutsceneEvent.execute override: entities[entityIndex].reset()
 method	zh	r	(Z[BB)V			jagex5/io/GameWorld.receiveWorldList	static; stores the world list bytes in GameWorld.chunkBuffer and, when complete, decodes them into GameWorld.m_list; called by Protocol.handleServerPacket
 method	zh	rn	(Lrs;B)V			jagex5/game/script/ScriptRunner.if_getx	CS2 command 845
@@ -22043,7 +22043,7 @@ field	zq	u	J			jagex5/client/DeveloperConsole.scriptPauseEnd	time (ms) until whi
 method	zq	aaw	(Lrs;S)V			jagex5/game/script/ScriptRunner.char_isprintable	CS2 command 459
 method	zq	ca	(Lra;IIIIB)V			jagex5/game/scene/worldmap/WorldMap.drawInRect	static; draws the world map (black fill, view bounds, drawWorldMap, labels and click boxes) into a rectangle; twin of WorldMap.draw (rl.bt) without the font/loading bar; callers are the interface world map component draw
 method	zq	k	(I)V			execute	CutsceneEvent.execute family (dd.k)
-method	zq	n	(ZI)V			jagex5/sound/AreaSoundManager.clear	
+method	zq	n	(ZI)V			jagex5/game/audio/AreaSoundManager.clear	
 local	zq	n	(ZI)V	2	12	s	
 method	zq	sh	(Lrs;I)V			jagex5/game/script/ScriptRunner.if_getinvobject	CS2 command 287
 class	zr					jagex5/game/cutscene/CutsceneEntityAnimEvent	dd subclass built for CutsceneEventType.ENTITY_ANIM (ordinal 29, id 14): sets a cutscene entity's animation(s); was class_1053

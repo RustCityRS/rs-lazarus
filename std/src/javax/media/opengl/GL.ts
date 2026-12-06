@@ -288,7 +288,92 @@ export interface GL {
     isExtensionAvailable(glExtensionName: string | null): boolean;
     // javax.media.opengl.GL.setSwapInterval(I)V
     setSwapInterval(interval: number): void;
+    // javax.media.opengl.GL.glDrawArrays(III)V
+    glDrawArrays(mode: GLenum, first: GLint, count: GLsizei): void;
+    // javax.media.opengl.GL.glCopyTexImage2D(IIIIIIII)V
+    glCopyTexImage2D(target: GLenum, level: GLint, internalformat: GLenum, x: GLint, y: GLint, width: GLsizei, height: GLsizei, border: GLint): void;
+    // javax.media.opengl.GL.glLineWidth(F)V
+    glLineWidth(width: GLfloat): void;
+    // javax.media.opengl.GL.glPointSize(F)V
+    glPointSize(size: GLfloat): void;
+    // javax.media.opengl.GL.glMaterialfv(II[FI)V
+    glMaterialfv(face: GLenum, pname: GLenum, params: Float32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glNormal3f(FFF)V
+    glNormal3f(nx: GLfloat, ny: GLfloat, nz: GLfloat): void;
+    // javax.media.opengl.GL.glMultiTexCoord2i(III)V
+    glMultiTexCoord2i(target: GLenum, s: GLint, t: GLint): void;
+    // javax.media.opengl.GL.glTexCoord2i(II)V
+    glTexCoord2i(s: GLint, t: GLint): void;
+    // javax.media.opengl.GL.glVertex2i(II)V
+    glVertex2i(x: GLint, y: GLint): void;
+    // javax.media.opengl.GL.glGenFramebuffersEXT(I[II)V
+    glGenFramebuffersEXT(n: GLsizei, framebuffers: Int32Array | null, framebuffers_offset: number): void;
+    // javax.media.opengl.GL.glDeleteFramebuffersEXT(I[II)V
+    glDeleteFramebuffersEXT(n: GLsizei, framebuffers: Int32Array | null, framebuffers_offset: number): void;
+    // javax.media.opengl.GL.glBindFramebufferEXT(II)V
+    glBindFramebufferEXT(target: GLenum, framebuffer: GLuint): void;
+    // javax.media.opengl.GL.glFramebufferTexture2DEXT(IIIII)V
+    glFramebufferTexture2DEXT(target: GLenum, attachment: GLenum, textarget: GLenum, texture: GLuint, level: GLint): void;
+    // javax.media.opengl.GL.glFramebufferRenderbufferEXT(IIII)V
+    glFramebufferRenderbufferEXT(target: GLenum, attachment: GLenum, renderbuffertarget: GLenum, renderbuffer: GLuint): void;
+    // javax.media.opengl.GL.glCheckFramebufferStatusEXT(I)I
+    glCheckFramebufferStatusEXT(target: GLenum): GLenum;
+    // javax.media.opengl.GL.glGenRenderbuffersEXT(I[II)V
+    glGenRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array | null, renderbuffers_offset: number): void;
+    // javax.media.opengl.GL.glDeleteRenderbuffersEXT(I[II)V
+    glDeleteRenderbuffersEXT(n: GLsizei, renderbuffers: Int32Array | null, renderbuffers_offset: number): void;
+    // javax.media.opengl.GL.glBindRenderbufferEXT(II)V
+    glBindRenderbufferEXT(target: GLenum, renderbuffer: GLuint): void;
+    // javax.media.opengl.GL.glRenderbufferStorageEXT(IIII)V
+    glRenderbufferStorageEXT(target: GLenum, internalformat: GLenum, width: GLsizei, height: GLsizei): void;
+    // javax.media.opengl.GL.glCreateProgramObjectARB()I
+    glCreateProgramObjectARB(): GLuint;
+    // javax.media.opengl.GL.glCreateShaderObjectARB(I)I
+    glCreateShaderObjectARB(shaderType: GLenum): GLuint;
+    // javax.media.opengl.GL.glShaderSourceARB(II[Ljava/lang/String;[II)V
+    glShaderSourceARB(shaderObj: GLuint, count: GLsizei, string: Array<string | null> | null, length: Int32Array | null, length_offset: number): void;
+    // javax.media.opengl.GL.glCompileShaderARB(I)V
+    glCompileShaderARB(shaderObj: GLuint): void;
+    // javax.media.opengl.GL.glAttachObjectARB(II)V
+    glAttachObjectARB(containerObj: GLuint, obj: GLuint): void;
+    // javax.media.opengl.GL.glDetachObjectARB(II)V
+    glDetachObjectARB(containerObj: GLuint, attachedObj: GLuint): void;
+    // javax.media.opengl.GL.glLinkProgramARB(I)V
+    glLinkProgramARB(programObj: GLuint): void;
+    // javax.media.opengl.GL.glDeleteObjectARB(I)V
+    glDeleteObjectARB(obj: GLuint): void;
+    // javax.media.opengl.GL.glUseProgramObjectARB(I)V
+    glUseProgramObjectARB(programObj: GLuint): void;
+    // javax.media.opengl.GL.glGetObjectParameterivARB(II[II)V
+    glGetObjectParameterivARB(obj: GLuint, pname: GLenum, params: Int32Array | null, params_offset: number): void;
+    // javax.media.opengl.GL.glGetInfoLogARB(II[II[BI)V
+    glGetInfoLogARB(obj: GLuint, maxLength: GLsizei, length: Int32Array | null, length_offset: number, infoLog: Int8Array | null, infoLog_offset: number): void;
+    // javax.media.opengl.GL.glGetUniformLocation(ILjava/lang/String;)I
+    glGetUniformLocation(program: GLuint, name: string | null): GLint;
+    // javax.media.opengl.GL.glUniform1iARB(II)V
+    glUniform1iARB(location: GLint, v0: GLint): void;
+    // javax.media.opengl.GL.glUniform3fARB(IFFF)V
+    glUniform3fARB(location: GLint, v0: GLfloat, v1: GLfloat, v2: GLfloat): void;
 }
+
+/**
+ * ARB shader object methods whose handle type differs between JOGL 1.1 (`int`/`number`) and
+ * jaggl (`long`/`bigint`). The WebGPU driver implements the `bigint` forms; JOGL contexts bridge
+ * these via `toJoglView`.
+ */
+export type JoglArbShaderMethod =
+    | 'glCreateProgramObjectARB'
+    | 'glCreateShaderObjectARB'
+    | 'glShaderSourceARB'
+    | 'glCompileShaderARB'
+    | 'glAttachObjectARB'
+    | 'glDetachObjectARB'
+    | 'glLinkProgramARB'
+    | 'glDeleteObjectARB'
+    | 'glUseProgramObjectARB'
+    | 'glGetObjectParameterivARB'
+    | 'glGetInfoLogARB'
+    | 'glGetUniformLocation';
 
 // JOGL 1.1.x javax.media.opengl.GL constant fields, which javac inlined into both jars (see the header).
 // Constants used by javax.media.opengl.GL callers.

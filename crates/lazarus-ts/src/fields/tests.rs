@@ -328,3 +328,31 @@ fn native_fields_omit_only_unobservable_defaults_and_respect_volatile_and_reflec
     assert!(reflected.readonly.is_empty());
     assert!(reflected.ctor_assigned.is_empty());
 }
+
+#[test]
+fn reflected_client_static_arrays_stay_readonly_with_known_lengths() {
+    let scratch = field("ScriptArray", "sortScratch", "[I");
+    let mut class = class_for(&method("ScriptArray", "<init>", "()V", vec![], None), &[]);
+    class.fields = vec![field_info(scratch.clone(), AccessFlags::STATIC)];
+    let key = ("ScriptArray".into(), "sortScratch".into(), "[I".into());
+    let mut inits = std::collections::HashMap::new();
+    inits.insert(
+        key.clone(),
+        IrExpr::NewArray {
+            elem: lazarus_ir::ArrayElemType::Int,
+            length: Box::new(IrExpr::IntConst(5000)),
+        },
+    );
+    let reflected = ["ScriptArray".into()].into();
+    let facts = find_field_facts(
+        &[class],
+        &[vec![]],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &reflected,
+        &inits,
+    );
+    assert!(facts.readonly.contains(&key));
+    assert_eq!(facts.array_lengths.get(&key), Some(&5000));
+}

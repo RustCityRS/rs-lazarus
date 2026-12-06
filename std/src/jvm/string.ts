@@ -174,6 +174,10 @@ export const StringOps = {
         }
         return true;
     },
+    // java.lang.String.contains(Ljava/lang/CharSequence;)Z
+    contains(s: string | null, seq: { toString(): string } | null): boolean {
+        return requireNonNull(s).includes(requireNonNull(seq).toString());
+    },
     // java.lang.String.startsWith(Ljava/lang/String;)Z
     startsWith(s: string | null, prefix: string | null): boolean {
         return requireNonNull(s).startsWith(requireNonNull(prefix));

@@ -5968,7 +5968,449 @@ pub fn strip_monitors(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
             simplify_cfg(method);
         }
         prune_unused_assignments(method, hierarchy);
+        if inline_single_use_temps(method) || inline_single_use_locals_and_stacks(method) {
+            simplify_cfg(method);
+            prune_unused_assignments(method, hierarchy);
+        }
     }
+}
+
+/// Returns `true` when `ir` is javac's synthetic Java 1.4 `class$(String)` helper:
+/// `try { return Class.forName(arg0); } catch (ClassNotFoundException e) { throw new NoClassDefFoundError(...); }`.
+fn is_synthetic_class_for_name_helper(ir: &IrMethod) -> bool {
+    if !ir.is_static || ir.descriptor != "(Ljava/lang/String;)Ljava/lang/Class;" {
+        return false;
+    }
+    let mut saw_for_name = false;
+    let mut clean = true;
+    for b in &ir.blocks {
+        for s in &b.stmts {
+            match s {
+                IrStmt::PutStatic { .. } | IrStmt::PutField { .. } | IrStmt::ArrayStore { .. } => {
+                    return false;
+                }
+                _ => {}
+            }
+            for e in crate::temps::stmt_exprs(s) {
+                crate::temps::visit_exprs_pub(e, &mut |x| match x {
+                    IrExpr::GetStatic { .. }
+                    | IrExpr::PostIncStatic { .. }
+                    | IrExpr::GetField { .. }
+                    | IrExpr::PostIncField { .. }
+                    | IrExpr::NewObject { .. } => clean = false,
+                    IrExpr::Invoke {
+                        kind: InvokeKind::Static,
+                        method,
+                        receiver: None,
+                        args,
+                        ..
+                    } if method.owner == "java/lang/Class"
+                        && method.name == "forName"
+                        && method.descriptor == "(Ljava/lang/String;)Ljava/lang/Class;"
+                        && matches!(args.as_slice(), [IrExpr::Local(l, _)] if l.slot == 0) =>
+                    {
+                        saw_for_name = true;
+                    }
+                    IrExpr::Invoke { method, .. } => {
+                        if !matches!(
+                            method.owner.as_str(),
+                            "java/lang/Class"
+                                | "java/lang/Throwable"
+                                | "java/lang/ClassNotFoundException"
+                                | "java/lang/NoClassDefFoundError"
+                        ) {
+                            clean = false;
+                        }
+                    }
+                    IrExpr::NewExternal { class, .. } => {
+                        if class != "java/lang/NoClassDefFoundError" {
+                            clean = false;
+                        }
+                    }
+                    _ => {}
+                });
+            }
+        }
+        match &b.terminator {
+            IrTerminator::Return(Some(e)) | IrTerminator::Throw(e) => {
+                crate::temps::visit_exprs_pub(e, &mut |x| match x {
+                    IrExpr::GetStatic { .. }
+                    | IrExpr::PostIncStatic { .. }
+                    | IrExpr::GetField { .. }
+                    | IrExpr::PostIncField { .. }
+                    | IrExpr::NewObject { .. } => clean = false,
+                    IrExpr::Invoke {
+                        kind: InvokeKind::Static,
+                        method,
+                        receiver: None,
+                        args,
+                        ..
+                    } if method.owner == "java/lang/Class"
+                        && method.name == "forName"
+                        && method.descriptor == "(Ljava/lang/String;)Ljava/lang/Class;"
+                        && matches!(args.as_slice(), [IrExpr::Local(l, _)] if l.slot == 0) =>
+                    {
+                        saw_for_name = true;
+                    }
+                    IrExpr::Invoke { method, .. } => {
+                        if !matches!(
+                            method.owner.as_str(),
+                            "java/lang/Class"
+                                | "java/lang/Throwable"
+                                | "java/lang/ClassNotFoundException"
+                                | "java/lang/NoClassDefFoundError"
+                        ) {
+                            clean = false;
+                        }
+                    }
+                    IrExpr::NewExternal { class, .. } => {
+                        if class != "java/lang/NoClassDefFoundError" {
+                            clean = false;
+                        }
+                    }
+                    _ => {}
+                });
+            }
+            _ => {}
+        }
+    }
+    saw_for_name && clean
+}
+
+/// Removes dead Java 1.4 `if (class$Self == null) class$Self = class$("Self");` guards left behind
+/// after `strip_monitors` deletes `synchronized (Self.class)`.
+///
+/// Only strips a static `Ljava/lang/Class;` field `F` when:
+/// 1. Every read of `F` in the program is the `IsNull` check of a guard whose null-branch writes
+///    `F = class$(ir.class_name)` (the executing class itself, already initialized/initializing,
+///    so `Class.forName` is a pure no-op that cannot throw or trigger another `<clinit>`).
+/// 2. Every write to `F` in the program is either that guard write or a `PutStatic(F, Null)` clear.
+///
+/// Returns the set of stripped `StaticFieldKey`s so callers can mark them dead.
+pub fn strip_dead_class_literal_caches(
+    classes: &[ClassFile],
+    lifted_by_class: &mut [Vec<IrMethod>],
+    hierarchy: &ClassHierarchy,
+) -> HashSet<StaticFieldKey> {
+    let mut class_for_name_helpers: HashSet<MethodKey> = HashSet::new();
+    for (cf, irs) in classes.iter().zip(lifted_by_class.iter()) {
+        for ir in irs {
+            if is_synthetic_class_for_name_helper(ir) {
+                class_for_name_helpers.insert((
+                    cf.this_class.clone(),
+                    ir.method_name.clone(),
+                    ir.descriptor.clone(),
+                ));
+            }
+        }
+    }
+    if class_for_name_helpers.is_empty() {
+        return HashSet::new();
+    }
+
+    // (ci, mi, cond_bi, null_block_id, non_null_block_id_opt, merge_block_id)
+    let mut guard_sites: HashMap<
+        StaticFieldKey,
+        Vec<(usize, usize, usize, u32, Option<u32>, u32)>,
+    > = HashMap::new();
+    let mut guard_cond_locs: HashSet<(usize, usize, usize)> = HashSet::new();
+    let mut guard_put_locs: HashSet<(usize, usize, u32)> = HashSet::new();
+    let mut guard_dead_read_locs: HashSet<(usize, usize, u32)> = HashSet::new();
+
+    for (ci, irs) in lifted_by_class.iter().enumerate() {
+        for (mi, ir) in irs.iter().enumerate() {
+            let self_binary_name = ir.class_name.replace('/', ".");
+            let block_by_id: HashMap<u32, &IrBlock> = ir.blocks.iter().map(|b| (b.id, b)).collect();
+            let mut pred_counts: HashMap<u32, usize> = HashMap::new();
+            for b in &ir.blocks {
+                for s in b.terminator.successors() {
+                    *pred_counts.entry(s).or_default() += 1;
+                }
+                for e in &b.exception_edges {
+                    *pred_counts.entry(e.handler_block).or_default() += 1;
+                }
+            }
+            for (bi, b) in ir.blocks.iter().enumerate() {
+                let IrTerminator::CondBranch {
+                    cond:
+                        IrCondition::IsNull {
+                            expr: IrExpr::GetStatic { field, .. },
+                            is_null,
+                        },
+                    true_target,
+                    false_target,
+                } = &b.terminator
+                else {
+                    continue;
+                };
+                if field.descriptor != "Ljava/lang/Class;" {
+                    continue;
+                }
+                let (null_target, non_null_target) = if *is_null {
+                    (*true_target, *false_target)
+                } else {
+                    (*false_target, *true_target)
+                };
+                if pred_counts.get(&null_target).copied().unwrap_or(0) != 1 {
+                    continue;
+                }
+                let Some(b_null) = block_by_id.get(&null_target) else {
+                    continue;
+                };
+                let IrTerminator::Goto(merge) = b_null.terminator else {
+                    continue;
+                };
+                let fk_cond = (
+                    hierarchy
+                        .declaring_field_owner(field)
+                        .unwrap_or(&field.owner)
+                        .to_string(),
+                    field.name.clone(),
+                    field.descriptor.clone(),
+                );
+                let is_dead_self_read = |s: &IrStmt| match s {
+                    IrStmt::Expr(IrExpr::GetStatic { field: rf, .. }) => {
+                        let fk_r = (
+                            hierarchy
+                                .declaring_field_owner(rf)
+                                .unwrap_or(&rf.owner)
+                                .to_string(),
+                            rf.name.clone(),
+                            rf.descriptor.clone(),
+                        );
+                        fk_r == fk_cond
+                    }
+                    _ => false,
+                };
+                // Ignore any trailing dead `Expr(GetStatic(F))` left after `strip_monitors`
+                // pruned the `dup`/`astore`/`monitorenter` consumer of `F`.
+                let mut core_end = b_null.stmts.len();
+                while core_end > 0 && is_dead_self_read(&b_null.stmts[core_end - 1]) {
+                    core_end -= 1;
+                }
+                let (put_field, invoke_expr) = match &b_null.stmts[..core_end] {
+                    [IrStmt::PutStatic { field: pf, value }] => (pf, value),
+                    [
+                        IrStmt::AssignTemp { id, value, .. },
+                        IrStmt::PutStatic {
+                            field: pf,
+                            value: IrExpr::Temp(tid, _),
+                        },
+                    ] if id == tid => (pf, value),
+                    _ => continue,
+                };
+                let IrExpr::Invoke {
+                    kind: InvokeKind::Static,
+                    method: helper,
+                    receiver: None,
+                    args,
+                    ..
+                } = invoke_expr
+                else {
+                    continue;
+                };
+                let fk_put = (
+                    hierarchy
+                        .declaring_field_owner(put_field)
+                        .unwrap_or(&put_field.owner)
+                        .to_string(),
+                    put_field.name.clone(),
+                    put_field.descriptor.clone(),
+                );
+                if fk_cond != fk_put {
+                    continue;
+                }
+                let non_null_dead_block = if non_null_target == merge {
+                    None
+                } else if pred_counts.get(&non_null_target).copied().unwrap_or(0) == 1
+                    && let Some(bn) = block_by_id.get(&non_null_target)
+                    && matches!(bn.terminator, IrTerminator::Goto(t) if t == merge)
+                    && bn.stmts.iter().all(is_dead_self_read)
+                {
+                    Some(non_null_target)
+                } else {
+                    continue;
+                };
+                if !class_for_name_helpers.contains(&(
+                    helper.owner.clone(),
+                    helper.name.clone(),
+                    helper.descriptor.clone(),
+                )) {
+                    continue;
+                }
+                if !matches!(args.as_slice(), [IrExpr::StringConst(s)] if *s == self_binary_name) {
+                    continue;
+                }
+                guard_sites.entry(fk_cond).or_default().push((
+                    ci,
+                    mi,
+                    bi,
+                    null_target,
+                    non_null_dead_block,
+                    merge,
+                ));
+                guard_cond_locs.insert((ci, mi, bi));
+                guard_put_locs.insert((ci, mi, null_target));
+                guard_dead_read_locs.insert((ci, mi, null_target));
+                if let Some(nn) = non_null_dead_block {
+                    guard_dead_read_locs.insert((ci, mi, nn));
+                }
+            }
+        }
+    }
+
+    if guard_sites.is_empty() {
+        return HashSet::new();
+    }
+
+    // Disqualify any candidate field that has ANY read or non-null write outside matched guards.
+    let mut disqualified: HashSet<StaticFieldKey> = HashSet::new();
+    for (ci, irs) in lifted_by_class.iter().enumerate() {
+        for (mi, ir) in irs.iter().enumerate() {
+            for (bi, b) in ir.blocks.iter().enumerate() {
+                let in_dead_read_block = guard_dead_read_locs.contains(&(ci, mi, b.id));
+                for st in &b.stmts {
+                    if let IrStmt::PutStatic { field, value } = st {
+                        let fk = (
+                            hierarchy
+                                .declaring_field_owner(field)
+                                .unwrap_or(&field.owner)
+                                .to_string(),
+                            field.name.clone(),
+                            field.descriptor.clone(),
+                        );
+                        if guard_sites.contains_key(&fk) {
+                            let is_guard_put = guard_put_locs.contains(&(ci, mi, b.id));
+                            let is_null_clear = matches!(value, IrExpr::Null)
+                                || matches!(value, IrExpr::CheckCast { expr, .. } if matches!(expr.as_ref(), IrExpr::Null));
+                            if !is_guard_put && !is_null_clear {
+                                disqualified.insert(fk);
+                            }
+                        }
+                    }
+                    if in_dead_read_block {
+                        continue;
+                    }
+                    for e in crate::temps::stmt_exprs(st) {
+                        crate::temps::visit_exprs_pub(e, &mut |x| {
+                            if let IrExpr::GetStatic { field, .. }
+                            | IrExpr::PostIncStatic { field, .. } = x
+                            {
+                                let fk = (
+                                    hierarchy
+                                        .declaring_field_owner(field)
+                                        .unwrap_or(&field.owner)
+                                        .to_string(),
+                                    field.name.clone(),
+                                    field.descriptor.clone(),
+                                );
+                                if guard_sites.contains_key(&fk) {
+                                    disqualified.insert(fk);
+                                }
+                            }
+                        });
+                    }
+                }
+                let check_term_expr = |e: &IrExpr, disq: &mut HashSet<StaticFieldKey>| {
+                    crate::temps::visit_exprs_pub(e, &mut |x| {
+                        if let IrExpr::GetStatic { field, .. }
+                        | IrExpr::PostIncStatic { field, .. } = x
+                        {
+                            let fk = (
+                                hierarchy
+                                    .declaring_field_owner(field)
+                                    .unwrap_or(&field.owner)
+                                    .to_string(),
+                                field.name.clone(),
+                                field.descriptor.clone(),
+                            );
+                            if guard_sites.contains_key(&fk) {
+                                disq.insert(fk);
+                            }
+                        }
+                    });
+                };
+                match &b.terminator {
+                    IrTerminator::CondBranch { cond, .. } => {
+                        if !guard_cond_locs.contains(&(ci, mi, bi)) {
+                            fn visit_cond(c: &IrCondition, f: &mut impl FnMut(&IrExpr)) {
+                                match c {
+                                    IrCondition::IsNull { expr, .. } => f(expr),
+                                    IrCondition::IntCmp { lhs, rhs, .. }
+                                    | IrCondition::RefCmp { lhs, rhs, .. } => {
+                                        f(lhs);
+                                        f(rhs);
+                                    }
+                                    IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                                        visit_cond(a, f);
+                                        visit_cond(b, f);
+                                    }
+                                }
+                            }
+                            visit_cond(cond, &mut |e| check_term_expr(e, &mut disqualified));
+                        }
+                    }
+                    IrTerminator::Switch { expr: key, .. }
+                    | IrTerminator::Return(Some(key))
+                    | IrTerminator::Throw(key) => {
+                        check_term_expr(key, &mut disqualified);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let stripped: HashSet<StaticFieldKey> = guard_sites
+        .keys()
+        .filter(|fk| !disqualified.contains(*fk))
+        .cloned()
+        .collect();
+    if stripped.is_empty() {
+        return stripped;
+    }
+
+    let mut dirty_methods: HashSet<(usize, usize)> = HashSet::new();
+    for fk in &stripped {
+        for &(ci, mi, bi, _, _, merge) in &guard_sites[fk] {
+            lifted_by_class[ci][mi].blocks[bi].terminator = IrTerminator::Goto(merge);
+            dirty_methods.insert((ci, mi));
+        }
+    }
+    // Also strip any `PutStatic(fk, Null)` shutdown clears for stripped fields.
+    for (ci, irs) in lifted_by_class.iter_mut().enumerate() {
+        for (mi, ir) in irs.iter_mut().enumerate() {
+            let mut removed = false;
+            for b in &mut ir.blocks {
+                let before = b.stmts.len();
+                b.stmts.retain(|st| {
+                    if let IrStmt::PutStatic { field, .. } = st {
+                        let fk = (
+                            hierarchy
+                                .declaring_field_owner(field)
+                                .unwrap_or(&field.owner)
+                                .to_string(),
+                            field.name.clone(),
+                            field.descriptor.clone(),
+                        );
+                        !stripped.contains(&fk)
+                    } else {
+                        true
+                    }
+                });
+                if b.stmts.len() != before {
+                    removed = true;
+                }
+            }
+            if removed {
+                dirty_methods.insert((ci, mi));
+            }
+        }
+    }
+    for (ci, mi) in dirty_methods {
+        simplify_cfg(&mut lifted_by_class[ci][mi]);
+    }
+    stripped
 }
 
 /// Collapses Java's `new StringBuffer(init?).append(a).append(b)...toString()` (and `StringBuilder`)
@@ -9442,10 +9884,51 @@ fn hoist_unobserved_static_inits(
                     IrExpr::GetStatic { field, .. } => readable(field),
                     _ => false,
                 };
+                fn hoistable_own_expr(
+                    e: &IrExpr,
+                    allow_bool_static: bool,
+                    readable: &dyn Fn(&lazarus_classfile::MemberRef) -> bool,
+                ) -> bool {
+                    match e {
+                        IrExpr::Null
+                        | IrExpr::IntConst(_)
+                        | IrExpr::LongConst(_)
+                        | IrExpr::FloatConst(_)
+                        | IrExpr::DoubleConst(_)
+                        | IrExpr::StringConst(_) => true,
+                        IrExpr::GetStatic { field, .. } => {
+                            (allow_bool_static || field.descriptor != "Z") && readable(field)
+                        }
+                        IrExpr::NewArray { length, .. } => match length.as_ref() {
+                            IrExpr::IntConst(n) => *n >= 0,
+                            IrExpr::GetStatic { field, .. } => readable(field),
+                            _ => false,
+                        },
+                        IrExpr::MultiANewArray { dims, .. } => dims.iter().all(|d| match d {
+                            IrExpr::IntConst(n) => *n >= 0,
+                            IrExpr::GetStatic { field, .. } => readable(field),
+                            _ => false,
+                        }),
+                        IrExpr::ArrayInit { elem, elements } => {
+                            let elem_allow_bool =
+                                !matches!(elem, crate::types::ArrayElemType::Boolean);
+                            elements
+                                .iter()
+                                .all(|el| hoistable_own_expr(el, elem_allow_bool, readable))
+                        }
+                        _ => false,
+                    }
+                }
                 let ok = match value {
                     IrExpr::GetStatic { field, .. } => readable(field),
                     IrExpr::NewArray { length, .. } => size(length),
                     IrExpr::MultiANewArray { dims, .. } => dims.iter().all(size),
+                    IrExpr::ArrayInit { elem, elements } => {
+                        let elem_allow_bool = !matches!(elem, crate::types::ArrayElemType::Boolean);
+                        elements
+                            .iter()
+                            .all(|el| hoistable_own_expr(el, elem_allow_bool, &readable))
+                    }
                     IrExpr::NewObject {
                         class,
                         ctor_desc,
@@ -9455,17 +9938,7 @@ fn hoist_unobserved_static_inits(
                         native_ctors.contains(&key)
                             && static_free.contains(&key)
                             && instance_inits_quiet
-                            && args.iter().all(|a| {
-                                matches!(
-                                    a,
-                                    IrExpr::Null
-                                        | IrExpr::IntConst(_)
-                                        | IrExpr::LongConst(_)
-                                        | IrExpr::FloatConst(_)
-                                        | IrExpr::DoubleConst(_)
-                                        | IrExpr::StringConst(_)
-                                )
-                            })
+                            && args.iter().all(|a| hoistable_own_expr(a, true, &readable))
                     }
                     _ => {
                         expr_is_hoistable_field_init(value)
@@ -9595,6 +10068,18 @@ fn find_quiet_constructors(
 /// quiet as [`find_quiet_constructors`] has it, except that their class's own `<clinit>` may do
 /// anything (it is the one running), as long as they read and write none of the class's
 /// statics, nor call or construct with one of its constructors that does.
+/// Constructors `(class, descriptor)` whose execution reads/writes no static fields of any class
+/// (and whose superclasses initialize only constants). Safe to run inside a static field
+/// declaration on the class itself.
+pub fn find_static_free_ctors(
+    classes: &[ClassFile],
+    lifted_by_class: &[Vec<IrMethod>],
+) -> HashSet<(String, String)> {
+    let quiet = find_quiet_constructors(classes, lifted_by_class);
+    find_static_free_constructors(classes, lifted_by_class, &quiet)
+}
+
+/// Constructors that read and write no statics of their own class (or other classes).
 fn find_static_free_constructors(
     classes: &[ClassFile],
     lifted_by_class: &[Vec<IrMethod>],
@@ -9639,7 +10124,6 @@ fn find_static_free_constructors(
         .collect();
     loop {
         let before = free.clone();
-        let allowed: HashSet<(String, String)> = quiet.union(&before).cloned().collect();
         free.retain(|(class, desc)| {
             let Some(m) = lifted_by_class[by_name[class.as_str()]]
                 .iter()
@@ -9647,7 +10131,10 @@ fn find_static_free_constructors(
             else {
                 return false;
             };
-            let mut seen = SeenBefore::new(class, &allowed);
+            // Only `class`'s own constructors may skip the `quiet` `<clinit>` check (because
+            // `class`'s `<clinit>` is the one running). Any OTHER class constructed here must be
+            // genuinely quiet so constructing it cannot trigger another class's `<clinit>`.
+            let mut seen = SeenBefore::with_own_ctors(class, quiet, &before);
             let mut own = false;
             let mut own_ctor_ok = true;
             for b in &m.blocks {
@@ -9722,6 +10209,7 @@ fn only_sets_constants(clinit: &IrMethod, class: &str) -> bool {
 struct SeenBefore<'a> {
     owner: &'a str,
     quiet_ctors: &'a HashSet<(String, String)>,
+    own_ctors: Option<&'a HashSet<(String, String)>>,
     /// statics `(name, descriptor)` read or written
     touched: HashSet<(String, String)>,
     /// something could have run other code (a call, a constructor, another class's initializer)
@@ -9733,14 +10221,30 @@ impl<'a> SeenBefore<'a> {
         SeenBefore {
             owner,
             quiet_ctors,
+            own_ctors: None,
+            touched: HashSet::new(),
+            noisy: false,
+        }
+    }
+
+    fn with_own_ctors(
+        owner: &'a str,
+        quiet_ctors: &'a HashSet<(String, String)>,
+        own_ctors: &'a HashSet<(String, String)>,
+    ) -> Self {
+        SeenBefore {
+            owner,
+            quiet_ctors,
+            own_ctors: Some(own_ctors),
             touched: HashSet::new(),
             noisy: false,
         }
     }
 
     fn quiet_ctor(&self, class: &str, desc: &str) -> bool {
-        self.quiet_ctors
-            .contains(&(class.to_string(), desc.to_string()))
+        let key = (class.to_string(), desc.to_string());
+        self.quiet_ctors.contains(&key)
+            || (class == self.owner && self.own_ctors.is_some_and(|s| s.contains(&key)))
     }
 
     fn static_ref(&mut self, field: &lazarus_classfile::MemberRef) {
@@ -9770,6 +10274,24 @@ impl<'a> SeenBefore<'a> {
                         method.name == "<init>"
                             && (method.owner == "java/lang/Object"
                                 || self.quiet_ctor(&method.owner, &method.descriptor))
+                    }
+                    InvokeKind::Virtual => {
+                        method.owner == "java/lang/String"
+                            && matches!(
+                                method.name.as_str(),
+                                "substring"
+                                    | "toLowerCase"
+                                    | "toUpperCase"
+                                    | "length"
+                                    | "charAt"
+                                    | "trim"
+                                    | "equals"
+                                    | "hashCode"
+                                    | "indexOf"
+                                    | "startsWith"
+                                    | "endsWith"
+                                    | "isEmpty"
+                            )
                     }
                     _ => false,
                 };
@@ -9985,6 +10507,9 @@ pub fn find_non_null_signatures_with_ctor_fields<'a>(
             collect_called_methods_term(&b.terminator, &mut called_methods);
             collect_field_null_facts_term(&b.terminator, &mut null_checked_fields);
         }
+    }
+    for init_expr in hoisted_field_inits.values() {
+        collect_called_methods_expr(init_expr, &mut called_methods);
     }
 
     // Start optimistically: all closed ref/array params (except Object) on called methods
@@ -10232,6 +10757,20 @@ pub fn find_non_null_signatures_with_ctor_fields<'a>(
                     &mut to_remove,
                 );
             }
+        }
+        let empty_locals = HashSet::new();
+        let empty_temps = HashSet::new();
+        for init_expr in hoisted_field_inits.values() {
+            check_call_args_nn_expr(
+                init_expr,
+                &empty_locals,
+                &empty_temps,
+                &non_null_params,
+                &non_null_returns,
+                &non_null_fields,
+                hierarchy,
+                &mut to_remove,
+            );
         }
 
         for (k, idx) in to_remove {
