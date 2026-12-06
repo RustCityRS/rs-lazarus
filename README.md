@@ -109,3 +109,10 @@ lazarus audit path/to/client.jar [more.jar ...]
 # (--overlay and -m as for decompile; --verbose lists individual moves, up to --limit, default 40)
 lazarus analyze-statics clients/rs2/647/client.jar -m clients/rs2/647/mapping.tsv --verbose
 ```
+
+## Client sources
+
+Client JARs in `clients/` are sourced from:
+
+- [OpenRS2 Archive](https://archive.openrs2.org/)
+- [runetech/osrs-gamepacks](https://github.com/runetech/osrs-gamepacks)
