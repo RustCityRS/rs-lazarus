@@ -8,6 +8,18 @@ import { ArithmeticException } from '../lang/ArithmeticException';
 import { NumberFormatException } from '../lang/NumberFormatException';
 import type { Random } from '../util/Random';
 
+/**
+ * Number swaps a page can set before the client starts, as decimal strings:
+ * `globalThis.lazarusBigIntegerSwap = { "<value in the client>": "<value to use>" }`.
+ * A host serving a client against its own server uses it to put its own RSA
+ * modulus and exponent in place of the ones built into the client.
+ */
+function swapped(value: bigint): bigint {
+    const swap = (globalThis as { lazarusBigIntegerSwap?: Record<string, string> }).lazarusBigIntegerSwap;
+    const to = swap?.[value.toString()];
+    return to === undefined ? value : BigInt(to);
+}
+
 // java.math.BigInteger
 // Exact two's-complement big-endian Int8Array conversion and modPow backed by JS bigint.
 export class BigInteger extends LangNumber implements Comparable<BigInteger> {
@@ -50,7 +62,7 @@ export class BigInteger extends LangNumber implements Comparable<BigInteger> {
         if (typeof input === 'bigint') {
             this.value = input;
         } else if (typeof input === 'string') {
-            this.value = parseRadix(input, radix);
+            this.value = swapped(parseRadix(input, radix));
         } else if (input instanceof Int8Array) {
             this.value = bytesToBigInt(input);
         } else {
