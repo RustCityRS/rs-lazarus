@@ -91,3 +91,10 @@ export function longMin(a: bigint, b: bigint): bigint {
 export function longMax(a: bigint, b: bigint): bigint {
     return a > b ? a : b;
 }
+
+// java.lang.Math.rint: the nearest whole number, ties to the even one.
+// JS Math.round sends ties toward +Infinity, so an odd result from a tie steps down one.
+export function doubleRint(value: number): number {
+    const r = Math.round(value);
+    return Math.abs(value % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}

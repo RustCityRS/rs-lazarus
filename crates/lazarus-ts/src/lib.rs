@@ -15220,6 +15220,10 @@ impl<'a> MethodEmitCtx<'a> {
                 self.imports.use_jvm_val("doubleToLong");
                 return Ok(format!("doubleToLong(Math.round({args_joined}))"));
             }
+            if mref.name == "rint" && mref.descriptor == "(D)D" {
+                self.imports.use_jvm_val("doubleRint");
+                return Ok(format!("doubleRint({args_joined})"));
+            }
             // Java 8 Math.toRadians divides first, including for very large angles.
             if mref.name == "toRadians" && mref.descriptor == "(D)D" {
                 return Ok(format!("(({args_joined}) / 180 * Math.PI)"));
