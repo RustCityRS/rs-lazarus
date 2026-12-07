@@ -25,6 +25,11 @@ export class Date {
         return this.timeMs > requireNonNull(other).timeMs;
     }
 
+    // java.util.Date.getYear()I
+    getYear(): number {
+        return new globalThis.Date(Number(this.timeMs)).getFullYear() - 1900;
+    }
+
     // java.util.Date.getTime()J
     getTime(): bigint {
         return typeof this.timeMs === 'bigint' ? this.timeMs : BigInt(Math.trunc(this.timeMs));

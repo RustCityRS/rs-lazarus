@@ -37,8 +37,10 @@ export class Boolean implements Comparable<Boolean> {
     }
 
     // java.lang.Boolean.valueOf(Z)Ljava/lang/Boolean;
-    static valueOf(value: boolean): Boolean {
-        return value ? Boolean.TRUE : Boolean.FALSE;
+    // java.lang.Boolean.valueOf(Ljava/lang/String;)Ljava/lang/Boolean;
+    static valueOf(value: boolean | string | null): Boolean {
+        const flag = typeof value === 'boolean' ? value : Boolean.parseBoolean(value);
+        return flag ? Boolean.TRUE : Boolean.FALSE;
     }
 }
 

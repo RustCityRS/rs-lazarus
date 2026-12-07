@@ -182,6 +182,28 @@ export const StringOps = {
     startsWith(s: string | null, prefix: string | null): boolean {
         return requireNonNull(s).startsWith(requireNonNull(prefix));
     },
+    // java.lang.String.regionMatches(ILjava/lang/String;II)Z
+    // java.lang.String.regionMatches(ZILjava/lang/String;II)Z
+    regionMatches(s: string | null, ...args: [number, string | null, number, number] | [boolean, number, string | null, number, number]): boolean {
+        const text = requireNonNull(s);
+        const ignoreCase = args.length === 5 ? args[0] : false;
+        const [offset, other, otherOffset, length] = (args.length === 5 ? args.slice(1) : args) as [number, string | null, number, number];
+        const otherText = requireNonNull(other);
+        if (otherOffset < 0 || offset < 0 || offset > text.length - length || otherOffset > otherText.length - length) {
+            return false;
+        }
+        for (let i = 0; i < length; i++) {
+            let a = text.charCodeAt(offset + i);
+            let b = otherText.charCodeAt(otherOffset + i);
+            if (a === b) continue;
+            if (!ignoreCase) return false;
+            a = String.fromCharCode(a).toUpperCase().charCodeAt(0);
+            b = String.fromCharCode(b).toUpperCase().charCodeAt(0);
+            if (a === b) continue;
+            if (String.fromCharCode(a).toLowerCase() !== String.fromCharCode(b).toLowerCase()) return false;
+        }
+        return true;
+    },
     // java.lang.String.endsWith(Ljava/lang/String;)Z
     endsWith(s: string | null, suffix: string | null): boolean {
         return requireNonNull(s).endsWith(requireNonNull(suffix));
