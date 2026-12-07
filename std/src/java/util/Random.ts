@@ -66,6 +66,21 @@ export class Random {
         return BigInt.asIntN(64, (BigInt(this.next(32)) << 32n) + BigInt(this.next(32)));
     }
 
+    // java.util.Random.nextBoolean()Z
+    nextBoolean(): boolean {
+        return this.next(1) !== 0;
+    }
+
+    // java.util.Random.nextFloat()F
+    nextFloat(): number {
+        return this.next(24) / (1 << 24);
+    }
+
+    // java.util.Random.nextDouble()D: 26 high bits then 27 low bits, over 2^53
+    nextDouble(): number {
+        return (this.next(26) * 0x8000000 + this.next(27)) / 2 ** 53;
+    }
+
     // java.util.Random.nextBytes([B)V
     nextBytes(bytes: Int8Array | null): void {
         if (bytes === null) {

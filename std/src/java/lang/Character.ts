@@ -88,6 +88,14 @@ export class Character implements Comparable<Character> {
         return digit < radix ? digit : -1;
     }
 
+    // java.lang.Character.forDigit(II)C: '\0' when the digit or radix is out of range
+    static forDigit(digit: number, radix: number): number {
+        if (digit >= radix || digit < 0 || radix < 2 || radix > 36) {
+            return 0;
+        }
+        return digit < 10 ? 48 + digit : 87 + digit;
+    }
+
     // java.lang.Character.isUpperCase(C)Z
     static isUpperCase(ch: number): boolean {
         return (charFlags(ch) & CharFlag.Upper) !== 0;
