@@ -3009,13 +3009,17 @@ fn fold_opaque_param_predicates(
         // never read afterwards -- remove it so the param stays readonly!
         let mut assign_counts: HashMap<LocalVar, usize> = HashMap::new();
         let mut read_counts: HashMap<LocalVar, usize> = HashMap::new();
+        // `arg1++` writes the parameter too (Confined's `while (arg1 < 307200)` pixel loop).
+        let mut post_incremented: HashSet<LocalVar> = HashSet::new();
         for b in &method.blocks {
             for s in &b.stmts {
                 if let IrStmt::AssignLocal { dst, .. } = s {
                     *assign_counts.entry(*dst).or_default() += 1;
                 }
+                collect_postinc_locals_stmt(s, &mut post_incremented);
                 count_local_reads_stmt(s, &mut read_counts);
             }
+            collect_postinc_locals_term(&b.terminator, &mut post_incremented);
             count_local_reads_term(&b.terminator, &mut read_counts);
         }
 
@@ -3056,7 +3060,7 @@ fn fold_opaque_param_predicates(
                     assign_counts.remove(&lv);
                 }
             }
-            if assign_counts.get(&lv).copied().unwrap_or(0) == 0 {
+            if assign_counts.get(&lv).copied().unwrap_or(0) == 0 && !post_incremented.contains(&lv) {
                 param_lv_to_range.insert(lv, dom.clone());
             }
         }
