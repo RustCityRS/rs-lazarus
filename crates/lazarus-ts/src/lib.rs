@@ -5686,15 +5686,16 @@ fn compute_async_methods_from_ir(
             if let Some(mset) = defined_virtual.get(owner)
                 && !mset.contains(&sig)
             {
-                let mut cur = owner.to_string();
-                let mut depth = 0usize;
-                while let Some(ps) = parents.get(&cur) {
-                    depth += 1;
-                    if depth > 64 {
-                        break;
+                // Breadth first over every parent, superclass before interfaces: an interface's
+                // first parent is java/lang/Object, and an empty subinterface (`interface A
+                // extends B {}`) inherits B's methods only through its second parent.
+                let mut queue: std::collections::VecDeque<String> =
+                    parents.get(owner).into_iter().flatten().cloned().collect();
+                let mut seen: BTreeSet<String> = BTreeSet::new();
+                while let Some(cur) = queue.pop_front() {
+                    if seen.len() > 256 || !seen.insert(cur.clone()) {
+                        continue;
                     }
-                    let Some(next) = ps.first() else { break };
-                    cur = next.clone();
                     if !internal_classes.contains(cur.as_str())
                         && is_blocking_jdk_call(&cur, name, desc)
                     {
@@ -5704,6 +5705,9 @@ fn compute_async_methods_from_ir(
                     if defined_virtual.get(&cur).is_some_and(|s| s.contains(&sig)) {
                         target_owner = cur;
                         break;
+                    }
+                    if let Some(ps) = parents.get(&cur) {
+                        queue.extend(ps.iter().cloned());
                     }
                 }
             }
@@ -6160,17 +6164,21 @@ fn compute_async_methods_from_ir(
         .collect();
     let declaring = |(owner, name, desc): &MethodKey| -> MethodKey {
         let sig = (name.clone(), desc.clone());
-        let mut cur = owner.clone();
-        for _ in 0..64 {
-            if declarations.get(&cur).is_none_or(|s| s.contains(&sig)) {
-                break;
+        // Breadth first over every parent, superclass before interfaces (see `record_call`).
+        let mut queue: std::collections::VecDeque<String> = [owner.clone()].into();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        while let Some(cur) = queue.pop_front() {
+            if seen.len() > 256 || !seen.insert(cur.clone()) {
+                continue;
             }
-            match parents.get(&cur).and_then(|ps| ps.first()) {
-                Some(p) => cur = p.clone(),
-                None => return (owner.clone(), name.clone(), desc.clone()),
+            if declarations.get(&cur).is_none_or(|s| s.contains(&sig)) {
+                return (cur, name.clone(), desc.clone());
+            }
+            if let Some(ps) = parents.get(&cur) {
+                queue.extend(ps.iter().cloned());
             }
         }
-        (cur, name.clone(), desc.clone())
+        (owner.clone(), name.clone(), desc.clone())
     };
     let explicit_sync: BTreeSet<MethodKey> = sync_methods(mappings)
         .iter()
@@ -15181,6 +15189,25 @@ impl<'a> MethodEmitCtx<'a> {
             // behind that would take a later `notify` meant for someone else.
             if mref.name == "wait" && self.forced_sync() {
                 return Ok(format!("ObjectOps.waitInSync({recv})"));
+            }
+            // `super.clone()` and friends (invokespecial) run Object's own code. The ObjectOps
+            // helpers dispatch to the receiver's override, which would call itself forever.
+            if kind == InvokeKind::Special {
+                match (mref.name.as_str(), mref.descriptor.as_str()) {
+                    ("clone", "()Ljava/lang/Object;") => {
+                        return Ok(format!("ObjectOps.shallowClone({recv})"));
+                    }
+                    ("hashCode", "()I") => {
+                        return Ok(format!("ObjectOps.identityHashCode({recv})"));
+                    }
+                    ("toString", "()Ljava/lang/String;") => {
+                        return Ok(format!("ObjectOps.identityToString({recv})"));
+                    }
+                    ("equals", "(Ljava/lang/Object;)Z") => {
+                        return Ok(wrap_bool(format!("(({recv}) === ({args_joined}))")));
+                    }
+                    _ => {}
+                }
             }
             let call = if args_joined.is_empty() {
                 format!("ObjectOps.{}({recv})", mref.name)

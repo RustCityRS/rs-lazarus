@@ -25,6 +25,7 @@ export class Random {
 
     // java.util.Random.setSeed(J)V
     setSeed(seed: bigint): void {
+        this.haveNextNextGaussian = false;
         const scrambled = Number(BigInt.asUintN(48, seed ^ BigInt(MULTIPLIER)));
         this.seedLow = scrambled & 0xffff;
         this.seedHigh = Math.floor(scrambled / 0x10000) | 0;
@@ -79,6 +80,29 @@ export class Random {
     // java.util.Random.nextDouble()D: 26 high bits then 27 low bits, over 2^53
     nextDouble(): number {
         return (this.next(26) * 0x8000000 + this.next(27)) / 2 ** 53;
+    }
+
+    private nextNextGaussian = 0;
+    private haveNextNextGaussian = false;
+
+    // java.util.Random.nextGaussian()D: the polar method, keeping the second value for next time
+    nextGaussian(): number {
+        if (this.haveNextNextGaussian) {
+            this.haveNextNextGaussian = false;
+            return this.nextNextGaussian;
+        }
+        let v1: number;
+        let v2: number;
+        let s: number;
+        do {
+            v1 = 2 * this.nextDouble() - 1;
+            v2 = 2 * this.nextDouble() - 1;
+            s = v1 * v1 + v2 * v2;
+        } while (s >= 1 || s === 0);
+        const multiplier = Math.sqrt((-2 * Math.log(s)) / s);
+        this.nextNextGaussian = v2 * multiplier;
+        this.haveNextNextGaussian = true;
+        return v1 * multiplier;
     }
 
     // java.util.Random.nextBytes([B)V

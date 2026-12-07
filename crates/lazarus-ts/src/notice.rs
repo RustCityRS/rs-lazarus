@@ -581,6 +581,10 @@ mod tests {
             ..about()
         };
         assert_eq!(about.client(), "FunOrb Pool client");
-        assert!(about.origin().starts_with("the FunOrb Pool client (built 2004-05-18)"));
+        assert!(
+            about
+                .origin()
+                .starts_with("the FunOrb Pool client (built 2004-05-18)")
+        );
     }
 }

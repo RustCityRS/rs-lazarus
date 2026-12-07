@@ -151,6 +151,14 @@ export const ObjectOps = {
         return 0;
     },
 
+    // java.lang.Object.toString()Ljava/lang/String; as `super.toString()` runs it
+    identityToString(a: unknown): string {
+        const nonNull = requireNonNull(a);
+        if (typeof nonNull === 'string') return nonNull;
+        const name = (nonNull as { constructor?: { name?: string } }).constructor?.name ?? 'Object';
+        return `${name}@${(ObjectOps.identityHashCode(nonNull) >>> 0).toString(16)}`;
+    },
+
     // java.lang.Object.toString()Ljava/lang/String;
     toString(a: unknown): string {
         const nonNull = requireNonNull(a);
@@ -185,6 +193,17 @@ export const ObjectOps = {
             ) {
                 return (nonNull as { clone(): unknown }).clone();
             }
+            return ObjectOps.shallowClone(nonNull);
+        }
+        return nonNull;
+    },
+
+    // java.lang.Object.clone()Ljava/lang/Object; as `super.clone()` runs it: a field-by-field
+    // copy, never the receiver's own override.
+    shallowClone(a: unknown): unknown {
+        const nonNull = requireNonNull(a);
+        if (ArrayBuffer.isView(nonNull) || Array.isArray(nonNull)) return ObjectOps.clone(nonNull);
+        if (typeof nonNull === 'object' && nonNull !== null) {
             const copy = Object.assign(Object.create(Object.getPrototypeOf(nonNull) as object), nonNull) as {
                 $fin?: FieldBag;
             };

@@ -96,6 +96,21 @@ export class Character implements Comparable<Character> {
         return digit < 10 ? 48 + digit : 87 + digit;
     }
 
+    // java.lang.Character.isLowerCase(C)Z: a letter, not upper or title case, with an upper
+    // case form (the JS one too, for ß), plus the ordinal indicators.
+    static isLowerCase(ch: number): boolean {
+        const c = ch & 0xffff;
+        if (c === 0xaa || c === 0xba) {
+            return true;
+        }
+        const f = charFlags(c);
+        if ((f & CharFlag.Letter) === 0 || (f & (CharFlag.Upper | CharFlag.Title)) !== 0) {
+            return false;
+        }
+        const s = String.fromCharCode(c);
+        return upperChar(c) !== c || s.toUpperCase() !== s;
+    }
+
     // java.lang.Character.isUpperCase(C)Z
     static isUpperCase(ch: number): boolean {
         return (charFlags(ch) & CharFlag.Upper) !== 0;
