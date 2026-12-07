@@ -1127,6 +1127,7 @@ method	ec	a	(Lad;JZ)V			method_79
 method	ec	a	(Lfb;B)V			method_632	
 method	ec	b	(B)Lad;			method_81	
 method	ec	b	(I)Lad;			method_83	
+maybe_async	ec	a	(ILoc;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	ed					class_34	
 field	ed	a	I			field_835	
 field	ed	b	I			field_836	
@@ -5079,7 +5080,7 @@ method	we	f	(I)V			method_59
 method	we	g	(I)Z			method_478	
 method	we	h	(I)V			method_57	
 method	we	providesignlink	(Lvb;)V			providesignlink	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

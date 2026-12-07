@@ -1221,6 +1221,7 @@ method	bg	u	(II[I)Lbk;			method_332
 method	bg	v	(I[I)Lbk;			method_341	
 method	bg	w	(II[I)Lbk;			method_326	
 method	bg	y	(II[I)Lbk;			method_334	
+maybe_async	bg	q	(Ln;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	bh					class_36	
 field	bh	c	I			field_580	
 field	bh	l	I			field_581	
@@ -7275,6 +7276,7 @@ method	k	n	(Ln;I)V			method_3791
 method	k	n	([BIII)I			method_3790	
 method	k	q	(I)Lk;			method_3787	
 method	k	q	(Ljava/lang/CharSequence;I)Ljava/lang/String;			method_3792	
+maybe_async	k	n	(Ln;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	l					class_216	
 field	l	ac	I			field_3021	
 field	l	ao	I			field_3022	

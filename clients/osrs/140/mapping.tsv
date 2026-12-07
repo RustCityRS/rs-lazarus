@@ -579,6 +579,7 @@ method	at	q	(I)[Leb;			method_80
 method	at	t	(I)[Leb;			method_77	
 method	at	u	(I)V			method_2659	
 method	at	u	(I)[Leb;			method_81	
+maybe_async	at	d	(La;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	au					class_22	
 field	au	c	Lej;			field_284	
 field	au	d	Lej;			field_286	
@@ -1217,6 +1218,7 @@ method	bi	u	(ILat;ZI)I			method_2727
 method	bi	w	([II)V			method_300	
 method	bi	x	(I)V			method_498	
 method	bi	y	()V			method_305	
+maybe_async	bi	b	(ILat;ZS)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	bj					class_38	
 field	bj	c	I			field_541	
 field	bj	d	I			field_529	
@@ -4205,6 +4207,7 @@ method	e	d	(CII)C			method_3440
 method	e	j	(III)Z			method_3442	
 method	e	k	(IIB)I			method_3439	
 method	e	y	(ILat;ZB)I			method_3438	
+maybe_async	e	y	(ILat;ZB)I				ScriptRunner.runWorldListCommands: world list opcode dispatcher; returns immediately for most opcodes, only worldlist_fetch can suspend
 class	ea					class_111	
 field	ea	c	Lew;			field_1722	
 field	ea	d	Ley;			field_1723	

@@ -12,13 +12,13 @@ use crate::temps::{
 use crate::{BinOp, ClassHierarchy, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, UnOp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Width {
+pub(super) enum Width {
     Int,
     Long,
 }
 
 impl Width {
-    fn of_product(e: &IrExpr) -> Option<Self> {
+    pub(super) fn of_product(e: &IrExpr) -> Option<Self> {
         match e {
             IrExpr::BinOp {
                 op: BinOp::IMul, ..
@@ -30,7 +30,7 @@ impl Width {
         }
     }
 
-    fn literal(self, e: &IrExpr) -> Option<i64> {
+    pub(super) fn literal(self, e: &IrExpr) -> Option<i64> {
         match (self, e) {
             (Self::Int, IrExpr::IntConst(v)) => Some(i64::from(*v)),
             (Self::Long, IrExpr::LongConst(v)) => Some(*v),
@@ -38,7 +38,7 @@ impl Width {
         }
     }
 
-    fn multiply(self, a: i64, b: i64) -> i64 {
+    pub(super) fn multiply(self, a: i64, b: i64) -> i64 {
         match self {
             Self::Int => i64::from((a as i32).wrapping_mul(b as i32)),
             Self::Long => a.wrapping_mul(b),
@@ -47,7 +47,7 @@ impl Width {
 
     /// The multiplicative inverse of an odd factor (Newton's iteration: each step doubles the
     /// correct low bits, from the 3 that `n * n == 1 (mod 8)` gives).
-    fn inverse(self, n: i64) -> i64 {
+    pub(super) fn inverse(self, n: i64) -> i64 {
         let mut x = n;
         for _ in 0..5 {
             x = self.multiply(x, 2i64.wrapping_sub(self.multiply(n, x)));
@@ -55,7 +55,7 @@ impl Width {
         x
     }
 
-    fn product(self, e: &IrExpr) -> Option<(i64, &IrExpr)> {
+    pub(super) fn product(self, e: &IrExpr) -> Option<(i64, &IrExpr)> {
         let IrExpr::BinOp { op, lhs, rhs, .. } = e else {
             return None;
         };
@@ -70,7 +70,7 @@ impl Width {
             .or_else(|| self.literal(rhs).map(|n| (n, lhs.as_ref())))
     }
 
-    fn take_factor(self, e: &mut IrExpr) -> Option<i64> {
+    pub(super) fn take_factor(self, e: &mut IrExpr) -> Option<i64> {
         let (factor, _) = self.product(e)?;
         let IrExpr::BinOp { lhs, rhs, .. } = e else {
             unreachable!()
@@ -93,7 +93,7 @@ impl Width {
     }
 
     /// The operands of a sum or difference, through negations.
-    fn additive_terms<'e>(self, e: &'e IrExpr, out: &mut Vec<&'e IrExpr>) {
+    pub(super) fn additive_terms<'e>(self, e: &'e IrExpr, out: &mut Vec<&'e IrExpr>) {
         match e {
             IrExpr::BinOp { op, lhs, rhs, .. }
                 if matches!(
@@ -122,12 +122,23 @@ impl Width {
             {
                 self.absorbs(lhs) && self.absorbs(rhs)
             }
+            IrExpr::BinOp { op, lhs, rhs, .. }
+                if matches!(
+                    (self, op),
+                    (Self::Int, BinOp::IMul) | (Self::Long, BinOp::LMul)
+                ) =>
+            {
+                self.literal(lhs).is_some()
+                    || self.literal(rhs).is_some()
+                    || self.absorbs(lhs)
+                    || self.absorbs(rhs)
+            }
             _ => self.literal(e).is_some() || self.product(e).is_some(),
         }
     }
 
     /// Apply a change of representation without moving, dropping or repeating any operand.
-    fn scale(self, e: &mut IrExpr, factor: i64) {
+    pub(super) fn scale(self, e: &mut IrExpr, factor: i64) {
         if factor == 1 {
             return;
         }
@@ -142,6 +153,23 @@ impl Width {
         if let Some(n) = self.take_factor(e) {
             self.scale(e, self.multiply(n, factor));
             return;
+        }
+        // Nested product `(a * k) * b` scaled by `factor`: push `factor` into whichever child
+        // already absorbs a constant factor so `(field * E) * var * D` cancels `E * D == 1`.
+        if let IrExpr::BinOp { op, lhs, rhs, .. } = e
+            && matches!(
+                (self, op),
+                (Self::Int, BinOp::IMul) | (Self::Long, BinOp::LMul)
+            )
+        {
+            if self.absorbs(lhs) {
+                self.scale(lhs, factor);
+                return;
+            }
+            if self.absorbs(rhs) {
+                self.scale(rhs, factor);
+                return;
+            }
         }
         // -(x) * f is -(x * f): a negated encoded value such as -(stored * decoder) * encoder.
         if self.negation(e)
@@ -210,6 +238,11 @@ struct Evidence {
     nonzero_store: bool,
     /// Includes reads without a multiplier, which do not appear in `reads`.
     has_load: bool,
+    /// Reads of this field not consumed by a multiplier, zero-check, or same-field update/copy.
+    bare_read_count: usize,
+    /// Non-zero direct stores that are neither factored by an obfuscating/scaled multiplier nor
+    /// a non-plain obfuscated literal nor a field-to-field copy.
+    direct_plain_store_count: usize,
     /// A nonzero store without an explicit outer encoder, or a conversion from another field.
     has_unfactored_store: bool,
 }
@@ -222,6 +255,19 @@ pub struct FieldEncoding {
     pub decoder: i64,
 }
 
+impl FieldEncoding {
+    /// Composes two sequential decodings of the same field (`first`, then `next`) into one
+    /// net encoding mapping decompiled bits back to the original JVM bits.
+    pub fn compose(self, next: Self) -> Self {
+        debug_assert_eq!(self.width, next.width);
+        Self {
+            width: self.width,
+            encoder: self.width.multiply(self.encoder, next.encoder),
+            decoder: self.width.multiply(self.decoder, next.decoder),
+        }
+    }
+}
+
 /// The largest scale a read can fold into its decoder (see [`scaled_factor`]).
 const MAX_SCALE_BITS: u32 = 16;
 
@@ -229,7 +275,7 @@ const MAX_SCALE_BITS: u32 = 16;
 /// 512)` reads the field times 512, as `field * 512` folds once the obfuscator has put the
 /// decoder in. The scale's factors of two push the top bits out of the decoder, so only an
 /// encoder can prove it: their product is the scale.
-fn scaled_factor(n: i64) -> bool {
+pub(super) fn scaled_factor(n: i64) -> bool {
     n != 0 && n & 1 == 0 && n.trailing_zeros() <= MAX_SCALE_BITS && !plain(n)
 }
 
@@ -244,9 +290,10 @@ fn unique_pair(
     width: Width,
     writes: &HashSet<i64>,
     reads: &HashSet<i64>,
+    literals: &HashSet<i64>,
 ) -> Result<Option<FieldEncoding>, ()> {
     let unique = |witness: &dyn Fn(i64, i64) -> bool| {
-        let mut found = None;
+        let mut found: Vec<FieldEncoding> = Vec::new();
         for &encoder in writes.iter().filter(|&&n| n & 1 != 0) {
             for _ in reads.iter().filter(|&&read| witness(encoder, read)) {
                 let codec = FieldEncoding {
@@ -254,12 +301,34 @@ fn unique_pair(
                     encoder,
                     decoder: width.inverse(encoder),
                 };
-                if found.replace(codec).is_some_and(|f| f != codec) {
-                    return Err(());
+                if !found.contains(&codec) {
+                    found.push(codec);
                 }
             }
         }
-        Ok(found)
+        match found.as_slice() {
+            [] => Ok(None),
+            [only] => Ok(Some(*only)),
+            _ => {
+                // If multiple inverse pairs exist (e.g. a real codec plus an untracked copy-conversion
+                // pair), stored constants disambiguate the true codec: only the true decoder maps
+                // every stored literal to a small plain value.
+                if !literals.is_empty() {
+                    let disambig: Vec<FieldEncoding> = found
+                        .into_iter()
+                        .filter(|c| {
+                            literals
+                                .iter()
+                                .all(|&lit| plain_literal(width, width.multiply(lit, c.decoder)))
+                        })
+                        .collect();
+                    if let [only] = disambig.as_slice() {
+                        return Ok(Some(*only));
+                    }
+                }
+                Err(())
+            }
+        }
     };
     if let Some(codec) = unique(&|encoder, read| width.multiply(encoder, read) == 1)? {
         return Ok(Some(codec));
@@ -306,15 +375,17 @@ impl Evidence {
     /// With no JVM loads, a factor common to every nonzero store can be taken out of storage.
     /// Reflection and JNI still expose the original bits through the recorded inverse pair.
     fn write_only_codec(&self, width: Width) -> Option<FieldEncoding> {
-        if self.has_load
-            || self.post_increment
-            || !self.nonzero_store
-            || self.has_unfactored_store
-            || self.writes.len() != 1
+        if self.has_load || self.post_increment || !self.nonzero_store || self.has_unfactored_store
         {
             return None;
         }
-        let encoder = *self.writes.iter().next()?;
+        let encoder = if self.writes.len() == 1 && self.copy_writes.is_empty() {
+            *self.writes.iter().next()?
+        } else if self.writes.is_empty() && self.copy_writes.len() == 1 {
+            *self.copy_writes.iter().next()?
+        } else {
+            return None;
+        };
         random_factor(width, encoder).then(|| FieldEncoding {
             width,
             encoder,
@@ -322,21 +393,46 @@ impl Evidence {
         })
     }
 
-    /// A pair from the field's own accesses wins. Copy factors count only when those give none.
+    /// A pair from the field's own accesses wins. When `with_copies` is true, allow a copy
+    /// factor to witness the other side provided AT LEAST ONE side is a direct (non-copy) read
+    /// or write. Pure `(copy_writes, copy_reads)` pairs are handled separately by
+    /// [`Self::pure_copy_codec`] so a plain field copied to/from an encoded field is never
+    /// falsely re-obfuscated.
     fn codec(&self, width: Width, with_copies: bool) -> Option<FieldEncoding> {
         if self.post_increment {
             return None;
         }
-        match unique_pair(width, &self.writes, &self.reads) {
+        match unique_pair(width, &self.writes, &self.reads, &self.literals) {
             Ok(Some(codec)) => Some(codec),
             Err(()) => None,
             Ok(None) if !with_copies => None,
             Ok(None) => {
-                let writes = self.writes.union(&self.copy_writes).copied().collect();
-                let reads = self.reads.union(&self.copy_reads).copied().collect();
-                unique_pair(width, &writes, &reads).ok().flatten()
+                let writes: HashSet<i64> = self.writes.union(&self.copy_writes).copied().collect();
+                let reads: HashSet<i64> = self.reads.union(&self.copy_reads).copied().collect();
+                let codec = unique_pair(width, &writes, &reads, &self.literals)
+                    .ok()
+                    .flatten()?;
+                if self.has_direct_witness(width, codec)
+                    || (self.bare_read_count == 0 && self.direct_plain_store_count == 0)
+                {
+                    Some(codec)
+                } else {
+                    None
+                }
             }
         }
+    }
+
+    fn has_direct_witness(&self, width: Width, codec: FieldEncoding) -> bool {
+        let has_direct_write = self.writes.iter().any(|&w| {
+            let s = width.multiply(w, codec.decoder);
+            s > 0 && s <= 1 << MAX_SCALE_BITS
+        });
+        let has_direct_read = self.reads.iter().any(|&r| {
+            let s = width.multiply(codec.encoder, r);
+            s > 0 && s <= 1 << MAX_SCALE_BITS
+        });
+        has_direct_write || has_direct_read
     }
 
     /// The one read decoder under which every stored constant and every write factor decodes
@@ -351,7 +447,19 @@ impl Evidence {
             .iter()
             .filter(|&&n| random_factor(width, n))
             .filter(|&&decoder| {
-                let decodes = |n: &i64| plain(width.multiply(*n, decoder));
+                // When a 32-bit decoder falls in `(2^16, 2^24]`, require every stored literal to
+                // look encoded (`> 2^20`) so a small plain constant read times e.g. `100001`
+                // cannot accidentally land below `2^24`.
+                if width == Width::Int
+                    && decoder.unsigned_abs() <= (1 << 24)
+                    && self
+                        .literals
+                        .iter()
+                        .any(|&lit| lit.unsigned_abs() <= (1 << 20))
+                {
+                    return false;
+                }
+                let decodes = |n: &i64| plain_literal(width, width.multiply(*n, decoder));
                 self.literals.iter().all(decodes) && self.writes.iter().all(decodes)
             })
             .copied()
@@ -405,18 +513,31 @@ impl Evidence {
     }
 }
 
-/// Whether a decoded constant is a plausible plain value rather than noise: a random 32-bit
-/// product lands this close to zero once in 128 tries, a 64-bit one once in 2^39.
-fn plain(v: i64) -> bool {
+/// Whether a decoded 32-bit constant is a plausible plain value rather than noise: a random
+/// 32-bit product lands this close to zero once in 128 tries.
+pub(super) fn plain(v: i64) -> bool {
     v != 0 && v.unsigned_abs() <= 1 << 24
 }
 
-/// An obfuscator's factors are random: anything plain (`x * 3`, `x * 15`) is ordinary arithmetic.
-fn random_factor(width: Width, n: i64) -> bool {
-    obfuscating_factor(n) && !plain(n) && !plain(width.inverse(n))
+/// Width-aware plain-literal check: 64-bit longs commonly hold nanosecond constants like
+/// `20_000_000n` (20ms), and a random 64-bit product still lands within `<= 2^32` only once in
+/// `2^31` tries.
+fn plain_literal(width: Width, v: i64) -> bool {
+    match width {
+        Width::Int => plain(v),
+        Width::Long => v != 0 && v.unsigned_abs() <= 1 << 32,
+    }
 }
 
-fn obfuscating_factor(n: i64) -> bool {
+/// An obfuscator's factors are random: anything small (`x * 3`, `x * 15`, `<= 65536`) or whose
+/// modular inverse is small is ordinary arithmetic.
+pub(super) fn random_factor(width: Width, n: i64) -> bool {
+    obfuscating_factor(n)
+        && n.unsigned_abs() > (1 << 16)
+        && width.inverse(n).unsigned_abs() > (1 << 16)
+}
+
+pub(super) fn obfuscating_factor(n: i64) -> bool {
     n & 1 != 0 && n != 1 && n != -1
 }
 
@@ -428,26 +549,67 @@ fn recover_encodings(
     evidence: &mut [Evidence],
     widths: &[Width],
     copies: &HashSet<(usize, usize, i64)>,
+    joint_products: &HashSet<(usize, usize, i64)>,
 ) -> Vec<Option<FieldEncoding>> {
     let mut codecs: Vec<_> = evidence
         .iter()
         .zip(widths)
         .map(|(e, &w)| e.codec(w, false))
         .collect();
-    propagate_encodings(&mut codecs, evidence, widths, copies, false);
+    propagate_encodings(&mut codecs, evidence, widths, copies, joint_products, false);
     let mut found = false;
-    for (id, codec) in codecs.iter_mut().enumerate() {
-        if codec.is_none() {
-            *codec = evidence[id].codec(widths[id], true);
-            found |= codec.is_some();
+    let mixed_cands: Vec<Option<FieldEncoding>> = (0..codecs.len())
+        .map(|id| {
+            if codecs[id].is_none() {
+                evidence[id].codec(widths[id], true)
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (id, &opt_codec) in mixed_cands.iter().enumerate() {
+        let Some(c) = opt_codec else {
+            continue;
+        };
+        // If this codec has NO direct write or direct read witness (pure copy-only pair),
+        // reject when a scalar copy partner on `(encoder, decoder)` is equally ambiguous
+        // (zero bare reads & zero plain stores), preventing mutually-encoded pairs from
+        // scrambling each other while allowing a copy-only encoded field paired with a plain field.
+        if !evidence[id].has_direct_witness(widths[id], c) {
+            let mut ambiguous_partner = false;
+            for &(src, dst, factor) in copies {
+                if dst == id && factor == c.encoder {
+                    if codecs[src].is_none()
+                        && evidence[src].bare_read_count == 0
+                        && evidence[src].direct_plain_store_count == 0
+                    {
+                        ambiguous_partner = true;
+                        break;
+                    }
+                } else if src == id && factor == c.decoder {
+                    if codecs[dst].is_none()
+                        && evidence[dst].bare_read_count == 0
+                        && evidence[dst].direct_plain_store_count == 0
+                    {
+                        ambiguous_partner = true;
+                        break;
+                    }
+                }
+            }
+            if ambiguous_partner {
+                continue;
+            }
         }
+        codecs[id] = Some(c);
+        found = true;
     }
     if found {
-        propagate_encodings(&mut codecs, evidence, widths, copies, true);
+        propagate_encodings(&mut codecs, evidence, widths, copies, joint_products, true);
     }
     // Last resorts for fields still undecided: a copy whose two ends prove each other (the
     // source encoder times the copy factor inverts the destination decoder, up to the copy's
-    // scale), then constants, then fields that only ever hold 0.
+    // scale), a joint product `a * b * k` whose two ends prove each other (or where one side is
+    // already plain), then constants, then fields that only ever hold 0.
     loop {
         let mut found = false;
         for &(src, dst, factor) in copies {
@@ -479,6 +641,89 @@ fn recover_encodings(
                 found |= codecs[id].is_some();
             }
         }
+        for &(a, b, factor) in joint_products {
+            if codecs[a].is_some() || codecs[b].is_some() {
+                continue;
+            }
+            let width = widths[a];
+            // Case A: one side is plain and the other has a write matching `factor` directly.
+            let matches_write = |id: usize| {
+                evidence[id].writes.iter().any(|&w| {
+                    let s = width.multiply(w, factor);
+                    s > 0
+                        && s <= 1 << MAX_SCALE_BITS
+                        && (random_factor(width, w) || random_factor(width, factor))
+                })
+            };
+            let a_matches = matches_write(a);
+            let b_matches = matches_write(b);
+            let a_plain =
+                evidence[a].bare_read_count > 0 || evidence[a].direct_plain_store_count > 0;
+            let b_plain =
+                evidence[b].bare_read_count > 0 || evidence[b].direct_plain_store_count > 0;
+            if a_matches && !b_matches && b_plain {
+                evidence[a].reads.insert(factor);
+                codecs[a] = evidence[a].codec(width, true);
+                found |= codecs[a].is_some();
+                continue;
+            }
+            if b_matches && !a_matches && a_plain {
+                evidence[b].reads.insert(factor);
+                codecs[b] = evidence[b].codec(width, true);
+                found |= codecs[b].is_some();
+                continue;
+            }
+            let literal_matches = |id: usize| {
+                !evidence[id].literals.is_empty()
+                    && random_factor(width, factor)
+                    && evidence[id]
+                        .literals
+                        .iter()
+                        .all(|&lit| plain_literal(width, width.multiply(lit, factor)))
+            };
+            let a_lit = literal_matches(a);
+            let b_lit = literal_matches(b);
+            if a_lit && !b_lit && b_plain {
+                evidence[a].reads.insert(factor);
+                codecs[a] = evidence[a].literal_codec(width);
+                found |= codecs[a].is_some();
+                continue;
+            }
+            if b_lit && !a_lit && a_plain {
+                evidence[b].reads.insert(factor);
+                codecs[b] = evidence[b].literal_codec(width);
+                found |= codecs[b].is_some();
+                continue;
+            }
+            // Case B: both sides are encoded (`a * b * (D_a * D_b)` with possible scale in one write).
+            let joint: Vec<_> = evidence[a]
+                .writes
+                .iter()
+                .flat_map(|&wa| evidence[b].writes.iter().map(move |&wb| (wa, wb)))
+                .filter(|&(wa, wb)| {
+                    (random_factor(width, wa) || scaled_factor(wa))
+                        && (random_factor(width, wb) || scaled_factor(wb))
+                        && (random_factor(width, wa) || random_factor(width, wb))
+                })
+                .filter(|&(wa, wb)| {
+                    let scale = width.multiply(width.multiply(wa, wb), factor);
+                    scale > 0 && scale <= 1 << MAX_SCALE_BITS
+                })
+                .take(2)
+                .collect();
+            let [(wa, wb)] = joint[..] else {
+                continue;
+            };
+            if random_factor(width, wa) {
+                evidence[a].reads.insert(width.inverse(wa));
+                codecs[a] = evidence[a].codec(width, true);
+                found |= codecs[a].is_some();
+            } else if random_factor(width, wb) {
+                evidence[b].reads.insert(width.inverse(wb));
+                codecs[b] = evidence[b].codec(width, true);
+                found |= codecs[b].is_some();
+            }
+        }
         for (id, codec) in codecs.iter_mut().enumerate() {
             if codec.is_none() {
                 // a copy's destination holds what the source does, not only 0
@@ -494,7 +739,7 @@ fn recover_encodings(
         if !found {
             return codecs;
         }
-        propagate_encodings(&mut codecs, evidence, widths, copies, true);
+        propagate_encodings(&mut codecs, evidence, widths, copies, joint_products, true);
     }
 }
 
@@ -503,6 +748,7 @@ fn propagate_encodings(
     evidence: &mut [Evidence],
     widths: &[Width],
     copies: &HashSet<(usize, usize, i64)>,
+    joint_products: &HashSet<(usize, usize, i64)>,
     with_copies: bool,
 ) {
     loop {
@@ -519,6 +765,19 @@ fn propagate_encodings(
                 candidates.insert(id);
             }
         }
+        for &(a, b, factor) in joint_products {
+            let (id, outer) = match (codecs[a], codecs[b]) {
+                (Some(ca), None) => (b, ca.encoder),
+                (None, Some(cb)) => (a, cb.encoder),
+                _ => continue,
+            };
+            let combined = widths[id].multiply(factor, outer);
+            if (obfuscating_factor(combined) || scaled_factor(combined))
+                && evidence[id].reads.insert(combined)
+            {
+                candidates.insert(id);
+            }
+        }
         let mut found = false;
         for id in candidates {
             codecs[id] = evidence[id].codec(widths[id], with_copies);
@@ -528,6 +787,15 @@ fn propagate_encodings(
             return;
         }
     }
+}
+
+struct Conversion<'e> {
+    factor: i64,
+    src: usize,
+    term: &'e IrExpr,
+    /// Present for distributed additive conversions `dst = (src +/- const_lit) * factor`:
+    /// `(const_lit, load_ptr_of_src)`.
+    added_const: Option<(i64, *const IrExpr)>,
 }
 
 /// The declaring field is shared by all constant-pool owners that inherit it. A subclass
@@ -571,9 +839,10 @@ impl Fields<'_> {
     }
 
     /// The terms of a written sum that are another field of the same width times a constant:
-    /// `dst = k * src`, `dst = dst + k * src`, `dst = x - k * src`. Each `k` is the source
-    /// decoder times the destination encoder, as for a copy.
-    fn conversions<'e>(&self, id: usize, term: &'e IrExpr) -> Vec<(i64, usize, &'e IrExpr)> {
+    /// `dst = k * src`, `dst = dst + k * src`, `dst = x - k * src`, or distributed
+    /// `dst = (src +/- c) * k`. Each `k` is the source decoder times the destination encoder,
+    /// as for a copy.
+    fn conversions<'e>(&self, id: usize, term: &'e IrExpr) -> Vec<Conversion<'e>> {
         let width = self.widths[id];
         let mut terms = Vec::new();
         width.additive_terms(term, &mut terms);
@@ -581,45 +850,128 @@ impl Fields<'_> {
             .into_iter()
             .filter_map(|term| {
                 let (factor, value) = width.product(term)?;
-                let src = loaded_field(value).and_then(|f| self.id(f))?;
-                (src != id && self.widths[src] == width).then_some((factor, src, term))
+                if let Some(src) = loaded_field(value).and_then(|f| self.id(f)) {
+                    return (src != id && self.widths[src] == width).then_some(Conversion {
+                        factor,
+                        src,
+                        term,
+                        added_const: None,
+                    });
+                }
+                if obfuscating_factor(factor)
+                    && let IrExpr::BinOp { op, lhs, rhs, .. } = value
+                    && matches!(
+                        (width, op),
+                        (Width::Int, BinOp::IAdd | BinOp::ISub)
+                            | (Width::Long, BinOp::LAdd | BinOp::LSub)
+                    )
+                {
+                    let pair = if let (Some(f), Some(c)) = (loaded_field(lhs), width.literal(rhs)) {
+                        Some((f, lhs.as_ref() as *const IrExpr, c))
+                    } else if matches!(op, BinOp::IAdd | BinOp::LAdd)
+                        && let (Some(c), Some(f)) = (width.literal(lhs), loaded_field(rhs))
+                    {
+                        Some((f, rhs.as_ref() as *const IrExpr, c))
+                    } else {
+                        None
+                    };
+                    if let Some((f, ptr, c)) = pair
+                        && let Some(src) = self.id(f)
+                        && src != id
+                        && self.widths[src] == width
+                    {
+                        return Some(Conversion {
+                            factor,
+                            src,
+                            term,
+                            added_const: Some((c, ptr)),
+                        });
+                    }
+                }
+                None
             })
             .collect()
     }
 
-    fn observe_write(&self, id: usize, term: &IrExpr, evidence: &mut Evidence) {
+    fn observe_write(
+        &self,
+        id: usize,
+        term: &IrExpr,
+        skip_terms: &[&IrExpr],
+        evidence: &mut Evidence,
+    ) {
         let width = self.widths[id];
+        fn record_factor(factor: i64, operand: &IrExpr, evidence: &mut Evidence) {
+            // A store converting an encoded array element (`field = k * ((int[]) x[a])[b]`)
+            // carries `slot_decoder * field_encoder`, not `field_encoder` itself: treat it as a
+            // copy write so it doesn't pollute `writes` or block `literal_codec`.
+            let from_array_load = matches!(operand, IrExpr::ArrayLoad { .. });
+            if from_array_load {
+                if obfuscating_factor(factor) {
+                    evidence.copy_writes.insert(factor);
+                }
+            } else if obfuscating_factor(factor) || scaled_factor(factor) {
+                evidence.writes.insert(factor);
+            }
+        }
         // A sum stores each term times the encoder: `x = tileX * (encoder * 128) + encoder *
         // 64` (a tile centre). Every product's factor witnesses the encoder at its scale.
         let mut terms = Vec::new();
         width.additive_terms(term, &mut terms);
         if terms.len() > 1 {
             for term in terms {
-                if let Some((factor, _)) = width.product(term) {
-                    if obfuscating_factor(factor) || scaled_factor(factor) {
-                        evidence.writes.insert(factor);
+                if skip_terms.iter().any(|&sk| std::ptr::eq(sk, term)) {
+                    continue;
+                }
+                if let Some((factor, operand)) = width.product(term) {
+                    record_factor(factor, operand, evidence);
+                } else if let Some(constant) = width.literal(term) {
+                    if constant != 0 {
+                        evidence.literals.insert(constant);
+                        if plain(constant) {
+                            evidence.direct_plain_store_count += 1;
+                        }
                     }
-                } else if let Some(constant) = width.literal(term)
-                    && constant != 0
+                    if obfuscating_factor(constant) {
+                        // javac can fold an encoded +1 or -1 into a summed literal (e.g. `dst = k * src + E_dst`).
+                        evidence.writes.insert(constant);
+                        evidence.writes.insert(width.multiply(-1, constant));
+                    }
+                } else if loaded_field(term)
+                    .and_then(|f| self.id(f))
+                    .is_none_or(|src| self.widths[src] != width)
                 {
-                    evidence.literals.insert(constant);
+                    evidence.direct_plain_store_count += 1;
                 }
             }
             return;
         }
-        if let Some((factor, _)) = width.product(term) {
+        if skip_terms.iter().any(|&sk| std::ptr::eq(sk, term)) {
+            return;
+        }
+        if let Some((factor, operand)) = width.product(term) {
             if obfuscating_factor(factor) || scaled_factor(factor) {
-                evidence.writes.insert(factor);
+                record_factor(factor, operand, evidence);
+            } else {
+                evidence.direct_plain_store_count += 1;
             }
         } else if let Some(constant) = width.literal(term) {
             if constant != 0 {
                 evidence.literals.insert(constant);
+                if plain(constant) {
+                    evidence.direct_plain_store_count += 1;
+                }
             }
             if obfuscating_factor(constant) {
                 // javac can fold an encoded +1 or -1 into the literal itself.
                 evidence.writes.insert(constant);
                 evidence.writes.insert(width.multiply(-1, constant));
             }
+        } else if loaded_field(term)
+            .and_then(|f| self.id(f))
+            .is_none_or(|src| self.widths[src] != width)
+        {
+            evidence.direct_plain_store_count += 1;
         }
     }
 }
@@ -640,6 +992,19 @@ pub fn decode_field_multipliers_with_encodings(
     classes: &[ClassFile],
     methods: &mut [Vec<IrMethod>],
     hierarchy: &ClassHierarchy,
+) -> HashMap<(String, String, String), FieldEncoding> {
+    decode_field_multipliers_after(classes, methods, hierarchy, &HashMap::new())
+}
+
+/// [`decode_field_multipliers_with_encodings`] again, after `last` was applied: a codec that
+/// would only undo a field's last decoding is refused. A multi-length struct's field can hold a
+/// different encoding for each `_len`; once one length is decoded on its own, the field's
+/// evidence turns into the inverse of the codec that re-encoded it, and the field would flip.
+pub fn decode_field_multipliers_after(
+    classes: &[ClassFile],
+    methods: &mut [Vec<IrMethod>],
+    hierarchy: &ClassHierarchy,
+    last: &HashMap<(String, String, String), FieldEncoding>,
 ) -> HashMap<(String, String, String), FieldEncoding> {
     let mut fields = Fields {
         hierarchy,
@@ -667,6 +1032,7 @@ pub fn decode_field_multipliers_with_encodings(
     }
     let mut evidence: Vec<_> = fields.widths.iter().map(|_| Evidence::default()).collect();
     let mut copies = HashSet::new();
+    let mut joint_products: HashSet<(usize, usize, i64)> = HashSet::new();
     for method in methods.iter().flatten() {
         // Temps assigned once, for a counter update a JVM dup saved before its store.
         let mut temp_defs: HashMap<u32, Option<&IrExpr>> = HashMap::new();
@@ -678,9 +1044,45 @@ pub fn decode_field_multipliers_with_encodings(
                     .or_insert(Some(value));
             }
         }
+        let mark_zero_cmp_loads =
+            |cond: &crate::IrCondition, explained: &mut HashSet<*const IrExpr>| {
+                fn rec(c: &crate::IrCondition, out: &mut HashSet<*const IrExpr>) {
+                    match c {
+                        crate::IrCondition::IntCmp {
+                            op: crate::CmpOp::Eq | crate::CmpOp::Ne,
+                            lhs,
+                            rhs,
+                        } => {
+                            if matches!(rhs, IrExpr::IntConst(0) | IrExpr::LongConst(0))
+                                && loaded_field(lhs).is_some()
+                            {
+                                out.insert(lhs as *const IrExpr);
+                            }
+                            if matches!(lhs, IrExpr::IntConst(0) | IrExpr::LongConst(0))
+                                && loaded_field(rhs).is_some()
+                            {
+                                out.insert(rhs as *const IrExpr);
+                            }
+                        }
+                        crate::IrCondition::And(a, b) | crate::IrCondition::Or(a, b) => {
+                            rec(a, out);
+                            rec(b, out);
+                        }
+                        _ => {}
+                    }
+                }
+                rec(cond, explained);
+            };
         for block in &method.blocks {
             // `converted` are a store's `k * src` terms, whose factors go to the copy witnesses.
-            let observe = |e: &IrExpr, converted: &[&IrExpr], evidence: &mut [Evidence]| {
+            let mut observe = |e: &IrExpr,
+                               converted: &[&IrExpr],
+                               explained_loads: &mut HashSet<*const IrExpr>,
+                               visited_mul_nodes: &mut HashSet<*const IrExpr>,
+                               evidence: &mut [Evidence]| {
+                if let IrExpr::Ternary { cond, .. } = e {
+                    mark_zero_cmp_loads(cond, explained_loads);
+                }
                 if let Some(id) = loaded_field(e).and_then(|field| fields.id(field)) {
                     evidence[id].has_load = true;
                 }
@@ -692,20 +1094,120 @@ pub fn decode_field_multipliers_with_encodings(
                 let Some(width) = Width::of_product(e) else {
                     return;
                 };
-                if let Some((factor, value)) = width.product(e)
-                    && (obfuscating_factor(factor) || scaled_factor(factor))
-                    && let Some(id) = loaded_field(value).and_then(|f| fields.id(f))
-                    && fields.widths[id] == width
-                {
-                    if !converted.iter().any(|&c| std::ptr::eq(c, e)) {
-                        evidence[id].reads.insert(factor);
-                    } else if obfuscating_factor(factor) {
-                        evidence[id].copy_reads.insert(factor);
+                if visited_mul_nodes.contains(&(e as *const IrExpr)) {
+                    return;
+                }
+                // Flatten each maximal IMul/LMul tree once from its root (visit_exprs_pub is
+                // pre-order) so nested chains like `f1 * (f2 * K)` and `(var * f1) * K` see the
+                // full combined constant and all direct field factors together.
+                fn flatten_mul_tree<'a>(
+                    w: Width,
+                    expr: &'a IrExpr,
+                    visited: &mut HashSet<*const IrExpr>,
+                    acc_const: &mut i64,
+                    has_const: &mut bool,
+                    out_fields: &mut Vec<(&'a MemberRef, *const IrExpr)>,
+                    tree_ptrs: &mut Vec<*const IrExpr>,
+                ) {
+                    if let Some(c) = w.literal(expr) {
+                        *acc_const = w.multiply(*acc_const, c);
+                        *has_const = true;
+                    } else if let IrExpr::BinOp { op, lhs, rhs, .. } = expr
+                        && matches!(
+                            (w, op),
+                            (Width::Int, BinOp::IMul) | (Width::Long, BinOp::LMul)
+                        )
+                    {
+                        let ptr = expr as *const IrExpr;
+                        visited.insert(ptr);
+                        tree_ptrs.push(ptr);
+                        flatten_mul_tree(
+                            w, lhs, visited, acc_const, has_const, out_fields, tree_ptrs,
+                        );
+                        flatten_mul_tree(
+                            w, rhs, visited, acc_const, has_const, out_fields, tree_ptrs,
+                        );
+                    } else if w.negation(expr)
+                        && let IrExpr::UnOp { operand, .. } = expr
+                    {
+                        *acc_const = w.multiply(*acc_const, -1);
+                        flatten_mul_tree(
+                            w, operand, visited, acc_const, has_const, out_fields, tree_ptrs,
+                        );
+                    } else if let Some(f) = loaded_field(expr) {
+                        out_fields.push((f, expr as *const IrExpr));
                     }
+                }
+                let mut factor = 1i64;
+                let mut has_const = false;
+                let mut direct_fields = Vec::new();
+                let mut tree_ptrs = Vec::new();
+                flatten_mul_tree(
+                    width,
+                    e,
+                    visited_mul_nodes,
+                    &mut factor,
+                    &mut has_const,
+                    &mut direct_fields,
+                    &mut tree_ptrs,
+                );
+                if !has_const || !(obfuscating_factor(factor) || scaled_factor(factor)) {
+                    return;
+                }
+                let is_converted = converted
+                    .iter()
+                    .any(|&c| tree_ptrs.contains(&(c as *const IrExpr)));
+                let matching_fields: Vec<(usize, *const IrExpr)> = direct_fields
+                    .into_iter()
+                    .filter_map(|(f, ptr)| {
+                        let id = fields.id(f)?;
+                        (fields.widths[id] == width).then_some((id, ptr))
+                    })
+                    .collect();
+                for &(_, ptr) in &matching_fields {
+                    explained_loads.insert(ptr);
+                }
+                match matching_fields.as_slice() {
+                    [(id, _)] => {
+                        if !is_converted {
+                            evidence[*id].reads.insert(factor);
+                        } else if obfuscating_factor(factor) {
+                            evidence[*id].copy_reads.insert(factor);
+                        }
+                    }
+                    [(id0, _), (id1, _)] if id0 != id1 && !is_converted => {
+                        let (a, b) = if id0 < id1 {
+                            (*id0, *id1)
+                        } else {
+                            (*id1, *id0)
+                        };
+                        joint_products.insert((a, b, factor));
+                    }
+                    _ => {}
                 }
             };
             for stmt in &block.stmts {
                 let mut converted = Vec::new();
+                let mut explained_loads: HashSet<*const IrExpr> = HashSet::new();
+                let mut visited_mul_nodes: HashSet<*const IrExpr> = HashSet::new();
+                if let IrStmt::ArrayStore { value, .. } = stmt {
+                    // `((int[]) x[a])[b] = k * field` stores `field` converted to an array slot's
+                    // encoding: keep `k` in `copy_reads` so it doesn't collide with `field`'s own decoder.
+                    for width in [Width::Int, Width::Long] {
+                        let mut terms = Vec::new();
+                        width.additive_terms(value, &mut terms);
+                        for term in terms {
+                            if let Some((factor, operand)) = width.product(term)
+                                && obfuscating_factor(factor)
+                                && loaded_field(operand)
+                                    .and_then(|f| fields.id(f))
+                                    .is_some_and(|id| fields.widths[id] == width)
+                            {
+                                converted.push(term);
+                            }
+                        }
+                    }
+                }
                 if let Some((field, value)) = stored_field(stmt)
                     && let Some(id) = fields.id(field)
                 {
@@ -720,19 +1222,40 @@ pub fn decode_field_multipliers_with_encodings(
                             });
                     }
                     let term = fields.written_term(id, value);
-                    let conversions = fields.conversions(id, term);
-                    if conversions.is_empty() {
-                        fields.observe_write(id, term, &mut evidence[id]);
+                    if !std::ptr::eq(term, value)
+                        && let IrExpr::BinOp { lhs, rhs, .. } = value
+                    {
+                        if std::ptr::eq(term, rhs.as_ref()) {
+                            explained_loads.insert(lhs.as_ref() as *const IrExpr);
+                        } else {
+                            explained_loads.insert(rhs.as_ref() as *const IrExpr);
+                        }
                     }
-                    for (factor, src, term) in conversions {
-                        converted.push(term);
+                    let conversions = fields.conversions(id, term);
+                    let conv_terms: Vec<&IrExpr> = conversions.iter().map(|c| c.term).collect();
+                    fields.observe_write(id, term, &conv_terms, &mut evidence[id]);
+                    for conv in conversions {
+                        converted.push(conv.term);
                         // `radius = soundRadius * k`, k folding a scale (128) in: once one field
                         // is proven, the other's factor is that scale times its own codec.
-                        if factor & 1 != 0 || scaled_factor(factor) {
-                            copies.insert((src, id, factor));
+                        if conv.factor & 1 != 0 || scaled_factor(conv.factor) {
+                            copies.insert((conv.src, id, conv.factor));
                         }
-                        if obfuscating_factor(factor) {
-                            evidence[id].copy_writes.insert(factor);
+                        if obfuscating_factor(conv.factor) {
+                            evidence[id].copy_writes.insert(conv.factor);
+                        }
+                        if let Some((lit, load_ptr)) = conv.added_const {
+                            explained_loads.insert(load_ptr);
+                            if lit != 0 {
+                                evidence[conv.src].literals.insert(lit);
+                            }
+                            if obfuscating_factor(lit) {
+                                evidence[conv.src].writes.insert(lit);
+                                evidence[conv.src].writes.insert(width.multiply(-1, lit));
+                            }
+                            if obfuscating_factor(conv.factor) {
+                                evidence[conv.src].copy_reads.insert(conv.factor);
+                            }
                         }
                     }
                     // t = f + step; f = t: the step is a write witness as well.
@@ -740,8 +1263,11 @@ pub fn decode_field_multipliers_with_encodings(
                         && let Some(&Some(def)) = temp_defs.get(temp)
                     {
                         let step = fields.written_term(id, def);
-                        if !std::ptr::eq(step, def) && fields.conversions(id, step).is_empty() {
-                            fields.observe_write(id, step, &mut evidence[id]);
+                        if !std::ptr::eq(step, def) {
+                            let step_convs = fields.conversions(id, step);
+                            let step_skip: Vec<&IrExpr> =
+                                step_convs.iter().map(|c| c.term).collect();
+                            fields.observe_write(id, step, &step_skip, &mut evidence[id]);
                         }
                     }
                     // A plain copy: both fields share one encoding.
@@ -749,21 +1275,73 @@ pub fn decode_field_multipliers_with_encodings(
                         && src != id
                         && fields.widths[src] == width
                     {
+                        explained_loads.insert(value as *const IrExpr);
                         copies.insert((src, id, 1));
+                    } else if loaded_field(value).and_then(|f| fields.id(f)) == Some(id) {
+                        explained_loads.insert(value as *const IrExpr);
                     }
                 }
                 for root in stmt_exprs(stmt) {
-                    visit_exprs_pub(root, &mut |e| observe(e, &converted, &mut evidence));
+                    visit_exprs_pub(root, &mut |e| {
+                        observe(
+                            e,
+                            &converted,
+                            &mut explained_loads,
+                            &mut visited_mul_nodes,
+                            &mut evidence,
+                        );
+                    });
+                }
+                for root in stmt_exprs(stmt) {
+                    visit_exprs_pub(root, &mut |e| {
+                        if !explained_loads.contains(&(e as *const IrExpr))
+                            && let Some(id) = loaded_field(e).and_then(|f| fields.id(f))
+                        {
+                            evidence[id].bare_read_count += 1;
+                        }
+                    });
                 }
             }
-            term_visit(&block.terminator, &mut |e| observe(e, &[], &mut evidence));
+            let mut explained_term: HashSet<*const IrExpr> = HashSet::new();
+            let mut visited_mul_term: HashSet<*const IrExpr> = HashSet::new();
+            if let IrTerminator::CondBranch { cond, .. } = &block.terminator {
+                mark_zero_cmp_loads(cond, &mut explained_term);
+            }
+            term_visit(&block.terminator, &mut |e| {
+                observe(
+                    e,
+                    &[],
+                    &mut explained_term,
+                    &mut visited_mul_term,
+                    &mut evidence,
+                );
+            });
+            term_visit(&block.terminator, &mut |e| {
+                if !explained_term.contains(&(e as *const IrExpr))
+                    && let Some(id) = loaded_field(e).and_then(|f| fields.id(f))
+                {
+                    evidence[id].bare_read_count += 1;
+                }
+            });
         }
     }
-    let mut codecs = recover_encodings(&mut evidence, &fields.widths, &copies);
+    let mut codecs = recover_encodings(&mut evidence, &fields.widths, &copies, &joint_products);
     // A write-only representation needs no decoder witness. It supplies no evidence about other fields.
     for (id, codec) in codecs.iter_mut().enumerate() {
         if codec.is_none() {
             *codec = evidence[id].write_only_codec(fields.widths[id]);
+        }
+    }
+    if !last.is_empty() {
+        for (&(owner, name, descriptor), &id) in &fields.ids {
+            if let Some(c) = codecs[id]
+                && let Some(prev) =
+                    last.get(&(owner.to_owned(), name.to_owned(), descriptor.to_owned()))
+                && c.encoder == prev.decoder
+                && c.decoder == prev.encoder
+            {
+                codecs[id] = None;
+            }
         }
     }
     if codecs.iter().all(Option::is_none) {
@@ -1257,6 +1835,75 @@ mod tests {
     /// 742's `exactStartX`: written `x * -978482103`, only ever read as `exactStartX *
     /// 407630336`, the decoder times 512 folded into one factor.
     #[test]
+    fn a_codec_that_undoes_the_last_decoding_is_refused() {
+        let field = MemberRef {
+            owner: "Child".into(),
+            name: "x".into(),
+            descriptor: "I".into(),
+            is_interface: false,
+        };
+        let classes = [class(
+            "Child",
+            "java/lang/Object",
+            vec![FieldInfo {
+                access_flags: AccessFlags(0),
+                name: "x".into(),
+                descriptor: "I".into(),
+                constant_value: None,
+                signature: None,
+            }],
+        )];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        let input = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let this = IrExpr::This("Child".into());
+        let program = || {
+            [vec![method(
+                vec![IrStmt::PutField {
+                    field: field.clone(),
+                    receiver: this.clone(),
+                    value: binary(BinOp::IMul, input.clone(), IrExpr::IntConst(-978482103)),
+                }],
+                binary(
+                    BinOp::IMul,
+                    IrExpr::GetField {
+                        field: field.clone(),
+                        receiver: Box::new(this.clone()),
+                        ty: IrType::Int,
+                    },
+                    IrExpr::IntConst(-2054412807),
+                ),
+            )]]
+        };
+        // The accesses look encoded with (-978482103, -2054412807) only because the last pass
+        // decoded the field with the inverse pair: decoding them again would flip it back.
+        let key = ("Child".to_string(), "x".to_string(), "I".to_string());
+        let last: HashMap<_, _> = [(
+            key.clone(),
+            FieldEncoding {
+                width: Width::Int,
+                encoder: -2054412807,
+                decoder: -978482103,
+            },
+        )]
+        .into();
+        let mut methods = program();
+        let before = methods.clone();
+        assert!(
+            decode_field_multipliers_after(&classes, &mut methods, &hierarchy, &last).is_empty()
+        );
+        assert_eq!(methods, before);
+        let mut methods = program();
+        let fresh = decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+        assert_eq!(fresh.get(&key).map(|c| c.encoder), Some(-978482103));
+    }
+
+    #[test]
     fn a_read_with_a_folded_scale_proves_the_encoder() {
         let field = MemberRef {
             owner: "Child".into(),
@@ -1543,7 +2190,7 @@ mod tests {
             (0, 3, width.multiply(dec_a, enc_b)),
         ]);
         let factors = |evidence: &mut [Evidence; 4]| -> Vec<_> {
-            recover_encodings(evidence, &[width; 4], &copies)
+            recover_encodings(evidence, &[width; 4], &copies, &HashSet::new())
                 .into_iter()
                 .map(|c| c.map(|c| (c.encoder, c.decoder)))
                 .collect()
@@ -1812,5 +2459,89 @@ mod tests {
             ))]
         );
         assert_eq!(block.terminator, IrTerminator::Return(Some(read)));
+    }
+
+    #[test]
+    fn nested_imul_read_with_array_load_copy_write_recovers_literal_codec() {
+        let field = MemberRef {
+            owner: "Child".into(),
+            name: "step".into(),
+            descriptor: "I".into(),
+            is_interface: false,
+        };
+        let classes = [class(
+            "Child",
+            "java/lang/Object",
+            vec![FieldInfo {
+                access_flags: AccessFlags(AccessFlags::STATIC),
+                name: "step".into(),
+                descriptor: "I".into(),
+                constant_value: None,
+                signature: None,
+            }],
+        )];
+        let hierarchy = ClassHierarchy::from_classes(&classes);
+        // Mirrors rs2/683 class_890.field_9105: D = -947181387, E = -1061517923, init = 16 * E = 195582416
+        let (encoder, decoder) = (-1061517923i64, -947181387i64);
+        let init_lit = Width::Int.multiply(16, encoder) as i32;
+        let var11 = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let read = IrExpr::GetStatic {
+            field: field.clone(),
+            ty: IrType::Int,
+        };
+        let arr_elem = IrExpr::ArrayLoad {
+            elem: crate::ArrayElemType::Int,
+            array: Box::new(IrExpr::Local(
+                LocalVar {
+                    slot: 2,
+                    bucket: TypeBucket::Ref,
+                },
+                IrType::Array(Box::new(crate::ArrayElemType::Int)),
+            )),
+            index: Box::new(IrExpr::IntConst(0)),
+        };
+        // Stored from an encoded array slot (`k * arr[0]`) and initialized to `16 * E`,
+        // read inside a nested product `(read * var11) * D`.
+        let mut methods = [vec![method(
+            vec![
+                IrStmt::PutStatic {
+                    field: field.clone(),
+                    value: IrExpr::IntConst(init_lit),
+                },
+                IrStmt::PutStatic {
+                    field: field.clone(),
+                    value: binary(BinOp::IMul, arr_elem, IrExpr::IntConst(-37012691)),
+                },
+            ],
+            binary(
+                BinOp::IMul,
+                binary(BinOp::IMul, read.clone(), var11.clone()),
+                IrExpr::IntConst(decoder as i32),
+            ),
+        )]];
+        let encodings = decode_field_multipliers_with_encodings(&classes, &mut methods, &hierarchy);
+        assert_eq!(
+            encodings
+                .get(&("Child".into(), "step".into(), "I".into()))
+                .map(|c| c.decoder),
+            Some(decoder)
+        );
+        assert_eq!(
+            methods[0][0].blocks[0].stmts[0],
+            IrStmt::PutStatic {
+                field,
+                value: IrExpr::IntConst(16),
+            }
+        );
+        assert_eq!(
+            methods[0][0].blocks[0].terminator,
+            IrTerminator::Return(Some(binary(BinOp::IMul, read, var11)))
+        );
     }
 }

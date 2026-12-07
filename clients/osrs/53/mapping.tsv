@@ -749,6 +749,7 @@ method	ar	w	(I)V			method_175
 method	ar	x	(Lcd;II)Lcd;			method_174	
 method	ar	y	(Ldl;I)V			method_196	
 method	ar	z	(Ldl;I)V			method_180	
+maybe_async	ar	e	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	as					class_20	
 field	as	az	I			field_374	
 field	as	b	I			field_372	

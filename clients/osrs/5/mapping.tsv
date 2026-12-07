@@ -3481,6 +3481,7 @@ method	cv	x	(Ljava/awt/Graphics;IIIII)V			method_1069
 method	cv	y	(Ljava/awt/Graphics;III)V			method_1076	
 method	cv	z	(I)V			method_1068	
 method	cv	z	(Ljava/lang/CharSequence;II)I			method_2926	
+maybe_async	cv	j	(Lj;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cw					class_79	
 field	cw	af	I			field_1333	
 field	cw	ek	[I			field_1327	

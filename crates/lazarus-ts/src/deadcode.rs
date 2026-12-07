@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use lazarus_classfile::{ClassFile, Instruction};
+use lazarus_classfile::{ClassFile, ConstantPoolEntry, Instruction};
 use lazarus_mapping::MappingSet;
 
 /// Short JDK method names a client method can override although they look obfuscated.
@@ -104,7 +104,7 @@ pub(crate) fn drop_uncalled_methods(classes: &mut [ClassFile], mappings: &Mappin
             })
             .collect();
         let mut called: HashSet<MethodKey> = HashSet::new();
-        let mut reach = |owner: &str, name: &str, desc: &str, called: &mut HashSet<MethodKey>| {
+        let reach = |owner: &str, name: &str, desc: &str, called: &mut HashSet<MethodKey>| {
             let Some(f) = family.get(owner) else { return };
             for c in f {
                 let key = (c.clone(), name.to_string(), desc.to_string());
@@ -186,6 +186,106 @@ pub(crate) fn drop_uncalled_methods(classes: &mut [ClassFile], mappings: &Mappin
         }
         dropped += removed;
     }
+}
+
+/// The class names a class refers to: its class entries (supertypes, `new`, casts, catches,
+/// member owners), the descriptors it uses or declares, and string constants that name a class
+/// (as `Class.forName` would). Member names do not count: `bz` can also be a method's name.
+fn referenced_classes(cf: &ClassFile, names: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut note = |name: &str| {
+        if name != cf.this_class && names.contains(name) {
+            out.insert(name.to_string());
+        }
+    };
+    let mut descriptors: Vec<&str> = Vec::new();
+    let pool = &cf.constant_pool;
+    for entry in &pool.entries {
+        match entry {
+            ConstantPoolEntry::Class { name_index } => {
+                if let Ok(name) = pool.utf8(*name_index) {
+                    note(name);
+                    descriptors.push(name); // `[Lname;`
+                }
+            }
+            ConstantPoolEntry::String { string_index } => {
+                if let Ok(text) = pool.utf8(*string_index) {
+                    note(text);
+                    note(&text.replace('.', "/"));
+                }
+            }
+            ConstantPoolEntry::NameAndType {
+                descriptor_index, ..
+            } => {
+                if let Ok(desc) = pool.utf8(*descriptor_index) {
+                    descriptors.push(desc);
+                }
+            }
+            _ => {}
+        }
+    }
+    descriptors.extend(cf.fields.iter().map(|f| f.descriptor.as_str()));
+    descriptors.extend(cf.methods.iter().map(|m| m.descriptor.as_str()));
+    for desc in descriptors {
+        let mut rest = desc;
+        while let Some(start) = rest.find('L') {
+            rest = &rest[start + 1..];
+            let Some(end) = rest.find(';') else { break };
+            note(&rest[..end]);
+            rest = &rest[end + 1..];
+        }
+    }
+    for parent in cf.super_class.iter().chain(&cf.interfaces) {
+        note(parent);
+    }
+    out
+}
+
+/// Leaves out the decoy copies the obfuscator adds from 708 on: a class that keeps another
+/// class's `SourceFile` (`bz` is "Compiled from mba.java", with `mba`'s fields) and that nothing
+/// else refers to. Its code reads and writes the original's fields through `this`, which the
+/// verifier rejects, so the JVM never loads it; decompiled, it does not type-check. A copy that a
+/// kept class refers to stays, and so does any class kept only because a kept copy refers to it.
+/// Returns how many went.
+pub(crate) fn drop_decoy_classes(classes: &mut Vec<ClassFile>) -> usize {
+    let names: BTreeSet<String> = classes.iter().map(|cf| cf.this_class.clone()).collect();
+    let copies: BTreeSet<String> = classes
+        .iter()
+        .filter(|cf| {
+            let Some(source) = cf
+                .source_file
+                .as_deref()
+                .and_then(|s| s.strip_suffix(".java"))
+            else {
+                return false;
+            };
+            let (package, simple) = match cf.this_class.rsplit_once('/') {
+                Some((package, simple)) => (format!("{package}/"), simple),
+                None => (String::new(), cf.this_class.as_str()),
+            };
+            source != simple && names.contains(&format!("{package}{source}"))
+        })
+        .map(|cf| cf.this_class.clone())
+        .collect();
+    if copies.is_empty() {
+        return 0;
+    }
+    let refs: BTreeMap<String, BTreeSet<String>> = classes
+        .iter()
+        .map(|cf| (cf.this_class.clone(), referenced_classes(cf, &names)))
+        .collect();
+    let mut kept: BTreeSet<String> = names.difference(&copies).cloned().collect();
+    let mut work: Vec<String> = kept.iter().cloned().collect();
+    while let Some(c) = work.pop() {
+        for r in &refs[&c] {
+            if kept.insert(r.clone()) {
+                work.push(r.clone());
+            }
+        }
+    }
+    let before = classes.len();
+    classes.retain(|cf| kept.contains(&cf.this_class));
+    before - classes.len()
 }
 
 #[cfg(test)]

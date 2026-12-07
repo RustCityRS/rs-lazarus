@@ -958,6 +958,7 @@ method	ci	a	(BI)Lkf;			method_656
 method	ci	a	(IILsc;)V			method_659	
 method	ci	a	(Lka;I)Lgj;			method_655	
 method	ci	b	(B)V			method_658	
+maybe_async	ci	a	(IILsc;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	cj					class_32	
 field	cj	L	I			field_663	
 field	cj	M	Lvd;			field_664	
@@ -1467,6 +1468,7 @@ method	eh	a	(Ljava/lang/Throwable;B)Ljava/lang/String;			method_733
 method	eh	a	(Lka;BI)V			method_730	
 method	eh	b	(II)V			method_727	
 method	eh	f	(I)V			method_734	
+maybe_async	eh	a	(ILsc;)V				CS2 hook entry: most scripts return directly without suspending
 class	ei					class_54	
 field	ei	L	[I			field_1007	
 field	ei	M	I			field_1008	
@@ -1646,6 +1648,7 @@ field	fe	h	B			field_1121
 method	fe	a	(I)V			method_780	
 method	fe	a	(ZIIIII[Lba;II)V			method_781	
 method	fe	b	(I)V			method_782	
+maybe_async	fe	a	(ZIIIII[Lba;II)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	ff					class_62	
 field	ff	a	[I			field_1122	
 field	ff	b	[I			field_1123	
@@ -4790,6 +4793,7 @@ method	ra	a	(I[II)Lqc;			method_359
 method	ra	a	(I[III)Lqc;			method_1267	
 method	ra	b	(I[II)Lqc;			method_360	
 method	ra	b	(I[III)Lqc;			method_1268	
+maybe_async	ra	a	(IIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	rb					class_181	
 field	rb	V	I			field_3334	
 field	rb	W	Lug;			field_3335	
@@ -6432,7 +6436,7 @@ method	wi	a	(IIIIIILe;IJ)Z			method_1542
 method	wi	a	(ILba;Lvd;)Lvd;			method_1545	
 method	wi	b	(B)V			method_1543	
 applet						affid	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

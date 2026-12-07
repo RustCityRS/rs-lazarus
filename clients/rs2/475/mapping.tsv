@@ -1664,6 +1664,7 @@ method	gh	a	(IILwb;)V			method_760
 method	gh	c	(Z)I			method_756	
 method	gh	d	(Z)V			method_757	
 method	gh	h	(I)V			method_759	
+maybe_async	gh	a	(IILwb;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	h					class_65	
 field	h	A	I			field_1176	
 field	h	B	I			field_1177	
@@ -4808,6 +4809,7 @@ method	ta	b	(Z)V			method_495
 method	ta	c	(Z)Lo;			method_1221	
 method	ta	h	(I)V			method_1217	
 method	ta	i	(I)V			method_1218	
+maybe_async	ta	a	(ILwb;)V				CS2 hook entry: most scripts return directly without suspending
 class	tb					class_174	
 field	tb	a	F			field_3342	
 field	tb	b	[[[I			field_3343	
@@ -5788,7 +5790,7 @@ method	wh	c	(I)V			method_513
 method	wh	d	(I)I			method_1342	
 method	wh	e	(I)V			method_1344	
 method	wh	f	(I)J			method_515	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

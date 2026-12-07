@@ -1,5 +1,6 @@
 import { RenderBackend } from './worker/connection';
 import { canvasContentBounds } from '../web/canvas-bounds';
+import { notifyFirstCanvasPresent } from '../web/awt-host';
 import type { GlCanvas } from './compat';
 import type SurfaceTargets from './SurfaceTargets';
 import { releasePresenter } from './Presenter';
@@ -186,6 +187,7 @@ export default class BrowserGlCanvas implements GlCanvas {
         if (!visible) {
             this.surface.style.display = 'none';
         } else {
+            notifyFirstCanvasPresent(this.input);
             this.sync();
         }
     }

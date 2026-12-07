@@ -58,7 +58,7 @@ pub fn decode_mutf8(bytes: &[u8]) -> String {
 /// it back into the original unit with [`lone_surrogate_of`].
 const LONE_SURROGATE_BASE: u32 = 0x10_0000;
 
-fn from_utf16_keeping_lone_surrogates(units: &[u16]) -> String {
+pub fn from_utf16_keeping_lone_surrogates(units: &[u16]) -> String {
     let mut out = String::with_capacity(units.len());
     for decoded in char::decode_utf16(units.iter().copied()) {
         match decoded {
@@ -69,6 +69,22 @@ fn from_utf16_keeping_lone_surrogates(units: &[u16]) -> String {
                     char::from_u32(LONE_SURROGATE_BASE + (unit - 0xD800)).unwrap_or('\u{FFFD}'),
                 );
             }
+        }
+    }
+    out
+}
+
+/// Converts a Rust string produced by [`decode_mutf8`] or [`from_utf16_keeping_lone_surrogates`]
+/// back into its exact JVM UTF-16 code units, restoring each plane-16 lone-surrogate sentinel
+/// (`U+100000..U+100800`) to a single `u16` in `0xD800..=0xDFFF` rather than a 2-unit pair.
+pub fn encode_utf16_keeping_lone_surrogates(s: &str) -> Vec<u16> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut buf = [0u16; 2];
+    for c in s.chars() {
+        if let Some(unit) = lone_surrogate_of(c) {
+            out.push(unit);
+        } else {
+            out.extend_from_slice(c.encode_utf16(&mut buf));
         }
     }
     out

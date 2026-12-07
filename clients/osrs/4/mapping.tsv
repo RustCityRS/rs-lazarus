@@ -6591,6 +6591,7 @@ method	w	t	()Z			method_2133
 method	w	w	(I)V			method_3429	
 method	w	z	(B)J			method_3433	
 method	w	z	(Lz;B)V			method_3431	
+maybe_async	w	z	(Lz;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	x					class_183	
 field	x	bc	I			field_2744	
 field	x	c	Ljava/io/DataInputStream;			field_2743	

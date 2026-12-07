@@ -647,6 +647,7 @@ method	bt	ak	(I)Z			jagex3/ui/Minimenu.isObjOp	static scattered: true for the ob
 method	bt	at	(I)V			jagex3/game/config/npctype/NPCType.resetCache	clears the npc type cache and its model cache
 method	bt	bn	(ILcu;ZB)I			jagex3/game/script/ScriptRunner.runChatCommands	cs2 group 5000-5031: chat_*, docheat
 method	bt	bo	(ILcu;ZB)I			jagex3/game/script/ScriptRunner.runIfGetCommands	cs2 group 2500-2506: if_getx/gety/getwidth/getheight/gethide/getlayer/getparentlayer
+maybe_async	bt	bn	(ILcu;ZB)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	bu					jagex3/game/ChatLine	one chat history message (cm holds the last 100 of a type); cached by uid; caches friend/ignore state of the sender
 field	bu	ae	Lxv;			senderUsername	Username built from sender
 field	bu	ag	I			type	chat type
@@ -1935,6 +1936,7 @@ method	dm	bo	(I)V			service
 method	dm	bs	(I)V			queueDiscardBuffer	
 method	dm	bz	(I)V			queueQuit	
 method	dm	nl	(IIIIIIII)V			jagex3/game/config/iftype/InterfaceList.drawInterface	
+maybe_async	dm	nl	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	dn					jagex3/sound/PCMStream	1 and 530 agree; 742 PickCapsule was a mis-pair
 field	dn	af	Z			active	1 dx.j / 530 qb.r; visible was a 742 mis-pair
 field	dn	al	Lel;			sound	
@@ -8683,6 +8685,7 @@ method	ug	at	(IB)I			jagex3/util/RunetekColour.invertAlpha	static scattered: 255
 method	ug	av	(I)V			jagex3/util/RunetekColour.buildHslToRgbTable	confirmed
 method	ug	ct	(ILcu;ZI)I			jagex3/game/script/ScriptRunner.runUnusedCommandsUg	cs2 command group that just returns 2 (no opcodes handled)
 method	ug	nc	([Lof;IIIIIIIIIII)V			jagex3/game/config/iftype/InterfaceList.updateComponentEvents	static scattered: walks a component array within clip bounds and runs the hover/click/drag/scroll event pass (sibling of the draw pass by.me)
+maybe_async	ug	nc	([Lof;IIIIIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	uh					jagex3/game/config/vartype/VarTypeEncodingKey	VarType decode opcode enum (id, opcode); used only by ue.aj; was Direction (742 mis-pair)
 field	uh	ae	I			id	the case value of the decode switch
 field	uh	ag	Luh;			jagex3/game/config/vartype/VarTypeEncodingKey.UNKNOWN_3	opcode 3, id 2: hits the default case and throws
@@ -9116,6 +9119,7 @@ method	vy	ap	(IB)I			jagex3/game/ChatHistory.getNextUid	static scattered: uid of
 method	vy	at	(FFFFS)F			jagex3/core/MathTool.mulAdd2	a*d + b*c style two product sum (P2*P1 + P3*P0); used by the texture shape code
 method	vy	av	(IIIB)I			jagex3/game/scene/regions/RegionRotate.regionRotateZ2	static scattered into lg: z of a tile (x, y) inside a rotated 8x8 map block; obfuscator twin of regionRotateZ (pn.b), used by MapBuilder and ClientBuild
 method	vy	ma	(IIIILjava/lang/String;I)V			jagex3/game/config/iftype/Component.doOp	static scattered: runs the component's op hook then sends IF_BUTTON / IF_BUTTONn for the clicked op
+maybe_async	vy	aj	(ILcu;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	vz					jagex3/datastructure/intrusive/Linkable	CONFLICT: kept jagex3
 field	vz	hp	Lvz;			prev	
 field	vz	ht	Lvz;			next	

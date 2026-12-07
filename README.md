@@ -80,6 +80,7 @@ For a client included in this repository, run the command in its revision README
 | `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                                        |
 | `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                                    |
 | `--built <YYYY-MM-DD>`   | when the client was built, for its notices (default: the jar's newest entry)                 |
+| `--cache-url <url>`      | URL to the client's associated cache, linked in the generated README (default: `cache.txt` beside the input JAR, if present) |
 
 The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws`, `tools/` (the bundler, so `bun install && bun run build` rebuilds `dist/` there), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client reads the `jav_config.ws` served next to the page. The page's query string can override its values. Each output's README lists the parameters. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
 
@@ -92,11 +93,13 @@ In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or 
 
 ### Add a revision
 
-Create `clients/<game>/<revision>/` and put the game JAR there as `client.jar`. The game is `rs2` for RuneScape 2, `osrs` for Old School RuneScape and `rs3` for RuneScape 3. A beta client goes in its game's `beta` folder: `clients/rs2/beta/<revision>/`, and likewise `clients/osrs/beta/` and `clients/rs3/beta/`. Include `loader.jar` if the client needs a loader overlay, and `jav_config.ws` if you have its launcher settings. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
+Create `clients/<game>/<revision>/` and put the game JAR there as `client.jar`. The game is `rs2` for RuneScape 2, `osrs` for Old School RuneScape and `rs3` for RuneScape 3. A beta client goes in its game's `beta` folder: `clients/rs2/beta/<revision>/`, and likewise `clients/osrs/beta/` and `clients/rs3/beta/`. Include `loader.jar` if the client needs a loader overlay, `jav_config.ws` if you have its launcher settings, and `cache.txt` with a download URL for its cache if you want the generated README to link to it. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
 
 ```sh
 ../../../target/release/lazarus init-mapping client.jar -o mapping.tsv
 ```
+
+RuneScape 2 revisions 673 to 713 are skipped. They use Cluster Flutterer, an obfuscator that packs objects into `Object[]` arrays and shared classes. The decompiled code keeps thousands of encoded multipliers, which makes it hard to read, and every field access needs an extra array load and cast, which makes it slow. Jagex added this obfuscation in [Bot-Nuking Day](https://runescape.wiki/w/Update:Bot-Nuking_Day:_Making_RuneScape_Fairer_and_More_Fun!) (October 2011, revision 669) and removed it in the [Performance Improvement Update](https://runescape.wiki/w/Update:Performance_Improvement_Update) (May 2012, revision 714) because it hurt frame rate. Revisions 669 to 672 decompile cleanly and are kept.
 
 ### Other commands
 

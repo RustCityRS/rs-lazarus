@@ -4698,6 +4698,7 @@ method	er	w	(Ldx;I)V			method_3298
 method	er	x	(Ldx;I)V			method_3297	
 method	er	y	(Ljava/lang/String;Ljava/lang/String;Z)Lhu;			method_3296	
 method	er	z	(Ldx;I)V			method_3283	
+maybe_async	er	q	(Lq;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	es					class_129	
 field	es	em	[Lbr;			field_1878	
 field	es	n	I			field_1876	
@@ -5506,6 +5507,7 @@ method	fg	p	(II)V			method_1659
 method	fg	p	([BI)Lhz;			method_3362	
 method	fg	s	(II)V			method_1661	
 method	fg	s	(Lq;II)V			method_3363	
+maybe_async	fg	s	(Lq;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fh					class_145	
 field	fh	a	Lfh;			field_2328	
 field	fh	c	[I			field_2345	

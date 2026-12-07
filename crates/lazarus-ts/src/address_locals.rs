@@ -87,7 +87,9 @@ fn statement_compares(body: &[StructuredStmt], out: &mut HashSet<*const IrExpr>)
                 condition_compares(cond, out);
                 statement_compares(body, out);
             }
-            StructuredStmt::Loop { body } => statement_compares(body, out),
+            StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+                statement_compares(body, out)
+            }
             StructuredStmt::Switch { cases, default, .. } => {
                 for (_, b) in cases {
                     statement_compares(b, out);

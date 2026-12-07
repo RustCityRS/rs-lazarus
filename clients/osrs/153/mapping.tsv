@@ -557,6 +557,7 @@ field	al	j	Lal;			field_144
 field	al	p	Lal;			field_137	
 field	al	x	Lal;			field_138	
 method	al	h	(Lbm;II)V			method_3343	
+maybe_async	al	h	(Lbm;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	am					class_14	
 field	am	ae	Ljava/awt/Image;			field_148	
 field	am	b	I			field_154	
@@ -2005,6 +2006,7 @@ method	cf	p	(IIII)V			method_722
 method	cf	p	(Ljava/lang/CharSequence;II[BIB)I			method_3566	
 method	cf	v	(ILcj;ZI)I			method_3564	
 method	cf	x	(IIII)V			method_723	
+maybe_async	cf	v	(ILcj;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	cg					class_62	
 field	cg	bc	I			field_830	
 field	cg	bt	Lbf;			field_832	
@@ -4788,6 +4790,7 @@ method	ex	ia	([Lhi;IIIIIIII)V			method_4270
 method	ex	j	(I)[Ljj;			method_4271	
 method	ex	j	(IB)Ljava/lang/String;			method_4267	
 method	ex	j	(IIIB)I			method_4269	
+maybe_async	ex	ia	([Lhi;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ey					class_135	
 field	ey	c	Leq;			field_2017	
 field	ey	ev	Lea;			field_2011	
@@ -5578,6 +5581,7 @@ method	fq	m	([BZ)Ljava/lang/Object;			method_4360
 method	fq	o	([BZ)Ljava/lang/Object;			method_4363	
 method	fq	p	()[B			method_1883	
 method	fq	x	()[B			method_1887	
+maybe_async	fq	iw	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	fr					class_155	
 field	fr	ao	I			field_2223	
 field	fr	ci	I			field_2220	
@@ -6799,6 +6803,7 @@ method	hh	tn	()Ljava/lang/String;			method_2285
 method	hh	w	(Lhh;)Z			method_2283	
 method	hh	x	(III)V			method_2280	
 method	hh	z	()I			method_2276	
+maybe_async	hh	j	(Lbm;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	hi					class_200	
 field	hi	a	Z			field_2890	
 field	hi	aa	I			field_2812	
@@ -8212,6 +8217,7 @@ method	ix	u	()V			method_4702
 method	ix	v	(Lfb;I)V			method_2781	
 method	ix	w	(I)Lix;			method_4698	
 method	ix	y	()V			method_4701	
+maybe_async	ix	f	(ILcj;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	iy					class_243	
 field	iy	a	I			field_3423	
 field	iy	bn	I			field_3427	

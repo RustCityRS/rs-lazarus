@@ -24,6 +24,7 @@ import { Graphics2D } from './Graphics2D';
 import { Image } from './Image';
 import type { ImageObserver } from './image/ImageObserver';
 import type { ImageProducer } from './image/ImageProducer';
+import type { ComponentPeer } from './peer/ComponentPeer';
 import { Point } from './Point';
 import { Toolkit } from './Toolkit';
 
@@ -416,7 +417,7 @@ export class Component implements ImageObserver {
         return Component.TREE_LOCK;
     }
     // java.awt.Component.getPeer()Ljava/awt/peer/ComponentPeer;
-    getPeer(): unknown {
+    getPeer(): ComponentPeer | null {
         // No native peer exists in the browser.
         return null;
     }

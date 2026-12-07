@@ -4363,6 +4363,7 @@ method	dx	w	(I)Z			method_1468
 method	dx	x	(II)Z			method_1460	
 method	dx	y	(I)V			method_1475	
 method	dx	z	(D)V			method_1457	
+maybe_async	dx	u	(Lu;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dy					class_108	
 method	dy	a	([DI[DII)V			method_3053	
 method	dy	aa	([III)V			method_3080	

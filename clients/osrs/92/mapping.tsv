@@ -4775,6 +4775,7 @@ method	ek	tl	()Ljava/awt/Dimension;			method_1480
 method	ek	tn	(Ljava/lang/String;)V			method_1475	
 method	ek	to	()Ljava/awt/Container;			method_1479	
 method	ek	tt	(Ljava/lang/String;)V			method_1470	
+maybe_async	ek	d	(Ln;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	el					class_122	
 field	el	az	I			field_1901	
 field	el	ed	I			field_1902	
@@ -6031,6 +6032,7 @@ field	fu	s	[I			field_2617
 field	fu	t	I			field_2625	
 field	fu	y	I			field_2621	
 method	fu	n	(Ln;I)V			method_3633	
+maybe_async	fu	n	(Ln;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fv					class_159	
 field	fv	ba	I			field_2632	
 field	fv	ci	Lei;			field_2633	

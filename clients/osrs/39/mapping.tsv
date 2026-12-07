@@ -1981,6 +1981,7 @@ method	by	w	()V			method_2357
 method	by	x	(Ljava/awt/Component;)V			method_2349	
 method	by	y	()V			method_2350	
 method	by	z	()Z			method_2356	
+maybe_async	by	b	(Lb;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bz					class_54	
 field	bz	b	I			field_778	
 method	bz	b	()V			method_721	
@@ -6704,6 +6705,7 @@ method	y	j	(IIIII)V			method_3394
 method	y	m	()V			method_3372	
 method	y	p	(IIII)V			method_3359	
 method	y	r	([BIIII[Ldz;)V			method_3361	
+maybe_async	y	c	(Lb;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	z					class_188	
 field	z	b	Lk;			field_2878	
 field	z	c	I			field_2872	

@@ -7042,6 +7042,7 @@ method	m	b	(CIB)C			method_3643
 method	m	p	(III)Lfi;			method_3647	
 method	m	t	(Lt;II)V			method_3645	
 method	m	t	([Lcr;IB)Lcr;			method_3644	
+maybe_async	m	t	(Lt;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	n					class_210	
 field	n	ah	I			field_2952	
 field	n	ak	I			field_2963	

@@ -6034,6 +6034,7 @@ method	g	v	(II)I			method_3225
 method	g	w	(II)I			method_3226	
 method	g	x	(Lx;I)V			method_3237	
 method	g	y	(IIII)V			method_3230	
+maybe_async	g	x	(Lx;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	gg					class_165	
 field	gg	a	Lgg;			field_2520	
 field	gg	j	Lgg;			field_2525	

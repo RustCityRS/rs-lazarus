@@ -1954,6 +1954,7 @@ method	cl	s	(Lgh;)I			method_4325
 method	cl	u	(Lgh;I)Z			method_4331	
 method	cl	w	(Lgh;)V			method_4322	
 method	cl	x	(Lgh;I)Z			method_4330	
+maybe_async	cl	f	(Lbi;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	client					class_68	
 field	client	ad	I			field_993	
 field	client	aw	Z			field_844	
@@ -3405,6 +3406,7 @@ method	df	yi	()V			method_983
 method	df	yy	()V			method_984	
 method	df	yz	()V			method_980	
 method	df	z	([BII)I			method_979	
+sync	df	b	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dg					class_90	
 field	dg	b	Ldu;			field_1277	
 field	dg	e	I			field_1274	
@@ -4772,6 +4774,7 @@ method	ew	n	()I			method_1536
 method	ew	q	()V			method_1537	
 method	ew	s	()I			method_1533	
 method	ew	w	()I			method_1531	
+sync	ew	l	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	ex					class_134	
 field	ex	d	F			field_1790	
 field	ex	f	Z			field_1791	
@@ -5101,6 +5104,7 @@ method	fp	q	()V			method_1621
 method	fp	s	([BII)V			method_1615	
 method	fp	w	()Z			method_1609	
 method	fp	w	(II)I			method_5144	
+sync	fp	e	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	fq					class_154	
 field	fq	a	Lfq;			field_1949	
 field	fq	aa	Lfq;			field_1928	
@@ -10460,6 +10464,7 @@ method	r	f	(IB)Lhk;			method_5815
 method	r	h	(Lbi;IB)V			method_5814	
 method	r	h	(Ljava/lang/String;ZLjava/lang/String;ZI)V			method_5813	
 method	r	hx	(IIIIIIII)V			method_5816	
+maybe_async	r	h	(Lbi;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	s					class_328	
 field	s	ao	I			field_3944	
 field	s	aq	I			field_3939	
@@ -10517,6 +10522,7 @@ method	t	v	(III)[I			method_3916
 method	t	w	(Lgx;I)V			method_3905	
 method	t	x	(III)Z			method_3922	
 method	t	z	(II)Lhc;			method_3918	
+maybe_async	t	jb	([Lhk;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	u					class_330	
 field	u	a	[[[[Lv;			field_3957	
 field	u	b	I			field_3959	

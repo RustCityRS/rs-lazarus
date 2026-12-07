@@ -20,6 +20,7 @@ method	a	n	(Ler;B)V			method_2195
 method	a	u	(IIB)V			method_2196	
 method	a	v	(B)Lce;			method_2192	
 method	a	v	(Ljava/awt/Component;I)V			method_2194	
+maybe_async	a	g	(Lg;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	aa					class_2	
 field	aa	b	I			field_19	
 field	aa	bp	I			field_20	
@@ -414,6 +415,7 @@ method	al	v	(Lg;IS)V			method_2258
 method	al	v	(Ljava/lang/Throwable;Ljava/lang/String;)Lej;			method_2257	
 method	al	v	(ZI)V			method_2259	
 method	al	z	(Ldm;II)V			method_136	
+maybe_async	al	v	(Lg;IS)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	am					class_14	
 field	am	bw	I			field_180	
 field	am	ex	I			field_179	

@@ -11,6 +11,7 @@ import { Float } from '../src/java/lang/Float';
 import { InstantiationException } from '../src/java/lang/InstantiationException';
 import { Integer } from '../src/java/lang/Integer';
 import { Long } from '../src/java/lang/Long';
+import { NullPointerException } from '../src/java/lang/NullPointerException';
 import { Short } from '../src/java/lang/Short';
 
 test('Object.getClass returns the Java class literal for boxed preferences and strings', () => {
@@ -83,4 +84,15 @@ test('reflection resolves JAR and platform names and reports an absent optional 
     } finally {
         Class.installClassPath(null);
     }
+});
+
+test('Class.getResourceAsStream resolves root and package-relative JAR resources', () => {
+    ClassLoader.registerResource('candy_bar_middle.gif', new Int8Array([71, 73, 70]));
+    ClassLoader.registerResource('jagex3/loading/bar.gif', new Int8Array([1, 2]));
+
+    expect(Class.literal('hg').getResourceAsStream('candy_bar_middle.gif')?.read()).toBe(71);
+    expect(Class.literal('jagex3.loading.Screen').getResourceAsStream('/candy_bar_middle.gif')?.read()).toBe(71);
+    expect(Class.literal('jagex3.loading.Screen').getResourceAsStream('bar.gif')?.read()).toBe(1);
+    expect(Class.literal('jagex3.loading.Screen').getResourceAsStream('candy_bar_middle.gif')).toBeNull();
+    expect(() => Class.literal('hg').getResourceAsStream(null)).toThrow(NullPointerException);
 });

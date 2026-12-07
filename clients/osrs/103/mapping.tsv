@@ -550,6 +550,7 @@ method	ap	d	(Ld;I)V			method_2512
 method	ap	d	(Lfn;Lfn;ZI)V			method_2506	
 method	ap	d	(Ljava/lang/CharSequence;Ljava/lang/CharSequence;IB)I			method_2510	
 method	ap	p	(Ljava/lang/String;ZLjava/lang/String;ZB)V			method_2511	
+maybe_async	ap	d	(Ld;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	aq					class_18	
 field	aq	ab	I			field_311	
 field	aq	c	I			field_305	
@@ -4297,6 +4298,7 @@ method	ds	x	([BZ)Ljava/lang/Object;			method_3389
 method	ds	y	()[B			method_981	
 method	ds	y	(Lfn;Ljava/lang/String;Ljava/lang/String;I)Lco;			method_3386	
 method	ds	z	([B)[B			method_3393	
+maybe_async	ds	p	(Ld;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dt					class_103	
 field	dt	ar	I			field_1691	
 field	dt	bi	I			field_1688	

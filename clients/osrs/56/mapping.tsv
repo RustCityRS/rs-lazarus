@@ -115,6 +115,7 @@ method	ad	e	(Le;I)V			method_2203
 method	ad	g	(Ldk;I)V			method_31	
 method	ad	v	(Ldk;II)V			method_29	
 method	ad	x	(Ldk;I)V			method_32	
+maybe_async	ad	e	(Le;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ae					class_6	
 field	ae	e	Lal;			field_52	
 field	ae	v	I			field_53	
@@ -6763,6 +6764,7 @@ method	q	v	(CII)I			method_3464
 method	q	v	(I)Lcz;			method_2178	
 method	q	v	(Le;II)V			method_3463	
 method	q	x	(IIII)V			method_2167	
+maybe_async	q	v	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	r					class_195	
 field	r	b	I			field_2856	
 field	r	bd	I			field_2859	

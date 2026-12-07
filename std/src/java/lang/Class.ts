@@ -426,8 +426,18 @@ export class Class {
     }
 
     // java.lang.Class.getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;
-    getResourceAsStream(_name: string | null): InputStream | null {
-        return null;
+    getResourceAsStream(name: string | null): InputStream | null {
+        const key = requireNonNull(name);
+        let resolved: string;
+        if (key.startsWith('/')) {
+            resolved = key.slice(1);
+        } else {
+            const component = this.name.replace(/^\[+/, '');
+            const base = component.startsWith('L') && component.endsWith(';') ? component.slice(1, -1) : component;
+            const dot = base.lastIndexOf('.');
+            resolved = dot < 0 ? key : `${base.slice(0, dot).split('.').join('/')}/${key}`;
+        }
+        return DEFAULT_CLASS_LOADER.getResourceAsStream(resolved);
     }
 }
 

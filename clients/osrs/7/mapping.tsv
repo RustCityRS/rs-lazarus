@@ -1320,6 +1320,7 @@ method	bc	e	()V			method_459
 method	bc	e	(IIII)I			method_2383	
 method	bc	g	()V			method_460	
 method	bc	g	(Lg;I)V			method_2382	
+maybe_async	bc	g	(Lg;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bd					class_32	
 field	bd	e	I			field_475	
 field	bd	g	Lbd;			field_474	

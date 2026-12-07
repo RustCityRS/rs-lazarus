@@ -283,6 +283,7 @@ impl Uses<'_> {
                 init.map_or(live, |s| self.ir(s, live))
             }
             Loop { body } => self.loop_body(body, None, false, after, exits, label),
+            Block(body) => self.block(body, after, exits),
             Labeled { label, body } => {
                 self.labels.push((
                     *label,

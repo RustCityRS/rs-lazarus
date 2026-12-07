@@ -273,6 +273,7 @@ method	ag	k	()Ldk;			method_2261
 method	ag	o	()Ldk;			method_2262	
 method	ag	s	(B)V			method_2360	
 method	ag	t	(Lfp;I)V			method_2359	
+maybe_async	ag	i	(Lt;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ah					class_9	
 field	ah	a	I			field_151	
 field	ah	ab	I			field_163	
@@ -5780,6 +5781,7 @@ method	ft	s	(Leu;Z)V			method_3618
 method	ft	t	(Lt;B)V			method_3621	
 method	ft	u	(ZZ)I			method_3617	
 method	ft	y	(Lfe;I)V			method_3604	
+maybe_async	ft	t	(Lt;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fu					class_158	
 field	fu	a	Ljava/lang/String;			field_2396	
 field	fu	aa	Ljava/lang/String;			field_2424	

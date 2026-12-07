@@ -120,6 +120,8 @@ pub fn is_blocking_jdk_call(owner: &str, name: &str, _desc: &str) -> bool {
             | ("java/util/concurrent/Future", "get")
             | ("java/util/concurrent/locks/ReentrantLock", "lock")
             | ("java/security/cert/CertificateFactory", "generateCertificate")
+            // (A client's `FileFilter.accept` may suspend, and the dialog waits for it.)
+            | ("javax/swing/JFileChooser", "showOpenDialog")
             | ("java/awt/MediaTracker", "waitForAll" | "waitForID") // Not `javax/imageio/ImageIO.read`: std decodes PNG and JPEG synchronously. Awaiting it made
                                                                     // every 742 texture, sprite, font and model draw async.
     )

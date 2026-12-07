@@ -1144,6 +1144,7 @@ method	client	i	(I)V			method_917
 method	client	j	(I)V			method_919	
 method	client	k	(I)V			method_920	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lcd;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_47	
 field	cm	A	I			field_806	
 field	cm	B	I			field_807	
@@ -2332,6 +2333,7 @@ method	gi	f	(I)V			method_1149
 method	gi	g	(I)V			method_1150	
 method	gi	h	(I)Z			method_152	
 method	gi	i	(I)V			method_156	
+sync	gi	d	(B)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	gj					class_104	
 field	gj	a	I			field_1568	
 field	gj	b	I			field_1569	
@@ -4653,6 +4655,7 @@ field	ml	u	Z			field_3030
 method	ml	a	(I)V			method_1582	
 method	ml	a	(Lo;B)V			method_1581	
 method	ml	b	(I)V			method_1583	
+maybe_async	ml	a	(Lo;B)V				CS2 hook entry: most scripts return directly without suspending
 class	mm					class_196	
 field	mm	A	I			field_3057	
 field	mm	Ab	I			field_3109	
@@ -5235,6 +5238,7 @@ method	oa	b	(III)I			method_393
 method	oa	c	(B)I			method_390	
 method	oa	d	(B)V			method_1672	
 method	oa	e	(B)Ljava/lang/String;			method_395	
+maybe_async	oa	a	(IIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ob					class_215	
 field	ob	a	Lfc;			field_3436	
 method	ob	a	()V			method_1683	
@@ -6920,6 +6924,7 @@ method	sk	a	(IZLvl;)V			method_731
 method	sk	b	(II)I			method_2060	
 method	sk	c	(II)I			method_2062	
 method	sk	d	(I)V			method_2061	
+maybe_async	sk	a	(ILo;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	sl					class_285	
 field	sl	I	[I			field_4468	
 field	sl	J	I			field_4469	
@@ -8452,7 +8457,7 @@ applet						affid
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						haveie6	
 applet						js	
 applet						lang	

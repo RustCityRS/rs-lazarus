@@ -7151,6 +7151,7 @@ method	r	ao	(I)V			method_3665
 method	r	b	(I)J			method_3663	
 method	r	b	(Lb;IB)V			method_3662	
 method	r	f	(I)V			method_3664	
+maybe_async	r	b	(Lb;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	s					class_215	
 field	s	a	I			field_3026	
 field	s	b	I			field_3036	

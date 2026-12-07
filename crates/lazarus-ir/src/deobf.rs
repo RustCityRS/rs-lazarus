@@ -25,9 +25,11 @@ mod comparisons;
 mod dead_stores;
 mod discarded_reads;
 mod field_multipliers;
+mod ref_webs;
 
 pub use field_multipliers::{
-    FieldEncoding, decode_field_multipliers, decode_field_multipliers_with_encodings,
+    FieldEncoding, decode_field_multipliers, decode_field_multipliers_after,
+    decode_field_multipliers_with_encodings,
 };
 
 pub type StaticFieldKey = (String, String, String);
@@ -325,7 +327,9 @@ fn collect_getstatic_term(t: &IrTerminator, out: &mut BTreeSet<StaticFieldKey>) 
 }
 
 /// Finds non-parameter local variables that are assigned a constant `0` (or a candidate flow flag)
-/// in the entry block and provably never hold a non-zero value on any reachable path.
+/// and provably never hold a non-zero value on any reachable path. The flag's copy need not be in
+/// the entry block (706's `fk.a` loads `client.jb` after an `ifnull` diamond): bytecode reads a
+/// local only after assigning it, so once every reachable assignment is 0, so is every read.
 ///
 /// Uses a fixed-point over reachable blocks (just like `find_zkm_flow_flags`) so ZKM's
 /// self-guarded local flow flags (`int flag = 0; ... if (flag != 0) { flag++; }`) are also proven 0.
@@ -341,26 +345,40 @@ fn find_constant_zero_locals(
         });
     }
 
-    let Some(entry) = method.blocks.first() else {
-        return HashSet::new();
-    };
-
-    // 1. Seed candidates: non-param locals assigned 0 (or a known-zero field/local) in the entry block
-    //    before any non-zero assignment in the entry block.
-    let mut candidates = HashSet::new();
-    let mut tainted_in_entry = HashSet::new();
-    for s in &entry.stmts {
-        if let IrStmt::AssignLocal { dst, value } = s
-            && !param_vars.contains(dst)
-        {
-            if !tainted_in_entry.contains(dst)
-                && eval_const_int(value, zero_fields, &candidates) == Some(0)
-            {
-                candidates.insert(*dst);
-            } else {
-                candidates.remove(dst);
-                tainted_in_entry.insert(*dst);
+    // Locals an increment expression writes: step 2 sees only `AssignLocal`s.
+    let mut incremented: HashSet<LocalVar> = HashSet::new();
+    for b in &method.blocks {
+        for s in &b.stmts {
+            for e in crate::temps::stmt_exprs(s) {
+                crate::temps::visit_exprs_pub(e, &mut |x| {
+                    if let IrExpr::PostIncLocal { var, .. } = x {
+                        incremented.insert(*var);
+                    }
+                });
             }
+        }
+    }
+
+    // 1. Seed candidates: non-param locals assigned 0 (a constant, a known-zero field or another
+    //    candidate) in the entry block, or a known-zero field anywhere (the flag's copy).
+    let entry = method.blocks.first().map(|b| b.id);
+    let mut candidates = HashSet::new();
+    loop {
+        let before = candidates.len();
+        for b in &method.blocks {
+            for s in &b.stmts {
+                if let IrStmt::AssignLocal { dst, value } = s
+                    && !param_vars.contains(dst)
+                    && !incremented.contains(dst)
+                    && (Some(b.id) == entry || matches!(value, IrExpr::GetStatic { .. }))
+                    && eval_const_int(value, zero_fields, &candidates) == Some(0)
+                {
+                    candidates.insert(*dst);
+                }
+            }
+        }
+        if candidates.len() == before {
+            break;
         }
     }
     if candidates.is_empty() {
@@ -451,6 +469,7 @@ fn reachable_blocks_assuming_zero(
         return visited;
     }
     let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
+    let stack = StackSources::new(method);
     let mut queue = VecDeque::new();
     queue.push_back(method.blocks[0].id);
 
@@ -467,6 +486,8 @@ fn reachable_blocks_assuming_zero(
                 true_target,
                 false_target,
             } => {
+                let resolved = stack.resolve(id, cond);
+                let cond = resolved.as_ref().unwrap_or(cond);
                 if let Some(val) = eval_const_cond(cond, zero_fields, zero_locals) {
                     queue.push_back(if val { *true_target } else { *false_target });
                 } else {
@@ -487,6 +508,88 @@ fn reachable_blocks_assuming_zero(
     visited
 }
 
+/// Where a branch on a stack register got its value. ZKM's exception ranges can start between
+/// `iload flag` and its `ifeq`, so the lifter splits the block there and carries the flag to the
+/// branch in a stack register; a flag test must still see the flag.
+struct StackSources<'a> {
+    blocks: HashMap<u32, &'a IrBlock>,
+    /// The predecessor of each block entered only along one normal edge (never a handler).
+    single_pred: HashMap<u32, u32>,
+}
+
+impl<'a> StackSources<'a> {
+    fn new(method: &'a IrMethod) -> Self {
+        let mut preds: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut handlers = HashSet::new();
+        for b in &method.blocks {
+            for succ in b.terminator.successors() {
+                preds.entry(succ).or_default().push(b.id);
+            }
+            handlers.extend(b.exception_edges.iter().map(|e| e.handler_block));
+        }
+        let single_pred = preds
+            .into_iter()
+            .filter_map(|(id, p)| match p.as_slice() {
+                [one] if !handlers.contains(&id) => Some((id, *one)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            blocks: method.blocks.iter().map(|b| (b.id, b)).collect(),
+            single_pred,
+        }
+    }
+
+    /// The value `reg` holds at the end of block `id`: the block's last write to it, else the
+    /// last write in the straight run of single-predecessor blocks leading to it.
+    fn source(&self, mut id: u32, reg: StackReg) -> Option<&'a IrExpr> {
+        let mut seen = HashSet::new();
+        loop {
+            if !seen.insert(id) {
+                return None;
+            }
+            let b = self.blocks.get(&id)?;
+            let last = b.stmts.iter().rev().find_map(|s| match s {
+                IrStmt::AssignStackReg { reg: r, value, .. } if *r == reg => Some(value),
+                _ => None,
+            });
+            if last.is_some() {
+                return last;
+            }
+            id = *self.single_pred.get(&id)?;
+        }
+    }
+
+    /// Block `id`'s branch `cond` with the stack registers it compares replaced by their values;
+    /// `None` when it compares none that can be traced.
+    fn resolve(&self, id: u32, cond: &IrCondition) -> Option<IrCondition> {
+        let mut changed = false;
+        let mut out = cond.clone();
+        self.resolve_in(id, &mut out, &mut changed);
+        changed.then_some(out)
+    }
+
+    fn resolve_in(&self, id: u32, cond: &mut IrCondition, changed: &mut bool) {
+        match cond {
+            IrCondition::IntCmp { lhs, rhs, .. } => {
+                for e in [lhs, rhs] {
+                    if let IrExpr::StackReg(reg, _) = e
+                        && let Some(value) = self.source(id, *reg)
+                    {
+                        *e = value.clone();
+                        *changed = true;
+                    }
+                }
+            }
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                self.resolve_in(id, a, changed);
+                self.resolve_in(id, b, changed);
+            }
+            IrCondition::RefCmp { .. } | IrCondition::IsNull { .. } => {}
+        }
+    }
+}
+
 /// Runs the full semantics-preserving RS2 deobfuscation and readability cleanup pipeline on a
 /// single `IrMethod`.
 pub fn deobfuscate_method(
@@ -500,11 +603,20 @@ pub fn deobfuscate_method(
         return;
     }
 
-    // 1. Strip Jagex's synthetic `catch (RuntimeException)` error-reporting wrappers,
-    //    `javac` synchronized self-loop catch-all edges, and pure no-op rethrow handlers.
-    strip_exception_tracing(method, hierarchy);
+    // 1. Strip `javac` synchronized self-loop catch-all edges, shadowed/unreachable exception
+    //    edges, pure no-op rethrow chains (including ZKM overlapping `athrow` daisy-chains), and
+    //    Jagex's synthetic `catch (RuntimeException)` error-reporting wrappers in a fixpoint loop
+    //    so removing inner ZKM rethrow handlers exposes outer trace wrappers and vice versa.
     clean_sync_self_exception_edges(method);
-    strip_noop_rethrow_handlers(method, hierarchy);
+    for _ in 0..32 {
+        let mut step = false;
+        step |= strip_shadowed_exception_edges(method, hierarchy);
+        step |= strip_noop_rethrow_handlers(method, hierarchy);
+        step |= strip_exception_tracing(method, hierarchy);
+        if !step {
+            break;
+        }
+    }
 
     // 1b. Normalize integer/bitwise obfuscations (shift masks, `^ -1` comparisons, sign/negation)
     simplify_int_obfuscations(method);
@@ -3507,6 +3619,11 @@ fn simplify_range_cond(
     }
 }
 
+fn is_random_obf_int_const(v: i32) -> bool {
+    let tz = v.trailing_zeros();
+    v.unsigned_abs() > (1 << 24) && tz <= 6 && (v >> tz).unsigned_abs() > (1 << 20)
+}
+
 fn fold_const_param_xors_expr(e: &mut IrExpr, singletons: &HashMap<LocalVar, i32>) -> bool {
     use crate::types::BinOp;
     let mut changed = false;
@@ -3528,6 +3645,24 @@ fn fold_const_param_xors_expr(e: &mut IrExpr, singletons: &HashMap<LocalVar, i32
                     return true;
                 }
             }
+            // Jagex 683-705 injects random 32-bit odd encoder/decoder multipliers as constant
+            // method parameters (`field * arg0`, `field - arg0`). Inline those back to literals.
+            if matches!(op, BinOp::IMul | BinOp::IAdd | BinOp::ISub) {
+                if let IrExpr::Local(lv, _) = lhs.as_ref()
+                    && let Some(&v) = singletons.get(lv)
+                    && is_random_obf_int_const(v)
+                {
+                    **lhs = IrExpr::IntConst(v);
+                    changed = true;
+                }
+                if let IrExpr::Local(lv, _) = rhs.as_ref()
+                    && let Some(&v) = singletons.get(lv)
+                    && is_random_obf_int_const(v)
+                {
+                    **rhs = IrExpr::IntConst(v);
+                    changed = true;
+                }
+            }
         }
         IrExpr::UnOp { operand, .. }
         | IrExpr::ArrayLength(operand)
@@ -3547,6 +3682,15 @@ fn fold_const_param_xors_expr(e: &mut IrExpr, singletons: &HashMap<LocalVar, i32
         IrExpr::ArrayLoad { array, index, .. } => {
             changed |= fold_const_param_xors_expr(array, singletons);
             changed |= fold_const_param_xors_expr(index, singletons);
+            // Jagex 683-705 injects constant `Object[]` / primitive bank indices as constant params
+            // (including onto spilled bank locals/temps). Inline proven non-negative singletons.
+            if let IrExpr::Local(lv, _) = index.as_ref()
+                && let Some(&v) = singletons.get(lv)
+                && v >= 0
+            {
+                **index = IrExpr::IntConst(v);
+                changed = true;
+            }
         }
         IrExpr::Invoke { receiver, args, .. } => {
             if let Some(r) = receiver {
@@ -3614,9 +3758,17 @@ fn fold_const_param_xors_stmt(s: &mut IrStmt, singletons: &HashMap<LocalVar, i32
             value,
             ..
         } => {
-            fold_const_param_xors_expr(array, singletons)
+            let mut ch = fold_const_param_xors_expr(array, singletons)
                 | fold_const_param_xors_expr(index, singletons)
-                | fold_const_param_xors_expr(value, singletons)
+                | fold_const_param_xors_expr(value, singletons);
+            if let IrExpr::Local(lv, _) = index
+                && let Some(&v) = singletons.get(lv)
+                && v >= 0
+            {
+                *index = IrExpr::IntConst(v);
+                ch = true;
+            }
+            ch
         }
     }
 }
@@ -3631,6 +3783,288 @@ fn fold_const_param_xors_term(t: &mut IrTerminator, singletons: &HashMap<LocalVa
     }
 }
 
+fn equals_overrides_reject_integer(lifted_by_class: &[Vec<IrMethod>]) -> bool {
+    for class_irs in lifted_by_class {
+        for m in class_irs {
+            if m.is_static || m.method_name != "equals" || m.descriptor != "(Ljava/lang/Object;)Z" {
+                continue;
+            }
+            let Some(entry) = m.blocks.first() else {
+                return false;
+            };
+            // Accept standard `if (!(arg0 instanceof ThisClass)) return false;` overrides.
+            let ok = if let IrTerminator::CondBranch {
+                cond: IrCondition::IntCmp { op, lhs, rhs },
+                true_target,
+                false_target,
+            } = &entry.terminator
+            {
+                let (expr, zero_on_true) =
+                    match (op, lhs, rhs) {
+                        (CmpOp::Eq, e, IrExpr::IntConst(0))
+                        | (CmpOp::Eq, IrExpr::IntConst(0), e) => (e, true),
+                        (CmpOp::Ne, e, IrExpr::IntConst(0))
+                        | (CmpOp::Ne, IrExpr::IntConst(0), e) => (e, false),
+                        _ => return false,
+                    };
+                let is_self_instanceof = matches!(
+                    expr,
+                    IrExpr::InstanceOf {
+                        expr: inner,
+                        target: IrType::Ref(cls),
+                    } if cls == &m.class_name
+                        && cls != "java/lang/Integer"
+                        && matches!(inner.as_ref(), IrExpr::Local(lv, _) if lv.slot == 1)
+                );
+                let false_blk = if zero_on_true {
+                    *true_target
+                } else {
+                    *false_target
+                };
+                let returns_false = m.blocks.iter().any(|b| {
+                    b.id == false_blk
+                        && b.stmts.is_empty()
+                        && matches!(
+                            b.terminator,
+                            IrTerminator::Return(Some(IrExpr::IntConst(0)))
+                        )
+                });
+                is_self_instanceof && returns_false
+            } else {
+                false
+            };
+            if !ok {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn is_pure_equals_receiver(e: &IrExpr) -> bool {
+    match e {
+        IrExpr::Local(..) | IrExpr::Temp(..) | IrExpr::StackReg(..) | IrExpr::GetStatic { .. } => {
+            true
+        }
+        IrExpr::ArrayLoad { array, index, .. } => {
+            is_pure_equals_receiver(array) && matches!(index.as_ref(), IrExpr::IntConst(_))
+        }
+        IrExpr::GetField { receiver, .. } | IrExpr::CheckCast { expr: receiver, .. } => {
+            is_pure_equals_receiver(receiver)
+        }
+        _ => false,
+    }
+}
+
+fn match_boxed_int_const(e: &IrExpr) -> Option<i32> {
+    match e {
+        IrExpr::Invoke {
+            kind: InvokeKind::Static,
+            method,
+            args,
+            ..
+        } if method.owner == "java/lang/Integer"
+            && method.name == "valueOf"
+            && method.descriptor == "(I)Ljava/lang/Integer;"
+            && args.len() == 1 =>
+        {
+            if let IrExpr::IntConst(k) = args[0] {
+                Some(k)
+            } else {
+                None
+            }
+        }
+        IrExpr::NewExternal {
+            class,
+            ctor_desc,
+            args,
+        } if class == "java/lang/Integer" && ctor_desc == "(I)V" && args.len() == 1 => {
+            if let IrExpr::IntConst(k) = args[0] {
+                Some(k)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn match_equals_int_const(cond: &IrCondition, want_op: CmpOp) -> Option<(&IrExpr, i32)> {
+    let IrCondition::IntCmp { op, lhs, rhs } = cond else {
+        return None;
+    };
+    if *op != want_op {
+        return None;
+    }
+    let call = match (lhs, rhs) {
+        (e, IrExpr::IntConst(0)) | (IrExpr::IntConst(0), e) => e,
+        _ => return None,
+    };
+    let IrExpr::Invoke {
+        kind: InvokeKind::Virtual,
+        method,
+        receiver: Some(recv),
+        args,
+        ..
+    } = call
+    else {
+        return None;
+    };
+    if method.name != "equals" || method.descriptor != "(Ljava/lang/Object;)Z" || args.len() != 1 {
+        return None;
+    }
+    if !is_pure_equals_receiver(recv) {
+        return None;
+    }
+    let k = match_boxed_int_const(&args[0])?;
+    Some((recv.as_ref(), k))
+}
+
+fn collect_and_conjuncts<'a>(cond: &'a IrCondition, out: &mut Vec<&'a IrCondition>) {
+    match cond {
+        IrCondition::And(a, b) => {
+            collect_and_conjuncts(a, out);
+            collect_and_conjuncts(b, out);
+        }
+        other => out.push(other),
+    }
+}
+
+fn collect_or_disjuncts<'a>(cond: &'a IrCondition, out: &mut Vec<&'a IrCondition>) {
+    match cond {
+        IrCondition::Or(a, b) => {
+            collect_or_disjuncts(a, out);
+            collect_or_disjuncts(b, out);
+        }
+        other => out.push(other),
+    }
+}
+
+fn is_const_false_cond(cond: &IrCondition) -> bool {
+    matches!(
+        cond,
+        IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::IntConst(0),
+            rhs: IrExpr::IntConst(1),
+        }
+    )
+}
+
+fn is_const_true_cond(cond: &IrCondition) -> bool {
+    matches!(
+        cond,
+        IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: IrExpr::IntConst(0),
+            rhs: IrExpr::IntConst(0),
+        }
+    )
+}
+
+fn const_false_cond() -> IrCondition {
+    IrCondition::IntCmp {
+        op: CmpOp::Eq,
+        lhs: IrExpr::IntConst(0),
+        rhs: IrExpr::IntConst(1),
+    }
+}
+
+fn const_true_cond() -> IrCondition {
+    IrCondition::IntCmp {
+        op: CmpOp::Eq,
+        lhs: IrExpr::IntConst(0),
+        rhs: IrExpr::IntConst(0),
+    }
+}
+
+fn simplify_cond_impossible_equals(cond: &mut IrCondition) -> bool {
+    let mut changed = false;
+    match cond {
+        IrCondition::And(a, b) => {
+            changed |= simplify_cond_impossible_equals(a);
+            changed |= simplify_cond_impossible_equals(b);
+            if is_const_false_cond(a) || is_const_false_cond(b) {
+                *cond = const_false_cond();
+                return true;
+            }
+            if is_const_true_cond(a) {
+                *cond = std::mem::replace(b.as_mut(), const_false_cond());
+                return true;
+            }
+            if is_const_true_cond(b) {
+                *cond = std::mem::replace(a.as_mut(), const_false_cond());
+                return true;
+            }
+            let mut parts = Vec::new();
+            collect_and_conjuncts(cond, &mut parts);
+            let mut seen: Vec<(&IrExpr, i32)> = Vec::new();
+            for p in parts {
+                if let Some((recv, k)) = match_equals_int_const(p, CmpOp::Ne) {
+                    if seen.iter().any(|&(r, k0)| r == recv && k0 != k) {
+                        *cond = const_false_cond();
+                        return true;
+                    }
+                    seen.push((recv, k));
+                }
+            }
+        }
+        IrCondition::Or(a, b) => {
+            changed |= simplify_cond_impossible_equals(a);
+            changed |= simplify_cond_impossible_equals(b);
+            if is_const_true_cond(a) || is_const_true_cond(b) {
+                *cond = const_true_cond();
+                return true;
+            }
+            if is_const_false_cond(a) {
+                *cond = std::mem::replace(b.as_mut(), const_false_cond());
+                return true;
+            }
+            if is_const_false_cond(b) {
+                *cond = std::mem::replace(a.as_mut(), const_false_cond());
+                return true;
+            }
+            let mut parts = Vec::new();
+            collect_or_disjuncts(cond, &mut parts);
+            let mut seen: Vec<(&IrExpr, i32)> = Vec::new();
+            for p in parts {
+                if let Some((recv, k)) = match_equals_int_const(p, CmpOp::Eq) {
+                    if seen.iter().any(|&(r, k0)| r == recv && k0 != k) {
+                        *cond = const_true_cond();
+                        return true;
+                    }
+                    seen.push((recv, k));
+                }
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+fn fold_impossible_equals_guards(method: &mut IrMethod) -> bool {
+    let mut changed = false;
+    for b in &mut method.blocks {
+        if let IrTerminator::CondBranch {
+            cond,
+            true_target,
+            false_target,
+        } = &mut b.terminator
+            && simplify_cond_impossible_equals(cond)
+        {
+            changed = true;
+            if is_const_false_cond(cond) {
+                let ft = *false_target;
+                b.terminator = IrTerminator::Goto(ft);
+            } else if is_const_true_cond(cond) {
+                let tt = *true_target;
+                b.terminator = IrTerminator::Goto(tt);
+            }
+        }
+    }
+    changed
+}
+
 /// Re-runs constant integer field inference, virtual-family parameter range analysis, and opaque
 /// predicate folding on post-deobfuscation IR (after ZKM flow flags, exception-tracing handlers,
 /// and `$tN` temps have been stripped/inlined).
@@ -3639,6 +4073,7 @@ pub fn fold_post_deobf_opaque_predicates(
     lifted_by_class: &mut [Vec<IrMethod>],
     hierarchy: &ClassHierarchy,
 ) {
+    let safe_equals = equals_overrides_reject_integer(lifted_by_class);
     for _ in 0..6 {
         let all_methods: Vec<IrMethod> = lifted_by_class
             .iter()
@@ -3651,7 +4086,12 @@ pub fn fold_post_deobf_opaque_predicates(
         let mut any_changed = false;
         for class_irs in lifted_by_class.iter_mut() {
             for m in class_irs.iter_mut() {
-                if fold_opaque_param_predicates(m, &param_ranges, &const_fields, hierarchy) {
+                let mut m_changed =
+                    fold_opaque_param_predicates(m, &param_ranges, &const_fields, hierarchy);
+                if safe_equals {
+                    m_changed |= fold_impossible_equals_guards(m);
+                }
+                if m_changed {
                     any_changed = true;
                     simplify_cfg(m);
                     inline_single_use_locals_and_stacks(m);
@@ -5134,7 +5574,7 @@ fn collect_used_locals_skip_dropped_term(
 /// 3. The entire handler subgraph unconditionally terminates in `Throw` (never rejoins normal code),
 /// 4. The handler calls `sign/signlink.reporterror` OR constructs/throws a `RuntimeException`
 ///    wrapping a `StringBuffer`/`StringBuilder` trace message.
-fn strip_exception_tracing(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
+fn strip_exception_tracing(method: &mut IrMethod, hierarchy: &ClassHierarchy) -> bool {
     let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
 
     // Collect all normal-flow branch targets
@@ -5167,7 +5607,7 @@ fn strip_exception_tracing(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
     }
 
     if handlers_to_strip.is_empty() {
-        return;
+        return false;
     }
 
     for b in &mut method.blocks {
@@ -5176,6 +5616,7 @@ fn strip_exception_tracing(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
     }
 
     prune_unreachable_blocks(method);
+    true
 }
 
 fn is_jagex_error_trace_handler(
@@ -5281,15 +5722,26 @@ fn inspect_trace_expr(
                 *builds_string_trace = true;
             }
             // Jagex 0-arg error trace wrappers pass a plain string constant like `"rc.run()"` or
-            // `"rc.getAppletContext()"` directly to a static `RuntimeException` wrapper method
-            // (`WrappedException.wrap(ex, "cls.method()")`) without constructing a `StringBuffer`.
+            // `"rc.getAppletContext()"` (or in ZKM 660-699 clients, an entry from the class's
+            // decrypted static `String[]` table) directly to a static `RuntimeException` wrapper
+            // method (`WrappedException.wrap(Throwable, String)`) without constructing a
+            // `StringBuffer`.
             if receiver.is_none()
                 && let IrType::Ref(rc) = ret_ty
                 && (rc == "java/lang/RuntimeException"
                     || hierarchy.is_subclass(rc, "java/lang/RuntimeException"))
-                && args.iter().any(
+                && (args.iter().any(
                     |a| matches!(a, IrExpr::StringConst(s) if s.contains('(') && s.ends_with(')')),
-                )
+                ) || (method
+                    .descriptor
+                    .starts_with("(Ljava/lang/Throwable;Ljava/lang/String;)")
+                    && args.iter().any(|a| {
+                        matches!(
+                            a,
+                            IrExpr::ArrayLoad { array, .. }
+                                if matches!(array.as_ref(), IrExpr::GetStatic { field: f, .. } if f.descriptor == "[Ljava/lang/String;")
+                        )
+                    })))
             {
                 *builds_string_trace = true;
             }
@@ -5411,6 +5863,9 @@ fn inspect_trace_stmt(
 /// Replaces reads of proven-zero ZKM flow-obfuscation flags with `0`, propagates constant-zero
 /// shadow locals, folds constant conditional branches, and removes dead blocks.
 fn fold_zkm_flow_flags(method: &mut IrMethod, flow_flags: &BTreeSet<StaticFieldKey>) {
+    // Locals copied from a flag are found by their `GetStatic`, so before it becomes `0`.
+    let zero_locals = find_constant_zero_locals(method, flow_flags);
+
     // Replace all GetStatic of flow flags with IntConst(0)
     if !flow_flags.is_empty() {
         for b in &mut method.blocks {
@@ -5423,9 +5878,8 @@ fn fold_zkm_flow_flags(method: &mut IrMethod, flow_flags: &BTreeSet<StaticFieldK
         }
     }
 
-    // Find locals that are assigned 0 once in the entry block (typical ZKM `int varN = dc.O;`)
-    // and substitute them with 0 everywhere, removing the dead assignment.
-    let zero_locals = find_constant_zero_locals(method, flow_flags);
+    // Substitute the locals that only ever hold 0 (typical ZKM `int varN = dc.O;`) with 0
+    // everywhere, removing the dead assignments.
     if !zero_locals.is_empty() {
         for b in &mut method.blocks {
             b.stmts.retain(
@@ -5443,15 +5897,29 @@ fn fold_zkm_flow_flags(method: &mut IrMethod, flow_flags: &BTreeSet<StaticFieldK
     // Fold constant conditional branches
     let empty_fields = BTreeSet::new();
     let empty_locals = HashSet::new();
-    for b in &mut method.blocks {
-        if let IrTerminator::CondBranch {
-            cond,
-            true_target,
-            false_target,
-        } = &b.terminator
-            && let Some(val) = eval_const_cond(cond, &empty_fields, &empty_locals)
-        {
-            b.terminator = IrTerminator::Goto(if val { *true_target } else { *false_target });
+    let stack = StackSources::new(method);
+    let folded: Vec<Option<u32>> = method
+        .blocks
+        .iter()
+        .map(|b| {
+            let IrTerminator::CondBranch {
+                cond,
+                true_target,
+                false_target,
+            } = &b.terminator
+            else {
+                return None;
+            };
+            let resolved = stack.resolve(b.id, cond);
+            let cond = resolved.as_ref().unwrap_or(cond);
+            let val = eval_const_cond(cond, &empty_fields, &empty_locals)?;
+            Some(if val { *true_target } else { *false_target })
+        })
+        .collect();
+    drop(stack);
+    for (b, target) in method.blocks.iter_mut().zip(folded) {
+        if let Some(target) = target {
+            b.terminator = IrTerminator::Goto(target);
         }
     }
 
@@ -5790,10 +6258,228 @@ pub fn clean_sync_self_exception_edges(method: &mut IrMethod) -> bool {
     changed
 }
 
-/// Returns true if `start_id` is a pure no-op rethrow handler (possibly spanning a linear `Goto`
-/// chain, e.g. `var2 = $s0_r; goto H2;` -> `H2: throw var2;`) with no side effects and no nested
-/// exception edges.
-fn is_trivial_rethrow_handler(start_id: u32, block_map: &HashMap<u32, &IrBlock>) -> bool {
+fn jdk_exception_superclass(cls: &str) -> Option<&'static str> {
+    match cls {
+        "java/lang/Exception" | "java/lang/Error" => Some("java/lang/Throwable"),
+        "java/lang/RuntimeException"
+        | "java/io/IOException"
+        | "java/lang/InterruptedException"
+        | "java/lang/ClassNotFoundException"
+        | "java/lang/NoSuchMethodException"
+        | "java/lang/NoSuchFieldException"
+        | "java/lang/InstantiationException"
+        | "java/lang/IllegalAccessException"
+        | "java/lang/CloneNotSupportedException"
+        | "java/lang/reflect/InvocationTargetException"
+        | "java/net/URISyntaxException"
+        | "java/awt/AWTException"
+        | "java/security/GeneralSecurityException"
+        | "java/util/concurrent/ExecutionException"
+        | "java/util/concurrent/TimeoutException"
+        | "java/util/zip/DataFormatException"
+        | "javax/sound/sampled/LineUnavailableException"
+        | "javax/sound/midi/MidiUnavailableException"
+        | "javax/sound/midi/InvalidMidiDataException" => Some("java/lang/Exception"),
+        "java/security/NoSuchAlgorithmException"
+        | "java/security/InvalidKeyException"
+        | "java/security/KeyManagementException"
+        | "java/security/SignatureException" => Some("java/security/GeneralSecurityException"),
+        "java/io/EOFException"
+        | "java/io/FileNotFoundException"
+        | "java/io/UnsupportedEncodingException"
+        | "java/io/SyncFailedException"
+        | "java/io/InterruptedIOException"
+        | "java/net/SocketException"
+        | "java/net/MalformedURLException"
+        | "java/net/UnknownHostException"
+        | "java/net/ProtocolException"
+        | "java/util/zip/ZipException" => Some("java/io/IOException"),
+        "java/net/SocketTimeoutException" => Some("java/io/InterruptedIOException"),
+        "java/net/ConnectException" | "java/net/BindException" => Some("java/net/SocketException"),
+        "java/lang/NullPointerException"
+        | "java/lang/IllegalArgumentException"
+        | "java/lang/IllegalStateException"
+        | "java/lang/IndexOutOfBoundsException"
+        | "java/lang/SecurityException"
+        | "java/lang/UnsupportedOperationException"
+        | "java/lang/ClassCastException"
+        | "java/lang/ArithmeticException"
+        | "java/lang/NegativeArraySizeException"
+        | "java/lang/ArrayStoreException"
+        | "java/util/NoSuchElementException"
+        | "java/util/ConcurrentModificationException" => Some("java/lang/RuntimeException"),
+        "java/lang/NumberFormatException" => Some("java/lang/IllegalArgumentException"),
+        "java/awt/HeadlessException" => Some("java/lang/UnsupportedOperationException"),
+        "java/lang/ArrayIndexOutOfBoundsException"
+        | "java/lang/StringIndexOutOfBoundsException" => {
+            Some("java/lang/IndexOutOfBoundsException")
+        }
+        "java/lang/LinkageError"
+        | "java/lang/VirtualMachineError"
+        | "java/lang/ThreadDeath"
+        | "java/lang/AssertionError" => Some("java/lang/Error"),
+        "java/lang/UnsatisfiedLinkError"
+        | "java/lang/NoClassDefFoundError"
+        | "java/lang/NoSuchMethodError"
+        | "java/lang/NoSuchFieldError"
+        | "java/lang/IncompatibleClassChangeError"
+        | "java/lang/AbstractMethodError"
+        | "java/lang/ExceptionInInitializerError"
+        | "java/lang/VerifyError" => Some("java/lang/LinkageError"),
+        "java/lang/OutOfMemoryError" | "java/lang/StackOverflowError" => {
+            Some("java/lang/VirtualMachineError")
+        }
+        _ => None,
+    }
+}
+
+fn exception_is_subclass_opt(sub: &str, sup: &str, hierarchy: Option<&ClassHierarchy>) -> bool {
+    if sub == sup || sup == "java/lang/Throwable" || sup == "java/lang/Object" {
+        return true;
+    }
+    let mut cur = Some(sub);
+    let mut steps = 0;
+    while let Some(c) = cur {
+        if c == sup {
+            return true;
+        }
+        steps += 1;
+        if steps > 32 {
+            break;
+        }
+        cur = hierarchy
+            .and_then(|h| h.superclass(c))
+            .or_else(|| jdk_exception_superclass(c));
+    }
+    false
+}
+
+fn exception_is_subclass(sub: &str, sup: &str, hierarchy: &ClassHierarchy) -> bool {
+    exception_is_subclass_opt(sub, sup, Some(hierarchy))
+}
+
+fn exception_known_to_throwable(cls: &str, hierarchy: &ClassHierarchy) -> bool {
+    let mut cur = Some(cls);
+    let mut steps = 0;
+    while let Some(c) = cur {
+        if c == "java/lang/Throwable" {
+            return true;
+        }
+        steps += 1;
+        if steps > 32 {
+            break;
+        }
+        cur = hierarchy
+            .superclass(c)
+            .or_else(|| jdk_exception_superclass(c));
+    }
+    false
+}
+
+/// Returns true if an outer `catch (outer)` handler catches every exception type that `inner`
+/// would catch, using `hierarchy` (when supplied) plus the built-in JDK exception hierarchy.
+pub fn catch_type_covers_opt(
+    outer: Option<&str>,
+    inner: Option<&str>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> bool {
+    match (outer, inner) {
+        (None | Some("java/lang/Throwable"), _) => true,
+        (Some(_), None | Some("java/lang/Throwable")) => false,
+        (Some(o), Some(i)) => exception_is_subclass_opt(i, o, hierarchy),
+    }
+}
+
+fn catch_type_covers(outer: Option<&str>, inner: Option<&str>, hierarchy: &ClassHierarchy) -> bool {
+    catch_type_covers_opt(outer, inner, Some(hierarchy))
+}
+
+fn catch_types_disjoint(a: Option<&str>, b: Option<&str>, hierarchy: &ClassHierarchy) -> bool {
+    match (a, b) {
+        (Some(ca), Some(cb)) => {
+            ca != cb
+                && exception_known_to_throwable(ca, hierarchy)
+                && exception_known_to_throwable(cb, hierarchy)
+                && !exception_is_subclass(ca, cb, hierarchy)
+                && !exception_is_subclass(cb, ca, hierarchy)
+        }
+        _ => false,
+    }
+}
+
+/// Drops redundant exception edges on a block:
+/// 1. Any later edge completely shadowed by an earlier edge (the JVM picks the first match).
+/// 2. Any earlier edge subsumed by a later broader edge targeting the exact same `handler_block`,
+///    provided no intervening edge overlaps its catch type (e.g. `[RuntimeException -> H,
+///    Throwable -> H]` or `[SubRuntime -> H, RuntimeException -> H]` produced by ZKM).
+fn strip_shadowed_exception_edges(method: &mut IrMethod, hierarchy: &ClassHierarchy) -> bool {
+    let mut changed = false;
+    for b in &mut method.blocks {
+        if b.exception_edges.len() < 2 {
+            continue;
+        }
+        let mut kept: Vec<crate::types::BlockExceptionEdge> =
+            Vec::with_capacity(b.exception_edges.len());
+        for edge in &b.exception_edges {
+            let shadowed = kept.iter().any(|prev| {
+                catch_type_covers(
+                    prev.catch_type.as_deref(),
+                    edge.catch_type.as_deref(),
+                    hierarchy,
+                )
+            });
+            if shadowed {
+                changed = true;
+            } else {
+                kept.push(edge.clone());
+            }
+        }
+        // Drop earlier narrower edges absorbed by a later broader edge to the same handler.
+        let mut compacted: Vec<crate::types::BlockExceptionEdge> = Vec::with_capacity(kept.len());
+        for i in 0..kept.len() {
+            let e = &kept[i];
+            let mut absorbed = false;
+            for j in (i + 1)..kept.len() {
+                let later = &kept[j];
+                if later.handler_block == e.handler_block
+                    && catch_type_covers(
+                        later.catch_type.as_deref(),
+                        e.catch_type.as_deref(),
+                        hierarchy,
+                    )
+                {
+                    absorbed = true;
+                    break;
+                }
+                if !catch_types_disjoint(
+                    e.catch_type.as_deref(),
+                    later.catch_type.as_deref(),
+                    hierarchy,
+                ) {
+                    break;
+                }
+            }
+            if absorbed {
+                changed = true;
+            } else {
+                compacted.push(e.clone());
+            }
+        }
+        if compacted.len() != b.exception_edges.len() {
+            b.exception_edges = compacted;
+        }
+    }
+    if changed {
+        prune_unreachable_blocks(method);
+    }
+    changed
+}
+
+/// Returns `Some(throw_block_id)` if `start_id` is a pure no-op rethrow handler (possibly spanning
+/// a linear `Goto` chain, e.g. `var2 = $s0_r; goto H2;` -> `H2: throw var2;`) with no side effects.
+/// The final `throw_block_id` may itself have exception edges (as in ZKM's overlapping `athrow`
+/// chains, where rethrowing hands the exception directly to the enclosing handler).
+fn pure_rethrow_terminal(start_id: u32, block_map: &HashMap<u32, &IrBlock>) -> Option<u32> {
     let s0_ref = StackReg {
         slot: 0,
         bucket: crate::types::TypeBucket::Ref,
@@ -5819,115 +6505,257 @@ fn is_trivial_rethrow_handler(start_id: u32, block_map: &HashMap<u32, &IrBlock>)
     let mut cur = start_id;
     for _ in 0..8 {
         if !visited.insert(cur) {
-            return false;
+            return None;
         }
-        let Some(b) = block_map.get(&cur) else {
-            return false;
-        };
-        if !b.exception_edges.is_empty() {
-            return false;
-        }
+        let b = block_map.get(&cur)?;
         for s in &b.stmts {
             match s {
                 IrStmt::AssignLocal { dst, value } => {
                     if is_held(value, held_stack0, &held_locals, &held_temps) {
                         held_locals.insert(*dst);
                     } else {
-                        return false;
+                        return None;
                     }
                 }
                 IrStmt::AssignTemp { id, value, .. } => {
                     if is_held(value, held_stack0, &held_locals, &held_temps) {
                         held_temps.insert(*id);
                     } else {
-                        return false;
+                        return None;
                     }
                 }
                 IrStmt::AssignStackReg { reg, value, .. } => {
                     if *reg == s0_ref && is_held(value, held_stack0, &held_locals, &held_temps) {
                         held_stack0 = true;
                     } else {
-                        return false;
+                        return None;
                     }
                 }
-                _ => return false,
+                _ => return None,
             }
         }
         match &b.terminator {
             IrTerminator::Throw(e) => {
-                return is_held(e, held_stack0, &held_locals, &held_temps);
+                return is_held(e, held_stack0, &held_locals, &held_temps).then_some(cur);
             }
             IrTerminator::Goto(next) => {
                 cur = *next;
             }
-            _ => return false,
+            _ => return None,
         }
     }
-    false
+    None
 }
 
-/// Strips exception edges targeting pure no-op rethrow handlers (`catch (E ex) { throw ex; }`),
-/// preserving semantics whenever no later handler on the same block could catch `E`.
+enum RethrowDest {
+    /// Every exception matching the incoming catch type is immediately caught by `target`.
+    Redirect(u32),
+    /// Rethrow handler whose throw block dispatches matching exceptions to a sequence of edges;
+    /// `fully_caught` is true if every exception matching the incoming catch type is caught by
+    /// one of the spliced edges (otherwise unmatched subtypes escape).
+    Splice {
+        edges: Vec<crate::types::BlockExceptionEdge>,
+        fully_caught: bool,
+    },
+    /// Every exception matching the incoming catch type escapes the handler back to the caller.
+    Escapes,
+    /// Partial catch-type overlap or cycle; preserve the original edge conservatively.
+    Keep,
+}
+
+fn resolve_rethrow_dest(
+    handler_block: u32,
+    catch_type: Option<&str>,
+    rethrow_terminals: &HashMap<u32, u32>,
+    block_map: &HashMap<u32, &IrBlock>,
+    hierarchy: &ClassHierarchy,
+) -> RethrowDest {
+    let mut cur = handler_block;
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut hopped = false;
+    for _ in 0..32 {
+        let Some(&throw_block_id) = rethrow_terminals.get(&cur) else {
+            return if hopped {
+                RethrowDest::Redirect(cur)
+            } else {
+                RethrowDest::Keep
+            };
+        };
+        if !visited.insert(cur) {
+            return RethrowDest::Keep;
+        }
+        let Some(tb) = block_map.get(&throw_block_id) else {
+            return RethrowDest::Keep;
+        };
+        let mut spliced: Vec<crate::types::BlockExceptionEdge> = Vec::new();
+        let mut fully_caught = false;
+        for he in &tb.exception_edges {
+            if catch_type_covers(he.catch_type.as_deref(), catch_type, hierarchy) {
+                spliced.push(crate::types::BlockExceptionEdge {
+                    catch_type: catch_type.map(str::to_owned),
+                    handler_block: he.handler_block,
+                });
+                fully_caught = true;
+                break;
+            }
+            if catch_type_covers(catch_type, he.catch_type.as_deref(), hierarchy) {
+                spliced.push(he.clone());
+                continue;
+            }
+            if catch_types_disjoint(he.catch_type.as_deref(), catch_type, hierarchy) {
+                continue;
+            }
+            return RethrowDest::Keep;
+        }
+        if spliced.is_empty() {
+            return RethrowDest::Escapes;
+        }
+        if spliced.len() == 1 && fully_caught {
+            hopped = true;
+            cur = spliced[0].handler_block;
+            continue;
+        }
+        return RethrowDest::Splice {
+            edges: spliced,
+            fully_caught,
+        };
+    }
+    RethrowDest::Keep
+}
+
+/// Resolves and strips exception edges targeting pure no-op rethrow handlers (`catch (E ex) { throw ex; }`):
+/// - Redirects chains of overlapping rethrow handlers directly to the enclosing non-rethrow handler
+///   (e.g., ZKM's `athrow -> athrow -> ... -> error_wrapper` daisy-chains).
+/// - Drops escaping rethrow edges whenever no later handler on the same block could catch `E`.
 fn strip_noop_rethrow_handlers(method: &mut IrMethod, hierarchy: &ClassHierarchy) -> bool {
     if method.blocks.is_empty() {
         return false;
     }
-    let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
 
-    let mut normal_targets: HashSet<u32> = HashSet::new();
-    normal_targets.insert(method.blocks[0].id);
-    for b in &method.blocks {
-        for s in b.terminator.successors() {
-            normal_targets.insert(s);
-        }
-    }
-
-    let mut trivial_handlers: HashSet<u32> = HashSet::new();
-    for b in &method.blocks {
-        for e in &b.exception_edges {
-            if !normal_targets.contains(&e.handler_block)
-                && is_trivial_rethrow_handler(e.handler_block, &block_map)
-            {
-                trivial_handlers.insert(e.handler_block);
+    let mut rethrow_terminals: HashMap<u32, u32> = HashMap::new();
+    let mut resolutions: Vec<(usize, Vec<RethrowDest>)> = Vec::new();
+    {
+        let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
+        for b in &method.blocks {
+            for e in &b.exception_edges {
+                if !rethrow_terminals.contains_key(&e.handler_block)
+                    && let Some(tb) = pure_rethrow_terminal(e.handler_block, &block_map)
+                {
+                    rethrow_terminals.insert(e.handler_block, tb);
+                }
             }
         }
-    }
-    if trivial_handlers.is_empty() {
-        return false;
+        if rethrow_terminals.is_empty() {
+            return false;
+        }
+        for (idx, b) in method.blocks.iter().enumerate() {
+            if b.exception_edges.is_empty() {
+                continue;
+            }
+            let dests = b
+                .exception_edges
+                .iter()
+                .map(|e| {
+                    resolve_rethrow_dest(
+                        e.handler_block,
+                        e.catch_type.as_deref(),
+                        &rethrow_terminals,
+                        &block_map,
+                        hierarchy,
+                    )
+                })
+                .collect();
+            resolutions.push((idx, dests));
+        }
     }
 
     let mut changed = false;
-    for b in &mut method.blocks {
-        if b.exception_edges.is_empty() {
-            continue;
-        }
-        // Walk from back to front so removing a trailing trivial handler can uncover an earlier one.
-        let mut kept: Vec<crate::types::BlockExceptionEdge> =
-            Vec::with_capacity(b.exception_edges.len());
-        for edge in b.exception_edges.iter().rev() {
-            let can_strip = trivial_handlers.contains(&edge.handler_block)
-                && kept
-                    .iter()
-                    .all(|later| match (&edge.catch_type, &later.catch_type) {
-                        // A catch-all handler shadows anything after it; only strip if nothing follows.
-                        (None, _) => false,
-                        // A later catch-all would catch exceptions that `edge` meant to rethrow.
-                        (Some(_), None) => false,
-                        // Both typed: safe to drop `edge` iff `edge`'s type and `later`'s type are disjoint.
-                        (Some(ci), Some(cj)) => {
-                            ci != cj
-                                && !hierarchy.is_subclass(ci, cj)
-                                && !hierarchy.is_subclass(cj, ci)
-                        }
+    for (idx, dests) in resolutions {
+        let b = &mut method.blocks[idx];
+        // 1. Apply direct redirects (e.g., ZKM `athrow -> athrow -> outer_handler`) and
+        //    splices (e.g., `synchronized`/`Exception` rethrow inside narrower outer handlers).
+        let orig_edges = b.exception_edges.clone();
+        let mut expanded: Vec<(crate::types::BlockExceptionEdge, bool)> =
+            Vec::with_capacity(orig_edges.len());
+        for (ei, (edge, dest)) in orig_edges.iter().zip(dests.iter()).enumerate() {
+            match dest {
+                RethrowDest::Redirect(target) => {
+                    let mut e = edge.clone();
+                    if e.handler_block != *target {
+                        e.handler_block = *target;
+                        changed = true;
+                    }
+                    expanded.push((e, false));
+                }
+                RethrowDest::Splice {
+                    edges: spliced,
+                    fully_caught,
+                } => {
+                    let later_disjoint = orig_edges[ei + 1..].iter().all(|later| {
+                        catch_types_disjoint(
+                            edge.catch_type.as_deref(),
+                            later.catch_type.as_deref(),
+                            hierarchy,
+                        )
                     });
+                    if *fully_caught || later_disjoint {
+                        for se in spliced {
+                            expanded.push((se.clone(), false));
+                        }
+                        changed = true;
+                    } else {
+                        expanded.push((edge.clone(), false));
+                    }
+                }
+                RethrowDest::Escapes => {
+                    expanded.push((edge.clone(), true));
+                }
+                RethrowDest::Keep => {
+                    expanded.push((edge.clone(), false));
+                }
+            }
+        }
+        // 2. Deduplicate newly shadowed edges on this block before checking trailing escapes.
+        let mut deduped: Vec<(crate::types::BlockExceptionEdge, bool)> =
+            Vec::with_capacity(expanded.len());
+        for (edge, escapes) in expanded {
+            let shadowed = deduped.iter().any(|(prev, _)| {
+                catch_type_covers(
+                    prev.catch_type.as_deref(),
+                    edge.catch_type.as_deref(),
+                    hierarchy,
+                )
+            });
+            if shadowed {
+                changed = true;
+            } else {
+                deduped.push((edge, escapes));
+            }
+        }
+        // 3. Walk back-to-front dropping escaping rethrow handlers not shadowed by later handlers.
+        let mut kept: Vec<crate::types::BlockExceptionEdge> = Vec::with_capacity(deduped.len());
+        for (edge, escapes) in deduped.into_iter().rev() {
+            let can_strip = escapes
+                && kept.iter().all(|later| {
+                    catch_types_disjoint(
+                        edge.catch_type.as_deref(),
+                        later.catch_type.as_deref(),
+                        hierarchy,
+                    )
+                });
             if can_strip {
                 changed = true;
             } else {
-                kept.push(edge.clone());
+                kept.push(edge);
             }
         }
-        if kept.len() != b.exception_edges.len() {
-            kept.reverse();
+        kept.reverse();
+        if kept.len() != b.exception_edges.len()
+            || kept
+                .iter()
+                .zip(b.exception_edges.iter())
+                .any(|(a, c)| a.handler_block != c.handler_block || a.catch_type != c.catch_type)
+        {
             b.exception_edges = kept;
         }
     }
@@ -5954,7 +6782,15 @@ pub fn strip_monitors(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
     }
 
     changed |= clean_sync_self_exception_edges(method);
-    changed |= strip_noop_rethrow_handlers(method, hierarchy);
+    for _ in 0..32 {
+        let mut step = false;
+        step |= strip_shadowed_exception_edges(method, hierarchy);
+        step |= strip_noop_rethrow_handlers(method, hierarchy);
+        changed |= step;
+        if !step {
+            break;
+        }
+    }
 
     if changed {
         simplify_cfg(method);
@@ -11107,7 +11943,7 @@ pub fn is_known_non_null_jdk_method(owner: &str, name: &str) -> bool {
         | "java/lang/RuntimeException" => matches!(name, "toString" | "getClass"),
         "java/math/BigInteger" => matches!(name, "modPow" | "toByteArray" | "toString"),
         "java/net/InetAddress" => matches!(name, "getByName" | "getLocalHost" | "getHostName"),
-        "java/net/URL" => matches!(name, "getHost" | "toString"),
+        "java/net/URL" => matches!(name, "toString"),
         "java/io/File" => matches!(name, "getPath" | "getAbsolutePath"),
         "java/awt/Toolkit" => matches!(name, "getDefaultToolkit" | "createImage"),
         "java/awt/Graphics" => matches!(name, "getClip"),
@@ -11953,7 +12789,170 @@ pub fn simplify_int_obfuscations(method: &mut IrMethod) -> bool {
         }
         changed |= simplify_int_term(&mut b.terminator);
     }
+    if decode_encoded_locals(method) {
+        changed = true;
+        for b in &mut method.blocks {
+            for s in &mut b.stmts {
+                simplify_int_stmt(s);
+            }
+            simplify_int_term(&mut b.terminator);
+        }
+    }
     changed
+}
+
+/// Decodes single-definition local variables assigned an encoded product `v = x * E` (for a
+/// random odd 32-bit/64-bit multiplier `E`) whenever every read of `v` occurs inside a product
+/// with `D = inv(E)` (either directly `v * D` or inside a sum `(other + v) * D`).
+fn decode_encoded_locals(method: &mut IrMethod) -> bool {
+    use crate::temps::{stmt_exprs, stmt_exprs_mut, term_visit, visit_exprs_pub};
+    use crate::types::{BinOp, LocalVar, UnOp};
+    use field_multipliers::{Width, random_factor};
+
+    let param_slots: HashSet<u16> = method.params.iter().map(|p| p.slot).collect();
+    let mut writes: HashMap<LocalVar, usize> = HashMap::new();
+    let mut post_inc: HashSet<LocalVar> = HashSet::new();
+    let mut cand_def: HashMap<LocalVar, (Width, i64, i64)> = HashMap::new();
+
+    for b in &method.blocks {
+        for s in &b.stmts {
+            if let IrStmt::AssignLocal { dst, value } = s {
+                *writes.entry(*dst).or_insert(0) += 1;
+                if !param_slots.contains(&dst.slot) {
+                    if let Some(width) = Width::of_product(value)
+                        && let Some((enc, _)) = width.product(value)
+                        && random_factor(width, enc)
+                    {
+                        cand_def.insert(*dst, (width, enc, width.inverse(enc)));
+                    }
+                }
+            }
+            for e in stmt_exprs(s) {
+                visit_exprs_pub(e, &mut |sub| {
+                    if let IrExpr::PostIncLocal { var, .. } = sub {
+                        post_inc.insert(*var);
+                    }
+                });
+            }
+        }
+        term_visit(&b.terminator, &mut |sub| {
+            if let IrExpr::PostIncLocal { var, .. } = sub {
+                post_inc.insert(*var);
+            }
+        });
+    }
+
+    cand_def.retain(|var, _| writes.get(var) == Some(&1) && !post_inc.contains(var));
+    if cand_def.is_empty() {
+        return false;
+    }
+
+    // Count total reads and reads covered by an enclosing `* dec` (directly or through a sum/neg
+    // tree whose other leaves absorb `dec` or are other candidate locals).
+    let mut total_reads: HashMap<LocalVar, usize> = HashMap::new();
+    let mut covered_reads: HashMap<LocalVar, usize> = HashMap::new();
+
+    fn mark_covered_in_sum(
+        e: &IrExpr,
+        width: Width,
+        dec: i64,
+        cand_def: &HashMap<LocalVar, (Width, i64, i64)>,
+        covered: &mut HashMap<LocalVar, usize>,
+    ) {
+        match e {
+            IrExpr::Local(v, _) => {
+                if cand_def.get(v) == Some(&(width, width.inverse(dec), dec)) {
+                    *covered.entry(*v).or_insert(0) += 1;
+                }
+            }
+            IrExpr::UnOp { op, operand, .. }
+                if matches!(
+                    (width, op),
+                    (Width::Int, UnOp::INeg) | (Width::Long, UnOp::LNeg)
+                ) =>
+            {
+                mark_covered_in_sum(operand, width, dec, cand_def, covered);
+            }
+            IrExpr::BinOp { op, lhs, rhs, .. }
+                if matches!(
+                    (width, op),
+                    (Width::Int, BinOp::IAdd | BinOp::ISub)
+                        | (Width::Long, BinOp::LAdd | BinOp::LSub)
+                ) =>
+            {
+                mark_covered_in_sum(lhs, width, dec, cand_def, covered);
+                mark_covered_in_sum(rhs, width, dec, cand_def, covered);
+            }
+            _ => {}
+        }
+    }
+
+    let mut scan_expr = |e: &IrExpr| {
+        if let IrExpr::Local(v, _) = e
+            && cand_def.contains_key(v)
+        {
+            *total_reads.entry(*v).or_insert(0) += 1;
+        } else if let Some(width) = Width::of_product(e)
+            && let Some((factor, inner)) = width.product(e)
+            && random_factor(width, factor)
+        {
+            mark_covered_in_sum(inner, width, factor, &cand_def, &mut covered_reads);
+        }
+    };
+
+    for b in &method.blocks {
+        for s in &b.stmts {
+            for e in stmt_exprs(s) {
+                visit_exprs_pub(e, &mut scan_expr);
+            }
+        }
+        term_visit(&b.terminator, &mut scan_expr);
+    }
+
+    let decoded: HashMap<LocalVar, (Width, i64, i64)> = cand_def
+        .into_iter()
+        .filter(|(v, _)| {
+            let total = total_reads.get(v).copied().unwrap_or(0);
+            let cov = covered_reads.get(v).copied().unwrap_or(0);
+            total > 0 && total == cov
+        })
+        .collect();
+    if decoded.is_empty() {
+        return false;
+    }
+
+    fn reencode_reads(e: &mut IrExpr, decoded: &HashMap<LocalVar, (Width, i64, i64)>) {
+        if let IrExpr::Local(v, _) = e
+            && let Some(&(width, enc, _)) = decoded.get(v)
+        {
+            width.scale(e, enc);
+            return;
+        }
+        rewrite_child_exprs(e, &mut |child| reencode_reads(child, decoded));
+    }
+
+    for b in &mut method.blocks {
+        for s in &mut b.stmts {
+            for e in stmt_exprs_mut(s) {
+                reencode_reads(e, &decoded);
+            }
+            if let IrStmt::AssignLocal { dst, value } = s
+                && let Some(&(width, _, dec)) = decoded.get(dst)
+            {
+                width.scale(value, dec);
+            }
+        }
+        match &mut b.terminator {
+            IrTerminator::CondBranch { cond, .. } => {
+                rewrite_cond_children(cond, &mut |e| reencode_reads(e, &decoded));
+            }
+            IrTerminator::Switch { expr, .. }
+            | IrTerminator::Return(Some(expr))
+            | IrTerminator::Throw(expr) => reencode_reads(expr, &decoded),
+            _ => {}
+        }
+    }
+    true
 }
 
 fn flip_cmp(op: CmpOp) -> CmpOp {
@@ -12106,6 +13105,74 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
                     if let IrExpr::IntConst(c) = operand.as_ref() {
                         replacement = Some(IrExpr::IntConst((*c as u16) as i32));
                     }
+                }
+                UnOp::L2I => {
+                    // Only lower `L2I(LAdd/LSub(I2L(x), ...))` (where an `int` was widened to `long`
+                    // solely for an obfuscated `int` update) — never lower `L2I(LSub(longA, longField * D64))`,
+                    // which would truncate a 64-bit field decoder before `field_multipliers` sees it.
+                    fn lower_l2i_inner(e: &IrExpr) -> Option<IrExpr> {
+                        match e {
+                            IrExpr::LongConst(c) => Some(IrExpr::IntConst(*c as i32)),
+                            IrExpr::UnOp {
+                                op: UnOp::I2L,
+                                operand: inner,
+                                ..
+                            } => Some((**inner).clone()),
+                            IrExpr::BinOp {
+                                op: inner_op @ (BinOp::LAdd | BinOp::LSub | BinOp::LMul),
+                                lhs,
+                                rhs,
+                                ..
+                            } if matches!(
+                                lhs.as_ref(),
+                                IrExpr::LongConst(_) | IrExpr::UnOp { op: UnOp::I2L, .. }
+                            ) || matches!(
+                                rhs.as_ref(),
+                                IrExpr::LongConst(_) | IrExpr::UnOp { op: UnOp::I2L, .. }
+                            ) =>
+                            {
+                                let iop = match inner_op {
+                                    BinOp::LAdd => BinOp::IAdd,
+                                    BinOp::LSub => BinOp::ISub,
+                                    BinOp::LMul => BinOp::IMul,
+                                    _ => unreachable!(),
+                                };
+                                let wrap = |sub: &IrExpr| {
+                                    lower_l2i_inner(sub).unwrap_or_else(|| IrExpr::UnOp {
+                                        op: UnOp::L2I,
+                                        operand: Box::new(sub.clone()),
+                                        ty: IrType::Int,
+                                    })
+                                };
+                                Some(IrExpr::BinOp {
+                                    op: iop,
+                                    lhs: Box::new(wrap(lhs)),
+                                    rhs: Box::new(wrap(rhs)),
+                                    ty: IrType::Int,
+                                })
+                            }
+                            _ => None,
+                        }
+                    }
+                    replacement = match operand.as_ref() {
+                        IrExpr::LongConst(c) => Some(IrExpr::IntConst(*c as i32)),
+                        IrExpr::UnOp {
+                            op: UnOp::I2L,
+                            operand: inner,
+                            ..
+                        } => Some((**inner).clone()),
+                        IrExpr::BinOp {
+                            op: BinOp::LAdd | BinOp::LSub,
+                            lhs,
+                            rhs,
+                            ..
+                        } if matches!(lhs.as_ref(), IrExpr::UnOp { op: UnOp::I2L, .. })
+                            || matches!(rhs.as_ref(), IrExpr::UnOp { op: UnOp::I2L, .. }) =>
+                        {
+                            lower_l2i_inner(operand.as_ref())
+                        }
+                        _ => None,
+                    };
                 }
                 _ => {}
             },
@@ -12608,6 +13675,36 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
                         _ => None,
                     };
                 }
+
+                // g) Associative constant-factor flattening for IMul / LMul trees
+                //    (e.g. `(a * 448800547) * (1068908683 * b) * -947181387` -> `(a * b) * -947181387`).
+                if !step && replacement.is_none() {
+                    if *op == BinOp::IMul {
+                        replacement = flatten_mul_consts_i32(lhs, rhs, ty);
+                    } else if *op == BinOp::LMul {
+                        replacement = flatten_mul_consts_i64(lhs, rhs, ty);
+                    }
+                }
+
+                // h) Distributive inverse cancellation: `(x * D +/- y) * E` -> `x +/- (y * E)`
+                //    when `D * E == +/-1` and distributing strictly reduces `IMul`/`LMul` count.
+                if !step && replacement.is_none() {
+                    if *op == BinOp::IMul {
+                        replacement = distribute_mul_inverse_i32(lhs, rhs, ty);
+                    } else if *op == BinOp::LMul {
+                        replacement = distribute_mul_inverse_i64(lhs, rhs, ty);
+                    }
+                }
+
+                // i) Multi-term constant folding & leading-negative cleanup for IAdd/ISub & LAdd/LSub
+                //    (e.g. `20 + x - (-1)` -> `x + 21`, `(-1) + var12 - X` -> `var12 - X - 1`).
+                if !step && replacement.is_none() {
+                    if matches!(*op, BinOp::IAdd | BinOp::ISub) {
+                        replacement = flatten_add_consts_i32(*op, lhs, rhs, ty);
+                    } else if matches!(*op, BinOp::LAdd | BinOp::LSub) {
+                        replacement = flatten_add_consts_i64(*op, lhs, rhs, ty);
+                    }
+                }
             }
             _ => {}
         }
@@ -12622,6 +13719,693 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
     }
 
     changed
+}
+
+fn flatten_mul_consts_i32(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    fn collect(
+        e: &IrExpr,
+        factors: &mut Vec<IrExpr>,
+        acc: &mut i32,
+        consts: &mut usize,
+        negs: &mut usize,
+    ) {
+        match e {
+            IrExpr::IntConst(c) => {
+                *acc = acc.wrapping_mul(*c);
+                *consts += 1;
+            }
+            IrExpr::BinOp {
+                op: BinOp::IMul,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, factors, acc, consts, negs);
+                collect(rhs, factors, acc, consts, negs);
+            }
+            IrExpr::UnOp {
+                op: UnOp::INeg,
+                operand,
+                ..
+            } => {
+                *acc = acc.wrapping_neg();
+                *negs += 1;
+                collect(operand, factors, acc, consts, negs);
+            }
+            _ => factors.push(e.clone()),
+        }
+    }
+    let mut factors = Vec::new();
+    let mut acc: i32 = 1;
+    let mut consts = 0usize;
+    let mut negs = 0usize;
+    collect(lhs, &mut factors, &mut acc, &mut consts, &mut negs);
+    collect(rhs, &mut factors, &mut acc, &mut consts, &mut negs);
+
+    let simplifies = consts >= 2
+        || negs >= 2
+        || (negs >= 1 && consts >= 1)
+        || (consts == 1 && matches!(acc, 0 | 1 | -1));
+    if !simplifies {
+        return None;
+    }
+    if factors.is_empty() {
+        return Some(IrExpr::IntConst(acc));
+    }
+    if acc == 0 && factors.iter().all(|f| !expr_has_side_effect(f)) {
+        return Some(IrExpr::IntConst(0));
+    }
+    if acc == 0 {
+        return None;
+    }
+    let mut iter = factors.into_iter();
+    let mut prod = iter.next().unwrap();
+    for f in iter {
+        prod = IrExpr::BinOp {
+            op: BinOp::IMul,
+            lhs: Box::new(prod),
+            rhs: Box::new(f),
+            ty: ty.clone(),
+        };
+    }
+    if acc == 1 {
+        Some(prod)
+    } else if acc == -1 {
+        Some(IrExpr::UnOp {
+            op: UnOp::INeg,
+            operand: Box::new(prod),
+            ty: ty.clone(),
+        })
+    } else {
+        Some(IrExpr::BinOp {
+            op: BinOp::IMul,
+            lhs: Box::new(prod),
+            rhs: Box::new(IrExpr::IntConst(acc)),
+            ty: ty.clone(),
+        })
+    }
+}
+
+fn flatten_mul_consts_i64(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    fn collect(
+        e: &IrExpr,
+        factors: &mut Vec<IrExpr>,
+        acc: &mut i64,
+        consts: &mut usize,
+        negs: &mut usize,
+    ) {
+        match e {
+            IrExpr::LongConst(c) => {
+                *acc = acc.wrapping_mul(*c);
+                *consts += 1;
+            }
+            IrExpr::BinOp {
+                op: BinOp::LMul,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, factors, acc, consts, negs);
+                collect(rhs, factors, acc, consts, negs);
+            }
+            IrExpr::UnOp {
+                op: UnOp::LNeg,
+                operand,
+                ..
+            } => {
+                *acc = acc.wrapping_neg();
+                *negs += 1;
+                collect(operand, factors, acc, consts, negs);
+            }
+            _ => factors.push(e.clone()),
+        }
+    }
+    let mut factors = Vec::new();
+    let mut acc: i64 = 1;
+    let mut consts = 0usize;
+    let mut negs = 0usize;
+    collect(lhs, &mut factors, &mut acc, &mut consts, &mut negs);
+    collect(rhs, &mut factors, &mut acc, &mut consts, &mut negs);
+
+    let simplifies = consts >= 2
+        || negs >= 2
+        || (negs >= 1 && consts >= 1)
+        || (consts == 1 && matches!(acc, 0 | 1 | -1));
+    if !simplifies {
+        return None;
+    }
+    if factors.is_empty() {
+        return Some(IrExpr::LongConst(acc));
+    }
+    if acc == 0 && factors.iter().all(|f| !expr_has_side_effect(f)) {
+        return Some(IrExpr::LongConst(0));
+    }
+    if acc == 0 {
+        return None;
+    }
+    let mut iter = factors.into_iter();
+    let mut prod = iter.next().unwrap();
+    for f in iter {
+        prod = IrExpr::BinOp {
+            op: BinOp::LMul,
+            lhs: Box::new(prod),
+            rhs: Box::new(f),
+            ty: ty.clone(),
+        };
+    }
+    if acc == 1 {
+        Some(prod)
+    } else if acc == -1 {
+        Some(IrExpr::UnOp {
+            op: UnOp::LNeg,
+            operand: Box::new(prod),
+            ty: ty.clone(),
+        })
+    } else {
+        Some(IrExpr::BinOp {
+            op: BinOp::LMul,
+            lhs: Box::new(prod),
+            rhs: Box::new(IrExpr::LongConst(acc)),
+            ty: ty.clone(),
+        })
+    }
+}
+
+fn distribute_mul_inverse_i32(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    let (sum, factor) = match (lhs, rhs) {
+        (s, IrExpr::IntConst(c)) | (IrExpr::IntConst(c), s)
+            if (*c & 1) != 0 && *c != 1 && *c != -1 =>
+        {
+            (s, *c)
+        }
+        _ => return None,
+    };
+    let IrExpr::BinOp {
+        op: sum_op @ (BinOp::IAdd | BinOp::ISub),
+        lhs: sl,
+        rhs: sr,
+        ..
+    } = sum
+    else {
+        return None;
+    };
+    fn cancels(e: &IrExpr, factor: i32, ty: &IrType) -> Option<IrExpr> {
+        let IrExpr::BinOp {
+            op: BinOp::IMul,
+            lhs: a,
+            rhs: b,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        let (other, d) = match (a.as_ref(), b.as_ref()) {
+            (x, IrExpr::IntConst(d)) | (IrExpr::IntConst(d), x) => (x, *d),
+            _ => return None,
+        };
+        let p = factor.wrapping_mul(d);
+        if p == 1 {
+            Some(other.clone())
+        } else if p == -1 {
+            Some(IrExpr::UnOp {
+                op: UnOp::INeg,
+                operand: Box::new(other.clone()),
+                ty: ty.clone(),
+            })
+        } else {
+            None
+        }
+    }
+    fn mul_delta(e: &IrExpr, factor: i32, ty: &IrType, any_cancel: &mut bool) -> isize {
+        if cancels(e, factor, ty).is_some() {
+            *any_cancel = true;
+            -1
+        } else if matches!(e, IrExpr::IntConst(_)) {
+            0
+        } else if let IrExpr::BinOp {
+            op: BinOp::IAdd | BinOp::ISub,
+            lhs,
+            rhs,
+            ..
+        } = e
+        {
+            mul_delta(lhs, factor, ty, any_cancel) + mul_delta(rhs, factor, ty, any_cancel)
+        } else {
+            1
+        }
+    }
+    fn mul_by(e: &IrExpr, factor: i32, ty: &IrType) -> IrExpr {
+        if let Some(c) = cancels(e, factor, ty) {
+            c
+        } else if let IrExpr::IntConst(k) = e {
+            IrExpr::IntConst(k.wrapping_mul(factor))
+        } else if let IrExpr::BinOp {
+            op: inner_op @ (BinOp::IAdd | BinOp::ISub),
+            lhs,
+            rhs,
+            ty: inner_ty,
+        } = e
+        {
+            IrExpr::BinOp {
+                op: *inner_op,
+                lhs: Box::new(mul_by(lhs, factor, inner_ty)),
+                rhs: Box::new(mul_by(rhs, factor, inner_ty)),
+                ty: inner_ty.clone(),
+            }
+        } else {
+            IrExpr::BinOp {
+                op: BinOp::IMul,
+                lhs: Box::new(e.clone()),
+                rhs: Box::new(IrExpr::IntConst(factor)),
+                ty: ty.clone(),
+            }
+        }
+    }
+    // Replacing the outer `IMul` saves 1 multiply, so net delta is `mul_delta(sl) + mul_delta(sr) - 1`.
+    // Only distribute when at least one leaf cancels and total multiplies strictly decrease.
+    let mut any_cancel = false;
+    let delta =
+        mul_delta(sl, factor, ty, &mut any_cancel) + mul_delta(sr, factor, ty, &mut any_cancel);
+    if !any_cancel || delta > 0 {
+        return None;
+    }
+    Some(IrExpr::BinOp {
+        op: *sum_op,
+        lhs: Box::new(mul_by(sl, factor, ty)),
+        rhs: Box::new(mul_by(sr, factor, ty)),
+        ty: ty.clone(),
+    })
+}
+
+fn distribute_mul_inverse_i64(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    let (sum, factor) = match (lhs, rhs) {
+        (s, IrExpr::LongConst(c)) | (IrExpr::LongConst(c), s)
+            if (*c & 1) != 0 && *c != 1 && *c != -1 =>
+        {
+            (s, *c)
+        }
+        _ => return None,
+    };
+    let IrExpr::BinOp {
+        op: sum_op @ (BinOp::LAdd | BinOp::LSub),
+        lhs: sl,
+        rhs: sr,
+        ..
+    } = sum
+    else {
+        return None;
+    };
+    fn cancels(e: &IrExpr, factor: i64, ty: &IrType) -> Option<IrExpr> {
+        let IrExpr::BinOp {
+            op: BinOp::LMul,
+            lhs: a,
+            rhs: b,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        let (other, d) = match (a.as_ref(), b.as_ref()) {
+            (x, IrExpr::LongConst(d)) | (IrExpr::LongConst(d), x) => (x, *d),
+            _ => return None,
+        };
+        let p = factor.wrapping_mul(d);
+        if p == 1 {
+            Some(other.clone())
+        } else if p == -1 {
+            Some(IrExpr::UnOp {
+                op: UnOp::LNeg,
+                operand: Box::new(other.clone()),
+                ty: ty.clone(),
+            })
+        } else {
+            None
+        }
+    }
+    fn mul_delta(e: &IrExpr, factor: i64, ty: &IrType, any_cancel: &mut bool) -> isize {
+        if cancels(e, factor, ty).is_some() {
+            *any_cancel = true;
+            -1
+        } else if matches!(e, IrExpr::LongConst(_)) {
+            0
+        } else if let IrExpr::BinOp {
+            op: BinOp::LAdd | BinOp::LSub,
+            lhs,
+            rhs,
+            ..
+        } = e
+        {
+            mul_delta(lhs, factor, ty, any_cancel) + mul_delta(rhs, factor, ty, any_cancel)
+        } else {
+            1
+        }
+    }
+    fn mul_by(e: &IrExpr, factor: i64, ty: &IrType) -> IrExpr {
+        if let Some(c) = cancels(e, factor, ty) {
+            c
+        } else if let IrExpr::LongConst(k) = e {
+            IrExpr::LongConst(k.wrapping_mul(factor))
+        } else if let IrExpr::BinOp {
+            op: inner_op @ (BinOp::LAdd | BinOp::LSub),
+            lhs,
+            rhs,
+            ty: inner_ty,
+        } = e
+        {
+            IrExpr::BinOp {
+                op: *inner_op,
+                lhs: Box::new(mul_by(lhs, factor, inner_ty)),
+                rhs: Box::new(mul_by(rhs, factor, inner_ty)),
+                ty: inner_ty.clone(),
+            }
+        } else {
+            IrExpr::BinOp {
+                op: BinOp::LMul,
+                lhs: Box::new(e.clone()),
+                rhs: Box::new(IrExpr::LongConst(factor)),
+                ty: ty.clone(),
+            }
+        }
+    }
+    let mut any_cancel = false;
+    let delta =
+        mul_delta(sl, factor, ty, &mut any_cancel) + mul_delta(sr, factor, ty, &mut any_cancel);
+    if !any_cancel || delta > 0 {
+        return None;
+    }
+    Some(IrExpr::BinOp {
+        op: *sum_op,
+        lhs: Box::new(mul_by(sl, factor, ty)),
+        rhs: Box::new(mul_by(sr, factor, ty)),
+        ty: ty.clone(),
+    })
+}
+
+fn flatten_add_consts_i32(
+    root_op: crate::types::BinOp,
+    lhs: &IrExpr,
+    rhs: &IrExpr,
+    ty: &IrType,
+) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    fn collect(
+        e: &IrExpr,
+        neg: bool,
+        terms: &mut Vec<(bool, IrExpr)>,
+        const_sum: &mut i32,
+        consts: &mut usize,
+        leading_neg_const: &mut bool,
+    ) {
+        match e {
+            IrExpr::IntConst(c) => {
+                let v = if neg { c.wrapping_neg() } else { *c };
+                if terms.is_empty() && *consts == 0 && v < 0 {
+                    *leading_neg_const = true;
+                }
+                *const_sum = const_sum.wrapping_add(v);
+                *consts += 1;
+            }
+            IrExpr::BinOp {
+                op: BinOp::IAdd,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, neg, terms, const_sum, consts, leading_neg_const);
+                collect(rhs, neg, terms, const_sum, consts, leading_neg_const);
+            }
+            IrExpr::BinOp {
+                op: BinOp::ISub,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, neg, terms, const_sum, consts, leading_neg_const);
+                collect(rhs, !neg, terms, const_sum, consts, leading_neg_const);
+            }
+            IrExpr::UnOp {
+                op: UnOp::INeg,
+                operand,
+                ..
+            } => {
+                collect(operand, !neg, terms, const_sum, consts, leading_neg_const);
+            }
+            _ => terms.push((neg, e.clone())),
+        }
+    }
+    let mut terms = Vec::new();
+    let mut const_sum: i32 = 0;
+    let mut consts = 0usize;
+    let mut leading_neg_const = false;
+    collect(
+        lhs,
+        false,
+        &mut terms,
+        &mut const_sum,
+        &mut consts,
+        &mut leading_neg_const,
+    );
+    collect(
+        rhs,
+        root_op == BinOp::ISub,
+        &mut terms,
+        &mut const_sum,
+        &mut consts,
+        &mut leading_neg_const,
+    );
+
+    // Check if we can pull a pure positive term ahead of a leading negated term (e.g. `-X + var12` -> `var12 - X`).
+    let movable_pos_idx = if terms.first().is_some_and(|(neg, _)| *neg) {
+        terms
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, (neg, ex))| {
+                if *neg {
+                    return None;
+                }
+                let is_local = matches!(ex, IrExpr::Local(..) | IrExpr::Temp(..));
+                let all_pure = terms[..=idx].iter().all(|(_, t)| !expr_has_side_effect(t));
+                (is_local || all_pure).then_some(idx)
+            })
+    } else {
+        None
+    };
+
+    let simplifies = consts >= 2
+        || (consts == 1 && const_sum == 0)
+        || (leading_neg_const && !terms.is_empty())
+        || movable_pos_idx.is_some();
+    if !simplifies {
+        return None;
+    }
+
+    if let Some(idx) = movable_pos_idx {
+        let pos = terms.remove(idx);
+        terms.insert(0, pos);
+    }
+
+    if terms.is_empty() {
+        return Some(IrExpr::IntConst(const_sum));
+    }
+
+    let mut iter = terms.into_iter();
+    let (first_neg, first_expr) = iter.next().unwrap();
+    let mut acc = if first_neg {
+        IrExpr::UnOp {
+            op: UnOp::INeg,
+            operand: Box::new(first_expr),
+            ty: ty.clone(),
+        }
+    } else {
+        first_expr
+    };
+    for (neg, t) in iter {
+        acc = IrExpr::BinOp {
+            op: if neg { BinOp::ISub } else { BinOp::IAdd },
+            lhs: Box::new(acc),
+            rhs: Box::new(t),
+            ty: ty.clone(),
+        };
+    }
+    if const_sum > 0 {
+        acc = IrExpr::BinOp {
+            op: BinOp::IAdd,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::IntConst(const_sum)),
+            ty: ty.clone(),
+        };
+    } else if const_sum < 0 && const_sum != i32::MIN {
+        acc = IrExpr::BinOp {
+            op: BinOp::ISub,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::IntConst(-const_sum)),
+            ty: ty.clone(),
+        };
+    } else if const_sum == i32::MIN {
+        acc = IrExpr::BinOp {
+            op: BinOp::IAdd,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::IntConst(i32::MIN)),
+            ty: ty.clone(),
+        };
+    }
+    Some(acc)
+}
+
+fn flatten_add_consts_i64(
+    root_op: crate::types::BinOp,
+    lhs: &IrExpr,
+    rhs: &IrExpr,
+    ty: &IrType,
+) -> Option<IrExpr> {
+    use crate::types::{BinOp, UnOp};
+    fn collect(
+        e: &IrExpr,
+        neg: bool,
+        terms: &mut Vec<(bool, IrExpr)>,
+        const_sum: &mut i64,
+        consts: &mut usize,
+        leading_neg_const: &mut bool,
+    ) {
+        match e {
+            IrExpr::LongConst(c) => {
+                let v = if neg { c.wrapping_neg() } else { *c };
+                if terms.is_empty() && *consts == 0 && v < 0 {
+                    *leading_neg_const = true;
+                }
+                *const_sum = const_sum.wrapping_add(v);
+                *consts += 1;
+            }
+            IrExpr::BinOp {
+                op: BinOp::LAdd,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, neg, terms, const_sum, consts, leading_neg_const);
+                collect(rhs, neg, terms, const_sum, consts, leading_neg_const);
+            }
+            IrExpr::BinOp {
+                op: BinOp::LSub,
+                lhs,
+                rhs,
+                ..
+            } => {
+                collect(lhs, neg, terms, const_sum, consts, leading_neg_const);
+                collect(rhs, !neg, terms, const_sum, consts, leading_neg_const);
+            }
+            IrExpr::UnOp {
+                op: UnOp::LNeg,
+                operand,
+                ..
+            } => {
+                collect(operand, !neg, terms, const_sum, consts, leading_neg_const);
+            }
+            _ => terms.push((neg, e.clone())),
+        }
+    }
+    let mut terms = Vec::new();
+    let mut const_sum: i64 = 0;
+    let mut consts = 0usize;
+    let mut leading_neg_const = false;
+    collect(
+        lhs,
+        false,
+        &mut terms,
+        &mut const_sum,
+        &mut consts,
+        &mut leading_neg_const,
+    );
+    collect(
+        rhs,
+        root_op == BinOp::LSub,
+        &mut terms,
+        &mut const_sum,
+        &mut consts,
+        &mut leading_neg_const,
+    );
+
+    let movable_pos_idx = if terms.first().is_some_and(|(neg, _)| *neg) {
+        terms
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find_map(|(idx, (neg, ex))| {
+                if *neg {
+                    return None;
+                }
+                let is_local = matches!(ex, IrExpr::Local(..) | IrExpr::Temp(..));
+                let all_pure = terms[..=idx].iter().all(|(_, t)| !expr_has_side_effect(t));
+                (is_local || all_pure).then_some(idx)
+            })
+    } else {
+        None
+    };
+
+    let simplifies = consts >= 2
+        || (consts == 1 && const_sum == 0)
+        || (leading_neg_const && !terms.is_empty())
+        || movable_pos_idx.is_some();
+    if !simplifies {
+        return None;
+    }
+
+    if let Some(idx) = movable_pos_idx {
+        let pos = terms.remove(idx);
+        terms.insert(0, pos);
+    }
+
+    if terms.is_empty() {
+        return Some(IrExpr::LongConst(const_sum));
+    }
+
+    let mut iter = terms.into_iter();
+    let (first_neg, first_expr) = iter.next().unwrap();
+    let mut acc = if first_neg {
+        IrExpr::UnOp {
+            op: UnOp::LNeg,
+            operand: Box::new(first_expr),
+            ty: ty.clone(),
+        }
+    } else {
+        first_expr
+    };
+    for (neg, t) in iter {
+        acc = IrExpr::BinOp {
+            op: if neg { BinOp::LSub } else { BinOp::LAdd },
+            lhs: Box::new(acc),
+            rhs: Box::new(t),
+            ty: ty.clone(),
+        };
+    }
+    if const_sum > 0 {
+        acc = IrExpr::BinOp {
+            op: BinOp::LAdd,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::LongConst(const_sum)),
+            ty: ty.clone(),
+        };
+    } else if const_sum < 0 && const_sum != i64::MIN {
+        acc = IrExpr::BinOp {
+            op: BinOp::LSub,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::LongConst(-const_sum)),
+            ty: ty.clone(),
+        };
+    } else if const_sum == i64::MIN {
+        acc = IrExpr::BinOp {
+            op: BinOp::LAdd,
+            lhs: Box::new(acc),
+            rhs: Box::new(IrExpr::LongConst(i64::MIN)),
+            ty: ty.clone(),
+        };
+    }
+    Some(acc)
 }
 
 fn simplify_int_cond(c: &mut IrCondition) -> bool {
@@ -13781,6 +15565,1306 @@ fn rewrite_jagstring_calls_term(
     }
 }
 
+/// Fold constant-index loads from provably immutable static `int[]` constant pools
+/// (such as rev 691's 2,106-element `client.a` integer constant table).
+///
+/// Soundness invariants:
+/// - The field must be an internal non-volatile `static [I` written by `PutStatic` exactly once
+///   in the whole program, inside its own `<clinit>` entry block before any call/branch/side effect.
+/// - Every reference to the field (direct `GetStatic` or any reaching-def local/temp/stackreg alias)
+///   across the entire program must be strictly read-only (`ArrayLoad`, `ArrayLength`, null check,
+///   or alias copy) — never mutated via `ArrayStore`, passed to a call, stored in a field, or returned.
+/// - Only in-bounds `IntConst` indices are folded, preserving `ArrayIndexOutOfBoundsException`
+///   and dynamic-index reads intact.
+pub fn fold_constant_int_arrays(
+    classes: &[ClassFile],
+    lifted_by_class: &mut [Vec<IrMethod>],
+    hierarchy: &ClassHierarchy,
+) -> usize {
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum InitVar {
+        Temp(u32),
+        StackReg(StackReg),
+        Local(LocalVar),
+    }
+
+    fn init_var_of(e: &IrExpr) -> Option<InitVar> {
+        let mut cur = e;
+        while let IrExpr::CheckCast { target, expr } = cur {
+            if matches!(target, IrType::Array(inner) if matches!(inner.as_ref(), crate::ArrayElemType::Int))
+            {
+                cur = expr.as_ref();
+            } else {
+                break;
+            }
+        }
+        match cur {
+            IrExpr::Temp(id, _) => Some(InitVar::Temp(*id)),
+            IrExpr::StackReg(sr, _) => Some(InitVar::StackReg(*sr)),
+            IrExpr::Local(lv, _) if matches!(lv.bucket, crate::TypeBucket::Ref) => {
+                Some(InitVar::Local(*lv))
+            }
+            _ => None,
+        }
+    }
+
+    fn expr_has_call_or_effect(e: &IrExpr) -> bool {
+        match e {
+            IrExpr::Invoke { .. }
+            | IrExpr::NewObject { .. }
+            | IrExpr::NewExternal { .. }
+            | IrExpr::PostIncStatic { .. }
+            | IrExpr::PostIncField { .. }
+            | IrExpr::GetField { .. }
+            | IrExpr::GetStatic { .. } => true,
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                expr_has_call_or_effect(lhs) || expr_has_call_or_effect(rhs)
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::ArrayLength(operand)
+            | IrExpr::NewArray {
+                length: operand, ..
+            }
+            | IrExpr::CheckCast { expr: operand, .. }
+            | IrExpr::InstanceOf { expr: operand, .. } => expr_has_call_or_effect(operand),
+            IrExpr::ArrayLoad { array, index, .. } => {
+                expr_has_call_or_effect(array) || expr_has_call_or_effect(index)
+            }
+            IrExpr::MultiANewArray { dims: args, .. }
+            | IrExpr::ArrayInit { elements: args, .. }
+            | IrExpr::StringConcat(args) => args.iter().any(expr_has_call_or_effect),
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                cond_has_call_or_effect(cond)
+                    || expr_has_call_or_effect(then_expr)
+                    || expr_has_call_or_effect(else_expr)
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_has_call_or_effect(c: &IrCondition) -> bool {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+                expr_has_call_or_effect(lhs) || expr_has_call_or_effect(rhs)
+            }
+            IrCondition::IsNull { expr, .. } => expr_has_call_or_effect(expr),
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                cond_has_call_or_effect(a) || cond_has_call_or_effect(b)
+            }
+        }
+    }
+
+    fn expr_mentions_init_var(e: &IrExpr, target: InitVar) -> bool {
+        if init_var_of(e) == Some(target) {
+            return true;
+        }
+        match e {
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                expr_mentions_init_var(lhs, target) || expr_mentions_init_var(rhs, target)
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::ArrayLength(operand)
+            | IrExpr::GetField {
+                receiver: operand, ..
+            }
+            | IrExpr::NewArray {
+                length: operand, ..
+            }
+            | IrExpr::CheckCast { expr: operand, .. }
+            | IrExpr::InstanceOf { expr: operand, .. }
+            | IrExpr::PostIncField {
+                receiver: operand, ..
+            } => expr_mentions_init_var(operand, target),
+            IrExpr::ArrayLoad { array, index, .. } => {
+                expr_mentions_init_var(array, target) || expr_mentions_init_var(index, target)
+            }
+            IrExpr::Invoke { receiver, args, .. } => {
+                receiver
+                    .as_deref()
+                    .is_some_and(|r| expr_mentions_init_var(r, target))
+                    || args.iter().any(|a| expr_mentions_init_var(a, target))
+            }
+            IrExpr::NewObject { args, .. }
+            | IrExpr::NewExternal { args, .. }
+            | IrExpr::MultiANewArray { dims: args, .. }
+            | IrExpr::ArrayInit { elements: args, .. }
+            | IrExpr::StringConcat(args) => args.iter().any(|a| expr_mentions_init_var(a, target)),
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                cond_mentions_init_var(cond, target)
+                    || expr_mentions_init_var(then_expr, target)
+                    || expr_mentions_init_var(else_expr, target)
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_mentions_init_var(c: &IrCondition, target: InitVar) -> bool {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+                expr_mentions_init_var(lhs, target) || expr_mentions_init_var(rhs, target)
+            }
+            IrCondition::IsNull { expr, .. } => expr_mentions_init_var(expr, target),
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                cond_mentions_init_var(a, target) || cond_mentions_init_var(b, target)
+            }
+        }
+    }
+
+    fn stmt_mentions_init_var(s: &IrStmt, target: InitVar) -> bool {
+        match s {
+            IrStmt::AssignLocal { value, .. }
+            | IrStmt::AssignTemp { value, .. }
+            | IrStmt::AssignStackReg { value, .. }
+            | IrStmt::PutStatic { value, .. }
+            | IrStmt::Expr(value)
+            | IrStmt::MonitorEnter(value)
+            | IrStmt::MonitorExit(value) => expr_mentions_init_var(value, target),
+            IrStmt::ArrayStore {
+                array,
+                index,
+                value,
+                ..
+            } => {
+                expr_mentions_init_var(array, target)
+                    || expr_mentions_init_var(index, target)
+                    || expr_mentions_init_var(value, target)
+            }
+            IrStmt::PutField {
+                receiver, value, ..
+            } => expr_mentions_init_var(receiver, target) || expr_mentions_init_var(value, target),
+        }
+    }
+
+    fn term_mentions_init_var(t: &IrTerminator, target: InitVar) -> bool {
+        match t {
+            IrTerminator::CondBranch { cond, .. } => cond_mentions_init_var(cond, target),
+            IrTerminator::Switch { expr, .. }
+            | IrTerminator::Return(Some(expr))
+            | IrTerminator::Throw(expr) => expr_mentions_init_var(expr, target),
+            _ => false,
+        }
+    }
+
+    // 1. Collect eligible internal non-volatile static `[I` fields.
+    let mut eligible_fields: HashSet<StaticFieldKey> = HashSet::new();
+    for cf in classes {
+        if cf.this_class == "sign/signlink" || cf.methods.iter().any(|m| m.access_flags.is_native())
+        {
+            continue;
+        }
+        for f in &cf.fields {
+            if f.descriptor == "[I"
+                && f.access_flags.is_static()
+                && !f
+                    .access_flags
+                    .has(lazarus_classfile::AccessFlags::VOLATILE_OR_BRIDGE)
+            {
+                eligible_fields.insert((
+                    cf.this_class.clone(),
+                    f.name.clone(),
+                    f.descriptor.clone(),
+                ));
+            }
+        }
+    }
+    if eligible_fields.is_empty() {
+        return 0;
+    }
+
+    // 2. Discover constant `int[]` initializations in entry blocks of `<clinit>`.
+    //    Record `(StaticFieldKey -> (table, clinit_class_idx, clinit_method_idx, put_stmt_idx))`.
+    let mut candidates: HashMap<StaticFieldKey, (Vec<i32>, usize, usize, usize)> = HashMap::new();
+    for (ci, class_irs) in lifted_by_class.iter().enumerate() {
+        for (mi, m) in class_irs.iter().enumerate() {
+            if m.method_name != "<clinit>" || m.blocks.is_empty() {
+                continue;
+            }
+            let entry = &m.blocks[0];
+            let mut active: HashMap<InitVar, (Vec<i32>, Vec<InitVar>)> = HashMap::new();
+            for (si, s) in entry.stmts.iter().enumerate() {
+                match s {
+                    IrStmt::AssignTemp { id, value, .. } => {
+                        let dst = InitVar::Temp(*id);
+                        if let IrExpr::NewArray {
+                            elem: crate::ArrayElemType::Int,
+                            length,
+                        } = value
+                            && let IrExpr::IntConst(n) = length.as_ref()
+                            && *n > 0
+                            && *n <= 65536
+                        {
+                            active.insert(dst, (vec![0i32; *n as usize], vec![dst]));
+                            continue;
+                        }
+                        if let Some(src) = init_var_of(value)
+                            && let Some((tbl, mut owners)) = active.remove(&src)
+                        {
+                            if !owners.contains(&dst) {
+                                owners.push(dst);
+                            }
+                            active.insert(dst, (tbl, owners));
+                            continue;
+                        }
+                        if expr_has_call_or_effect(value) {
+                            break;
+                        }
+                        active.retain(|&v, (_, owners)| {
+                            v != dst && !owners.iter().any(|&o| expr_mentions_init_var(value, o))
+                        });
+                    }
+                    IrStmt::AssignStackReg { reg, value, .. } => {
+                        let dst = InitVar::StackReg(*reg);
+                        if let IrExpr::NewArray {
+                            elem: crate::ArrayElemType::Int,
+                            length,
+                        } = value
+                            && let IrExpr::IntConst(n) = length.as_ref()
+                            && *n > 0
+                            && *n <= 65536
+                        {
+                            active.insert(dst, (vec![0i32; *n as usize], vec![dst]));
+                            continue;
+                        }
+                        if let Some(src) = init_var_of(value)
+                            && let Some((tbl, mut owners)) = active.remove(&src)
+                        {
+                            if !owners.contains(&dst) {
+                                owners.push(dst);
+                            }
+                            active.insert(dst, (tbl, owners));
+                            continue;
+                        }
+                        if expr_has_call_or_effect(value) {
+                            break;
+                        }
+                        active.retain(|&v, (_, owners)| {
+                            v != dst && !owners.iter().any(|&o| expr_mentions_init_var(value, o))
+                        });
+                    }
+                    IrStmt::AssignLocal { dst, value } => {
+                        if matches!(dst.bucket, crate::TypeBucket::Ref) {
+                            let iv = InitVar::Local(*dst);
+                            if let IrExpr::NewArray {
+                                elem: crate::ArrayElemType::Int,
+                                length,
+                            } = value
+                                && let IrExpr::IntConst(n) = length.as_ref()
+                                && *n > 0
+                                && *n <= 65536
+                            {
+                                active.insert(iv, (vec![0i32; *n as usize], vec![iv]));
+                                continue;
+                            }
+                            if let Some(src) = init_var_of(value)
+                                && let Some((tbl, mut owners)) = active.remove(&src)
+                            {
+                                if !owners.contains(&iv) {
+                                    owners.push(iv);
+                                }
+                                active.insert(iv, (tbl, owners));
+                                continue;
+                            }
+                            if expr_has_call_or_effect(value) {
+                                break;
+                            }
+                            active.retain(|&v, (_, owners)| {
+                                v != iv && !owners.iter().any(|&o| expr_mentions_init_var(value, o))
+                            });
+                        } else {
+                            if expr_has_call_or_effect(value) {
+                                break;
+                            }
+                            active.retain(|_, (_, owners)| {
+                                !owners.iter().any(|&o| expr_mentions_init_var(value, o))
+                            });
+                        }
+                    }
+                    IrStmt::ArrayStore {
+                        elem: crate::ArrayElemType::Int,
+                        array,
+                        index,
+                        value,
+                    } => {
+                        if let Some(iv) = init_var_of(array)
+                            && let Some((tbl, _)) = active.get_mut(&iv)
+                            && let IrExpr::IntConst(idx) = index
+                            && let IrExpr::IntConst(val) = value
+                            && *idx >= 0
+                            && (*idx as usize) < tbl.len()
+                        {
+                            tbl[*idx as usize] = *val;
+                            continue;
+                        }
+                        if expr_has_call_or_effect(array)
+                            || expr_has_call_or_effect(index)
+                            || expr_has_call_or_effect(value)
+                        {
+                            break;
+                        }
+                        active.retain(|_, (_, owners)| {
+                            !owners.iter().any(|&o| {
+                                expr_mentions_init_var(array, o)
+                                    || expr_mentions_init_var(index, o)
+                                    || expr_mentions_init_var(value, o)
+                            })
+                        });
+                    }
+                    IrStmt::PutStatic { field, value } => {
+                        let fk = discarded_reads::field_key(hierarchy, field);
+                        if fk.0 == m.class_name && eligible_fields.contains(&fk) {
+                            if let IrExpr::ArrayInit {
+                                elem: crate::ArrayElemType::Int,
+                                elements,
+                            } = value
+                                && !elements.is_empty()
+                                && elements.len() <= 65536
+                            {
+                                let mut tbl = Vec::with_capacity(elements.len());
+                                let mut all_const = true;
+                                for el in elements {
+                                    if let IrExpr::IntConst(v) = el {
+                                        tbl.push(*v);
+                                    } else {
+                                        all_const = false;
+                                        break;
+                                    }
+                                }
+                                if all_const {
+                                    candidates.insert(fk, (tbl, ci, mi, si));
+                                    continue;
+                                }
+                            } else if let Some(iv) = init_var_of(value)
+                                && let Some((tbl, owners)) = active.remove(&iv)
+                            {
+                                // Verify none of the initializer vars are referenced later in `<clinit>`.
+                                let used_later = owners.iter().any(|&o| {
+                                    entry.stmts[si + 1..]
+                                        .iter()
+                                        .any(|st| stmt_mentions_init_var(st, o))
+                                        || term_mentions_init_var(&entry.terminator, o)
+                                        || m.blocks[1..].iter().any(|b| {
+                                            b.stmts.iter().any(|st| stmt_mentions_init_var(st, o))
+                                                || term_mentions_init_var(&b.terminator, o)
+                                        })
+                                });
+                                if !used_later {
+                                    candidates.insert(fk, (tbl, ci, mi, si));
+                                }
+                                continue;
+                            }
+                        }
+                        if expr_has_call_or_effect(value) {
+                            break;
+                        }
+                        active.retain(|_, (_, owners)| {
+                            !owners.iter().any(|&o| expr_mentions_init_var(value, o))
+                        });
+                    }
+                    _ => {
+                        // Any PutField/Monitor/Expr with call stops the pure `<clinit>` prefix.
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    // 3. Require exactly one `PutStatic` across the entire program for every candidate.
+    let mut put_counts: HashMap<StaticFieldKey, usize> = HashMap::new();
+    for class_irs in lifted_by_class.iter() {
+        for m in class_irs {
+            for b in &m.blocks {
+                for s in &b.stmts {
+                    if let IrStmt::PutStatic { field, .. } = s {
+                        let fk = discarded_reads::field_key(hierarchy, field);
+                        if candidates.contains_key(&fk) {
+                            *put_counts.entry(fk).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    candidates.retain(|fk, _| put_counts.get(fk).copied().unwrap_or(0) == 1);
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    // 4. Global read-only alias verification across every method in the program.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum AliasVar {
+        Temp(u32),
+        StackReg(StackReg),
+        Local(LocalVar, u32),
+    }
+
+    #[derive(Clone, PartialEq, Eq)]
+    enum AliasVal {
+        Field(StaticFieldKey),
+        Poison,
+    }
+
+    fn resolve_alias_expr(
+        e: &IrExpr,
+        webs: &ref_webs::MethodWebs,
+        aliases: &HashMap<AliasVar, AliasVal>,
+        candidates: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<StaticFieldKey> {
+        let mut cur = e;
+        while let IrExpr::CheckCast { target, expr } = cur {
+            if matches!(target, IrType::Array(inner) if matches!(inner.as_ref(), crate::ArrayElemType::Int))
+            {
+                cur = expr.as_ref();
+            } else {
+                break;
+            }
+        }
+        match cur {
+            IrExpr::GetStatic { field, .. } => {
+                let fk = discarded_reads::field_key(hierarchy, field);
+                candidates.contains(&fk).then_some(fk)
+            }
+            IrExpr::Temp(id, _) => match aliases.get(&AliasVar::Temp(*id)) {
+                Some(AliasVal::Field(fk)) if candidates.contains(fk) => Some(fk.clone()),
+                _ => None,
+            },
+            IrExpr::StackReg(sr, _) => match aliases.get(&AliasVar::StackReg(*sr)) {
+                Some(AliasVal::Field(fk)) if candidates.contains(fk) => Some(fk.clone()),
+                _ => None,
+            },
+            IrExpr::Local(lv, _) if matches!(lv.bucket, crate::TypeBucket::Ref) => {
+                let web = webs
+                    .expr_web
+                    .get(&(cur as *const IrExpr as usize))
+                    .copied()
+                    .unwrap_or(u32::MAX);
+                match aliases.get(&AliasVar::Local(*lv, web)) {
+                    Some(AliasVal::Field(fk)) if candidates.contains(fk) => Some(fk.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn compute_method_aliases(
+        m: &IrMethod,
+        webs: &ref_webs::MethodWebs,
+        candidates: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+        disqualified: &mut HashSet<StaticFieldKey>,
+    ) -> HashMap<AliasVar, AliasVal> {
+        let mut aliases: HashMap<AliasVar, AliasVal> = HashMap::new();
+        // Params can never be a pure alias of a static field.
+        for p in &m.params {
+            if matches!(p.ir_type, IrType::Ref(_) | IrType::Array(_)) {
+                let lv = LocalVar {
+                    slot: p.slot,
+                    bucket: crate::TypeBucket::Ref,
+                };
+                let web = webs.param_web.get(&lv).copied().unwrap_or(u32::MAX);
+                aliases.insert(AliasVar::Local(lv, web), AliasVal::Poison);
+            }
+        }
+        for _ in 0..4 {
+            let mut changed = false;
+            for b in &m.blocks {
+                for s in &b.stmts {
+                    let assign = match s {
+                        IrStmt::AssignTemp { id, value, .. } => Some((AliasVar::Temp(*id), value)),
+                        IrStmt::AssignStackReg { reg, value, .. } => {
+                            Some((AliasVar::StackReg(*reg), value))
+                        }
+                        IrStmt::AssignLocal { dst, value }
+                            if matches!(dst.bucket, crate::TypeBucket::Ref) =>
+                        {
+                            let web = webs
+                                .def_web
+                                .get(&(s as *const IrStmt as usize))
+                                .copied()
+                                .unwrap_or(u32::MAX);
+                            Some((AliasVar::Local(*dst, web), value))
+                        }
+                        _ => None,
+                    };
+                    if let Some((dst, value)) = assign {
+                        let new_val = match resolve_alias_expr(
+                            value, webs, &aliases, candidates, hierarchy,
+                        ) {
+                            Some(fk) => AliasVal::Field(fk),
+                            None => AliasVal::Poison,
+                        };
+                        match aliases.get(&dst).cloned() {
+                            None => {
+                                aliases.insert(dst, new_val);
+                                changed = true;
+                            }
+                            Some(prev) if prev == new_val => {}
+                            Some(prev) => {
+                                if let AliasVal::Field(fk) = prev {
+                                    disqualified.insert(fk);
+                                }
+                                if let AliasVal::Field(fk) = new_val {
+                                    disqualified.insert(fk);
+                                }
+                                aliases.insert(dst, AliasVal::Poison);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        aliases
+    }
+
+    fn verify_expr(
+        e: &IrExpr,
+        allow_ref_read: bool,
+        webs: &ref_webs::MethodWebs,
+        aliases: &HashMap<AliasVar, AliasVal>,
+        candidates: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+        disqualified: &mut HashSet<StaticFieldKey>,
+    ) {
+        if let Some(fk) = resolve_alias_expr(e, webs, aliases, candidates, hierarchy) {
+            if !allow_ref_read {
+                disqualified.insert(fk);
+            }
+            return;
+        }
+        match e {
+            IrExpr::ArrayLoad { elem, array, index } => {
+                let ok = matches!(elem, crate::ArrayElemType::Int);
+                verify_expr(
+                    array,
+                    ok,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+                verify_expr(
+                    index,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrExpr::ArrayLength(inner) => {
+                verify_expr(
+                    inner,
+                    true,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                verify_expr(
+                    lhs,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+                verify_expr(
+                    rhs,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::GetField {
+                receiver: operand, ..
+            }
+            | IrExpr::NewArray {
+                length: operand, ..
+            }
+            | IrExpr::CheckCast { expr: operand, .. }
+            | IrExpr::InstanceOf { expr: operand, .. }
+            | IrExpr::PostIncField {
+                receiver: operand, ..
+            } => {
+                verify_expr(
+                    operand,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrExpr::Invoke { receiver, args, .. } => {
+                if let Some(r) = receiver {
+                    verify_expr(r, false, webs, aliases, candidates, hierarchy, disqualified);
+                }
+                for a in args {
+                    verify_expr(a, false, webs, aliases, candidates, hierarchy, disqualified);
+                }
+            }
+            IrExpr::NewObject { args, .. }
+            | IrExpr::NewExternal { args, .. }
+            | IrExpr::MultiANewArray { dims: args, .. }
+            | IrExpr::ArrayInit { elements: args, .. }
+            | IrExpr::StringConcat(args) => {
+                for a in args {
+                    verify_expr(a, false, webs, aliases, candidates, hierarchy, disqualified);
+                }
+            }
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                verify_cond(cond, webs, aliases, candidates, hierarchy, disqualified);
+                verify_expr(
+                    then_expr,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+                verify_expr(
+                    else_expr,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn verify_cond(
+        c: &IrCondition,
+        webs: &ref_webs::MethodWebs,
+        aliases: &HashMap<AliasVar, AliasVal>,
+        candidates: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+        disqualified: &mut HashSet<StaticFieldKey>,
+    ) {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } => {
+                verify_expr(
+                    lhs,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+                verify_expr(
+                    rhs,
+                    false,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrCondition::RefCmp { lhs, rhs, .. } => {
+                let lhs_null = matches!(lhs, IrExpr::Null);
+                let rhs_null = matches!(rhs, IrExpr::Null);
+                verify_expr(
+                    lhs,
+                    rhs_null,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+                verify_expr(
+                    rhs,
+                    lhs_null,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrCondition::IsNull { expr, .. } => {
+                verify_expr(
+                    expr,
+                    true,
+                    webs,
+                    aliases,
+                    candidates,
+                    hierarchy,
+                    disqualified,
+                );
+            }
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                verify_cond(a, webs, aliases, candidates, hierarchy, disqualified);
+                verify_cond(b, webs, aliases, candidates, hierarchy, disqualified);
+            }
+        }
+    }
+
+    let cand_keys: HashSet<StaticFieldKey> = candidates.keys().cloned().collect();
+    let mut disqualified: HashSet<StaticFieldKey> = HashSet::new();
+    for (ci, class_irs) in lifted_by_class.iter().enumerate() {
+        for (mi, m) in class_irs.iter().enumerate() {
+            let webs = ref_webs::compute_ref_local_webs(m);
+            let aliases =
+                compute_method_aliases(m, &webs, &cand_keys, hierarchy, &mut disqualified);
+            for b in &m.blocks {
+                for (si, s) in b.stmts.iter().enumerate() {
+                    // Check for read of a candidate inside its own `<clinit>` before `PutStatic`.
+                    if m.method_name == "<clinit>" {
+                        for (fk, &(_, cci, cmi, csi)) in &candidates {
+                            if cci == ci && cmi == mi && b.id == m.blocks[0].id && si <= csi {
+                                // Any GetStatic of `fk` before its own `PutStatic` disqualifies `fk`.
+                                if let Some(hit) = match s {
+                                    IrStmt::AssignLocal { value, .. }
+                                    | IrStmt::AssignTemp { value, .. }
+                                    | IrStmt::AssignStackReg { value, .. }
+                                    | IrStmt::PutStatic { value, .. }
+                                    | IrStmt::Expr(value)
+                                    | IrStmt::MonitorEnter(value)
+                                    | IrStmt::MonitorExit(value) => resolve_alias_expr(
+                                        value, &webs, &aliases, &cand_keys, hierarchy,
+                                    ),
+                                    _ => None,
+                                } && &hit == fk
+                                {
+                                    disqualified.insert(fk.clone());
+                                }
+                            }
+                        }
+                    }
+                    match s {
+                        IrStmt::AssignLocal { dst, value }
+                            if matches!(dst.bucket, crate::TypeBucket::Ref) =>
+                        {
+                            verify_expr(
+                                value,
+                                true,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                        }
+                        IrStmt::AssignTemp { value, .. } | IrStmt::AssignStackReg { value, .. } => {
+                            verify_expr(
+                                value,
+                                true,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                        }
+                        IrStmt::AssignLocal { value, .. }
+                        | IrStmt::PutStatic { value, .. }
+                        | IrStmt::Expr(value)
+                        | IrStmt::MonitorEnter(value)
+                        | IrStmt::MonitorExit(value) => {
+                            verify_expr(
+                                value,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                        }
+                        IrStmt::ArrayStore {
+                            array,
+                            index,
+                            value,
+                            ..
+                        } => {
+                            verify_expr(
+                                array,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                            verify_expr(
+                                index,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                            verify_expr(
+                                value,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                        }
+                        IrStmt::PutField {
+                            receiver, value, ..
+                        } => {
+                            verify_expr(
+                                receiver,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                            verify_expr(
+                                value,
+                                false,
+                                &webs,
+                                &aliases,
+                                &cand_keys,
+                                hierarchy,
+                                &mut disqualified,
+                            );
+                        }
+                    }
+                }
+                match &b.terminator {
+                    IrTerminator::CondBranch { cond, .. } => {
+                        verify_cond(
+                            cond,
+                            &webs,
+                            &aliases,
+                            &cand_keys,
+                            hierarchy,
+                            &mut disqualified,
+                        );
+                    }
+                    IrTerminator::Switch { expr, .. }
+                    | IrTerminator::Return(Some(expr))
+                    | IrTerminator::Throw(expr) => {
+                        verify_expr(
+                            expr,
+                            false,
+                            &webs,
+                            &aliases,
+                            &cand_keys,
+                            hierarchy,
+                            &mut disqualified,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    candidates.retain(|fk, _| !disqualified.contains(fk));
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    // 5. Rewrite constant-index loads `arr[IntConst(i)]` and `arr.length` across all methods.
+    let tables: HashMap<StaticFieldKey, Vec<i32>> = candidates
+        .iter()
+        .map(|(fk, (tbl, _, _, _))| (fk.clone(), tbl.clone()))
+        .collect();
+    let valid_keys: HashSet<StaticFieldKey> = tables.keys().cloned().collect();
+
+    fn fold_expr(
+        e: &mut IrExpr,
+        webs: &ref_webs::MethodWebs,
+        aliases: &HashMap<AliasVar, AliasVal>,
+        tables: &HashMap<StaticFieldKey, Vec<i32>>,
+        valid_keys: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+    ) -> usize {
+        let mut count = 0usize;
+        match e {
+            IrExpr::ArrayLoad { elem, array, index } => {
+                count += fold_expr(array, webs, aliases, tables, valid_keys, hierarchy);
+                count += fold_expr(index, webs, aliases, tables, valid_keys, hierarchy);
+                if matches!(elem, crate::ArrayElemType::Int)
+                    && let IrExpr::IntConst(idx) = index.as_ref()
+                    && *idx >= 0
+                    && let Some(fk) =
+                        resolve_alias_expr(array, webs, aliases, valid_keys, hierarchy)
+                    && let Some(tbl) = tables.get(&fk)
+                    && (*idx as usize) < tbl.len()
+                {
+                    *e = IrExpr::IntConst(tbl[*idx as usize]);
+                    return count + 1;
+                }
+            }
+            IrExpr::ArrayLength(inner) => {
+                count += fold_expr(inner, webs, aliases, tables, valid_keys, hierarchy);
+                if let Some(fk) = resolve_alias_expr(inner, webs, aliases, valid_keys, hierarchy)
+                    && let Some(tbl) = tables.get(&fk)
+                {
+                    *e = IrExpr::IntConst(tbl.len() as i32);
+                    return count + 1;
+                }
+            }
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                count += fold_expr(lhs, webs, aliases, tables, valid_keys, hierarchy);
+                count += fold_expr(rhs, webs, aliases, tables, valid_keys, hierarchy);
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::GetField {
+                receiver: operand, ..
+            }
+            | IrExpr::NewArray {
+                length: operand, ..
+            }
+            | IrExpr::CheckCast { expr: operand, .. }
+            | IrExpr::InstanceOf { expr: operand, .. }
+            | IrExpr::PostIncField {
+                receiver: operand, ..
+            } => {
+                count += fold_expr(operand, webs, aliases, tables, valid_keys, hierarchy);
+            }
+            IrExpr::Invoke { receiver, args, .. } => {
+                if let Some(r) = receiver {
+                    count += fold_expr(r, webs, aliases, tables, valid_keys, hierarchy);
+                }
+                for a in args {
+                    count += fold_expr(a, webs, aliases, tables, valid_keys, hierarchy);
+                }
+            }
+            IrExpr::NewObject { args, .. }
+            | IrExpr::NewExternal { args, .. }
+            | IrExpr::MultiANewArray { dims: args, .. }
+            | IrExpr::ArrayInit { elements: args, .. }
+            | IrExpr::StringConcat(args) => {
+                for a in args {
+                    count += fold_expr(a, webs, aliases, tables, valid_keys, hierarchy);
+                }
+            }
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                count += fold_cond(cond, webs, aliases, tables, valid_keys, hierarchy);
+                count += fold_expr(then_expr, webs, aliases, tables, valid_keys, hierarchy);
+                count += fold_expr(else_expr, webs, aliases, tables, valid_keys, hierarchy);
+            }
+            _ => {}
+        }
+        count
+    }
+
+    fn fold_cond(
+        c: &mut IrCondition,
+        webs: &ref_webs::MethodWebs,
+        aliases: &HashMap<AliasVar, AliasVal>,
+        tables: &HashMap<StaticFieldKey, Vec<i32>>,
+        valid_keys: &HashSet<StaticFieldKey>,
+        hierarchy: &ClassHierarchy,
+    ) -> usize {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+                fold_expr(lhs, webs, aliases, tables, valid_keys, hierarchy)
+                    + fold_expr(rhs, webs, aliases, tables, valid_keys, hierarchy)
+            }
+            IrCondition::IsNull { expr, .. } => {
+                fold_expr(expr, webs, aliases, tables, valid_keys, hierarchy)
+            }
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                fold_cond(a, webs, aliases, tables, valid_keys, hierarchy)
+                    + fold_cond(b, webs, aliases, tables, valid_keys, hierarchy)
+            }
+        }
+    }
+
+    fn collect_used_alias_vars_expr(
+        e: &IrExpr,
+        webs: &ref_webs::MethodWebs,
+        used: &mut HashSet<AliasVar>,
+    ) {
+        match e {
+            IrExpr::Temp(id, _) => {
+                used.insert(AliasVar::Temp(*id));
+            }
+            IrExpr::StackReg(sr, _) => {
+                used.insert(AliasVar::StackReg(*sr));
+            }
+            IrExpr::Local(lv, _) if matches!(lv.bucket, crate::TypeBucket::Ref) => {
+                let web = webs
+                    .expr_web
+                    .get(&(e as *const IrExpr as usize))
+                    .copied()
+                    .unwrap_or(u32::MAX);
+                used.insert(AliasVar::Local(*lv, web));
+            }
+            IrExpr::BinOp { lhs, rhs, .. } => {
+                collect_used_alias_vars_expr(lhs, webs, used);
+                collect_used_alias_vars_expr(rhs, webs, used);
+            }
+            IrExpr::UnOp { operand, .. }
+            | IrExpr::ArrayLength(operand)
+            | IrExpr::GetField {
+                receiver: operand, ..
+            }
+            | IrExpr::NewArray {
+                length: operand, ..
+            }
+            | IrExpr::CheckCast { expr: operand, .. }
+            | IrExpr::InstanceOf { expr: operand, .. }
+            | IrExpr::PostIncField {
+                receiver: operand, ..
+            } => collect_used_alias_vars_expr(operand, webs, used),
+            IrExpr::ArrayLoad { array, index, .. } => {
+                collect_used_alias_vars_expr(array, webs, used);
+                collect_used_alias_vars_expr(index, webs, used);
+            }
+            IrExpr::Invoke { receiver, args, .. } => {
+                if let Some(r) = receiver {
+                    collect_used_alias_vars_expr(r, webs, used);
+                }
+                for a in args {
+                    collect_used_alias_vars_expr(a, webs, used);
+                }
+            }
+            IrExpr::NewObject { args, .. }
+            | IrExpr::NewExternal { args, .. }
+            | IrExpr::MultiANewArray { dims: args, .. }
+            | IrExpr::ArrayInit { elements: args, .. }
+            | IrExpr::StringConcat(args) => {
+                for a in args {
+                    collect_used_alias_vars_expr(a, webs, used);
+                }
+            }
+            IrExpr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                collect_used_alias_vars_cond(cond, webs, used);
+                collect_used_alias_vars_expr(then_expr, webs, used);
+                collect_used_alias_vars_expr(else_expr, webs, used);
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_used_alias_vars_cond(
+        c: &IrCondition,
+        webs: &ref_webs::MethodWebs,
+        used: &mut HashSet<AliasVar>,
+    ) {
+        match c {
+            IrCondition::IntCmp { lhs, rhs, .. } | IrCondition::RefCmp { lhs, rhs, .. } => {
+                collect_used_alias_vars_expr(lhs, webs, used);
+                collect_used_alias_vars_expr(rhs, webs, used);
+            }
+            IrCondition::IsNull { expr, .. } => collect_used_alias_vars_expr(expr, webs, used),
+            IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+                collect_used_alias_vars_cond(a, webs, used);
+                collect_used_alias_vars_cond(b, webs, used);
+            }
+        }
+    }
+
+    let mut total_folded = 0usize;
+    for (ci, class_irs) in lifted_by_class.iter_mut().enumerate() {
+        for (mi, m) in class_irs.iter_mut().enumerate() {
+            // Skip the `<clinit>` that initializes one of these tables itself.
+            if m.method_name == "<clinit>"
+                && candidates
+                    .values()
+                    .any(|&(_, cci, cmi, _)| cci == ci && cmi == mi)
+            {
+                continue;
+            }
+            let webs = ref_webs::compute_ref_local_webs(m);
+            let mut dummy_disq = HashSet::new();
+            let aliases = compute_method_aliases(m, &webs, &valid_keys, hierarchy, &mut dummy_disq);
+            let mut method_folded = 0usize;
+            for b in &mut m.blocks {
+                for s in &mut b.stmts {
+                    match s {
+                        IrStmt::AssignLocal { value, .. }
+                        | IrStmt::AssignTemp { value, .. }
+                        | IrStmt::AssignStackReg { value, .. }
+                        | IrStmt::PutStatic { value, .. }
+                        | IrStmt::Expr(value)
+                        | IrStmt::MonitorEnter(value)
+                        | IrStmt::MonitorExit(value) => {
+                            method_folded +=
+                                fold_expr(value, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                        }
+                        IrStmt::ArrayStore {
+                            array,
+                            index,
+                            value,
+                            ..
+                        } => {
+                            method_folded +=
+                                fold_expr(array, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                            method_folded +=
+                                fold_expr(index, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                            method_folded +=
+                                fold_expr(value, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                        }
+                        IrStmt::PutField {
+                            receiver, value, ..
+                        } => {
+                            method_folded += fold_expr(
+                                receiver,
+                                &webs,
+                                &aliases,
+                                &tables,
+                                &valid_keys,
+                                hierarchy,
+                            );
+                            method_folded +=
+                                fold_expr(value, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                        }
+                    }
+                }
+                match &mut b.terminator {
+                    IrTerminator::CondBranch { cond, .. } => {
+                        method_folded +=
+                            fold_cond(cond, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                    }
+                    IrTerminator::Switch { expr, .. }
+                    | IrTerminator::Return(Some(expr))
+                    | IrTerminator::Throw(expr) => {
+                        method_folded +=
+                            fold_expr(expr, &webs, &aliases, &tables, &valid_keys, hierarchy);
+                    }
+                    _ => {}
+                }
+            }
+            if method_folded > 0 {
+                total_folded += method_folded;
+                // Remove dead `var = client.constPool` (or same-class) loads whose var now has 0 uses.
+                let post_webs = ref_webs::compute_ref_local_webs(m);
+                let mut used_vars: HashSet<AliasVar> = HashSet::new();
+                for b in &m.blocks {
+                    for s in &b.stmts {
+                        match s {
+                            IrStmt::AssignLocal { value, .. }
+                            | IrStmt::AssignTemp { value, .. }
+                            | IrStmt::AssignStackReg { value, .. }
+                            | IrStmt::PutStatic { value, .. }
+                            | IrStmt::Expr(value)
+                            | IrStmt::MonitorEnter(value)
+                            | IrStmt::MonitorExit(value) => {
+                                collect_used_alias_vars_expr(value, &post_webs, &mut used_vars);
+                            }
+                            IrStmt::ArrayStore {
+                                array,
+                                index,
+                                value,
+                                ..
+                            } => {
+                                collect_used_alias_vars_expr(array, &post_webs, &mut used_vars);
+                                collect_used_alias_vars_expr(index, &post_webs, &mut used_vars);
+                                collect_used_alias_vars_expr(value, &post_webs, &mut used_vars);
+                            }
+                            IrStmt::PutField {
+                                receiver, value, ..
+                            } => {
+                                collect_used_alias_vars_expr(receiver, &post_webs, &mut used_vars);
+                                collect_used_alias_vars_expr(value, &post_webs, &mut used_vars);
+                            }
+                        }
+                    }
+                    match &b.terminator {
+                        IrTerminator::CondBranch { cond, .. } => {
+                            collect_used_alias_vars_cond(cond, &post_webs, &mut used_vars);
+                        }
+                        IrTerminator::Switch { expr, .. }
+                        | IrTerminator::Return(Some(expr))
+                        | IrTerminator::Throw(expr) => {
+                            collect_used_alias_vars_expr(expr, &post_webs, &mut used_vars);
+                        }
+                        _ => {}
+                    }
+                }
+                let owner_cls = m.class_name.clone();
+                for b in &mut m.blocks {
+                    b.stmts.retain(|s| {
+                        let (dst, val) = match s {
+                            IrStmt::AssignTemp { id, value, .. } => (AliasVar::Temp(*id), value),
+                            IrStmt::AssignStackReg { reg, value, .. } => {
+                                (AliasVar::StackReg(*reg), value)
+                            }
+                            IrStmt::AssignLocal { dst, value }
+                                if matches!(dst.bucket, crate::TypeBucket::Ref) =>
+                            {
+                                let web = post_webs
+                                    .def_web
+                                    .get(&(s as *const IrStmt as usize))
+                                    .copied()
+                                    .unwrap_or(u32::MAX);
+                                (AliasVar::Local(*dst, web), value)
+                            }
+                            _ => return true,
+                        };
+                        if !used_vars.contains(&dst)
+                            && let IrExpr::GetStatic { field, .. } = val
+                        {
+                            let fk = discarded_reads::field_key(hierarchy, field);
+                            if valid_keys.contains(&fk) && (fk.0 == "client" || fk.0 == owner_cls) {
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                }
+                simplify_int_obfuscations(m);
+            }
+        }
+    }
+    total_folded
+}
+
 #[cfg(test)]
 mod jagstring_tests {
     use super::decode_jagstring_bytes;
@@ -14459,5 +17543,572 @@ mod static_init_tests {
             Vec::new(),
         );
         assert!(run(&cf, looped).0.is_empty());
+    }
+
+    #[test]
+    fn jdk_exception_hierarchy_compacts_same_handler_edges() {
+        let mut h = ClassHierarchy::default();
+        h.insert_superclass("MyIOEx", "java/io/IOException");
+        assert!(catch_type_covers_opt(
+            Some("java/lang/Exception"),
+            Some("java/io/IOException"),
+            Some(&h),
+        ));
+        assert!(catch_type_covers_opt(
+            Some("java/lang/Exception"),
+            Some("MyIOEx"),
+            Some(&h),
+        ));
+        assert!(!catch_type_covers_opt(
+            Some("java/lang/Exception"),
+            Some("java/lang/ThreadDeath"),
+            Some(&h),
+        ));
+
+        let mut method = IrMethod {
+            class_name: "Test".into(),
+            method_name: "f".into(),
+            descriptor: "()V".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Void,
+            blocks: vec![
+                IrBlock {
+                    id: 0,
+                    start_pc: 0,
+                    stmts: vec![],
+                    terminator: IrTerminator::Return(None),
+                    exception_edges: vec![
+                        crate::types::BlockExceptionEdge {
+                            catch_type: Some("MyIOEx".into()),
+                            handler_block: 1,
+                        },
+                        crate::types::BlockExceptionEdge {
+                            catch_type: Some("java/lang/Exception".into()),
+                            handler_block: 1,
+                        },
+                    ],
+                    is_handler_entry: false,
+                    handler_catch_type: None,
+                },
+                IrBlock {
+                    id: 1,
+                    start_pc: 1,
+                    stmts: vec![],
+                    terminator: IrTerminator::Return(None),
+                    exception_edges: vec![],
+                    is_handler_entry: true,
+                    handler_catch_type: Some("java/lang/Exception".into()),
+                },
+            ],
+            locals: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        };
+        assert!(strip_shadowed_exception_edges(&mut method, &h));
+        assert_eq!(method.blocks[0].exception_edges.len(), 1);
+        assert_eq!(
+            method.blocks[0].exception_edges[0].catch_type.as_deref(),
+            Some("java/lang/Exception")
+        );
+    }
+
+    #[test]
+    fn simplify_int_obfuscations_folds_nested_mul_inverses_and_add_sub_consts() {
+        use crate::types::{BinOp, TypeBucket};
+        let a = IrExpr::Local(
+            LocalVar {
+                slot: 1,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let b = IrExpr::Local(
+            LocalVar {
+                slot: 2,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        );
+        let bin = |op, l, r| IrExpr::BinOp {
+            op,
+            lhs: Box::new(l),
+            rhs: Box::new(r),
+            ty: IrType::Int,
+        };
+        // (a * 448800547) * (1068908683 * b) where 448800547 * 1068908683 == 1 (mod 2^32)
+        let nested_mul = bin(
+            BinOp::IMul,
+            bin(BinOp::IMul, a.clone(), IrExpr::IntConst(448800547)),
+            bin(BinOp::IMul, IrExpr::IntConst(1068908683), b.clone()),
+        );
+        // 20 + a - (-1) -> a + 21
+        let add_sub = bin(
+            BinOp::ISub,
+            bin(BinOp::IAdd, IrExpr::IntConst(20), a.clone()),
+            IrExpr::IntConst(-1),
+        );
+        // (-1) - b + a -> a - b - 1
+        let neg_one_lead = bin(
+            BinOp::IAdd,
+            bin(BinOp::ISub, IrExpr::IntConst(-1), b.clone()),
+            a.clone(),
+        );
+        // ((a * -1818683491) - b) * -84597067 -> a - b * -84597067
+        let distrib = bin(
+            BinOp::IMul,
+            bin(
+                BinOp::ISub,
+                bin(BinOp::IMul, a.clone(), IrExpr::IntConst(-1818683491)),
+                b.clone(),
+            ),
+            IrExpr::IntConst(-84597067),
+        );
+        let mut method = IrMethod {
+            class_name: "T".into(),
+            method_name: "f".into(),
+            descriptor: "(II)I".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Type(lazarus_classfile::FieldType::Base(
+                lazarus_classfile::BaseType::Int,
+            )),
+            blocks: vec![IrBlock {
+                id: 0,
+                start_pc: 0,
+                stmts: vec![
+                    IrStmt::Expr(nested_mul),
+                    IrStmt::Expr(add_sub),
+                    IrStmt::Expr(neg_one_lead),
+                ],
+                terminator: IrTerminator::Return(Some(distrib)),
+                exception_edges: vec![],
+                is_handler_entry: false,
+                handler_catch_type: None,
+            }],
+            locals: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        };
+        assert!(simplify_int_obfuscations(&mut method));
+        assert_eq!(
+            method.blocks[0].stmts[0],
+            IrStmt::Expr(bin(BinOp::IMul, a.clone(), b.clone()))
+        );
+        assert_eq!(
+            method.blocks[0].stmts[1],
+            IrStmt::Expr(bin(BinOp::IAdd, a.clone(), IrExpr::IntConst(21)))
+        );
+        assert_eq!(
+            method.blocks[0].stmts[2],
+            IrStmt::Expr(bin(
+                BinOp::ISub,
+                bin(BinOp::ISub, a.clone(), b.clone()),
+                IrExpr::IntConst(1)
+            ))
+        );
+        assert_eq!(
+            method.blocks[0].terminator,
+            IrTerminator::Return(Some(bin(
+                BinOp::ISub,
+                a,
+                bin(BinOp::IMul, b, IrExpr::IntConst(-84597067))
+            )))
+        );
+    }
+
+    #[test]
+    fn fold_impossible_equals_guards_handles_demorgan_or_and_and() {
+        use crate::types::{ArrayElemType, TypeBucket};
+        use lazarus_classfile::MemberRef;
+        let arr_elem = IrExpr::ArrayLoad {
+            elem: ArrayElemType::Ref("java/lang/Object".into()),
+            array: Box::new(IrExpr::Local(
+                LocalVar {
+                    slot: 0,
+                    bucket: TypeBucket::Ref,
+                },
+                IrType::Array(Box::new(ArrayElemType::Ref("java/lang/Object".into()))),
+            )),
+            index: Box::new(IrExpr::IntConst(0)),
+        };
+        let eq_int = |k: i32, op: CmpOp| IrCondition::IntCmp {
+            op,
+            lhs: IrExpr::Invoke {
+                kind: InvokeKind::Virtual,
+                method: MemberRef {
+                    owner: "java/lang/Object".into(),
+                    name: "equals".into(),
+                    descriptor: "(Ljava/lang/Object;)Z".into(),
+                    is_interface: false,
+                },
+                receiver: Some(Box::new(arr_elem.clone())),
+                args: vec![IrExpr::Invoke {
+                    kind: InvokeKind::Static,
+                    method: MemberRef {
+                        owner: "java/lang/Integer".into(),
+                        name: "valueOf".into(),
+                        descriptor: "(I)Ljava/lang/Integer;".into(),
+                        is_interface: false,
+                    },
+                    receiver: None,
+                    args: vec![IrExpr::IntConst(k)],
+                    ret_ty: IrType::Ref("java/lang/Integer".into()),
+                }],
+                ret_ty: IrType::Int,
+            },
+            rhs: IrExpr::IntConst(0),
+        };
+        // De Morgan inverted: if (arr[0].equals(4) == 0 || arr[0].equals(1) == 0) goto 2 else goto 1
+        let mut method = IrMethod {
+            class_name: "T".into(),
+            method_name: "g".into(),
+            descriptor: "([Ljava/lang/Object;)V".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Void,
+            blocks: vec![
+                IrBlock {
+                    id: 0,
+                    start_pc: 0,
+                    stmts: vec![],
+                    terminator: IrTerminator::CondBranch {
+                        cond: IrCondition::Or(
+                            Box::new(eq_int(4, CmpOp::Eq)),
+                            Box::new(eq_int(1, CmpOp::Eq)),
+                        ),
+                        true_target: 2,
+                        false_target: 1,
+                    },
+                    exception_edges: vec![],
+                    is_handler_entry: false,
+                    handler_catch_type: None,
+                },
+                IrBlock {
+                    id: 1,
+                    start_pc: 1,
+                    stmts: vec![],
+                    terminator: IrTerminator::Goto(2),
+                    exception_edges: vec![],
+                    is_handler_entry: false,
+                    handler_catch_type: None,
+                },
+                IrBlock {
+                    id: 2,
+                    start_pc: 2,
+                    stmts: vec![],
+                    terminator: IrTerminator::Return(None),
+                    exception_edges: vec![],
+                    is_handler_entry: false,
+                    handler_catch_type: None,
+                },
+            ],
+            locals: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        };
+        assert!(fold_impossible_equals_guards(&mut method));
+        assert_eq!(method.blocks[0].terminator, IrTerminator::Goto(2));
+    }
+}
+
+#[cfg(test)]
+mod flow_flag_tests {
+    use super::*;
+    use lazarus_classfile::{AccessFlags, ConstantPool, FieldInfo, MemberRef, ReturnType};
+
+    use crate::types::{BlockExceptionEdge, TypeBucket};
+
+    fn class(name: &str, flag: &str) -> ClassFile {
+        ClassFile {
+            minor_version: 0,
+            major_version: 49,
+            constant_pool: ConstantPool {
+                entries: Vec::new(),
+            },
+            access_flags: AccessFlags(AccessFlags::PUBLIC),
+            this_class: name.to_string(),
+            super_class: Some("java/lang/Object".to_string()),
+            interfaces: Vec::new(),
+            fields: vec![FieldInfo {
+                access_flags: AccessFlags(AccessFlags::STATIC),
+                name: flag.to_string(),
+                descriptor: "Z".to_string(),
+                constant_value: None,
+                signature: None,
+            }],
+            methods: Vec::new(),
+            source_file: None,
+            signature: None,
+            inner_classes: Vec::new(),
+        }
+    }
+
+    fn flag(owner: &str, name: &str) -> MemberRef {
+        MemberRef {
+            owner: owner.to_string(),
+            name: name.to_string(),
+            descriptor: "Z".to_string(),
+            is_interface: false,
+        }
+    }
+
+    fn read(owner: &str, name: &str) -> IrExpr {
+        IrExpr::GetStatic {
+            field: flag(owner, name),
+            ty: IrType::Int,
+        }
+    }
+
+    fn local(slot: u16) -> IrExpr {
+        IrExpr::Local(
+            LocalVar {
+                slot,
+                bucket: TypeBucket::Int,
+            },
+            IrType::Int,
+        )
+    }
+
+    const REG: StackReg = StackReg {
+        slot: 0,
+        bucket: TypeBucket::Int,
+    };
+
+    fn push(value: IrExpr) -> IrStmt {
+        IrStmt::AssignStackReg {
+            reg: REG,
+            ty: IrType::Int,
+            value,
+        }
+    }
+
+    fn if_zero(value: IrExpr, zero: u32, other: u32) -> IrTerminator {
+        IrTerminator::CondBranch {
+            cond: IrCondition::IntCmp {
+                op: CmpOp::Eq,
+                lhs: value,
+                rhs: IrExpr::IntConst(0),
+            },
+            true_target: zero,
+            false_target: other,
+        }
+    }
+
+    /// A block inside a `RuntimeException` range handled by block `handler`.
+    fn block(
+        id: u32,
+        stmts: Vec<IrStmt>,
+        terminator: IrTerminator,
+        handler: Option<u32>,
+    ) -> IrBlock {
+        IrBlock {
+            id,
+            start_pc: id,
+            stmts,
+            terminator,
+            exception_edges: handler
+                .map(|h| BlockExceptionEdge {
+                    catch_type: Some("java/lang/RuntimeException".to_string()),
+                    handler_block: h,
+                })
+                .into_iter()
+                .collect(),
+            is_handler_entry: false,
+            handler_catch_type: None,
+        }
+    }
+
+    fn method(class: &str, blocks: Vec<IrBlock>) -> IrMethod {
+        IrMethod {
+            class_name: class.to_string(),
+            method_name: "a".to_string(),
+            descriptor: "(I)V".to_string(),
+            is_static: true,
+            params: Vec::new(),
+            return_type: ReturnType::Void,
+            blocks,
+            locals: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        }
+    }
+
+    fn handler(id: u32) -> IrBlock {
+        let mut b = block(
+            id,
+            Vec::new(),
+            IrTerminator::Throw(IrExpr::StackReg(
+                StackReg {
+                    slot: 0,
+                    bucket: TypeBucket::Ref,
+                },
+                IrType::Ref("java/lang/RuntimeException".to_string()),
+            )),
+            None,
+        );
+        b.is_handler_entry = true;
+        b
+    }
+
+    /// `int f = client.ub; ... if (f != 0) m.O = <anything>;` where an exception range starts
+    /// between `iload f` and `ifeq`, so the test reads `f` from a stack register; `guard`, when
+    /// given, replaces that stack register's write.
+    fn toggles_o(guard: Option<Vec<IrBlock>>) -> IrMethod {
+        let f = LocalVar {
+            slot: 32,
+            bucket: TypeBucket::Int,
+        };
+        let entry = block(
+            0,
+            vec![IrStmt::AssignLocal {
+                dst: f,
+                value: read("client", "ub"),
+            }],
+            IrTerminator::Goto(1),
+            None,
+        );
+        let mut blocks = vec![entry];
+        match guard {
+            Some(guard) => blocks.extend(guard),
+            None => blocks.push(block(
+                1,
+                vec![push(local(32))],
+                IrTerminator::Goto(2),
+                Some(9),
+            )),
+        }
+        blocks.extend([
+            block(
+                2,
+                Vec::new(),
+                if_zero(IrExpr::StackReg(REG, IrType::Int), 4, 3),
+                Some(9),
+            ),
+            block(
+                3,
+                vec![IrStmt::PutStatic {
+                    field: flag("m", "O"),
+                    value: local(5),
+                }],
+                IrTerminator::Goto(4),
+                Some(9),
+            ),
+            block(4, Vec::new(), IrTerminator::Return(None), None),
+            handler(9),
+        ]);
+        method("bf", blocks)
+    }
+
+    /// `if (m.O) client.ub = <anything>;`
+    fn sets_ub() -> IrMethod {
+        method(
+            "ur",
+            vec![
+                block(0, Vec::new(), if_zero(read("m", "O"), 2, 1), None),
+                block(
+                    1,
+                    vec![IrStmt::PutStatic {
+                        field: flag("client", "ub"),
+                        value: local(3),
+                    }],
+                    IrTerminator::Goto(2),
+                    None,
+                ),
+                block(2, Vec::new(), IrTerminator::Return(None), None),
+            ],
+        )
+    }
+
+    fn flags(methods: &[IrMethod]) -> BTreeSet<StaticFieldKey> {
+        find_zkm_flow_flags(&[class("client", "ub"), class("m", "O")], methods)
+    }
+
+    fn key(owner: &str, name: &str) -> StaticFieldKey {
+        (owner.to_string(), name.to_string(), "Z".to_string())
+    }
+
+    #[test]
+    fn a_flag_test_split_across_an_exception_range_still_sees_the_flag() {
+        let found = flags(&[toggles_o(None), sets_ub()]);
+        assert_eq!(found, BTreeSet::from([key("client", "ub"), key("m", "O")]));
+
+        let mut m = toggles_o(None);
+        fold_zkm_flow_flags(&mut m, &found);
+        assert!(
+            m.blocks.iter().all(|b| b.id != 3),
+            "the write to m.O stays: {:?}",
+            m.blocks.iter().map(|b| b.id).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_stack_register_written_on_two_paths_is_not_traced() {
+        // `push(f)` on one path, `push(1)` on the other: the merged register may be 1.
+        let guard = vec![
+            block(1, Vec::new(), if_zero(local(7), 5, 6), None),
+            block(5, vec![push(local(32))], IrTerminator::Goto(2), None),
+            block(
+                6,
+                vec![push(IrExpr::IntConst(1))],
+                IrTerminator::Goto(2),
+                None,
+            ),
+        ];
+        assert!(flags(&[toggles_o(Some(guard)), sets_ub()]).is_empty());
+    }
+
+    #[test]
+    fn a_flag_copied_after_a_branch_still_folds() {
+        // `if (x == null) ...; int f = client.ub; if (f != 0) m.O = <anything>;` (706's `fk.a`)
+        let f = LocalVar {
+            slot: 32,
+            bucket: TypeBucket::Int,
+        };
+        let mut m = method(
+            "fk",
+            vec![
+                block(0, Vec::new(), if_zero(local(9), 1, 2), None),
+                block(1, Vec::new(), IrTerminator::Goto(3), None),
+                block(2, Vec::new(), IrTerminator::Goto(3), None),
+                block(
+                    3,
+                    vec![IrStmt::AssignLocal {
+                        dst: f,
+                        value: read("client", "ub"),
+                    }],
+                    if_zero(local(32), 5, 4),
+                    None,
+                ),
+                block(
+                    4,
+                    vec![IrStmt::PutStatic {
+                        field: flag("m", "O"),
+                        value: local(5),
+                    }],
+                    IrTerminator::Goto(5),
+                    None,
+                ),
+                block(5, Vec::new(), IrTerminator::Return(None), None),
+            ],
+        );
+        fold_zkm_flow_flags(&mut m, &BTreeSet::from([key("client", "ub")]));
+        assert!(
+            m.blocks.iter().all(|b| b.id != 4),
+            "the flag's branch stays: {:?}",
+            m.blocks.iter().map(|b| b.id).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_handler_entry_does_not_trace_its_stack_register() {
+        // Block 2 is also block 1's handler: its register then holds the exception, not `f`.
+        let mut m = toggles_o(None);
+        m.blocks[1].exception_edges[0].handler_block = 2;
+        assert!(flags(&[m, sets_ub()]).is_empty());
     }
 }

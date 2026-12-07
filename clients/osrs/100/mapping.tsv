@@ -5114,6 +5114,7 @@ field	ez	m	I			field_2014
 field	ez	u	I			field_2013	
 field	ez	w	I			field_2019	
 method	ez	m	(Lj;IS)V			method_3572	
+maybe_async	ez	m	(Lj;IS)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	f					class_137	
 field	f	a	[Ljava/lang/String;			field_2025	
 field	f	aa	I			field_2044	
@@ -5519,6 +5520,7 @@ method	fl	bk	(B)V			method_3655
 method	fl	c	(I)V			method_3654	
 method	fl	j	(Lj;I)V			method_3653	
 method	fl	o	(I)V			method_3652	
+maybe_async	fl	j	(Lj;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fm					class_150	
 field	fm	a	Ljava/lang/String;			field_2171	
 field	fm	aa	Ljava/lang/String;			field_2192	

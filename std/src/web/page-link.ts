@@ -24,6 +24,7 @@ export const enum PageMessage {
     Scaler,
     ClipboardWrite,
     SignlinkAudio,
+    Splash,
 }
 
 /** What the page knows that the worker cannot ask for itself, kept current by the page. */
@@ -89,7 +90,8 @@ export type ToPage =
     | { t: PageMessage.GlSurface; visible: boolean }
     | { t: PageMessage.Scaler; gpu: boolean }
     | { t: PageMessage.ClipboardWrite; text: string }
-    | { t: PageMessage.SignlinkAudio; cmd: SignlinkAudioCommand };
+    | { t: PageMessage.SignlinkAudio; cmd: SignlinkAudioCommand }
+    | { t: PageMessage.Splash; url: string | null; center?: boolean; bgColor?: string };
 
 export const enum AudioCommand {
     Init,

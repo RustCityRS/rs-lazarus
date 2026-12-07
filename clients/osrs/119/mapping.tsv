@@ -768,6 +768,7 @@ method	as	w	(I)V			method_221
 method	as	x	()V			method_222	
 method	as	y	(Ldj;I)V			method_226	
 method	as	z	(I)V			method_228	
+maybe_async	as	m	(Lm;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	at					class_21	
 field	at	ak	I			field_368	
 field	at	bs	Lfi;			field_358	

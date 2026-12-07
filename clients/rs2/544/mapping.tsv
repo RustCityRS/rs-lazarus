@@ -1278,6 +1278,7 @@ method	client	g	(I)V			method_982
 method	client	h	(B)V			method_972	
 method	client	i	(B)V			method_978	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Ltk;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_46	
 field	cm	A	[I			field_831	
 field	cm	B	[I			field_832	
@@ -4569,6 +4570,8 @@ method	mf	b	(I)V			method_1678
 method	mf	b	(Z)I			method_1677	
 method	mf	c	(I)V			method_1681	
 method	mf	d	(I)Z			method_1682	
+maybe_async	mf	a	(IIIBII[Ltk;III)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
+maybe_async	mf	c	(I)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	mg					class_189	
 field	mg	a	I			field_2844	
 field	mg	b	I			field_2845	
@@ -4916,6 +4919,7 @@ field	ng	y	[Lwk;			field_3064
 method	ng	a	(I)V			method_1751	
 method	ng	a	(IZLpk;Lpk;)V			method_1750	
 method	ng	a	(Ljd;B)V			method_1752	
+maybe_async	ng	a	(Ljd;B)V				CS2 hook entry: most scripts return directly without suspending
 class	nh					class_205	
 field	nh	a	I			field_3065	
 field	nh	b	I			field_3066	
@@ -5108,6 +5112,7 @@ method	ob	a	(BII)I			method_1803
 method	ob	a	(ILjd;I)V			method_1802	
 method	ob	b	(B)V			method_1800	
 method	ob	c	(B)V			method_1801	
+maybe_async	ob	a	(ILjd;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	oc					class_215	
 method	oc	a	([I)V			method_413	
 class	od					class_216	
@@ -5280,6 +5285,8 @@ method	ok	a	(JB)Lag;			method_424
 method	ok	a	(Ljava/lang/String;Ljava/lang/String;II)I			method_1846	
 method	ok	b	(B)V			method_1844	
 method	ok	c	(B)Lvb;			method_422	
+maybe_async	ok	a	(IIIIIBIII)V				Interface group draw entry: returns immediately when its widgets need no async work
+maybe_async	ok	a	(IZIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ol					class_224	
 field	ol	I	Lwn;			field_3280	
 field	ol	J	I			field_3281	
@@ -6173,6 +6180,7 @@ method	r	c	(Z)Z			method_522
 method	r	d	(I)I			method_524	
 method	r	d	(Z)V			method_1991	
 method	r	e	(I)V			method_527	
+sync	r	e	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	ra					class_258	
 field	ra	B	I			field_3836	
 field	ra	C	Lgd;			field_3837	
@@ -8475,7 +8483,7 @@ applet						affid
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						haveie6	
 applet						js	
 applet						lang	

@@ -96,6 +96,8 @@ fn is_generated_class(text: &str) -> bool {
                 || candidate
                     .strip_prefix("obf: ")
                     .is_some_and(|name| !name.is_empty() && !name.contains(' '))
+                // a struct rebuilt from `Object[]` arrays: `// 685 reconstructed from Object[6, 7]`
+                || candidate.starts_with("reconstructed from Object[")
         })
     };
     let lines: Vec<&str> = text.lines().collect();
@@ -155,6 +157,22 @@ pub(crate) fn remove_stale_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconstructed_struct_files_count_as_generated() {
+        assert!(is_generated_class(
+            "// 685 reconstructed from Object[6, 7]
+export class Struct_304 {
+}
+"
+        ));
+        assert!(!is_generated_class(
+            "// reconstructed by hand
+export class Mine {
+}
+"
+        ));
+    }
 
     #[test]
     fn recognizes_empty_classes_and_trivial_default_constructors() {

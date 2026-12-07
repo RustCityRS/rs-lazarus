@@ -2,8 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use lazarus_ir::{
-    BlockExceptionEdge, CmpOp, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator,
-    LocalVar, StackReg,
+    BlockExceptionEdge, ClassHierarchy, CmpOp, IrBlock, IrCondition, IrExpr, IrMethod, IrStmt,
+    IrTerminator, LocalVar, StackReg, catch_type_covers_opt,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +65,8 @@ pub enum StructuredStmt {
         label: u32,
         body: Box<StructuredStmt>,
     },
+    /// Sequential block `{ ... }` (used as the target of a `Labeled` early-exit block).
+    Block(Vec<StructuredStmt>),
     Break,
     BreakLabel(u32),
     Continue,
@@ -80,21 +82,31 @@ pub enum StructuredStmt {
 }
 
 thread_local! {
-    static STRUCT_DEBUG: Cell<bool> = const { Cell::new(false) };
+    static STRUCT_DEBUG: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Reports where structuring gave up, for `LAZARUS_STRUCT_DEBUG=<class>.<method>`.
+/// Reports where structuring gave up, for `LAZARUS_STRUCT_DEBUG=<class>.<method>` or `*`.
 fn struct_debug_fail(line: u32) {
-    if STRUCT_DEBUG.with(|d| d.get()) {
-        eprintln!("[struct] gave up at lazarus-cfg/src/lib.rs:{line}");
-    }
+    STRUCT_DEBUG.with(|d| {
+        if let Some(name) = d.borrow().as_deref() {
+            eprintln!("[struct] {name} gave up at lazarus-cfg/src/lib.rs:{line}");
+        }
+    });
+}
+
+fn struct_debug_fail_detail(line: u32, detail: &str) {
+    STRUCT_DEBUG.with(|d| {
+        if let Some(name) = d.borrow().as_deref() {
+            eprintln!("[struct] {name} gave up at lazarus-cfg/src/lib.rs:{line} ({detail})");
+        }
+    });
 }
 
 /// Structure an `IrMethod`'s CFG into high-level control-flow statements (`if`/`else`, `while`,
 /// `do-while`, `switch`, and `try`/`catch`). Falls back to a sound `$pc` switch-loop dispatcher
 /// only for genuinely irreducible CFGs or complex overlapping exception ranges.
 pub fn structure_method(method: &IrMethod) -> Vec<StructuredStmt> {
-    structure_method_with_config_opcode(method, None)
+    structure_method_with_options(method, None, None)
 }
 
 /// A config decoder's opcode parameter selects fields in a cache record. Emit comparisons
@@ -103,12 +115,24 @@ pub fn structure_method_with_config_opcode(
     method: &IrMethod,
     config_opcode: Option<LocalVar>,
 ) -> Vec<StructuredStmt> {
+    structure_method_with_options(method, config_opcode, None)
+}
+
+/// Structure an `IrMethod`'s CFG using optional config-opcode hints and class hierarchy for
+/// exact exception-subclass nesting (e.g. `catch (Exception)` nested inside `catch (MyIOEx)`).
+pub fn structure_method_with_options(
+    method: &IrMethod,
+    config_opcode: Option<LocalVar>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> Vec<StructuredStmt> {
     if method.blocks.is_empty() {
         return Vec::new();
     }
+    let full_name = format!("{}.{}", method.class_name, method.method_name);
     let debug = std::env::var("LAZARUS_STRUCT_DEBUG")
-        .is_ok_and(|m| m == format!("{}.{}", method.class_name, method.method_name));
-    STRUCT_DEBUG.with(|d| d.set(debug));
+        .ok()
+        .and_then(|m| (m == "*" || m == full_name).then_some(full_name));
+    STRUCT_DEBUG.with(|d| *d.borrow_mut() = debug);
 
     let has_exceptions = method
         .blocks
@@ -140,7 +164,7 @@ pub fn structure_method_with_config_opcode(
         return out;
     }
 
-    if let Some(mut structured) = try_structure_reducible(method, config_opcode) {
+    if let Some(mut structured) = try_structure_reducible(method, config_opcode, hierarchy) {
         polish_structured(&mut structured);
         return structured;
     }
@@ -170,6 +194,7 @@ fn build_dispatch(method: &IrMethod) -> Vec<StructuredStmt> {
 fn try_structure_reducible(
     method: &IrMethod,
     config_opcode: Option<LocalVar>,
+    hierarchy: Option<&ClassHierarchy>,
 ) -> Option<Vec<StructuredStmt>> {
     let block_map: HashMap<u32, &IrBlock> = method.blocks.iter().map(|b| (b.id, b)).collect();
     let entry = method.blocks[0].id;
@@ -185,23 +210,53 @@ fn try_structure_reducible(
         .iter()
         .map(|b| (b.id, b.exception_edges.clone()))
         .collect();
-    for _ in 0..4 {
+    for _ in 0..8 {
         let mut changed = false;
         let snapshot = norm_ex_edges.clone();
+        // An empty/non-throwing catch handler (`catch (Throwable) {}` -> `Goto(next)`) cannot
+        // throw itself, so javac often omits the enclosing outer `try` handler from it. Inheriting
+        // `next`'s exception edges exposes the lexical nesting for the inner `try` block too.
+        for b in &method.blocks {
+            if b.is_handler_entry
+                && block_cannot_throw(b)
+                && let IrTerminator::Goto(next) = b.terminator
+                && next != b.id
+                && let Some(cur_edges) = snapshot.get(&b.id)
+                && let Some(next_edges) = snapshot.get(&next)
+                && next_edges.len() > cur_edges.len()
+                && is_edge_suffix(cur_edges, next_edges)
+                && !next_edges.iter().any(|e| e.handler_block == b.id)
+            {
+                norm_ex_edges.insert(b.id, next_edges.clone());
+                changed = true;
+            }
+        }
+        let snapshot = norm_ex_edges.clone();
         for (id, edges) in norm_ex_edges.iter_mut() {
-            if let Some(last) = edges.last()
-                && matches!(
-                    last.catch_type.as_deref(),
-                    None | Some("java/lang/Throwable")
-                )
+            if let Some(last) = edges.last().cloned()
                 && let Some(outer) = snapshot.get(&last.handler_block)
                 && !outer.is_empty()
-                && outer
-                    .iter()
-                    .all(|oe| oe.handler_block != *id && !edges.iter().any(|be| be == oe))
             {
-                edges.extend(outer.iter().cloned());
-                changed = true;
+                let mut to_add = Vec::new();
+                for oe in outer {
+                    if oe.handler_block == *id || edges.iter().any(|be| be == oe) {
+                        continue;
+                    }
+                    // Only append `oe` when `last` itself covers `oe.catch_type`; otherwise the
+                    // enclosing `try` (at `last`) did not inherit `oe`, so appending it here
+                    // would break the lexical suffix match with the enclosing `try`.
+                    if cfg_catch_covers(
+                        last.catch_type.as_deref(),
+                        oe.catch_type.as_deref(),
+                        hierarchy,
+                    ) {
+                        to_add.push(oe.clone());
+                    }
+                }
+                if !to_add.is_empty() {
+                    edges.extend(to_add);
+                    changed = true;
+                }
             }
         }
         if !changed {
@@ -287,6 +342,7 @@ fn try_structure_reducible(
 
     let ctx = StructCtx {
         config_opcode,
+        hierarchy,
         block_map: &block_map,
         norm_ex_edges: &norm_ex_edges,
         norm_succs: &norm_succs,
@@ -299,8 +355,9 @@ fn try_structure_reducible(
         next_label: Cell::new(0),
         used_labels: RefCell::new(HashSet::new()),
         try_exits: RefCell::new(Vec::new()),
+        break_targets: RefCell::new(Vec::new()),
         next_temp: Cell::new(None),
-        node_budget: Cell::new((method.blocks.len() * 24).max(512)),
+        node_budget: Cell::new((method.blocks.len() * 24).max(2048)),
     };
 
     let mut visited = HashSet::new();
@@ -328,8 +385,15 @@ struct LoopFrame {
     latch: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct BreakScope {
+    target: u32,
+    label: u32,
+}
+
 struct StructCtx<'a> {
     config_opcode: Option<LocalVar>,
+    hierarchy: Option<&'a ClassHierarchy>,
     block_map: &'a HashMap<u32, &'a IrBlock>,
     norm_ex_edges: &'a HashMap<u32, Vec<BlockExceptionEdge>>,
     norm_succs: &'a HashMap<u32, Vec<u32>>,
@@ -342,6 +406,7 @@ struct StructCtx<'a> {
     next_label: Cell<u32>,
     used_labels: RefCell<HashSet<u32>>,
     try_exits: RefCell<Vec<TryExitScope>>,
+    break_targets: RefCell<Vec<BreakScope>>,
     next_temp: Cell<Option<u32>>,
     node_budget: Cell<usize>,
 }
@@ -380,9 +445,17 @@ impl<'a> StructCtx<'a> {
         Some(id)
     }
 
+    fn is_break_target(&self, target: u32) -> bool {
+        self.break_targets
+            .borrow()
+            .iter()
+            .any(|b| b.target == target)
+    }
+
     fn is_jump_target(&self, target: u32, loop_stack: &[LoopFrame]) -> bool {
         let last_idx = loop_stack.len().saturating_sub(1);
         self.is_try_exit(target)
+            || self.is_break_target(target)
             || loop_stack.iter().enumerate().any(|(i, f)| {
                 f.header == target
                     || f.exit == Some(target)
@@ -393,6 +466,7 @@ impl<'a> StructCtx<'a> {
     /// A new child loop can jump to any enclosing loop's latch or leave a protected region.
     fn is_enclosing_jump_target(&self, target: u32, loop_stack: &[LoopFrame]) -> bool {
         self.is_try_exit(target)
+            || self.is_break_target(target)
             || loop_stack
                 .iter()
                 .any(|f| f.header == target || f.exit == Some(target) || f.latch == Some(target))
@@ -407,6 +481,16 @@ impl<'a> StructCtx<'a> {
     ) -> Option<Vec<StructuredStmt>> {
         if let Some(jump) = self.try_exit_jump(target) {
             return Some(jump);
+        }
+        if let Some(label) = self
+            .break_targets
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|b| (b.target == target).then_some(b.label))
+        {
+            self.used_labels.borrow_mut().insert(label);
+            return Some(vec![StructuredStmt::BreakLabel(label)]);
         }
         let last_idx = loop_stack.len().checked_sub(1)?;
         let protected_depth = self.try_exits.borrow().last().map_or(0, |s| s.loop_depth);
@@ -463,6 +547,9 @@ impl<'a> StructCtx<'a> {
                 // `block_cannot_throw` only admits `return` here.
                 return true;
             };
+            if self.is_break_target(t) {
+                return true;
+            }
             for (i, f) in loop_stack.iter().enumerate().rev() {
                 if f.header == t || f.exit == Some(t) {
                     return true;
@@ -580,7 +667,9 @@ impl<'a> StructCtx<'a> {
             if !self.block_map.contains_key(&u) {
                 continue;
             }
-            if !is_edge_suffix(active_ex_edges, self.ex_edges(u)) {
+            if !is_edge_suffix(active_ex_edges, self.ex_edges(u))
+                && covered_inner_edges(self.ex_edges(u), active_ex_edges, self.hierarchy).is_none()
+            {
                 continue;
             }
             if let Some(succs) = self.norm_succs.get(&u) {
@@ -620,12 +709,16 @@ impl<'a> StructCtx<'a> {
             };
             let b_edges = self.ex_edges(u);
             if !is_edge_suffix(active_ex_edges, b_edges) {
-                if self.is_jump_tail(u, loop_stack) {
+                if let Some(inner) = covered_inner_edges(b_edges, active_ex_edges, self.hierarchy) {
+                    for e in inner {
+                        stack.push(e.handler_block);
+                    }
+                } else if self.is_jump_tail(u, loop_stack) {
                     continue;
+                } else {
+                    return false;
                 }
-                return false;
-            }
-            if b_edges.len() > active_ex_edges.len() {
+            } else if b_edges.len() > active_ex_edges.len() {
                 let extra = &b_edges[..b_edges.len() - active_ex_edges.len()];
                 for e in extra {
                     stack.push(e.handler_block);
@@ -659,9 +752,15 @@ impl<'a> StructCtx<'a> {
         visited: &mut HashSet<u32>,
         depth: usize,
     ) -> Option<Vec<StructuredStmt>> {
-        if depth > 200 {
+        if depth > 512 {
             {
-                struct_debug_fail(562);
+                struct_debug_fail_detail(
+                    562,
+                    &format!(
+                        "start={start} stop={stop_at:?} active={}",
+                        active_ex_edges.len()
+                    ),
+                );
                 return None;
             }
         }
@@ -685,10 +784,8 @@ impl<'a> StructCtx<'a> {
             }
             let rem = self.node_budget.get();
             if rem == 0 {
-                {
-                    struct_debug_fail(581);
-                    return None;
-                }
+                struct_debug_fail_detail(581, &format!("cur={cur} stop={stop_at:?} depth={depth}"));
+                return None;
             }
             self.node_budget.set(rem - 1);
 
@@ -725,35 +822,78 @@ impl<'a> StructCtx<'a> {
                         out.extend(tail);
                         break;
                     }
+                    // If `block_ex_edges` is a suffix of `active_ex_edges` (e.g. `[]` on an empty
+                    // `catch (Throwable) {}` `goto` bridge inside an outer `try { ... } catch`),
+                    // AND this block cannot throw at all, keep emitting inside `active_ex_edges`.
+                    if is_edge_suffix(block_ex_edges, active_ex_edges)
+                        && !self.loop_bodies.contains_key(&cur)
+                        && block_cannot_throw(block)
                     {
-                        struct_debug_fail(618);
+                        // Fall through to normal block emission under `active_ex_edges`.
+                    } else if let Some(inner_new) =
+                        covered_inner_edges(block_ex_edges, active_ex_edges, self.hierarchy)
+                    {
+                        // Inner `try` whose `javac` exception table omitted shadowed outer
+                        // handlers (e.g. `try { ... } catch (Exception) {}` inside `catch
+                        // (IOException)`, or inner `catch (MyEx)` overriding outer `catch (MyEx)`
+                        // while sharing a trailing `[ThreadDeath, Throwable]` suffix).
+                        let (body, next_block) = self.structure_try_catch(
+                            cur,
+                            block_ex_edges,
+                            inner_new,
+                            stop_at,
+                            loop_stack,
+                            active_ex_edges,
+                            depth + 1,
+                        )?;
+                        out.extend(body);
+                        match next_block {
+                            Some(n) => {
+                                if stop_at == Some(n) {
+                                    break;
+                                }
+                                if let Some(jmps) = self.region_jump(n, loop_stack, true) {
+                                    out.extend(jmps);
+                                    break;
+                                }
+                                cur = n;
+                                continue;
+                            }
+                            None => break,
+                        }
+                    } else {
+                        struct_debug_fail_detail(
+                            618,
+                            &format!("cur={cur} blk={block_ex_edges:?} act={active_ex_edges:?}"),
+                        );
                         return None;
                     }
-                }
-                let new_edges = &block_ex_edges[..block_ex_edges.len() - active_ex_edges.len()];
-                let (body, next_block) = self.structure_try_catch(
-                    cur,
-                    block_ex_edges,
-                    new_edges,
-                    stop_at,
-                    loop_stack,
-                    active_ex_edges,
-                    depth + 1,
-                )?;
-                out.extend(body);
-                match next_block {
-                    Some(n) => {
-                        if stop_at == Some(n) {
-                            break;
+                } else {
+                    let new_edges = &block_ex_edges[..block_ex_edges.len() - active_ex_edges.len()];
+                    let (body, next_block) = self.structure_try_catch(
+                        cur,
+                        block_ex_edges,
+                        new_edges,
+                        stop_at,
+                        loop_stack,
+                        active_ex_edges,
+                        depth + 1,
+                    )?;
+                    out.extend(body);
+                    match next_block {
+                        Some(n) => {
+                            if stop_at == Some(n) {
+                                break;
+                            }
+                            if let Some(jmps) = self.region_jump(n, loop_stack, true) {
+                                out.extend(jmps);
+                                break;
+                            }
+                            cur = n;
+                            continue;
                         }
-                        if let Some(jmps) = self.region_jump(n, loop_stack, true) {
-                            out.extend(jmps);
-                            break;
-                        }
-                        cur = n;
-                        continue;
+                        None => break,
                     }
-                    None => break,
                 }
             }
 
@@ -765,20 +905,53 @@ impl<'a> StructCtx<'a> {
                 // exits that directly target an enclosing outer loop (`break $Ln` / `continue $Ln`,
                 // including an enclosing `for` loop's single straight-line latch block).
                 let mut non_terminal_exits: BTreeSet<u32> = BTreeSet::new();
+                let mut record_exit = |s: u32| {
+                    if !loop_set.contains(&s)
+                        && !self.terminal_only.contains(&s)
+                        // A closed self-loop never continues after the enclosing loop.
+                        && !self.block_map.get(&s).is_some_and(|b| {
+                            b.exception_edges.is_empty()
+                                && matches!(b.terminator, IrTerminator::Goto(t) if t == s)
+                        })
+                        && !self.is_enclosing_jump_target(s, loop_stack)
+                    {
+                        non_terminal_exits.insert(s);
+                    }
+                };
                 for &n in loop_set {
                     if let Some(s_list) = self.norm_succs.get(&n) {
                         for &s in s_list {
-                            if !loop_set.contains(&s)
-                                && !self.terminal_only.contains(&s)
-                                // A closed self-loop never continues after the enclosing loop.
-                                && !self.block_map.get(&s).is_some_and(|b| {
-                                    b.exception_edges.is_empty()
-                                        && matches!(b.terminator, IrTerminator::Goto(t) if t == s)
-                                })
-                                && !self.is_enclosing_jump_target(s, loop_stack)
-                            {
-                                non_terminal_exits.insert(s);
+                            record_exit(s);
+                        }
+                    }
+                    // Also include exits via exception handlers of `try` blocks nested inside
+                    // this loop (e.g. `while (...) { try { ... } catch (E) { break; } }`). Use
+                    // the handler's normal successors when `is_handler_entry` so `CaughtException`
+                    // stays inside the `catch` block if multi-exit dispatch is needed.
+                    let n_edges = self.ex_edges(n);
+                    let inner_edges: &[BlockExceptionEdge] =
+                        if is_edge_suffix(active_ex_edges, n_edges) {
+                            &n_edges[..n_edges.len() - active_ex_edges.len()]
+                        } else if let Some(inner) =
+                            covered_inner_edges(n_edges, active_ex_edges, self.hierarchy)
+                        {
+                            inner
+                        } else {
+                            &[]
+                        };
+                    for e in inner_edges {
+                        let h = e.handler_block;
+                        if loop_set.contains(&h) || self.terminal_only.contains(&h) {
+                            continue;
+                        }
+                        if self.block_map.get(&h).is_some_and(|b| b.is_handler_entry) {
+                            if let Some(h_succs) = self.norm_succs.get(&h) {
+                                for &s in h_succs {
+                                    record_exit(s);
+                                }
                             }
+                        } else {
+                            record_exit(h);
                         }
                     }
                 }
@@ -798,17 +971,49 @@ impl<'a> StructCtx<'a> {
                     Some(latch)
                 } else if non_terminal_exits.len() <= 1 {
                     non_terminal_exits.into_iter().next()
+                } else if let Some(resolved) = self.resolve_single_loop_exit(
+                    cur,
+                    loop_set,
+                    &non_terminal_exits,
+                    active_ex_edges,
+                    loop_stack,
+                ) {
+                    resolved
                 } else {
-                    // Handle pre-`break` tail blocks (e.g. `found = true; break;` or
-                    // `found = true; break $L0;`) converging to a single post-loop target `M`
-                    // (or to enclosing loop targets / terminals).
-                    self.resolve_single_loop_exit(
+                    // Multi-exit loop whose exits have distinct continuations (e.g. a loop with
+                    // a `break` that skips post-loop cleanup or runs a different branch before
+                    // converging at `join`): dispatch exits via a labeled loop + exit selector.
+                    let join = self.find_multi_exit_join(
                         cur,
                         loop_set,
                         &non_terminal_exits,
-                        active_ex_edges,
+                        stop_at,
                         loop_stack,
-                    )?
+                        active_ex_edges,
+                    );
+                    let (stmts, next_block) = self.structure_loop_exits(
+                        cur,
+                        non_terminal_exits,
+                        join,
+                        loop_stack,
+                        active_ex_edges,
+                        depth,
+                    )?;
+                    out.extend(stmts);
+                    match next_block {
+                        Some(n) => {
+                            if stop_at == Some(n) {
+                                break;
+                            }
+                            if let Some(jmps) = self.region_jump(n, loop_stack, true) {
+                                out.extend(jmps);
+                                break;
+                            }
+                            cur = n;
+                            continue;
+                        }
+                        None => break,
+                    }
                 };
                 // If the single exit block `e` sits inside a deeper nested `try`/`synchronized`
                 // region than the loop itself (e.g. `monitorExit(lock); goto after_loop;` on a
@@ -940,6 +1145,9 @@ impl<'a> StructCtx<'a> {
                 }
                 IrTerminator::Unreachable => break,
                 IrTerminator::Goto(t) => {
+                    if stop_at == Some(*t) {
+                        break;
+                    }
                     if let Some(jmps) = self.region_jump(*t, loop_stack, true) {
                         out.extend(jmps);
                         break;
@@ -959,6 +1167,108 @@ impl<'a> StructCtx<'a> {
                         loop_stack,
                         active_ex_edges,
                     );
+                    // Detect multi-early-exit regions (e.g. inlined `return;` stages jumping to a
+                    // shared merge `m` while normal flow continues through a closer shared block
+                    // `inner_merge`). Wrapping `cur..m` in a labeled block `$L: { ... break $L; }`
+                    // avoids exponential 2^N tail duplication!
+                    if let Some(m) = merge
+                        && m != *true_target
+                        && m != *false_target
+                        && !self.is_jump_target(m, loop_stack)
+                        && self.ex_edges(m) == active_ex_edges
+                        && let Some(inner_merge) = self.find_earlier_merge_with_break(
+                            cur,
+                            *true_target,
+                            *false_target,
+                            m,
+                            loop_stack,
+                            active_ex_edges,
+                        )
+                    {
+                        let label = self.alloc_label();
+                        self.break_targets
+                            .borrow_mut()
+                            .push(BreakScope { target: m, label });
+                        let res = (|| -> Option<Vec<StructuredStmt>> {
+                            let mut block_stmts = Vec::new();
+                            let mut then_vis = HashSet::new();
+                            let then_body = if *true_target == inner_merge {
+                                Vec::new()
+                            } else if let Some(jmps) =
+                                self.region_jump(*true_target, loop_stack, true)
+                            {
+                                jmps
+                            } else {
+                                self.structure_region(
+                                    *true_target,
+                                    Some(inner_merge),
+                                    loop_stack,
+                                    active_ex_edges,
+                                    &mut then_vis,
+                                    depth + 1,
+                                )?
+                            };
+                            let mut else_vis = HashSet::new();
+                            let else_body = if *false_target == inner_merge {
+                                Vec::new()
+                            } else if let Some(jmps) =
+                                self.region_jump(*false_target, loop_stack, true)
+                            {
+                                jmps
+                            } else {
+                                self.structure_region(
+                                    *false_target,
+                                    Some(inner_merge),
+                                    loop_stack,
+                                    active_ex_edges,
+                                    &mut else_vis,
+                                    depth + 1,
+                                )?
+                            };
+                            if then_body.is_empty() && !else_body.is_empty() {
+                                block_stmts.push(StructuredStmt::If {
+                                    cond: cond.clone().invert(),
+                                    then_body: else_body,
+                                    else_body: Vec::new(),
+                                });
+                            } else {
+                                block_stmts.push(StructuredStmt::If {
+                                    cond: cond.clone(),
+                                    then_body,
+                                    else_body,
+                                });
+                            }
+                            let rest = self.structure_region(
+                                inner_merge,
+                                Some(m),
+                                loop_stack,
+                                active_ex_edges,
+                                &mut HashSet::new(),
+                                depth + 1,
+                            )?;
+                            block_stmts.extend(rest);
+                            Some(block_stmts)
+                        })();
+                        self.break_targets.borrow_mut().pop();
+                        let block_stmts = res?;
+                        if self.used_labels.borrow().contains(&label) {
+                            out.push(StructuredStmt::Labeled {
+                                label,
+                                body: Box::new(StructuredStmt::Block(block_stmts)),
+                            });
+                        } else {
+                            out.extend(block_stmts);
+                        }
+                        if stop_at == Some(m) {
+                            break;
+                        }
+                        if let Some(jmps) = self.region_jump(m, loop_stack, true) {
+                            out.extend(jmps);
+                            break;
+                        }
+                        cur = m;
+                        continue;
+                    }
                     // Don't let `merge` escape past `stop_at` if we're in an inner region
                     let effective_stop = merge.or(stop_at);
 
@@ -1209,9 +1519,6 @@ impl<'a> StructCtx<'a> {
                 if e == cand {
                     return true;
                 }
-                if !dominates(self.doms, header, e) {
-                    return false;
-                }
                 match self.pre_break_converges_to(
                     header,
                     e,
@@ -1230,20 +1537,74 @@ impl<'a> StructCtx<'a> {
 
         // All exits may be pre-break tails that jump to enclosing loops or terminals (no local exit).
         if exits.iter().all(|&e| {
-            dominates(self.doms, header, e)
-                && self.pre_break_converges_to(
-                    header,
-                    e,
-                    None,
-                    loop_set,
-                    active_ex_edges,
-                    loop_stack,
-                ) != PreBreakOutcome::Invalid
+            self.pre_break_converges_to(header, e, None, loop_set, active_ex_edges, loop_stack)
+                != PreBreakOutcome::Invalid
         }) {
             return Some(None);
         }
 
         None
+    }
+
+    /// Finds a post-loop join block where all non-terminal exits of a multi-exit loop converge
+    /// (falling back to `stop_at` if exits diverge into returns/throws).
+    fn find_multi_exit_join(
+        &self,
+        header: u32,
+        loop_set: &BTreeSet<u32>,
+        exits: &BTreeSet<u32>,
+        stop_at: Option<u32>,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+    ) -> Option<u32> {
+        if let Some(Some(pd)) = self.norm_post_doms.get(&header)
+            && !loop_set.contains(pd)
+            && !self.is_enclosing_jump_target(*pd, loop_stack)
+            && self.ex_edges(*pd) == active_ex_edges
+        {
+            return Some(*pd);
+        }
+        // BFS from each exit (stopping at `stop_at`, `loop_set`, and enclosing jump targets)
+        // and intersect reachable sets to find the earliest common merge block.
+        let mut common: Option<HashSet<u32>> = None;
+        let mut first_order: Vec<u32> = Vec::new();
+        for (ei, &ex) in exits.iter().enumerate() {
+            let mut reach = HashSet::new();
+            let mut q = VecDeque::new();
+            reach.insert(ex);
+            q.push_back(ex);
+            while let Some(u) = q.pop_front() {
+                if ei == 0 {
+                    first_order.push(u);
+                }
+                if stop_at == Some(u) || self.is_enclosing_jump_target(u, loop_stack) {
+                    continue;
+                }
+                if let Some(succs) = self.norm_succs.get(&u) {
+                    for &s in succs {
+                        if !loop_set.contains(&s) && reach.insert(s) {
+                            q.push_back(s);
+                        }
+                    }
+                }
+            }
+            common = Some(match common {
+                None => reach,
+                Some(prev) => prev.intersection(&reach).copied().collect(),
+            });
+        }
+        if let Some(cset) = common {
+            for b in first_order {
+                if cset.contains(&b)
+                    && !exits.contains(&b)
+                    && !self.is_enclosing_jump_target(b, loop_stack)
+                    && self.ex_edges(b) == active_ex_edges
+                {
+                    return Some(b);
+                }
+            }
+        }
+        stop_at
     }
 
     fn pre_break_converges_to(
@@ -1269,10 +1630,13 @@ impl<'a> StructCtx<'a> {
             if self.terminal_only.contains(&u) || self.is_enclosing_jump_target(u, loop_stack) {
                 continue;
             }
-            if loop_set.contains(&u) || !dominates(self.doms, header, u) {
+            if loop_set.contains(&u) {
                 return PreBreakOutcome::Invalid;
             }
             if self.loop_bodies.contains_key(&u) {
+                if !dominates(self.doms, header, u) {
+                    return PreBreakOutcome::Invalid;
+                }
                 saw_inner_loop = true;
             }
             if !visited.insert(u) {
@@ -1338,9 +1702,15 @@ impl<'a> StructCtx<'a> {
         outer_active_edges: &[BlockExceptionEdge],
         depth: usize,
     ) -> Option<(Vec<StructuredStmt>, Option<u32>)> {
-        if depth > 200 {
+        if depth > 512 {
             {
-                struct_debug_fail(1156);
+                struct_debug_fail_detail(
+                    1156,
+                    &format!(
+                        "try_entry={try_entry} outer_stop={outer_stop:?} active={}",
+                        outer_active_edges.len()
+                    ),
+                );
                 return None;
             }
         }
@@ -1360,7 +1730,9 @@ impl<'a> StructCtx<'a> {
             };
             for s in b.terminator.successors() {
                 if self.block_map.contains_key(&s)
-                    && is_edge_suffix(full_try_edges, self.ex_edges(s))
+                    && (is_edge_suffix(full_try_edges, self.ex_edges(s))
+                        || covered_inner_edges(self.ex_edges(s), full_try_edges, self.hierarchy)
+                            .is_some())
                     && outer_stop != Some(s)
                 {
                     queue.push_back(s);
@@ -1438,6 +1810,64 @@ impl<'a> StructCtx<'a> {
             .copied()
             .or_else(|| (try_exits.len() == 1).then(|| *try_exits.iter().next().unwrap()));
 
+        // If a catch handler skips past `try_normal_exit` (e.g. an inlined early return inside a
+        // `catch` block jumping to a later post-try join or `outer_stop`), wrap `try/catch` plus
+        // the post-try normal path up to `join` in a labeled block `$L: { ... break $L; }`.
+        if let Some(te) = try_normal_exit
+            && !new_edges.iter().all(|e| {
+                self.all_paths_reach_or_exit(
+                    e.handler_block,
+                    te,
+                    outer_stop,
+                    loop_stack,
+                    outer_active_edges,
+                )
+            })
+            && let Some(join) = self.find_try_catch_join(
+                try_entry,
+                &try_blocks,
+                te,
+                new_edges,
+                outer_stop,
+                loop_stack,
+                outer_active_edges,
+            )
+            && join != te
+            && !self.is_jump_target(join, loop_stack)
+        {
+            let label = self.alloc_label();
+            self.break_targets.borrow_mut().push(BreakScope {
+                target: join,
+                label,
+            });
+            let res = (|| -> Option<Vec<StructuredStmt>> {
+                let tc = try_catch(Some(te), Some(te))?;
+                let after = self.structure_region(
+                    te,
+                    Some(join),
+                    loop_stack,
+                    outer_active_edges,
+                    &mut HashSet::new(),
+                    depth + 1,
+                )?;
+                let mut block_stmts = Vec::with_capacity(1 + after.len());
+                block_stmts.push(tc);
+                block_stmts.extend(after);
+                Some(block_stmts)
+            })();
+            self.break_targets.borrow_mut().pop();
+            let block_stmts = res?;
+            let stmts = if self.used_labels.borrow().contains(&label) {
+                vec![StructuredStmt::Labeled {
+                    label,
+                    body: Box::new(StructuredStmt::Block(block_stmts)),
+                }]
+            } else {
+                block_stmts
+            };
+            return Some((stmts, Some(join)));
+        }
+
         // Determine merge point after both try and all catch handlers:
         // Use the full-CFG post-dominator of `try_entry` (which accounts for both normal and catch
         // paths), or fall back to `try_normal_exit` / `outer_stop`.
@@ -1452,12 +1882,183 @@ impl<'a> StructCtx<'a> {
         let body = try_catch(try_normal_exit.or(outer_stop), post_try.or(outer_stop))?;
         Some((vec![body], post_try))
     }
+
+    /// Checks whether treating `outer_merge` as a labeled `break $L` target exposes a strictly
+    /// closer, non-trivial shared merge block between `true_target` and `false_target`.
+    fn find_earlier_merge_with_break(
+        &self,
+        cur: u32,
+        true_target: u32,
+        false_target: u32,
+        outer_merge: u32,
+        loop_stack: &[LoopFrame],
+        active_ex_edges: &[BlockExceptionEdge],
+    ) -> Option<u32> {
+        self.break_targets.borrow_mut().push(BreakScope {
+            target: outer_merge,
+            label: u32::MAX,
+        });
+        let inner = self.find_branch_merge(
+            cur,
+            true_target,
+            false_target,
+            Some(outer_merge),
+            loop_stack,
+            active_ex_edges,
+        );
+        self.break_targets.borrow_mut().pop();
+        let mi = inner?;
+        if mi == outer_merge {
+            return None;
+        }
+        // Skip trivial 1-block `Goto(outer_merge)` tails where plain `if/else` is cleaner.
+        if let Some(b) = self.block_map.get(&mi)
+            && matches!(b.terminator, IrTerminator::Goto(t) if t == outer_merge)
+            && self.ex_edges(mi) == active_ex_edges
+        {
+            return None;
+        }
+        Some(mi)
+    }
+
+    /// Finds the tightest sound join block reached by both `try_normal_exit` and all catch
+    /// handlers when at least one catch skips past `try_normal_exit`.
+    #[allow(clippy::too_many_arguments)]
+    fn find_try_catch_join(
+        &self,
+        try_entry: u32,
+        try_blocks: &HashSet<u32>,
+        te: u32,
+        new_edges: &[BlockExceptionEdge],
+        outer_stop: Option<u32>,
+        loop_stack: &[LoopFrame],
+        outer_active_edges: &[BlockExceptionEdge],
+    ) -> Option<u32> {
+        let reach_te = self.bfs_branch_reach(te, outer_stop, None, loop_stack, outer_active_edges);
+        let mut common: HashMap<u32, usize> = reach_te;
+        for e in new_edges {
+            if self.all_paths_reach_or_exit(
+                e.handler_block,
+                te,
+                outer_stop,
+                loop_stack,
+                outer_active_edges,
+            ) {
+                continue;
+            }
+            let reach_h = self.bfs_branch_reach(
+                e.handler_block,
+                outer_stop,
+                None,
+                loop_stack,
+                outer_active_edges,
+            );
+            common.retain(|b, d| {
+                if let Some(&dh) = reach_h.get(b) {
+                    *d += dh;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        let mut cands: Vec<(usize, u32)> = common
+            .into_iter()
+            .filter(|&(b, _)| {
+                b != te
+                    && !try_blocks.contains(&b)
+                    && self.ex_edges(b) == outer_active_edges
+                    && !self.is_jump_target(b, loop_stack)
+                    && !self.terminal_only.contains(&b)
+            })
+            .map(|(b, d)| (d, b))
+            .collect();
+        cands.sort_unstable();
+        for (_, cand) in cands {
+            if self.all_paths_reach_or_exit(te, cand, outer_stop, loop_stack, outer_active_edges)
+                && new_edges.iter().all(|e| {
+                    self.all_paths_reach_or_exit(
+                        e.handler_block,
+                        cand,
+                        outer_stop,
+                        loop_stack,
+                        outer_active_edges,
+                    )
+                })
+            {
+                return Some(cand);
+            }
+        }
+        if let Some(pd) = self.full_post_doms.get(&try_entry).copied().flatten()
+            && pd != te
+            && !try_blocks.contains(&pd)
+            && self.ex_edges(pd) == outer_active_edges
+        {
+            return Some(pd);
+        }
+        outer_stop
+    }
 }
 
 /// Returns true if `outer` is a suffix of `inner` (i.e. `inner` has all of `outer`'s handlers
 /// plus zero or more inner handlers at the front).
 fn is_edge_suffix(outer: &[BlockExceptionEdge], inner: &[BlockExceptionEdge]) -> bool {
     inner.len() >= outer.len() && &inner[inner.len() - outer.len()..] == outer
+}
+
+/// Exception-hierarchy coverage check for CFG exception-table normalization.
+fn cfg_catch_covers(
+    outer: Option<&str>,
+    inner: Option<&str>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> bool {
+    if catch_type_covers_opt(outer, inner, hierarchy) {
+        return true;
+    }
+    match (outer, inner) {
+        (Some("java/lang/Exception"), Some(i)) => {
+            (i.starts_with("java/") || i.starts_with("javax/")) && i.ends_with("Exception")
+        }
+        _ => false,
+    }
+}
+
+/// If `block_ex_edges` can legally nest inside `active_ex_edges` even though `active_ex_edges` is
+/// not a literal suffix (because `block_ex_edges` catches all unmatched outer exception types),
+/// returns the inner `new_edges` prefix to wrap with `try/catch` (stripping any shared suffix
+/// already handled by `active_ex_edges`).
+fn covered_inner_edges<'a>(
+    block_ex_edges: &'a [BlockExceptionEdge],
+    active_ex_edges: &[BlockExceptionEdge],
+    hierarchy: Option<&ClassHierarchy>,
+) -> Option<&'a [BlockExceptionEdge]> {
+    if block_ex_edges.is_empty() {
+        return None;
+    }
+    let common_suffix = block_ex_edges
+        .iter()
+        .rev()
+        .zip(active_ex_edges.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common_suffix == 0 {
+        return None;
+    }
+    let inner_new = &block_ex_edges[..block_ex_edges.len() - common_suffix];
+    if inner_new.is_empty() {
+        return None;
+    }
+    let unmatched_outer = &active_ex_edges[..active_ex_edges.len() - common_suffix];
+    let all_covered = unmatched_outer.iter().all(|oe| {
+        inner_new.iter().any(|ie| {
+            cfg_catch_covers(
+                ie.catch_type.as_deref(),
+                oe.catch_type.as_deref(),
+                hierarchy,
+            )
+        })
+    });
+    all_covered.then_some(inner_new)
 }
 
 /// Clean up structured AST for human readability:
@@ -1734,6 +2335,9 @@ fn strip_releases_in_stmt(
         | StructuredStmt::Loop { body } => {
             strip_releases_before_exits(body, lock, loops + 1, switches, labels)
         }
+        StructuredStmt::Block(body) => {
+            strip_releases_before_exits(body, lock, loops, switches, labels)
+        }
         StructuredStmt::Switch { cases, default, .. } => {
             cases
                 .iter_mut()
@@ -1839,7 +2443,8 @@ fn for_each_child_body(s: &mut StructuredStmt, f: &mut dyn FnMut(&mut Vec<Struct
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => f(body),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => f(body),
         StructuredStmt::Switch { cases, default, .. } => {
             for (_, b) in cases.iter_mut() {
                 f(b);
@@ -2028,6 +2633,18 @@ fn propagate_known_int_locals(
                 let mut body_known = known.clone();
                 propagate_known_int_locals(&mut body, &mut body_known);
                 out.push(StructuredStmt::Loop { body });
+            }
+            StructuredStmt::Block(mut body) => {
+                let mut written = HashSet::new();
+                let mut heap_mut = false;
+                collect_written_effects(&body, &mut written, &mut heap_mut);
+                let mut body_known = known.clone();
+                propagate_known_int_locals(&mut body, &mut body_known);
+                clear_local_facts(known, &written);
+                if heap_mut {
+                    clear_field_facts(known);
+                }
+                out.push(StructuredStmt::Block(body));
             }
             StructuredStmt::Labeled { label, body } => {
                 let mut inner = vec![*body];
@@ -2581,7 +3198,9 @@ fn collect_written_effects(
                 }
                 collect_written_effects(body, out, heap_mut);
             }
-            StructuredStmt::Loop { body } => collect_written_effects(body, out, heap_mut),
+            StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+                collect_written_effects(body, out, heap_mut)
+            }
             StructuredStmt::Labeled { body, .. } => {
                 collect_written_effects(std::slice::from_ref(body.as_ref()), out, heap_mut);
             }
@@ -2654,6 +3273,7 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                 polish_pass(body);
                 strip_trailing_continue_deep(body);
             }
+            StructuredStmt::Block(body) => polish_pass(body),
             StructuredStmt::Labeled { body, .. } => match body.as_mut() {
                 StructuredStmt::While { body, .. }
                 | StructuredStmt::For { body, .. }
@@ -3005,6 +3625,12 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                         demote_depth0_label_jumps(body, label, false);
                         strip_trailing_continue_deep(body);
                     }
+                    StructuredStmt::Block(body) => {
+                        while matches!(body.last(), Some(StructuredStmt::BreakLabel(l)) if *l == label)
+                        {
+                            body.pop();
+                        }
+                    }
                     _ => {}
                 }
                 if contains_label_jump(std::slice::from_ref(&inner), label) {
@@ -3012,6 +3638,8 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                         label,
                         body: Box::new(inner),
                     });
+                } else if let StructuredStmt::Block(body) = inner {
+                    out.extend(body);
                 } else {
                     out.push(inner);
                 }
@@ -3335,7 +3963,8 @@ fn if_nesting_depth(stmts: &[StructuredStmt]) -> usize {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => if_nesting_depth(body),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => if_nesting_depth(body),
             StructuredStmt::Labeled { body, .. } => {
                 if_nesting_depth(std::slice::from_ref(body.as_ref()))
             }
@@ -3384,6 +4013,7 @@ fn fold_loop_else_if_chains(stmts: &mut Vec<StructuredStmt>) {
                 fold_loop_else_if_chains(body);
                 fold_trailing_continue_ifs(body);
             }
+            StructuredStmt::Block(body) => fold_loop_else_if_chains(body),
             StructuredStmt::Labeled { body, .. } => match body.as_mut() {
                 StructuredStmt::While { body, .. }
                 | StructuredStmt::For { body, .. }
@@ -3686,7 +4316,8 @@ fn flatten_disjoint_ne_guards_in_stmts(stmts: &mut Vec<StructuredStmt>) {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => flatten_disjoint_ne_guards_in_stmts(body),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => flatten_disjoint_ne_guards_in_stmts(body),
             StructuredStmt::Labeled { body, .. } => {
                 for_each_child_body(body, &mut flatten_disjoint_ne_guards_in_stmts)
             }
@@ -3799,7 +4430,8 @@ fn normalize_else_if_ranges_in_stmts(stmts: &mut Vec<StructuredStmt>) {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => normalize_else_if_ranges_in_stmts(body),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => normalize_else_if_ranges_in_stmts(body),
             StructuredStmt::Labeled { body, .. } => {
                 for_each_child_body(body, &mut normalize_else_if_ranges_in_stmts)
             }
@@ -4079,7 +4711,8 @@ fn contains_label_jump(stmts: &[StructuredStmt], target_label: u32) -> bool {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if contains_label_jump(body, target_label) {
                     return true;
                 }
@@ -4131,7 +4764,8 @@ fn contains_continue_label(stmts: &[StructuredStmt], target_label: u32) -> bool 
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if contains_continue_label(body, target_label) {
                     return true;
                 }
@@ -4196,7 +4830,8 @@ fn all_continue_labels_preceded_by(
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if !all_continue_labels_preceded_by(body, target_label, step_stmt) {
                     return false;
                 }
@@ -4260,7 +4895,8 @@ fn strip_step_before_continue_label(
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 strip_step_before_continue_label(body, target_label, step_stmt);
             }
             StructuredStmt::Labeled { body, .. } => {
@@ -4402,7 +5038,7 @@ fn block_cannot_throw(b: &IrBlock) -> bool {
         )
     }
     let stmts_ok = b.stmts.iter().all(|s| match s {
-        IrStmt::MonitorExit(e) => atom(e),
+        IrStmt::MonitorExit(e) | IrStmt::Expr(e) => atom(e),
         IrStmt::AssignLocal { value, .. }
         | IrStmt::AssignTemp { value, .. }
         | IrStmt::AssignStackReg { value, .. } => atom(value),
@@ -4900,7 +5536,7 @@ mod tests {
             stack_regs: BTreeMap::new(),
         };
 
-        let structured = try_structure_reducible(&method, None);
+        let structured = try_structure_reducible(&method, None, None);
         assert!(
             structured.is_some(),
             "expected retry loops inside outer try to structure without dispatch fallback"
@@ -5351,12 +5987,16 @@ mod tests {
             ..mk_block(10, IrTerminator::Goto(5), vec![])
         });
         let result = structured(blocks);
-        let [StructuredStmt::Dispatch { cases, .. }] = &result[..] else {
-            panic!("expected a dispatcher for the exceptional exit: {result:?}");
-        };
-        assert_eq!(cases[4].exception_edges, [handler]);
-        assert!(cases[10].is_handler_entry);
-        assert_eq!(cases[10].terminator, IrTerminator::Goto(5));
+        assert!(
+            !matches!(&result[..], [StructuredStmt::Dispatch { .. }]),
+            "expected multi-exit loop with exceptional exit to structure cleanly: {result:?}"
+        );
+        // Both the exceptional exit (catching ArithmeticException -> goto 5) and the search-miss
+        // exit structure cleanly without falling back to a dispatcher.
+        assert!(
+            format!("{result:?}").contains("ArithmeticException"),
+            "expected ArithmeticException catch handler in structured output: {result:?}"
+        );
     }
 
     #[test]
@@ -5425,6 +6065,7 @@ mod tests {
                 ),
                 StructuredStmt::While { body, .. } => format!("while {{ {} }}", shape(body)),
                 StructuredStmt::Loop { body } => format!("loop {{ {} }}", shape(body)),
+                StructuredStmt::Block(body) => format!("{{ {} }}", shape(body)),
                 StructuredStmt::Labeled { label, body } => {
                     format!("L{label}: {}", shape(std::slice::from_ref(body)))
                 }
@@ -5499,6 +6140,349 @@ mod tests {
         assert_eq!(
             shape(&structured(blocks)),
             "for(v1;v1) { v4 for(v2;v2) { if { v4 break } } v3 } return"
+        );
+    }
+
+    #[test]
+    fn early_exit_stages_use_labeled_block_without_exponential_duplication() {
+        // Outer branch `if (v4 == 0) { <12 stages with early jump to merge>; merge: ... } after:`
+        // (mirrors `client.ac` loading stages inside an outer branch). Without a labeled block,
+        // naive merge selection duplicates the suffix 2^12 times and hits `node_budget`.
+        let stages = 12u32;
+        let outer = 100u32;
+        let alt = 101u32;
+        let after = 102u32;
+        let merge = stages * 3;
+        let cond_on = |slot: u16, k: i32| IrCondition::IntCmp {
+            op: CmpOp::Eq,
+            lhs: local(slot),
+            rhs: IrExpr::IntConst(k),
+        };
+        let mut blocks = vec![
+            mk_block(
+                outer,
+                IrTerminator::CondBranch {
+                    cond: cond_on(4, 0),
+                    true_target: 0,
+                    false_target: alt,
+                },
+                vec![],
+            ),
+            block(
+                alt,
+                vec![set(1, IrExpr::IntConst(-1))],
+                IrTerminator::Goto(after),
+            ),
+        ];
+        for i in 0..stages {
+            let entry = i * 3;
+            let body = i * 3 + 1;
+            let early = i * 3 + 2;
+            let next = (i + 1) * 3;
+            blocks.push(mk_block(
+                entry,
+                IrTerminator::CondBranch {
+                    cond: cond_on(0, i as i32),
+                    true_target: body,
+                    false_target: next,
+                },
+                vec![],
+            ));
+            blocks.push(mk_block(
+                body,
+                IrTerminator::CondBranch {
+                    cond: cond_on(3, i as i32),
+                    true_target: early,
+                    false_target: next,
+                },
+                vec![],
+            ));
+            blocks.push(block(
+                early,
+                vec![set(1, IrExpr::IntConst(i as i32))],
+                IrTerminator::Goto(merge),
+            ));
+        }
+        blocks.push(block(
+            merge,
+            vec![set(2, IrExpr::IntConst(99))],
+            IrTerminator::Goto(after),
+        ));
+        // Non-terminal `after` block (contains a loop before returning) so `outer` merges at `after`.
+        blocks.push(test_below_10(after, 5, after + 1, after + 2));
+        blocks.push(block(after + 1, vec![bump(5)], IrTerminator::Goto(after)));
+        blocks.push(mk_block(after + 2, IrTerminator::Return(None), vec![]));
+
+        let result = structured(blocks);
+        assert!(
+            !matches!(result.as_slice(), [StructuredStmt::Dispatch { .. }]),
+            "expected labeled block without dispatcher fallback: {result:?}"
+        );
+        let StructuredStmt::If { then_body, .. } = &result[0] else {
+            panic!("expected outer If: {result:?}");
+        };
+        assert!(
+            matches!(
+                then_body.first(),
+                Some(StructuredStmt::Labeled { label, body })
+                    if matches!(body.as_ref(), StructuredStmt::Block(stmts) if contains_label_jump(stmts, *label))
+            ),
+            "expected Labeled(Block) with break inside outer branch: {then_body:?}"
+        );
+    }
+
+    #[test]
+    fn try_catch_handler_skipping_normal_exit_uses_labeled_block() {
+        // Outer `if (v4 == 0) { try { v1 = v1 / v2; } catch (URISyntaxException) { v2 = 2; goto 3; } v1 = 3; 3: v2 = 9; } after: return;`
+        // (mirrors `fla.run` inner `try` whose `catch` skips past `try_normal_exit` to a later join).
+        let may_throw = set(
+            1,
+            IrExpr::BinOp {
+                op: lazarus_ir::BinOp::IDiv,
+                lhs: Box::new(local(1)),
+                rhs: Box::new(local(2)),
+                ty: IrType::Int,
+            },
+        );
+        let blocks = vec![
+            mk_block(
+                10,
+                IrTerminator::CondBranch {
+                    cond: IrCondition::IntCmp {
+                        op: CmpOp::Eq,
+                        lhs: local(4),
+                        rhs: IrExpr::IntConst(0),
+                    },
+                    true_target: 0,
+                    false_target: 11,
+                },
+                vec![],
+            ),
+            block(
+                11,
+                vec![set(1, IrExpr::IntConst(-1))],
+                IrTerminator::Goto(4),
+            ),
+            IrBlock {
+                stmts: vec![may_throw],
+                exception_edges: vec![BlockExceptionEdge {
+                    catch_type: Some("java/net/URISyntaxException".into()),
+                    handler_block: 2,
+                }],
+                ..mk_block(0, IrTerminator::Goto(1), vec![])
+            },
+            block(1, vec![set(1, IrExpr::IntConst(3))], IrTerminator::Goto(3)),
+            IrBlock {
+                stmts: vec![set(2, IrExpr::IntConst(2))],
+                is_handler_entry: true,
+                handler_catch_type: Some("java/net/URISyntaxException".into()),
+                ..mk_block(2, IrTerminator::Goto(3), vec![])
+            },
+            block(3, vec![set(2, IrExpr::IntConst(9))], IrTerminator::Goto(4)),
+            // Non-terminal `4` block so the outer `if` merges at `4` (`outer_stop = Some(4)`).
+            test_below_10(4, 5, 5, 6),
+            block(5, vec![bump(5)], IrTerminator::Goto(4)),
+            mk_block(6, IrTerminator::Return(None), vec![]),
+        ];
+        let result = structured(blocks);
+        assert!(
+            !matches!(result.as_slice(), [StructuredStmt::Dispatch { .. }]),
+            "expected labeled block around try/catch: {result:?}"
+        );
+        let StructuredStmt::If { then_body, .. } = &result[0] else {
+            panic!("expected outer If: {result:?}");
+        };
+        assert!(
+            matches!(
+                then_body.first(),
+                Some(StructuredStmt::Labeled { label, body })
+                    if matches!(body.as_ref(), StructuredStmt::Block(stmts) if stmts.len() == 2 && contains_label_jump(stmts, *label))
+            ),
+            "expected Labeled(Block([TryCatch, work])) with break: {then_body:?}"
+        );
+    }
+
+    #[test]
+    fn covered_inner_try_with_hierarchy_nests_cleanly() {
+        // Outermost try catches (ThreadDeath -> 5, Throwable -> 6).
+        // Middle try catches (MyIOEx -> 4, ThreadDeath -> 5, Throwable -> 6).
+        // Inner try catches (Exception -> 2, ThreadDeath -> 5, Throwable -> 6), where MyIOEx
+        // extends java/io/IOException (covered by Exception via ClassHierarchy).
+        let mut hierarchy = ClassHierarchy::default();
+        hierarchy.insert_superclass("MyIOEx", "java/io/IOException");
+        let may_throw = |slot: u16| {
+            set(
+                slot,
+                IrExpr::BinOp {
+                    op: lazarus_ir::BinOp::IDiv,
+                    lhs: Box::new(local(slot)),
+                    rhs: Box::new(local(3)),
+                    ty: IrType::Int,
+                },
+            )
+        };
+        let td = BlockExceptionEdge {
+            catch_type: Some("java/lang/ThreadDeath".into()),
+            handler_block: 5,
+        };
+        let thr = BlockExceptionEdge {
+            catch_type: Some("java/lang/Throwable".into()),
+            handler_block: 6,
+        };
+        let base = vec![td.clone(), thr.clone()];
+        let outer = vec![
+            BlockExceptionEdge {
+                catch_type: Some("MyIOEx".into()),
+                handler_block: 4,
+            },
+            td.clone(),
+            thr.clone(),
+        ];
+        let inner = vec![
+            BlockExceptionEdge {
+                catch_type: Some("java/lang/Exception".into()),
+                handler_block: 2,
+            },
+            td.clone(),
+            thr.clone(),
+        ];
+        let method = IrMethod {
+            class_name: "Test".into(),
+            method_name: "run".into(),
+            descriptor: "()V".into(),
+            is_static: true,
+            params: vec![],
+            return_type: lazarus_classfile::ReturnType::Void,
+            blocks: vec![
+                IrBlock {
+                    stmts: vec![may_throw(0)],
+                    exception_edges: base.clone(),
+                    ..mk_block(9, IrTerminator::Goto(0), vec![])
+                },
+                IrBlock {
+                    stmts: vec![may_throw(1)],
+                    exception_edges: outer.clone(),
+                    ..mk_block(0, IrTerminator::Goto(1), vec![])
+                },
+                IrBlock {
+                    stmts: vec![may_throw(1)],
+                    exception_edges: inner,
+                    ..mk_block(1, IrTerminator::Goto(3), vec![])
+                },
+                IrBlock {
+                    stmts: vec![set(2, IrExpr::IntConst(2))],
+                    exception_edges: outer.clone(),
+                    is_handler_entry: true,
+                    handler_catch_type: Some("java/lang/Exception".into()),
+                    ..mk_block(2, IrTerminator::Goto(3), vec![])
+                },
+                IrBlock {
+                    exception_edges: outer,
+                    ..mk_block(3, IrTerminator::Return(None), vec![])
+                },
+                IrBlock {
+                    exception_edges: base,
+                    is_handler_entry: true,
+                    handler_catch_type: Some("MyIOEx".into()),
+                    ..mk_block(4, IrTerminator::Return(None), vec![])
+                },
+                IrBlock {
+                    is_handler_entry: true,
+                    handler_catch_type: Some("java/lang/ThreadDeath".into()),
+                    ..mk_block(5, IrTerminator::Return(None), vec![])
+                },
+                IrBlock {
+                    is_handler_entry: true,
+                    handler_catch_type: Some("java/lang/Throwable".into()),
+                    ..mk_block(6, IrTerminator::Return(None), vec![])
+                },
+            ],
+            locals: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+            stack_regs: BTreeMap::new(),
+        };
+        let result = structure_method_with_options(&method, None, Some(&hierarchy));
+        assert!(
+            !matches!(result.as_slice(), [StructuredStmt::Dispatch { .. }]),
+            "expected nested TryCatch without dispatcher: {result:?}"
+        );
+        assert!(
+            matches!(result.first(), Some(StructuredStmt::TryCatch { .. })),
+            "expected TryCatch: {result:?}"
+        );
+    }
+
+    #[test]
+    fn norm_ex_edges_does_not_leak_handler_edges_past_uncovered_outer_catch() {
+        // Outer `try` catches `IOException -> 3` (whose handler `3` itself catches `Exception -> 4`).
+        // Inner `try` catches `Exception -> 2` (whose handler `2` sits inside `IOException -> 3`).
+        // Normalization should make inner `1` `[Exception -> 2, IOException -> 3]` so it nests
+        // inside `[IOException -> 3]`, without leaking `Exception -> 4` from handler `3`.
+        let may_throw = |slot: u16| {
+            set(
+                slot,
+                IrExpr::BinOp {
+                    op: lazarus_ir::BinOp::IDiv,
+                    lhs: Box::new(local(slot)),
+                    rhs: Box::new(local(3)),
+                    ty: IrType::Int,
+                },
+            )
+        };
+        let io_edge = BlockExceptionEdge {
+            catch_type: Some("java/io/IOException".into()),
+            handler_block: 3,
+        };
+        let ex2_edge = BlockExceptionEdge {
+            catch_type: Some("java/lang/Exception".into()),
+            handler_block: 2,
+        };
+        let ex4_edge = BlockExceptionEdge {
+            catch_type: Some("java/lang/Exception".into()),
+            handler_block: 4,
+        };
+        let blocks = vec![
+            IrBlock {
+                stmts: vec![may_throw(0)],
+                exception_edges: vec![io_edge.clone()],
+                ..mk_block(0, IrTerminator::Goto(1), vec![])
+            },
+            IrBlock {
+                stmts: vec![may_throw(1)],
+                exception_edges: vec![ex2_edge],
+                ..mk_block(1, IrTerminator::Goto(5), vec![])
+            },
+            IrBlock {
+                stmts: vec![set(2, IrExpr::IntConst(2))],
+                exception_edges: vec![io_edge.clone()],
+                is_handler_entry: true,
+                handler_catch_type: Some("java/lang/Exception".into()),
+                ..mk_block(2, IrTerminator::Goto(5), vec![])
+            },
+            IrBlock {
+                stmts: vec![may_throw(2)],
+                exception_edges: vec![ex4_edge],
+                is_handler_entry: true,
+                handler_catch_type: Some("java/io/IOException".into()),
+                ..mk_block(3, IrTerminator::Goto(5), vec![])
+            },
+            IrBlock {
+                stmts: vec![set(2, IrExpr::IntConst(4))],
+                is_handler_entry: true,
+                handler_catch_type: Some("java/lang/Exception".into()),
+                ..mk_block(4, IrTerminator::Goto(5), vec![])
+            },
+            mk_block(5, IrTerminator::Return(None), vec![]),
+        ];
+        let result = structured(blocks);
+        assert!(
+            !matches!(result.as_slice(), [StructuredStmt::Dispatch { .. }]),
+            "expected nested TryCatch without dispatcher: {result:?}"
+        );
+        assert!(
+            matches!(result.first(), Some(StructuredStmt::TryCatch { .. })),
+            "expected TryCatch: {result:?}"
         );
     }
 }

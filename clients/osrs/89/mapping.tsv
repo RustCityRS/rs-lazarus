@@ -1962,6 +1962,7 @@ method	ca	cf	(III)V			method_2670
 method	ca	h	(I)Z			method_607	
 method	ca	h	(Lc;II)V			method_2672	
 method	ca	i	(Lfj;Lfj;Ljava/lang/String;Ljava/lang/String;I)Lhf;			method_2669	
+maybe_async	ca	h	(Lc;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	cb					class_57	
 field	cb	am	I			field_791	
 field	cb	c	I			field_799	
@@ -7133,6 +7134,7 @@ method	i	q	()Ldt;			method_2277
 method	i	t	(IIII)V			method_2251	
 method	i	w	(I)V			method_2254	
 method	i	x	()Ldt;			method_2268	
+maybe_async	i	c	(Lc;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	j					class_214	
 field	j	an	[Lcp;			field_2972	
 field	j	bs	I			field_2980	

@@ -1164,6 +1164,7 @@ method	client	e	(I)V			method_80
 method	client	g	(I)V			method_942	
 method	client	h	(I)V			method_949	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Loe;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_45	
 field	cm	A	Lqe;			field_797	
 field	cm	B	J			field_798	
@@ -1217,6 +1218,7 @@ method	cm	d	(I)V			method_94
 method	cm	e	(B)V			method_93	
 method	cm	e	(I)V			method_957	
 method	cm	f	(I)Z			method_95	
+sync	cm	d	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	cn					class_46	
 field	cn	m	I			field_805	
 field	cn	n	Lwm;			field_806	
@@ -1905,6 +1907,7 @@ method	ei	a	(I[F)[F			method_1048
 method	ei	a	(Lan;IB)V			method_1047	
 method	ei	a	(Z)V			method_1049	
 method	ei	a	([Lwm;B)Lwm;			method_1050	
+maybe_async	ei	a	(Lan;IB)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	ej					class_72	
 field	ej	zb	[[B			field_1276	
 method	ej	a	(IIIIIIIZ)V			method_546	
@@ -2428,6 +2431,7 @@ method	gb	a	(IIILhi;)V			method_1149
 method	gb	a	(IILhi;)V			method_193	
 method	gb	a	(IIZIILuf;ZIIII)V			method_1147	
 method	gb	a	(Ljava/lang/Throwable;BLjava/lang/String;)V			method_1144	
+maybe_async	gb	a	(IIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	gd					class_95	
 field	gd	a	I			field_1624	
 field	gd	b	I			field_1625	
@@ -3004,6 +3008,7 @@ method	hi	o	(I)I			method_257
 method	hi	p	(I)I			method_260	
 method	hi	q	(I)I			method_261	
 method	hi	r	(I)B			method_263	
+maybe_async	hi	a	(IIIZIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	hj					class_116	
 method	hj	a	()V			method_406	
 method	hj	a	(I)V			method_407	
@@ -3397,6 +3402,7 @@ method	ja	a	(IB)V			method_1343
 method	ja	a	(Lan;B)V			method_1342	
 method	ja	a	(Z)V			method_1340	
 method	ja	a	(ZIII)V			method_1341	
+maybe_async	ja	a	(Lan;B)V				CS2 hook entry: most scripts return directly without suspending
 class	jb					class_136	
 field	jb	a	Lwm;			field_2229	
 field	jb	b	I			field_2230	
@@ -8641,10 +8647,12 @@ method	wm	j	(I)[B			method_732
 method	wm	k	(I)Lwm;			method_736	
 method	wm	l	(I)Lwm;			method_738	
 method	wm	m	(I)Lwm;			method_739	
+maybe_async	wm	a	(IIIIIIIII[Loe;)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
+maybe_async	wm	a	(Z)V				Top-level interface draw entry: returns immediately when no widget suspends
 applet						advertsuppressed	
 applet						affid	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						haveie6	
 applet						js	
 applet						lang	

@@ -2307,6 +2307,7 @@ method	ci	n	(Ljava/awt/Graphics;II)V			method_802
 method	ci	o	(Ljava/awt/Graphics;IIIII)V			method_803	
 method	ci	q	(IILjava/awt/Component;)V			method_805	
 method	ci	t	(Ljava/awt/Graphics;II)V			method_801	
+maybe_async	ci	j	(Lj;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cj					class_65	
 field	cj	a	I			field_879	
 field	cj	ad	[I			field_897	

@@ -900,6 +900,7 @@ method	av	o	()V			method_254
 method	av	s	(IIII)V			method_251	
 method	av	v	(III)V			method_253	
 method	av	w	()Z			method_2345	
+maybe_async	av	j	(Lj;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	aw					class_24	
 field	aw	bc	I			field_473	
 field	aw	bf	I			field_476	
@@ -5648,6 +5649,7 @@ method	fs	p	(II)V			method_3667
 method	fs	r	(Lfm;IIIBZ)V			method_3664	
 method	fs	u	(Lfm;IIIBZ)V			method_3657	
 method	fs	x	(Z)V			method_3658	
+maybe_async	fs	h	(Lj;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ft					class_157	
 field	ft	bc	I			field_2347	
 field	ft	bp	I			field_2349	

@@ -1259,6 +1259,7 @@ method	gd	a	(Lcc;I)V			method_681
 method	gd	a	(Lsf;IILsf;Z)Lpd;			method_680	
 method	gd	b	(I)V			method_129	
 method	gd	c	(B)V			method_682	
+maybe_async	gd	a	(Lcc;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	ge					class_48	
 field	ge	a	I			field_863	
 field	ge	b	I			field_864	
@@ -5128,7 +5129,7 @@ method	wf	a	(IIZIIII[Lhe;II)V			method_1231
 method	wf	a	(Ljava/lang/Throwable;B)Ljava/lang/String;			method_1234	
 method	wf	a	([BII)I			method_1232	
 method	wf	b	(I)V			method_1233	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

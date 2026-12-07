@@ -774,6 +774,7 @@ method	an	u	(Ler;IIB)Z			method_2278
 method	an	v	(II)V			method_269	
 method	an	w	(Ldv;II)V			method_265	
 method	an	z	(Ldv;II)V			method_273	
+maybe_async	an	p	(Lp;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ao					class_16	
 field	ao	ai	Let;			field_292	
 field	ao	be	I			field_286	

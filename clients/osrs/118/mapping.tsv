@@ -370,6 +370,7 @@ method	ag	b	(I)Z			method_648
 method	ag	c	(II)I			method_2527	
 method	ag	e	(B)V			method_2526	
 method	ag	l	(Le;II)V			method_2528	
+maybe_async	ag	l	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ah					class_9	
 field	ah	ao	I			field_192	
 field	ah	b	I			field_189	
@@ -5151,6 +5152,7 @@ method	es	u	(I)V			method_3637
 method	es	v	(Ljava/awt/event/MouseEvent;)V			method_1582	
 method	es	y	(Ljava/awt/event/MouseEvent;)V			method_1580	
 method	es	z	(Ljava/awt/event/MouseEvent;)V			method_1589	
+maybe_async	es	e	(Le;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	et					class_130	
 field	et	hl	I			field_2027	
 field	et	u	I			field_2026	

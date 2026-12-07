@@ -172,6 +172,7 @@ method	ad	u	(Laq;)V			method_400
 method	ad	w	(Laq;I)V			method_385	
 method	ad	x	(III)Z			method_387	
 method	ad	z	(II)Z			method_396	
+maybe_async	ad	ip	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	ae					class_6	
 field	ae	ad	I			field_83	
 field	ae	af	I			field_82	
@@ -186,6 +187,7 @@ method	ae	iz	([Lhu;IIIIIIIB)V			method_3292
 method	ae	ja	(Ljava/lang/String;I)V			method_3291	
 method	ae	o	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V			method_3294	
 method	ae	x	([Lcg;II[I[II)V			method_3293	
+maybe_async	ae	iz	([Lhu;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	af					class_7	
 field	af	ag	I			field_103	
 field	af	c	I			field_100	
@@ -508,6 +510,7 @@ field	am	x	I			field_163
 method	am	c	(ILcm;ZI)I			method_3314	
 method	am	gt	(I)V			method_3313	
 method	am	w	(I)J			method_3312	
+maybe_async	am	c	(ILcm;ZI)I				ScriptRunner.runClientCommands: client opcode dispatcher; returns immediately for most opcodes, only if_close can suspend
 class	an					class_15	
 field	an	a	Ljava/util/HashSet;			field_174	
 field	an	ae	I			field_176	
@@ -907,6 +910,7 @@ method	ay	u	(Laq;)V			method_400
 method	ay	w	(Laq;I)V			method_385	
 method	ay	x	(III)Z			method_387	
 method	ay	z	(II)Z			method_396	
+maybe_async	ay	o	(Lbs;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	az					class_27	
 field	az	bg	I			field_302	
 field	az	bo	I			field_301	
@@ -2815,6 +2819,7 @@ field	cs	fw	I			field_1117
 field	cs	o	Ljava/math/BigInteger;			field_1116	
 field	cs	w	Ljava/math/BigInteger;			field_1118	
 method	cs	t	(ILcm;ZI)I			method_3927	
+maybe_async	cs	t	(ILcm;ZI)I				ScriptRunner.runWorldListCommands: world list opcode dispatcher; returns immediately for most opcodes, only worldlist_fetch can suspend
 class	ct					class_76	
 field	ct	f	Ljava/lang/String;			field_1121	
 field	ct	fj	I			field_1124	
@@ -4139,6 +4144,7 @@ method	ee	q	()V			method_1230
 method	ee	u	()I			method_1241	
 method	ee	w	(II)Z			method_1246	
 method	ee	x	(B)I			method_1233	
+sync	ee	f	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	ef					class_116	
 field	ef	as	I			field_1612	
 field	ef	f	Ljava/lang/Throwable;			field_1611	
@@ -4193,6 +4199,7 @@ field	ei	w	I			field_1632
 field	ei	x	I			field_1640	
 method	ei	hk	(III)V			method_4229	
 method	ei	w	(Lbs;B)V			method_4228	
+maybe_async	ei	w	(Lbs;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ej					class_120	
 field	ej	f	I			field_1651	
 field	ej	fp	[I			field_1653	
@@ -5516,6 +5523,7 @@ method	fv	u	([BII)V			method_1826
 method	fv	w	(B)Z			method_1820	
 method	fv	w	(Liq;I)V			method_4399	
 method	fv	x	(I)V			method_1816	
+sync	fv	x	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	fw					class_160	
 field	fw	w	Ljava/nio/ByteBuffer;			field_2101	
 method	fw	f	([B)V			method_1836	

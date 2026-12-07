@@ -4471,6 +4471,7 @@ method	ed	w	(Ljava/net/URL;I)Leq;			method_1369
 method	ed	x	(I)Leq;			method_1363	
 method	ed	y	(Ljava/lang/Runnable;IB)Leq;			method_1367	
 method	ed	z	(Ljava/lang/Runnable;I)Leq;			method_1381	
+maybe_async	ed	o	(Lo;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ee					class_115	
 field	ee	b	[Ljava/lang/String;			field_1785	
 field	ee	eh	I			field_1784	

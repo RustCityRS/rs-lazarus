@@ -3667,6 +3667,7 @@ method	d	d	(I)Ljava/lang/String;			method_3304
 method	d	dz	(Lft;I)Ljava/lang/String;			method_3303	
 method	d	k	(I)V			method_3307	
 method	d	v	(I)Ljava/lang/String;			method_3299	
+maybe_async	d	a	(La;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	da					class_84	
 field	da	a	Ljava/util/zip/Inflater;			field_1543	
 field	da	ar	I			field_1541	

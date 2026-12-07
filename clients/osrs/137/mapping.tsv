@@ -3145,6 +3145,7 @@ method	cv	p	()I			method_2161
 method	cv	s	()I			method_2159	
 method	cv	t	(I)V			method_3188	
 method	cv	z	()I			method_2160	
+maybe_async	cv	b	(Lu;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cw					class_79	
 field	cw	a	I			field_1357	
 field	cw	b	Z			field_1378	
@@ -3320,6 +3321,7 @@ method	da	rd	(Ljava/awt/Graphics;)V			method_851
 method	da	rh	(Ljava/awt/Graphics;)V			method_849	
 method	da	rk	(Ljava/awt/Graphics;)V			method_850	
 method	da	se	(Ljava/awt/Graphics;)V			method_848	
+maybe_async	da	m	(ILav;ZB)I				ScriptRunner.runClientCommands: client opcode dispatcher; returns immediately for most opcodes, only if_close can suspend
 class	db					class_85	
 field	db	a	I			field_1437	
 field	db	b	Ldb;			field_1434	
@@ -3488,6 +3490,7 @@ method	dg	w	()Ldg;			method_3281
 method	dg	x	(Ljava/awt/Component;)V			method_923	
 method	dg	x	([BIII)Z			method_3286	
 method	dg	z	(Ljava/awt/Component;)V			method_924	
+maybe_async	dg	l	(Lu;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dh					class_91	
 field	dh	ak	I			field_1482	
 field	dh	aq	I			field_1485	
@@ -4927,6 +4930,7 @@ method	fd	o	()I			method_2163
 method	fd	p	()I			method_2161	
 method	fd	s	()I			method_2159	
 method	fd	z	()I			method_2160	
+maybe_async	fd	j	(ILav;ZI)I				ScriptRunner.runWorldListCommands: world list opcode dispatcher; returns immediately for most opcodes, only worldlist_fetch can suspend
 class	fe					class_142	
 field	fe	b	Lgk;			field_1911	
 field	fe	bq	I			field_1913	
@@ -7826,6 +7830,7 @@ method	w	ev	(Ljava/lang/String;II)V			method_4088
 method	w	i	(IB)I			method_4090	
 method	w	p	(I)V			method_4092	
 method	w	v	(ILav;ZS)I			method_4089	
+maybe_async	w	v	(ILav;ZS)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	x					class_232	
 field	x	a	I			field_3276	
 field	x	ae	I			field_3278	

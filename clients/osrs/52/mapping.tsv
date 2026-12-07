@@ -4019,6 +4019,7 @@ method	di	j	(B)V			method_3084
 method	di	y	(Ldg;Ljava/lang/Object;)V			method_3086	
 method	di	z	(Ldg;Ljava/lang/Object;)V			method_3085	
 method	di	z	(Lj;II)V			method_3088	
+maybe_async	di	z	(Lj;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dj					class_93	
 field	dj	e	I			field_1588	
 field	dj	g	I			field_1589	
@@ -6680,6 +6681,7 @@ method	m	n	(IIII)V			method_3507
 method	m	r	()V			method_3505	
 method	m	t	(I)V			method_3503	
 method	m	z	(I)V			method_2181	
+maybe_async	m	j	(Lj;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	n					class_189	
 field	n	a	I			field_2774	
 field	n	am	Ldf;			field_2772	

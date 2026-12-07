@@ -271,6 +271,7 @@ method	ai	v	(Ljava/awt/event/FocusEvent;)V			method_73
 method	ai	x	(Ljava/awt/event/KeyEvent;)V			method_71	
 method	ai	y	(Ljava/awt/event/KeyEvent;)V			method_69	
 method	ai	z	(Ljava/awt/event/KeyEvent;)V			method_62	
+maybe_async	ai	a	(ILch;ZI)I				ScriptRunner.runClientCommands: client opcode dispatcher; returns immediately for most opcodes, only if_close can suspend
 class	aj					class_11	
 field	aj	ac	Ljf;			field_121	
 field	aj	ai	[Ljp;			field_119	
@@ -746,6 +747,7 @@ method	aw	w	()V			method_344
 method	aw	x	(III)[I			method_381	
 method	aw	y	(II)Lhl;			method_400	
 method	aw	z	(Lal;)V			method_388	
+maybe_async	aw	s	(ILch;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	ax					class_25	
 field	ax	c	Ljava/util/HashMap;			field_252	
 field	ax	dt	I			field_250	
@@ -6319,6 +6321,7 @@ method	gx	j	()V			method_2173
 method	gx	n	(Ldk;[B[II)Z			method_2170	
 method	gx	p	(I)V			method_2171	
 method	gx	p	(Lbi;II)V			method_4500	
+maybe_async	gx	p	(Lbi;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	gy					class_189	
 field	gy	a	I			field_2457	
 field	gy	c	I			field_2449	
@@ -7191,6 +7194,8 @@ field	ht	p	I			field_3037
 field	ht	z	I			field_3041	
 method	ht	ii	(IIIIIIII)V			method_4563	
 method	ht	n	(Lbi;I)V			method_4562	
+maybe_async	ht	ii	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
+maybe_async	ht	n	(Lbi;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	hu					class_212	
 field	hu	av	I			field_3050	
 field	hu	ay	I			field_3051	
@@ -7310,6 +7315,7 @@ field	i	q	Ljava/lang/String;			field_3092
 method	i	et	(II)V			method_4586	
 method	i	gw	(Lcs;IIIIIB)V			method_4588	
 method	i	in	([Lhj;IIIIIIII)V			method_4587	
+maybe_async	i	in	([Lhj;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ia					class_219	
 field	ia	b	I			field_3114	
 field	ia	bl	I			field_3120	

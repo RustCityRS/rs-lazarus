@@ -399,6 +399,14 @@ fn collect_usage_method(ir: &IrMethod, internal: &BTreeSet<String>) -> MethodUsa
     out
 }
 
+/// A static method the JVM or Jagex's loader calls by name on the class it is declared in: `main`,
+/// `providesignlink(Signlink)` (503-610) and `provideLoaderApplet(Applet)`, which the signed loader
+/// calls before `init` and the generated boot does too.
+fn called_by_name(m: &MethodInfo) -> bool {
+    matches!(m.name.as_str(), "main" | "providesignlink")
+        || (m.name == "provideLoaderApplet" && m.descriptor == "(Ljava/applet/Applet;)V")
+}
+
 fn is_shutdown_nullout_method(ir: &IrMethod) -> bool {
     ir.is_static
         && ir.method_name != "<clinit>"
@@ -468,12 +476,11 @@ pub fn analyze_static_affinity(
         }
         for m in &cf.methods {
             // A native method is bound by its declaring class and name (`Java_<class>_<name>`),
-            // so it never moves.
+            // so it never moves; neither does one a launcher calls by name.
             if m.access_flags.is_static()
                 && !m.access_flags.is_native()
                 && m.name != "<clinit>"
-                && m.name != "main"
-                && m.name != "providesignlink"
+                && !called_by_name(m)
             {
                 declared_static_methods.insert((
                     cf.this_class.clone(),
@@ -1537,14 +1544,55 @@ pub fn apply_static_relocations(
     let mut field_moves: Vec<&StaticRelocation> = Vec::new();
     let mut needed_synthetic: BTreeSet<String> = BTreeSet::new();
 
+    let method_triggers_dst_first = |src_ci: usize, name: &str, desc: &str, dst: &str| -> bool {
+        fn expr_triggers_first(e: &IrExpr, dst: &str) -> bool {
+            match e {
+                IrExpr::GetStatic { field, .. } => field.owner == dst,
+                IrExpr::ArrayInit { elements, .. } => elements
+                    .first()
+                    .is_some_and(|first| expr_triggers_first(first, dst)),
+                _ => false,
+            }
+        }
+        let Some(ir) = lifted_by_class[src_ci]
+            .iter()
+            .find(|m| m.is_static && m.method_name == name && m.descriptor == desc)
+        else {
+            return false;
+        };
+        let [block] = ir.blocks.as_slice() else {
+            return false;
+        };
+        if !block.exception_edges.is_empty() || !block.stmts.is_empty() {
+            return false;
+        }
+        matches!(&block.terminator, IrTerminator::Return(Some(e)) if expr_triggers_first(e, dst))
+    };
+
     let mut clinit_moves: Vec<&StaticRelocation> = Vec::new();
     for r in &report.relocations {
         if r.src_owner == r.dst_owner
             || !class_idx.contains_key(&r.src_owner)
             || first_use.contains(&r.src_owner)
-            || first_use.contains(&r.dst_owner)
         {
             continue;
+        }
+        if first_use.contains(&r.dst_owner) {
+            // A static method on a `<clinit>`-free class whose very first observable action
+            // unconditionally reads a static field of `dst_owner` (e.g. a scattered enum `values()`
+            // returning `[Dst.A, Dst.B, ...]`) already triggers `dst_owner.<clinit>` on entry, so
+            // relocating it onto `dst_owner` preserves JVMS first-use semantics exactly.
+            let allow_method = r.is_method
+                && r.name != "<clinit>"
+                && method_triggers_dst_first(
+                    class_idx[&r.src_owner],
+                    &r.name,
+                    &r.descriptor,
+                    &r.dst_owner,
+                );
+            if !allow_method {
+                continue;
+            }
         }
         if r.is_method && r.name == "<clinit>" {
             if !class_idx.contains_key(&r.dst_owner) {
@@ -2485,5 +2533,45 @@ fn cond_uses_locals_or_self_statics(cond: &IrCondition, self_cls: &str) -> bool 
             cond_uses_locals_or_self_statics(a, self_cls)
                 || cond_uses_locals_or_self_statics(b, self_cls)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn static_method(name: &str, descriptor: &str) -> MethodInfo {
+        MethodInfo {
+            access_flags: AccessFlags(AccessFlags::PUBLIC | AccessFlags::STATIC),
+            name: name.into(),
+            descriptor: descriptor.into(),
+            code: None,
+            exceptions: vec![],
+            signature: None,
+        }
+    }
+
+    #[test]
+    fn methods_the_loader_calls_by_name_stay_put() {
+        assert!(called_by_name(&static_method(
+            "main",
+            "([Ljava/lang/String;)V"
+        )));
+        assert!(called_by_name(&static_method(
+            "providesignlink",
+            "(Lsign/signlink;)V"
+        )));
+        assert!(called_by_name(&static_method(
+            "provideLoaderApplet",
+            "(Ljava/applet/Applet;)V"
+        )));
+        assert!(!called_by_name(&static_method(
+            "provideLoaderApplet",
+            "(I)V"
+        )));
+        assert!(!called_by_name(&static_method(
+            "a",
+            "(Ljava/applet/Applet;)V"
+        )));
     }
 }

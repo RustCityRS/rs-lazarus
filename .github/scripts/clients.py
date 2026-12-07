@@ -86,8 +86,29 @@ def decompile(client: Path, output_root: Path = OUT) -> Path:
     return out
 
 
+def splash_asset(out: Path) -> str | None:
+    config = out / "jav_config.ws"
+    if not config.is_file():
+        return None
+    name = None
+    for line in config.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("param=image="):
+            candidate = line.removeprefix("param=image=").strip()
+            if candidate and candidate not in (".", "..") and not any(ch in candidate for ch in ("/", "\\", ":")):
+                name = candidate
+    return name if name and (out / name).is_file() else None
+
+
 def published_files(out: Path) -> tuple[str, ...]:
-    return (*PUBLISHED, "wasm") if (out / "wasm").is_dir() else PUBLISHED
+    files = list(PUBLISHED)
+    if (out / "wasm").is_dir():
+        files.append("wasm")
+    if (out / "resource").is_dir():
+        files.append("resource")
+    splash = splash_asset(out)
+    if splash is not None and splash not in files:
+        files.append(splash)
+    return tuple(files)
 
 
 def archive_clients(clients: list[Path], archive_path: Path) -> None:

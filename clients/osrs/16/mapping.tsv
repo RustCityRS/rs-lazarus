@@ -3959,6 +3959,7 @@ method	do	s	()V			method_1154
 method	do	x	()V			method_1146	
 method	do	y	(B)I			method_1147	
 method	do	y	(Ly;I)V			method_3084	
+maybe_async	do	y	(Ly;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dp					class_99	
 field	dp	b	I			field_1578	
 field	dp	ex	I			field_1580	

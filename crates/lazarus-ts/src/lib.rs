@@ -28,7 +28,10 @@ mod unsafe_copy;
 pub mod unscatter;
 pub mod vendor;
 
-pub use applet::discover_applet_parameters;
+pub use applet::{
+    discover_applet_parameters, discover_numeric_applet_parameters, sanitize_empty_numeric_params,
+    splash_image_filename,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -40,13 +43,16 @@ use lazarus_classfile::{
     FieldType, MemberRef, MethodInfo, ReturnType, parse_field_descriptor, parse_method_descriptor,
 };
 use lazarus_hierarchy::{is_blocking_jdk_call, is_fire_and_forget_method};
-use lazarus_ir::deobf::{FieldEncoding, decode_field_multipliers_with_encodings};
+use lazarus_ir::deobf::{
+    FieldEncoding, decode_field_multipliers_after, decode_field_multipliers_with_encodings,
+};
 use lazarus_ir::{
     ArrayElemType, BinOp, ClassHierarchy, CmpOp, DroppedParamsMap, InvokeKind, IrBlock,
     IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalNames, LocalVar, MethodKey,
     NonNullSigs, StackReg, StaticFieldKey, TypeBucket, UnOp, decode_jagstring_literals,
-    deobfuscate_method, find_constant_int_fields, find_non_null_signatures_with_ctor_fields,
-    find_param_int_ranges, find_readonly_params, find_unused_dummy_params, find_zkm_flow_flags,
+    decode_zkm_strings, deobfuscate_method, find_constant_int_fields,
+    find_non_null_signatures_with_ctor_fields, find_param_int_ranges, find_readonly_params,
+    find_unused_dummy_params, find_zkm_flow_flags, fold_constant_int_arrays,
     fold_post_deobf_opaque_predicates, hoist_field_initializers, hoist_late_static_initializers,
     inline_bitwise_op_wrappers, is_known_non_null_jdk_method, lift_method_named,
     simplify_int_obfuscations, strip_dead_class_literal_caches, strip_dead_write_only_fields,
@@ -82,6 +88,9 @@ const CLIENT_PACKAGE_IMPORT: &str = "#client";
 pub struct EmitOptions {
     /// Non-class entries on the resource classpath, if the client opens resources.
     pub resources: BTreeMap<String, Vec<u8>>,
+    /// Optional game label for README/HTML titles and notices (e.g. `osrs`, `rs2`, `rs2/beta`, `rs3`).
+    /// When omitted, inferred from `mapping_path` when possible.
+    pub game_label: Option<String>,
     /// Label printed in provenance comments (e.g. `225`, `647`).
     pub revision_label: Option<String>,
     /// Where the mapping lives in the rs-lazarus repository (e.g. `clients/rs2/742/mapping.tsv`),
@@ -103,13 +112,19 @@ pub struct EmitOptions {
     pub ffmpeg_path: Option<String>,
     /// Original jav_config.ws to ship verbatim in place of a generated configuration.
     pub jav_config: Option<Vec<u8>>,
+    /// Optional launcher splash image (`(filename, bytes)`) shipped beside `jav_config.ws`; when
+    /// present, `param=image=...` in `jav_config.ws` is rewritten to `filename`.
+    pub splash_image: Option<(String, Vec<u8>)>,
     /// When the client was built (`YYYY-MM-DD`), which the generated files' notice states.
     pub client_built: Option<String>,
+    /// Optional URL where the client's associated cache can be downloaded, linked in the README.
+    pub cache_url: Option<String>,
 }
 
 impl Default for EmitOptions {
     fn default() -> Self {
         Self {
+            game_label: None,
             revision_label: None,
             mapping_path: None,
             resources: BTreeMap::new(),
@@ -120,7 +135,9 @@ impl Default for EmitOptions {
             soundfont_path: None,
             ffmpeg_path: None,
             jav_config: None,
+            splash_image: None,
             client_built: None,
+            cache_url: None,
         }
     }
 }
@@ -162,6 +179,7 @@ pub fn analyze_project_statics(
             simplify_int_obfuscations(ir);
         }
     }
+    let _ = fold_constant_int_arrays(classes, &mut lifted_by_class, &hierarchy);
     let all_lifted: Vec<IrMethod> = lifted_by_class
         .iter()
         .flat_map(|v| v.iter().cloned())
@@ -205,6 +223,10 @@ pub fn emit_project(
 ) -> Result<EmitSummary> {
     let input_classes = classes;
     let mut classes_owned: Vec<ClassFile> = classes.to_vec();
+    let decoys = deadcode::drop_decoy_classes(&mut classes_owned);
+    if decoys > 0 {
+        eprintln!("dead code: left out {decoys} decoy copies of classes nothing refers to");
+    }
     let dead_methods = deadcode::drop_uncalled_methods(&mut classes_owned, mappings);
     if dead_methods > 0 {
         eprintln!("dead code: left out {dead_methods} obfuscated methods nothing calls");
@@ -262,6 +284,10 @@ pub fn emit_project(
             simplify_int_obfuscations(ir);
         }
     }
+    let folded_const_arrs = fold_constant_int_arrays(classes, &mut lifted_by_class, &hierarchy);
+    if folded_const_arrs > 0 {
+        eprintln!("constant int[] tables: folded {folded_const_arrs} element loads");
+    }
 
     let all_lifted: Vec<IrMethod> = lifted_by_class
         .iter()
@@ -283,18 +309,79 @@ pub fn emit_project(
         }
     }
     fold_post_deobf_opaque_predicates(classes, &mut lifted_by_class, &hierarchy);
+    let merge_encodings =
+        |dst: &mut HashMap<(String, String, String), FieldEncoding>,
+         src: HashMap<(String, String, String), FieldEncoding>| {
+            for (k, v) in src {
+                dst.entry(k)
+                    .and_modify(|prev| *prev = prev.compose(v))
+                    .or_insert(v);
+            }
+        };
     // Reflection and the JNI tables re-encode these, so outside code still sees the original bits.
-    let field_encodings =
-        decode_field_multipliers_with_encodings(classes, &mut lifted_by_class, &hierarchy);
+    let mut field_encodings = HashMap::new();
+    for _ in 0..3 {
+        let extra =
+            decode_field_multipliers_with_encodings(classes, &mut lifted_by_class, &hierarchy);
+        if extra.is_empty() {
+            break;
+        }
+        merge_encodings(&mut field_encodings, extra);
+    }
     if !field_encodings.is_empty() {
         eprintln!(
             "integer fields: recovered {} encoder/decoder pairs",
             field_encodings.len()
         );
     }
+    for class_irs in &mut lifted_by_class {
+        for ir in class_irs {
+            simplify_int_obfuscations(ir);
+        }
+    }
     if js5_index_store::connect(&mut lifted_by_class) {
         eprintln!("JS5: connected the unused main_file_cache.idx255 to the archive providers");
     }
+    let zkm_strings = decode_zkm_strings(classes, &mut lifted_by_class, &hierarchy);
+    if zkm_strings.calls_decrypted > 0 {
+        eprintln!(
+            "ZKM strings: decrypted {} calls, inlined {} table + {} single loads, dropped {} dead helpers",
+            zkm_strings.calls_decrypted,
+            zkm_strings.table_loads_inlined,
+            zkm_strings.single_loads_inlined,
+            zkm_strings.dead_helpers.len(),
+        );
+        inlined_wrappers.extend(zkm_strings.dead_helpers);
+    }
+    // Later cleanups can expose plain factors on copies between fields.
+    let mut total_post_fields = 0usize;
+    let mut last_field_codecs: HashMap<(String, String, String), FieldEncoding> = HashMap::new();
+    for _ in 0..4 {
+        let extra_fields = decode_field_multipliers_after(
+            &classes_owned,
+            &mut lifted_by_class,
+            &hierarchy,
+            &last_field_codecs,
+        );
+        last_field_codecs.extend(extra_fields.iter().map(|(k, v)| (k.clone(), *v)));
+        let n_fields = extra_fields.len();
+        merge_encodings(&mut field_encodings, extra_fields);
+        if n_fields == 0 {
+            break;
+        }
+        total_post_fields += n_fields;
+        for class_irs in &mut lifted_by_class {
+            for ir in class_irs {
+                simplify_int_obfuscations(ir);
+            }
+        }
+    }
+    if total_post_fields > 0 {
+        eprintln!(
+            "integer fields: decoded {total_post_fields} more encoder/decoder pairs after cleanup"
+        );
+    }
+    let classes = classes_owned.as_slice();
     let mut dead_fields = strip_dead_write_only_fields(classes, &mut lifted_by_class, &hierarchy);
     for _ in 0..3 {
         let extra_wrappers = inline_bitwise_op_wrappers(classes, &mut lifted_by_class);
@@ -316,11 +403,35 @@ pub fn emit_project(
     }
     decode_jagstring_literals(classes, &mut lifted_by_class);
     resolve_constant_class_instantiation(classes, &mut lifted_by_class);
+    let numeric_applet_params = applet::collect_numeric_params(&lifted_by_class, &hierarchy);
+    let effective_jav_config: Option<std::borrow::Cow<'_, [u8]>> =
+        options.jav_config.as_deref().map(|raw| {
+            let (sanitized, fixed) =
+                applet::sanitize_empty_numeric_params(raw, &numeric_applet_params);
+            if !fixed.is_empty() {
+                eprintln!(
+                    "applet: defaulted {} empty numeric jav_config.ws param(s) to 0: {}",
+                    fixed.len(),
+                    fixed.join(", "),
+                );
+            }
+            let base: std::borrow::Cow<'_, [u8]> = if fixed.is_empty() {
+                std::borrow::Cow::Borrowed(raw)
+            } else {
+                std::borrow::Cow::Owned(sanitized)
+            };
+            match &options.splash_image {
+                Some((name, _)) => {
+                    std::borrow::Cow::Owned(applet::rewrite_image_param(&base, name))
+                }
+                None => base,
+            }
+        });
     let applet_params = applet::from_ir(
         &lifted_by_class,
         &hierarchy,
         &mappings.applet,
-        options.jav_config.as_deref(),
+        effective_jav_config.as_deref(),
     );
     // A native method's body cannot be read, and its JNI symbol takes every parameter, so no
     // override family containing one may lose parameters.
@@ -926,6 +1037,13 @@ pub fn emit_project(
     let async_iterator = async_methods
         .iter()
         .any(|(_, name, desc)| name == "iterator" && desc == "()Ljava/util/Iterator;");
+    // Only a class that names Iterable as its own supertype declares the suspending cursor. A
+    // subclass that inherits it can still loop over a synchronous Iterable in its own methods.
+    let declares_iterable: HashSet<&str> = classes_owned
+        .iter()
+        .filter(|cf| cf.interfaces.iter().any(|i| i == "java/lang/Iterable"))
+        .map(|cf| cf.this_class.as_str())
+        .collect();
     for (owner, rc, imports, body) in &emitted_classes {
         let header_imports = format_imports(
             imports,
@@ -934,6 +1052,7 @@ pub fn emit_project(
             &cyclic_classes,
             async_iterator,
             generics.iterator_may_suspend(owner) || generics.factory_cursor_may_suspend(owner),
+            generics.factory_cursor_may_suspend(owner) && declares_iterable.contains(owner),
         );
         let mut ts_code = String::with_capacity(header_imports.len() + body.len() + 2);
         ts_code.push_str(&header_imports);
@@ -992,21 +1111,32 @@ pub fn emit_project(
         None => &[],
     };
     let mut tables: Vec<&str> = Vec::new();
-    let resources_file = src_dir.join("$resources.ts");
-    if options.resources.is_empty() {
-        let _ = std::fs::remove_file(resources_file);
-    } else {
-        let mut source =
-            String::from("import { ClassLoader } from './std/java/lang/ClassLoader';\n");
-        for (name, bytes) in &options.resources {
-            let _ = writeln!(
-                source,
-                "ClassLoader.registerResource({}, new Int8Array({bytes:?}));",
-                quote_ts_string(name)
-            );
+    // Legacy generated projects wrote inline byte arrays to `src/$resources.ts`; resources now live
+    // as raw files under `resource/` (packed into `dist/client.js` by `tools/bundle.ts` and loaded
+    // locally when running from `src/`).
+    let _ = std::fs::remove_file(src_dir.join("$resources.ts"));
+    let out_resource_dir = out_dir.join("resource");
+    let _ = std::fs::remove_dir_all(&out_resource_dir);
+    let mut resource_names: Vec<String> = Vec::new();
+    for (name, bytes) in &options.resources {
+        let normalized = name.replace('\\', "/");
+        let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.is_empty()
+            || segments
+                .iter()
+                .any(|&s| s == "." || s == ".." || s.contains(':'))
+        {
+            continue;
         }
-        std::fs::write(resources_file, source)?;
-        tables.push("$resources");
+        let mut dst = out_resource_dir.clone();
+        for seg in &segments {
+            dst.push(seg);
+        }
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(dst, bytes)?;
+        resource_names.push(segments.join("/"));
     }
     if write_reflection_table(&src_dir, &described, factories)? {
         tables.push("$reflection");
@@ -1065,6 +1195,11 @@ pub fn emit_project(
     let script_libraries =
         vendor::script_libraries_for(options.runtime_local_path.as_deref(), &classes_owned);
 
+    let page_title = notice::client_title(
+        options.game_label.as_deref(),
+        options.revision_label.as_deref(),
+        options.mapping_path.as_deref(),
+    );
     if let Some((
         applet_obf,
         init_method_name,
@@ -1086,9 +1221,11 @@ pub fn emit_project(
             &init_method_name,
             init_is_native,
             options.revision_label.as_deref(),
+            &page_title,
             signlink_audio.as_ref(),
             provide_signlink.as_ref(),
             &tables,
+            &resource_names,
             uses_jogl,
             uses_bzip2_wasm,
             uses_inflate_wasm,
@@ -1116,14 +1253,20 @@ pub fn emit_project(
     write_project_configs(out_dir, &dev_deps)?;
     // every file says it is generated, and where to change it
     let config_path = out_dir.join("jav_config.ws");
-    match &options.jav_config {
+    match &effective_jav_config {
         Some(original) => std::fs::write(config_path, original)?,
         None => std::fs::write(config_path, applet::config(&applet_params))?,
     }
+    if let Some((name, bytes)) = &options.splash_image {
+        std::fs::write(out_dir.join(name), bytes)?;
+    }
     let about = notice::About::new(
+        options.game_label.as_deref(),
         options.revision_label.as_deref(),
         options.mapping_path.as_deref(),
         options.client_built.as_deref(),
+        options.cache_url.as_deref(),
+        options.splash_image.as_ref().map(|(n, _)| n.as_str()),
         applet_params,
     );
     about.stamp(out_dir)?;
@@ -1440,7 +1583,8 @@ fn allow_unsigned_jogl_signlink_natives(stmts: &mut [StructuredStmt]) {
             StructuredStmt::Loop { body }
             | StructuredStmt::While { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::For { body, .. } => allow_unsigned_jogl_signlink_natives(body),
+            | StructuredStmt::For { body, .. }
+            | StructuredStmt::Block(body) => allow_unsigned_jogl_signlink_natives(body),
             StructuredStmt::TryCatch { try_body, catches } => {
                 allow_unsigned_jogl_signlink_natives(try_body);
                 for c in catches {
@@ -2785,7 +2929,6 @@ fn unscatter_cyclic_clinit_statics(
     async_methods: &BTreeSet<MethodKey>,
     hoisted_field_inits: &mut HashMap<StaticFieldKey, IrExpr>,
 ) -> bool {
-    const STATICS_OBF: &str = "$Statics";
     let static_free_ctors = lazarus_ir::find_static_free_ctors(classes, lifted_by_class);
     let first_use = initialization::first_use_owners_with_intern(
         classes,
@@ -2801,6 +2944,19 @@ fn unscatter_cyclic_clinit_statics(
         .enumerate()
         .map(|(i, c)| (c.this_class.clone(), i))
         .collect();
+
+    // If `unscatter` already populated `$Statics` with static helper methods (e.g. `arraycopy`),
+    // putting cyclic `<clinit>` fields back onto `$Statics` would leave a cycle whenever those
+    // `<clinit>` initializers transitively call a helper on `$Statics`. Use a fresh method-free
+    // leaf class `$StaticInits` in that case.
+    let (statics_obf, statics_ts_name) = if class_idx
+        .get("$Statics")
+        .is_some_and(|&i| classes[i].methods.iter().any(|m| m.name != "<clinit>"))
+    {
+        ("$StaticInits", "StaticInits")
+    } else {
+        ("$Statics", "Statics")
+    };
 
     // Detect static shutdown null-out methods (whose body consists solely of `PutStatic(_, Null)`)
     // so they don't count as a "real user" preventing single-owner recovery.
@@ -3028,8 +3184,8 @@ fn unscatter_cyclic_clinit_statics(
             }
 
             // Pick target class: sole non-cyclic concrete user class if cleanly compatible,
-            // otherwise the synthetic leaf `Statics` class.
-            let mut target_cls = STATICS_OBF.to_string();
+            // otherwise the synthetic leaf `Statics` / `StaticInits` class.
+            let mut target_cls = statics_obf.to_string();
             if !has_expr_only && g_users.len() == 1 {
                 let sole = g_users.iter().next().unwrap();
                 if sole != cls
@@ -3092,10 +3248,10 @@ fn unscatter_cyclic_clinit_statics(
         return false;
     }
 
-    // Create synthetic `Statics` class if needed
-    let needs_statics = groups.iter().any(|g| g.target_cls == STATICS_OBF);
+    // Create synthetic leaf `Statics` / `StaticInits` class if needed
+    let needs_statics = groups.iter().any(|g| g.target_cls == statics_obf);
     let mut updated_class_idx = class_idx;
-    if needs_statics && !updated_class_idx.contains_key(STATICS_OBF) {
+    if needs_statics && !updated_class_idx.contains_key(statics_obf) {
         let new_idx = classes.len();
         classes.push(ClassFile {
             minor_version: 0,
@@ -3104,7 +3260,7 @@ fn unscatter_cyclic_clinit_statics(
                 entries: Vec::new(),
             },
             access_flags: AccessFlags(AccessFlags::PUBLIC | AccessFlags::SUPER_OR_SYNCHRONIZED),
-            this_class: STATICS_OBF.to_string(),
+            this_class: statics_obf.to_string(),
             super_class: Some("java/lang/Object".to_string()),
             interfaces: Vec::new(),
             fields: Vec::new(),
@@ -3114,17 +3270,17 @@ fn unscatter_cyclic_clinit_statics(
             inner_classes: Vec::new(),
         });
         lifted_by_class.push(Vec::new());
-        internal_classes.insert(STATICS_OBF.to_string());
+        internal_classes.insert(statics_obf.to_string());
         resolver.classes.insert(
-            STATICS_OBF.to_string(),
+            statics_obf.to_string(),
             ResolvedClass {
-                obf_name: STATICS_OBF.to_string(),
-                mapped_path: "Statics".to_string(),
-                ts_name: "Statics".to_string(),
+                obf_name: statics_obf.to_string(),
+                mapped_path: statics_ts_name.to_string(),
+                ts_name: statics_ts_name.to_string(),
                 provenance: "unscrambled scattered statics".to_string(),
             },
         );
-        updated_class_idx.insert(STATICS_OBF.to_string(), new_idx);
+        updated_class_idx.insert(statics_obf.to_string(), new_idx);
     }
 
     // Move `FieldInfo` declarations and build `(old_owner, old_name, desc) -> (new_owner, new_name)` remap.
@@ -4231,6 +4387,31 @@ fn hoist_promoted_static_field_inits(
     }
 }
 
+fn static_invoke_hoistable_arg(e: &IrExpr) -> bool {
+    match e {
+        IrExpr::Null
+        | IrExpr::IntConst(_)
+        | IrExpr::LongConst(_)
+        | IrExpr::FloatConst(_)
+        | IrExpr::DoubleConst(_)
+        | IrExpr::StringConst(_) => true,
+        IrExpr::NewArray { length, .. } => {
+            matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
+        }
+        IrExpr::NewObject {
+            class,
+            ctor_desc,
+            args,
+        } => {
+            class.starts_with("$Struct_")
+                && ((ctor_desc == "()V" && args.is_empty())
+                    || (ctor_desc == "(I)V" && matches!(args.as_slice(), [IrExpr::IntConst(_)])))
+        }
+        IrExpr::ArrayInit { elements, .. } => elements.iter().all(static_invoke_hoistable_arg),
+        _ => false,
+    }
+}
+
 fn post_hoistable_arg(
     e: &IrExpr,
     owner: &str,
@@ -4248,6 +4429,15 @@ fn post_hoistable_arg(
         | IrExpr::StringConst(_) => true,
         IrExpr::NewArray { length, .. } => {
             matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
+        }
+        IrExpr::NewObject {
+            class,
+            ctor_desc,
+            args,
+        } => {
+            class.starts_with("$Struct_")
+                && ((ctor_desc == "()V" && args.is_empty())
+                    || (ctor_desc == "(I)V" && matches!(args.as_slice(), [IrExpr::IntConst(_)])))
         }
         IrExpr::ArrayInit { elem, elements } => {
             let elem_allow_bool = !matches!(elem, ArrayElemType::Boolean);
@@ -4419,17 +4609,7 @@ fn expr_is_post_hoistable(
             if ret_is_bool != dst_is_bool {
                 return false;
             }
-            args.iter().all(|a| {
-                matches!(
-                    a,
-                    IrExpr::Null
-                        | IrExpr::IntConst(_)
-                        | IrExpr::LongConst(_)
-                        | IrExpr::FloatConst(_)
-                        | IrExpr::DoubleConst(_)
-                        | IrExpr::StringConst(_)
-                )
-            })
+            args.iter().all(static_invoke_hoistable_arg)
         }
         IrExpr::GetStatic { field, .. } => {
             if field.descriptor != expected_desc {
@@ -4573,9 +4753,11 @@ fn write_boot_files(
     init_method_name: &str,
     init_is_native: bool,
     rev_label: Option<&str>,
+    page_title: &str,
     signlink_audio: Option<&SignlinkBridgeRef>,
     provide_signlink: Option<&ProvideSignlinkRef>,
     tables: &[&str],
+    resource_names: &[String],
     uses_jogl: bool,
     uses_bzip2_wasm: bool,
     uses_inflate_wasm: bool,
@@ -4592,6 +4774,18 @@ fn write_boot_files(
     internal_imports.insert(applet_ts_name.to_string());
 
     let mut preloads: Vec<String> = Vec::new();
+    if !resource_names.is_empty() {
+        let _ = writeln!(
+            extra_imports,
+            "import {{ ClassLoader }} from './std/java/lang/ClassLoader';"
+        );
+        let list = resource_names
+            .iter()
+            .map(|n| quote_ts_string(n))
+            .collect::<Vec<_>>()
+            .join(", ");
+        preloads.push(format!("ClassLoader.loadResources([{list}])"));
+    }
     if uses_bzip2_wasm {
         let _ = writeln!(
             extra_imports,
@@ -4828,10 +5022,7 @@ void bootApplet(applet, {init_cb}, {{
     // which would start it in a worker; one left by an older build would be bundled, so it goes.
     let _ = std::fs::remove_file(src_dir.join("page.ts"));
 
-    let title = match rev_label {
-        Some(r) => format!("RuneScape {r} (rs-lazarus)"),
-        None => "RuneScape 2 (rs-lazarus)".to_string(),
-    };
+    let title = format!("{page_title} (rs-lazarus)");
     let html = format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -6176,12 +6367,37 @@ fn compute_async_methods_from_ir(
         .cloned()
         .collect();
     // Static initializers run inside synchronous `static { deferClassInitialization(...); }`
-    // blocks and can never `await`. Treating `<clinit>` as `sync` detaches any void async call
-    // (e.g. dead opaque-predicate branches in 669+ clients) instead of emitting illegal `await`.
+    // blocks and can never `await`. Treating `<clinit>` (and any internal helper whose return
+    // value a `<clinit>` transitively uses) as `sync` detaches dead-branch void async calls
+    // (e.g. opaque-predicate traps in 669–699 clients) instead of emitting illegal `await`.
     let mut sync = explicit_sync.clone();
-    for k in irs_by_key.keys() {
-        if k.1 == "<clinit>" {
-            sync.insert(k.clone());
+    let mut clinit_work: Vec<MethodKey> = irs_by_key
+        .keys()
+        .filter(|k| k.1 == "<clinit>")
+        .cloned()
+        .collect();
+    for k in &clinit_work {
+        sync.insert(k.clone());
+    }
+    while let Some(k) = clinit_work.pop() {
+        let Some(ir) = irs_by_key.get(&k) else {
+            continue;
+        };
+        for call in calls_whose_result_is_used(ir) {
+            if !internal_classes.contains(call.0.as_str()) {
+                continue;
+            }
+            let decl = declaring(&call);
+            if irs_by_key.contains_key(&decl) && sync.insert(decl.clone()) {
+                clinit_work.push(decl.clone());
+            }
+            if let Some(impls) = dispatch.targets.get(&decl) {
+                for imp in impls {
+                    if irs_by_key.contains_key(imp) && sync.insert(imp.clone()) {
+                        clinit_work.push(imp.clone());
+                    }
+                }
+            }
         }
     }
     let (async_set, reason, maybe) = loop {
@@ -6472,7 +6688,8 @@ fn stmts_contain_this_or_super_init(stmts: &[StructuredStmt]) -> bool {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if stmts_contain_this_or_super_init(body) {
                     return true;
                 }
@@ -7446,7 +7663,8 @@ fn stmts_contain_return(stmts: &[StructuredStmt]) -> bool {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if stmts_contain_return(body) {
                     return true;
                 }
@@ -7478,30 +7696,100 @@ fn stmts_contain_return(stmts: &[StructuredStmt]) -> bool {
 }
 
 /// The applet's `static provideLoaderApplet(Applet)` (on it or a superclass), as TypeScript class
-/// and method names: Jagex's loader calls it by name, so it survives obfuscation.
+/// and method names: Jagex's loader calls it by name, so it survives obfuscation. Should a
+/// mapping have moved it off the applet's chain, the only such method in the client is it.
 fn find_loader_applet_provider(
     classes: &[ClassFile],
     resolver: &NameResolver,
     applet_obf: &str,
 ) -> Option<(String, String)> {
-    let mut chain = vec![applet_obf.to_string()];
-    chain.extend(resolver.superclass_chain(applet_obf).iter().cloned());
-    for cls in &chain {
-        let Some(cf) = classes.iter().find(|c| &c.this_class == cls) else {
-            continue;
-        };
-        if let Some(m) = cf.methods.iter().find(|m| {
+    fn provides(cf: &ClassFile) -> Option<&MethodInfo> {
+        cf.methods.iter().find(|m| {
             m.access_flags.is_static()
                 && m.name == "provideLoaderApplet"
                 && m.descriptor == "(Ljava/applet/Applet;)V"
-        }) {
-            let rm = resolver
-                .methods
-                .get(&(cls.clone(), m.name.clone(), m.descriptor.clone()))?;
-            return Some((resolver.classes[cls].ts_name.clone(), rm.ts_name.clone()));
+        })
+    }
+    let named = |cls: &str, m: &MethodInfo| {
+        let rm = resolver
+            .methods
+            .get(&(cls.to_owned(), m.name.clone(), m.descriptor.clone()))?;
+        Some((
+            resolver.classes.get(cls)?.ts_name.clone(),
+            rm.ts_name.clone(),
+        ))
+    };
+    let mut chain = vec![applet_obf.to_string()];
+    chain.extend(resolver.superclass_chain(applet_obf).iter().cloned());
+    for cls in &chain {
+        if let Some(cf) = classes.iter().find(|c| &c.this_class == cls)
+            && let Some(m) = provides(cf)
+        {
+            return named(cls, m);
         }
     }
-    None
+    let mut anywhere = classes.iter().filter_map(|cf| Some((cf, provides(cf)?)));
+    match (anywhere.next(), anywhere.next()) {
+        (Some((cf, m)), None) => named(&cf.this_class, m),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod loader_applet_tests {
+    use super::*;
+    use lazarus_mapping::MappingSet;
+
+    fn class(name: &str, super_class: &str, provides: bool) -> ClassFile {
+        ClassFile {
+            minor_version: 0,
+            major_version: 50,
+            constant_pool: ConstantPool { entries: vec![] },
+            access_flags: AccessFlags(AccessFlags::PUBLIC),
+            this_class: name.into(),
+            super_class: Some(super_class.into()),
+            interfaces: vec![],
+            fields: vec![],
+            methods: provides
+                .then(|| MethodInfo {
+                    access_flags: AccessFlags(AccessFlags::PUBLIC | AccessFlags::STATIC),
+                    name: "provideLoaderApplet".into(),
+                    descriptor: "(Ljava/applet/Applet;)V".into(),
+                    code: None,
+                    exceptions: vec![],
+                    signature: None,
+                })
+                .into_iter()
+                .collect(),
+            source_file: None,
+            signature: None,
+            inner_classes: vec![],
+        }
+    }
+
+    #[test]
+    fn finds_provide_loader_applet_on_the_applets_superclass() {
+        let classes = [
+            class("client", "km", false),
+            class("km", "java/applet/Applet", true),
+            class("lt", "java/lang/Object", false),
+        ];
+        let resolver = NameResolver::build(&classes, &MappingSet::default());
+        let (cls, _) = find_loader_applet_provider(&classes, &resolver, "client").unwrap();
+        assert_eq!(cls, resolver.classes["km"].ts_name);
+    }
+
+    #[test]
+    fn finds_provide_loader_applet_moved_off_the_applets_chain() {
+        let classes = [
+            class("client", "km", false),
+            class("km", "java/applet/Applet", false),
+            class("lt", "java/lang/Object", true),
+        ];
+        let resolver = NameResolver::build(&classes, &MappingSet::default());
+        let (cls, _) = find_loader_applet_provider(&classes, &resolver, "client").unwrap();
+        assert_eq!(cls, resolver.classes["lt"].ts_name);
+    }
 }
 
 /// The client classes reflection can ask about (see `Class.describe` in the runtime): those named
@@ -8862,7 +9150,8 @@ fn emit_class(
             &resolver.methods[&key],
             dropped_params.get(&key),
         );
-        let mut structured = lazarus_cfg::structure_method_with_config_opcode(ir, opcode);
+        let mut structured =
+            lazarus_cfg::structure_method_with_options(ir, opcode, Some(hierarchy));
         if archive_uses_jogl
             && m.name == "run"
             && m.descriptor == "()V"
@@ -10275,6 +10564,9 @@ struct NonNullState {
     /// Locals currently literal-narrowed to an exact integer constant by an enclosing `=== K` check
     /// or literal assignment in TypeScript CFA.
     narrowed_int_locals: HashMap<LocalVar, BTreeSet<i32>>,
+    /// Array locals whose `.length` property TypeScript CFA currently narrows to a set of integer
+    /// literals (e.g. from `x !== null && x.length === 10` dispatch chains).
+    narrowed_array_lengths: HashMap<LocalVar, BTreeSet<i32>>,
     /// Reference locals TypeScript currently narrows to the literal `null` (last write `x = null`).
     null_locals: HashSet<LocalVar>,
 }
@@ -10289,6 +10581,7 @@ impl NonNullState {
         self.static_fields.clear();
         self.narrowed_int_fields.clear();
         self.narrowed_int_locals.clear();
+        self.narrowed_array_lengths.clear();
         self.null_locals.clear();
     }
 
@@ -10328,6 +10621,14 @@ impl NonNullState {
                     Some((k, v.union(other).copied().collect()))
                 })
                 .collect(),
+            narrowed_array_lengths: a
+                .narrowed_array_lengths
+                .iter()
+                .filter_map(|(&k, v)| {
+                    let other = b.narrowed_array_lengths.get(&k)?;
+                    Some((k, v.union(other).copied().collect()))
+                })
+                .collect(),
             null_locals: a
                 .null_locals
                 .intersection(&b.null_locals)
@@ -10364,6 +10665,19 @@ impl NonNullState {
                 }
             }
         }
+        let mut len_literals = BTreeSet::new();
+        if let Some(lv) = compared_array_length(cond, holds, &mut len_literals) {
+            match self.narrowed_array_lengths.get_mut(&lv) {
+                Some(known) => {
+                    if known.iter().any(|v| len_literals.contains(v)) {
+                        known.retain(|v| len_literals.contains(v));
+                    }
+                }
+                None => {
+                    self.narrowed_array_lengths.insert(lv, len_literals);
+                }
+            }
+        }
         match cond {
             IrCondition::IntCmp { op, lhs, rhs } => {
                 let is_eq = (*op == CmpOp::Eq && holds) || (*op == CmpOp::Ne && !holds);
@@ -10381,6 +10695,15 @@ impl NonNullState {
                         }
                         _ => {}
                     }
+                } else if ((*op == CmpOp::Ne && holds) || (*op == CmpOp::Eq && !holds))
+                    && let Some((field, v)) =
+                        field_and_literal(lhs, rhs).or_else(|| field_and_literal(rhs, lhs))
+                    && let Some(known) = self
+                        .narrowed_int_fields
+                        .get_mut(&(field.owner.clone(), field.name.clone()))
+                {
+                    // `f !== K` holds: TypeScript drops `K` from the literals it allows `f`.
+                    known.remove(&v);
                 }
             }
             IrCondition::RefCmp { eq, lhs, rhs }
@@ -10477,6 +10800,97 @@ impl NonNullState {
                 .is_some_and(|known| !known.contains(&value))
         })
     }
+
+    fn array_length_excludes_literal(&self, expr: &IrExpr, constant: &IrExpr) -> bool {
+        array_len_and_literal(expr, constant).is_some_and(|(lv, value)| {
+            self.narrowed_array_lengths
+                .get(&lv)
+                .is_some_and(|known| !known.contains(&value))
+        })
+    }
+}
+
+fn array_len_and_literal(expr: &IrExpr, literal: &IrExpr) -> Option<(LocalVar, i32)> {
+    match (expr, literal) {
+        (IrExpr::ArrayLength(arr), IrExpr::IntConst(v)) => {
+            if let IrExpr::Local(lv, _) = arr.as_ref() {
+                Some((*lv, *v))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn compared_array_length(
+    cond: &IrCondition,
+    holds: bool,
+    values: &mut BTreeSet<i32>,
+) -> Option<LocalVar> {
+    match (holds, cond) {
+        (true, IrCondition::Or(a, b)) | (false, IrCondition::And(a, b)) => {
+            let mut va = BTreeSet::new();
+            let mut vb = BTreeSet::new();
+            let la = compared_array_length(a, holds, &mut va)?;
+            let lb = compared_array_length(b, holds, &mut vb)?;
+            if la == lb {
+                values.extend(va);
+                values.extend(vb);
+                Some(la)
+            } else {
+                None
+            }
+        }
+        (true, IrCondition::And(a, b)) | (false, IrCondition::Or(a, b)) => {
+            let mut va = BTreeSet::new();
+            let mut vb = BTreeSet::new();
+            let ra = compared_array_length(a, holds, &mut va);
+            let rb = compared_array_length(b, holds, &mut vb);
+            match (ra, rb) {
+                (Some(la), Some(lb)) if la == lb => {
+                    let inter: BTreeSet<i32> = va.intersection(&vb).copied().collect();
+                    if inter.is_empty() {
+                        values.extend(va);
+                    } else {
+                        values.extend(inter);
+                    }
+                    Some(la)
+                }
+                (Some(la), _) => {
+                    values.extend(va);
+                    Some(la)
+                }
+                (_, Some(lb)) => {
+                    values.extend(vb);
+                    Some(lb)
+                }
+                (None, None) => None,
+            }
+        }
+        (
+            true,
+            IrCondition::IntCmp {
+                op: CmpOp::Eq,
+                lhs,
+                rhs,
+            },
+        )
+        | (
+            false,
+            IrCondition::IntCmp {
+                op: CmpOp::Ne,
+                lhs,
+                rhs,
+            },
+        ) => {
+            let (lv, value) =
+                array_len_and_literal(lhs, rhs).or_else(|| array_len_and_literal(rhs, lhs))?;
+            values.insert(value);
+            Some(lv)
+        }
+        _ => None,
+    }
 }
 
 fn field_and_literal<'a>(field: &'a IrExpr, literal: &IrExpr) -> Option<(&'a MemberRef, i32)> {
@@ -10499,6 +10913,30 @@ fn compared_int_field<'a>(
         (true, IrCondition::Or(a, b)) | (false, IrCondition::And(a, b)) => {
             let field = compared_int_field(a, holds, values)?;
             (compared_int_field(b, holds, values)? == field).then_some(field)
+        }
+        // Both sides held (`f === 11 && g.length === 3` inside a disjunction): TypeScript narrows
+        // by each, so the field one of them narrows (both: to the common literals).
+        (true, IrCondition::And(a, b)) | (false, IrCondition::Or(a, b)) => {
+            let mut va = BTreeSet::new();
+            let mut vb = BTreeSet::new();
+            match (
+                compared_int_field(a, holds, &mut va),
+                compared_int_field(b, holds, &mut vb),
+            ) {
+                (Some(fa), Some(fb)) if fa == fb => {
+                    values.extend(va.intersection(&vb));
+                    Some(fa)
+                }
+                (Some(fa), _) => {
+                    values.extend(va);
+                    Some(fa)
+                }
+                (None, Some(fb)) => {
+                    values.extend(vb);
+                    Some(fb)
+                }
+                (None, None) => None,
+            }
         }
         (
             true,
@@ -11991,6 +12429,9 @@ impl<'a> MethodEmitCtx<'a> {
                 }
                 let _ = writeln!(out, "{pad}}}");
                 self.non_null = before;
+                if !has_break_at_depth0(body) {
+                    self.non_null.apply_cond_facts(cond, false);
+                }
                 Ok(())
             }
             StructuredStmt::For { .. } => self.emit_for_stmt(st, &[], indent, out),
@@ -12006,6 +12447,9 @@ impl<'a> MethodEmitCtx<'a> {
                 let c = self.emit_cond(cond)?;
                 let _ = writeln!(out, "{pad}}} while ({c});");
                 self.non_null = before;
+                if !has_break_at_depth0(body) {
+                    self.non_null.apply_cond_facts(cond, false);
+                }
                 Ok(())
             }
             StructuredStmt::Loop { body } => {
@@ -12020,6 +12464,17 @@ impl<'a> MethodEmitCtx<'a> {
                 self.non_null = before;
                 Ok(())
             }
+            StructuredStmt::Block(body) => {
+                let before = self.non_null.clone();
+                let _ = writeln!(out, "{pad}{{");
+                for s in body {
+                    self.emit_structured_stmt(s, indent + 1, out)?;
+                }
+                let _ = writeln!(out, "{pad}}}");
+                self.non_null = before;
+                invalidate_non_null_in_stmts(body, &mut self.non_null);
+                Ok(())
+            }
             StructuredStmt::TryCatch { try_body, catches } => {
                 let before = self.non_null.clone();
                 let res = self.emit_try_catch(try_body, catches, indent, out);
@@ -12032,6 +12487,7 @@ impl<'a> MethodEmitCtx<'a> {
                 self.non_null.null_locals = preserved.null_locals;
                 self.non_null.narrowed_int_fields = preserved.narrowed_int_fields;
                 self.non_null.narrowed_int_locals = preserved.narrowed_int_locals;
+                self.non_null.narrowed_array_lengths = preserved.narrowed_array_lengths;
                 res
             }
             StructuredStmt::Switch {
@@ -12053,6 +12509,12 @@ impl<'a> MethodEmitCtx<'a> {
                     if let IrExpr::Local(lv, _) = expr {
                         self.non_null
                             .narrowed_int_locals
+                            .insert(*lv, keys.iter().copied().collect());
+                    } else if let IrExpr::ArrayLength(arr) = expr
+                        && let IrExpr::Local(lv, _) = arr.as_ref()
+                    {
+                        self.non_null
+                            .narrowed_array_lengths
                             .insert(*lv, keys.iter().copied().collect());
                     }
                     for s in body {
@@ -12096,10 +12558,27 @@ impl<'a> MethodEmitCtx<'a> {
                 let res = if matches!(cur, StructuredStmt::For { .. }) {
                     self.emit_for_stmt(cur, &labels, indent, out)
                 } else {
+                    let before_labeled = if matches!(
+                        cur,
+                        StructuredStmt::While { .. } | StructuredStmt::DoWhile { .. }
+                    ) && labels
+                        .iter()
+                        .any(|&l| has_break_label(std::slice::from_ref(cur), l))
+                    {
+                        let mut b = self.non_null.clone();
+                        invalidate_non_null_in_stmts(std::slice::from_ref(cur), &mut b);
+                        Some(b)
+                    } else {
+                        None
+                    };
                     for &l in &labels {
                         let _ = writeln!(out, "{pad}$L{l}:");
                     }
-                    self.emit_structured_stmt(cur, indent, out)
+                    let r = self.emit_structured_stmt(cur, indent, out);
+                    if let Some(b) = before_labeled {
+                        self.non_null = b;
+                    }
+                    r
                 };
                 for l in labels {
                     if let Some(fields) = self.break_narrowed_fields.remove(&l) {
@@ -12358,6 +12837,9 @@ impl<'a> MethodEmitCtx<'a> {
         }
         let _ = writeln!(out, "{pad}}}");
         self.non_null = before;
+        if !has_break_at_depth0(body) && !labels.iter().any(|&l| has_break_label(body, l)) {
+            self.non_null.apply_cond_facts(cond, false);
+        }
         Ok(())
     }
 
@@ -12756,9 +13238,17 @@ impl<'a> MethodEmitCtx<'a> {
                     if let Some(name) = self.bind_caught_exception(body, ex_reg) {
                         let _ = writeln!(out, "{pad}        const {name} = $ex as {ts_ty};");
                     } else {
-                        let ts_ty =
+                        let reg_ts_ty =
                             ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports);
-                        let _ = writeln!(out, "{pad}        {ex_reg_name} = $ex as {ts_ty};");
+                        // Inside `if ($ex instanceof E)`, TS narrows `$ex` to `E`; if `$s0` is
+                        // reused across try/catch for a disjoint type, cast via `unknown`.
+                        let cast = if cond != "true" && reg_ts_ty != ts_ty && reg_ts_ty != "unknown"
+                        {
+                            format!("$ex as unknown as {reg_ts_ty}")
+                        } else {
+                            format!("$ex as {reg_ts_ty}")
+                        };
+                        let _ = writeln!(out, "{pad}        {ex_reg_name} = {cast};");
                     }
                 }
                 for s in body {
@@ -12854,7 +13344,14 @@ impl<'a> MethodEmitCtx<'a> {
             let _ = writeln!(out, "{pad}if ({cond}) {{");
             if let Some(ty) = &s0_ty {
                 let ts_ty = ir_type_to_ts(ty, self.resolver, self.internal_classes, self.imports);
-                let _ = writeln!(out, "{pad}    {ex_reg_name} = $ex as {ts_ty};");
+                let cast = if ts_ty != "unknown"
+                    && edge.catch_type.as_deref() != Some("java/lang/Throwable")
+                {
+                    format!("$ex as unknown as {ts_ty}")
+                } else {
+                    format!("$ex as {ts_ty}")
+                };
+                let _ = writeln!(out, "{pad}    {ex_reg_name} = {cast};");
             }
             let _ = writeln!(out, "{pad}    $pc = {};", edge.handler_block);
             let _ = writeln!(out, "{pad}    continue $dispatch;");
@@ -13086,6 +13583,8 @@ impl<'a> MethodEmitCtx<'a> {
                 let name = self.local_name(*dst);
                 let target_ty = self.local_type(*dst);
                 let val_nn = self.expr_is_ts_non_null(value);
+                let src_is_known_null = matches!(value, IrExpr::Null)
+                    || matches!(value, IrExpr::Local(src, _) if self.non_null.null_locals.contains(src));
                 self.non_null.null_locals.remove(dst);
 
                 // Dense non-null local object array: `const models = new Array<Model>(len);`
@@ -13121,12 +13620,12 @@ impl<'a> MethodEmitCtx<'a> {
                     IrType::Array(_) => true,
                     _ => false,
                 };
-                let null_only = matches!(value, IrExpr::Null)
-                    && nullable_ref
-                    && self.force_wide_null.contains(dst);
-                // TypeScript narrows a local to the literal `null` after `x = null` (not after
-                // `x = null as T`); track it so a later null test or dereference is noticed.
-                let narrows_to_null = matches!(value, IrExpr::Null) && nullable_ref && !null_only;
+                let null_only =
+                    src_is_known_null && nullable_ref && self.force_wide_null.contains(dst);
+                // TypeScript narrows a local to the literal `null` after `x = null` (or `x = y`
+                // where `y` is narrowed to `null`), not after `x = null as T`; track it so a later
+                // null test or dereference is noticed.
+                let narrows_to_null = src_is_known_null && nullable_ref && !null_only;
                 if let Some(is_const) = self.scope.declares(st) {
                     let place = generics::Loc::Local(self.method_key(), *dst);
                     // A `const` from `c ? 1 : 0` would get the literal type `0 | 1`, which a later
@@ -13153,7 +13652,12 @@ impl<'a> MethodEmitCtx<'a> {
                             self.imports,
                         );
                         let ts_ty = self.place_ts(place.clone(), &target_ty, ts_ty);
-                        format!("(null as {ts_ty})")
+                        if matches!(value, IrExpr::Null) {
+                            format!("(null as {ts_ty})")
+                        } else {
+                            let raw = self.emit_expr(value)?;
+                            format!("({raw} as {ts_ty})")
+                        }
                     } else if let IrExpr::ArrayInit { elem, elements } = value
                         && !needs_annot
                         && matches!(elem, ArrayElemType::Ref(_) | ArrayElemType::Array(_))
@@ -13203,6 +13707,7 @@ impl<'a> MethodEmitCtx<'a> {
                     } else {
                         self.non_null.narrowed_int_locals.remove(dst);
                     }
+                    self.non_null.narrowed_array_lengths.remove(dst);
                     if narrows_to_null {
                         self.non_null.null_locals.insert(*dst);
                     }
@@ -13241,7 +13746,12 @@ impl<'a> MethodEmitCtx<'a> {
                         self.imports,
                     );
                     let ts_ty = self.place_ts(place, &target_ty, ts_ty);
-                    format!("(null as {ts_ty})")
+                    if matches!(value, IrExpr::Null) {
+                        format!("(null as {ts_ty})")
+                    } else {
+                        let raw = self.emit_expr(value)?;
+                        format!("({raw} as {ts_ty})")
+                    }
                 } else {
                     let v = self.emit_contextual_expr(value, &target_ty)?;
                     self.place_value(&place, value, v)
@@ -13263,6 +13773,7 @@ impl<'a> MethodEmitCtx<'a> {
                 } else {
                     self.non_null.narrowed_int_locals.remove(dst);
                 }
+                self.non_null.narrowed_array_lengths.remove(dst);
             }
             IrStmt::AssignTemp { id, ty, value } => {
                 let val_nn = self.expr_is_ts_non_null(value);
@@ -13848,9 +14359,13 @@ impl<'a> MethodEmitCtx<'a> {
                 let mut l = self.emit_int_compare_operand(lhs, rhs)?;
                 let mut r = self.emit_int_compare_operand(rhs, lhs)?;
                 if matches!(op, CmpOp::Eq | CmpOp::Ne) {
-                    if self.non_null.field_excludes_literal(lhs, rhs) {
+                    if self.non_null.field_excludes_literal(lhs, rhs)
+                        || self.non_null.array_length_excludes_literal(lhs, rhs)
+                    {
                         l = format!("({l} as number)");
-                    } else if self.non_null.field_excludes_literal(rhs, lhs) {
+                    } else if self.non_null.field_excludes_literal(rhs, lhs)
+                        || self.non_null.array_length_excludes_literal(rhs, lhs)
+                    {
                         r = format!("({r} as number)");
                     } else if let (IrExpr::Local(lv, _), IrExpr::IntConst(cv)) = (lhs, rhs)
                         && !self.native_bool_locals.contains(lv)
@@ -13906,7 +14421,24 @@ impl<'a> MethodEmitCtx<'a> {
                 let mut l = self.emit_expr(lhs)?;
                 let mut r = self.emit_expr(rhs)?;
                 // Comparing polymorphic `this` against a concrete subclass field (e.g. `Player === this`
-                // inside `PathingEntity`) triggers TS2367 unless `this` is widened to `unknown`.
+                // inside `PathingEntity`), or comparing two Java reference types that are unrelated in
+                // the class hierarchy (e.g. an interface against an abstract class), triggers TS2367
+                // and narrows operands to `never` unless one side is widened to `unknown`.
+                let unrelated_refs =
+                    match (self.actual_ts_ir_type(lhs), self.actual_ts_ir_type(rhs)) {
+                        (IrType::Ref(lc), IrType::Ref(rc))
+                            if lc != rc && lc != "java/lang/Object" && rc != "java/lang/Object" =>
+                        {
+                            !self.hierarchy.is_subclass(&lc, &rc)
+                                && !self.hierarchy.is_subclass(&rc, &lc)
+                        }
+                        (IrType::Ref(c), IrType::Array(_)) | (IrType::Array(_), IrType::Ref(c))
+                            if c != "java/lang/Object" =>
+                        {
+                            true
+                        }
+                        _ => false,
+                    };
                 if matches!(lhs, IrExpr::This(_)) && !matches!(rhs, IrExpr::This(_) | IrExpr::Null)
                 {
                     l = "(this as unknown)".to_string();
@@ -13914,6 +14446,8 @@ impl<'a> MethodEmitCtx<'a> {
                     && !matches!(lhs, IrExpr::This(_) | IrExpr::Null)
                 {
                     r = "(this as unknown)".to_string();
+                } else if unrelated_refs {
+                    l = format!("({l} as unknown)");
                 }
                 let sym = if *eq { "===" } else { "!==" };
                 Ok(format!("{l} {sym} {r}"))
@@ -13941,6 +14475,11 @@ impl<'a> MethodEmitCtx<'a> {
             }
             IrCondition::And(a, b) => {
                 let sa = self.emit_cond(a)?;
+                if sa == "false" {
+                    // `b` never runs, and a proven-null receiver in it would not type-check
+                    // (`null!.f` is `never`).
+                    return Ok(sa);
+                }
                 let saved = self.non_null.clone();
                 self.non_null.apply_cond_facts(a, true);
                 let sb = self.emit_cond(b)?;
@@ -13959,6 +14498,10 @@ impl<'a> MethodEmitCtx<'a> {
             }
             IrCondition::Or(a, b) => {
                 let sa = self.emit_cond(a)?;
+                if sa == "true" {
+                    // `b` never runs (as for `false && b`).
+                    return Ok(sa);
+                }
                 let saved = self.non_null.clone();
                 self.non_null.apply_cond_facts(a, false);
                 let sb = self.emit_cond(b)?;
@@ -15083,7 +15626,7 @@ impl<'a> MethodEmitCtx<'a> {
                     };
                     let waited = self.wrap_await(format!("($mp as Promise<{value_ts}>)"));
                     format!(
-                        "(($mp = {raw_call}) instanceof Promise ? {waited} : ($mp as {value_ts}))"
+                        "(($mp = {raw_call}, ($mp as object) instanceof Promise) ? {waited} : ($mp as {value_ts}))"
                     )
                 } else {
                     self.wrap_await(raw_call)
@@ -15258,8 +15801,15 @@ impl<'a> MethodEmitCtx<'a> {
                     ("add", "(ILjava/lang/Object;)V") => "addAt",
                     _ => mref.name.as_str(),
                 }
-            } else if mref.owner == "java/util/PriorityQueue"
-                && mref.name == "remove"
+            } else if matches!(
+                // std's `AbstractQueue` and its subclasses: `remove()` beside `remove(Object)`.
+                mref.owner.as_str(),
+                "java/util/AbstractQueue"
+                    | "java/util/PriorityQueue"
+                    | "java/util/concurrent/ArrayBlockingQueue"
+                    | "java/util/concurrent/ConcurrentLinkedQueue"
+                    | "java/util/concurrent/LinkedBlockingQueue"
+            ) && mref.name == "remove"
                 && mref.descriptor == "()Ljava/lang/Object;"
             {
                 "removeHead"
@@ -15373,10 +15923,17 @@ impl<'a> MethodEmitCtx<'a> {
         self.note_known_null_use(receiver);
         let raw = self.emit_expr(receiver)?;
         let recv_ty = self.actual_ts_ir_type(receiver);
-        let needs_cast = match &recv_ty {
-            IrType::Ref(cls) => cls != expected_owner && !self.is_subclass_of(cls, expected_owner),
-            _ => true,
-        };
+        // TypeScript narrows it to `null` here (a loop that ran until it was null; the bytecode
+        // tests it first, so this is a dead path): `x!` is `never` and `null as T` is TS2352.
+        let known_null =
+            matches!(receiver, IrExpr::Local(lv, _) if self.non_null.null_locals.contains(lv));
+        let needs_cast = known_null
+            || match &recv_ty {
+                IrType::Ref(cls) => {
+                    cls != expected_owner && !self.is_subclass_of(cls, expected_owner)
+                }
+                _ => true,
+            };
         if needs_cast {
             let expected_ts = non_null_class_ts(
                 expected_owner,
@@ -15404,6 +15961,9 @@ impl<'a> MethodEmitCtx<'a> {
                 self.internal_classes,
                 self.imports,
             );
+            if known_null {
+                return Ok(format!("({raw} as unknown as {expected_ts})"));
+            }
             Ok(self.ts_cast(&raw, &recv_ty, &target, &expected_ts))
         } else if self.expr_is_ts_non_null(receiver) {
             Ok(wrap_for_postfix(&raw))
@@ -15416,14 +15976,21 @@ impl<'a> MethodEmitCtx<'a> {
     /// an `invokeinterface` receiver or a `checkcast` source be any reference type, so the two
     /// types can be unrelated classes/interfaces; TypeScript rejects such a direct `as` (TS2352)
     /// and the cast must go through `unknown`.
-    /// Only casts between two internal types are judged, because only their hierarchy is fully
-    /// known; JDK types keep the direct cast.
+    /// Only casts where the source is an internal class are judged against external targets,
+    /// because an internal class's full ancestor set is known and an external type cannot be a
+    /// subclass of an internal class (so casting e.g. a base class to an AWT listener interface
+    /// implemented only by a subclass requires `as unknown as` to avoid TS2352).
     fn ts_cast(&self, raw: &str, src: &IrType, target: &IrType, target_ts: &str) -> String {
         let related = match (src, target) {
             (IrType::Ref(s), IrType::Ref(t))
                 if self.internal_classes.contains(s) && self.internal_classes.contains(t) =>
             {
                 self.is_subclass_of(t, s) || self.is_subclass_of(s, t)
+            }
+            (IrType::Ref(s), IrType::Ref(t))
+                if self.internal_classes.contains(s) && t != "java/lang/Object" =>
+            {
+                self.is_subclass_of(s, t)
             }
             _ => true,
         };
@@ -16432,6 +16999,7 @@ fn format_imports(
     cyclic_classes: &HashSet<String>,
     async_iterator: bool,
     async_next: bool,
+    async_factory: bool,
 ) -> String {
     let mut out = String::new();
 
@@ -16474,11 +17042,13 @@ fn format_imports(
         if imports.ext_values.contains(internal) {
             continue;
         }
-        let export_name = match (internal.as_str(), async_iterator, async_next) {
-            ("java/lang/Iterable", true, true) => "MaybeAsyncIterableWithAsyncNext".into(),
-            ("java/lang/Iterable", false, true) => "IterableWithAsyncNext".into(),
-            ("java/lang/Iterable", true, false) => "MaybeAsyncIterable".into(),
-            ("java/util/Iterator", _, true) => "MaybeAsyncIterator".into(),
+        // An iterator class's own module can iterate other, synchronous Iterables: only a
+        // factory of suspending iterators declares Iterable with an async next.
+        let export_name = match (internal.as_str(), async_iterator, async_next, async_factory) {
+            ("java/lang/Iterable", true, _, true) => "MaybeAsyncIterableWithAsyncNext".into(),
+            ("java/lang/Iterable", false, _, true) => "IterableWithAsyncNext".into(),
+            ("java/lang/Iterable", true, _, false) => "MaybeAsyncIterable".into(),
+            ("java/util/Iterator", _, true, _) => "MaybeAsyncIterator".into(),
             _ => jdk_export_name(internal),
         };
         let local_name = imports.jdk_symbol(internal);
@@ -16604,16 +17174,23 @@ mod import_tests {
         let mut imports = ImportCollector::default();
         imports.use_jdk_type("java/lang/Iterable");
         assert_eq!(
-            format_imports(&imports, &resolver, "Reader", &cyclic, false, false),
+            format_imports(&imports, &resolver, "Reader", &cyclic, false, false, false),
             "import type { Iterable } from './std/java/lang/Iterable';\n"
         );
         assert_eq!(
-            format_imports(&imports, &resolver, "Reader", &cyclic, true, false),
+            format_imports(&imports, &resolver, "Reader", &cyclic, true, false, false),
             "import type { MaybeAsyncIterable as Iterable } from './std/java/lang/Iterable';\n"
         );
         assert_eq!(
-            format_imports(&imports, &resolver, "Reader", &cyclic, false, true),
+            format_imports(&imports, &resolver, "Reader", &cyclic, false, true, true),
             "import type { IterableWithAsyncNext as Iterable } from './std/java/lang/Iterable';\n"
+        );
+        // A suspending iterator's own module can still loop over a synchronous Iterable.
+        imports.use_jdk_type("java/util/Iterator");
+        assert_eq!(
+            format_imports(&imports, &resolver, "Cursor", &cyclic, false, true, false),
+            "import type { Iterable } from './std/java/lang/Iterable';\n\
+             import type { MaybeAsyncIterator as Iterator } from './std/java/util/Iterator';\n"
         );
     }
 
@@ -16641,7 +17218,7 @@ mod import_tests {
             ("game/scene/actors/Player", "#client"),
         ] {
             assert_eq!(
-                format_imports(&imports, &resolver, module, &cyclic, false, false),
+                format_imports(&imports, &resolver, module, &cyclic, false, false, false),
                 format!("import {{ Client }} from '{directory}';\n")
             );
         }
@@ -16651,6 +17228,7 @@ mod import_tests {
                 &resolver,
                 "game/Map",
                 &HashSet::new(),
+                false,
                 false,
                 false
             ),
@@ -16676,7 +17254,8 @@ fn collect_temps_in_stmts(stmts: &[StructuredStmt], out: &mut BTreeMap<u32, IrTy
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 collect_temps_in_stmts(body, out);
             }
             StructuredStmt::Labeled { body, .. } => {
@@ -16735,9 +17314,13 @@ fn definitely_terminates(stmts: &[StructuredStmt]) -> bool {
                 && catches.iter().all(|c| definitely_terminates(&c.body))
         }
         StructuredStmt::Loop { body } => !has_break_at_depth0(body),
+        StructuredStmt::Block(body) => definitely_terminates(body),
         StructuredStmt::Labeled { label, body } => match body.as_ref() {
             StructuredStmt::Loop { body } => {
                 !has_break_at_depth0(body) && !has_break_label(body, *label)
+            }
+            StructuredStmt::Block(body) => {
+                definitely_terminates(body) && !has_break_label(body, *label)
             }
             _ => false,
         },
@@ -16763,7 +17346,8 @@ fn has_break_label(stmts: &[StructuredStmt], target_label: u32) -> bool {
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 if has_break_label(body, target_label) {
                     return true;
                 }
@@ -16812,6 +17396,25 @@ fn has_break_at_depth0(stmts: &[StructuredStmt]) -> bool {
                 if has_break_at_depth0(try_body)
                     || catches.iter().any(|c| has_break_at_depth0(&c.body))
                 {
+                    return true;
+                }
+            }
+            StructuredStmt::Block(body) => {
+                if has_break_at_depth0(body) {
+                    return true;
+                }
+            }
+            StructuredStmt::Labeled { body, .. }
+                if !matches!(
+                    body.as_ref(),
+                    StructuredStmt::While { .. }
+                        | StructuredStmt::For { .. }
+                        | StructuredStmt::DoWhile { .. }
+                        | StructuredStmt::Loop { .. }
+                        | StructuredStmt::Switch { .. }
+                ) =>
+            {
+                if has_break_at_depth0(std::slice::from_ref(body.as_ref())) {
                     return true;
                 }
             }
@@ -16982,7 +17585,8 @@ fn stored_arrays(stmts: &[StructuredStmt]) -> HashSet<LocalVar> {
                 }
                 StructuredStmt::While { body, .. }
                 | StructuredStmt::DoWhile { body, .. }
-                | StructuredStmt::Loop { body } => walk(body, out),
+                | StructuredStmt::Loop { body }
+                | StructuredStmt::Block(body) => walk(body, out),
                 StructuredStmt::Labeled { body, .. } => {
                     walk(std::slice::from_ref(body.as_ref()), out)
                 }
@@ -17035,7 +17639,8 @@ fn collect_nullable_array_stores(
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 collect_nullable_array_stores(body, non_null_sigs, nn_params, bad);
             }
             StructuredStmt::Labeled { body, .. } => {
@@ -17174,7 +17779,8 @@ fn scan_dense_nn_arrays(
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => {
                 scan_dense_nn_arrays(
                     body,
                     local_writes,
@@ -17314,7 +17920,8 @@ fn find_inline_temps_in_block(
             StructuredStmt::While { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => inner(body),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => inner(body),
             StructuredStmt::Labeled { body, .. } => inner(std::slice::from_ref(body.as_ref())),
             StructuredStmt::Switch { cases, default, .. } => {
                 for (_, b) in cases {
@@ -17382,7 +17989,9 @@ fn count_refs_stmt_single(
             }
             count_refs_stmts(body, l_refs, l_writes, t_refs, t_writes);
         }
-        StructuredStmt::Loop { body } => count_refs_stmts(body, l_refs, l_writes, t_refs, t_writes),
+        StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+            count_refs_stmts(body, l_refs, l_writes, t_refs, t_writes)
+        }
         StructuredStmt::Labeled { body, .. } => {
             count_refs_stmt_single(body, l_refs, l_writes, t_refs, t_writes)
         }
@@ -17739,6 +18348,8 @@ fn invalidate_non_null_in_ir(st: &IrStmt, nn: &mut NonNullState) {
         IrStmt::AssignLocal { dst, .. } => {
             nn.locals.remove(dst);
             nn.null_locals.remove(dst);
+            nn.narrowed_int_locals.remove(dst);
+            nn.narrowed_array_lengths.remove(dst);
         }
         IrStmt::AssignTemp { id, .. } => {
             nn.temps.remove(id);
@@ -17778,7 +18389,8 @@ fn invalidate_non_null_in_stmts(stmts: &[StructuredStmt], nn: &mut NonNullState)
             }
             StructuredStmt::While { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => invalidate_non_null_in_stmts(body, nn),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => invalidate_non_null_in_stmts(body, nn),
             StructuredStmt::Labeled { body, .. } => {
                 invalidate_non_null_in_stmts(std::slice::from_ref(body.as_ref()), nn)
             }
@@ -17866,7 +18478,8 @@ fn assigns_stack_reg_in_stmts(stmts: &[StructuredStmt], target: StackReg) -> boo
         }
         StructuredStmt::While { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => assigns_stack_reg_in_stmts(body, target),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => assigns_stack_reg_in_stmts(body, target),
         StructuredStmt::For {
             init, step, body, ..
         } => {
@@ -17931,7 +18544,9 @@ fn stack_reg_read_outside_catches(stmts: &[StructuredStmt], target: StackReg) ->
             }
             set.contains(&target) || stack_reg_read_outside_catches(body, target)
         }
-        StructuredStmt::Loop { body } => stack_reg_read_outside_catches(body, target),
+        StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+            stack_reg_read_outside_catches(body, target)
+        }
         StructuredStmt::Labeled { body, .. } => {
             stack_reg_read_outside_catches(std::slice::from_ref(body.as_ref()), target)
         }
@@ -18062,7 +18677,8 @@ fn collect_first_assignments(stmts: &[StructuredStmt], out: &mut Vec<(String, Ir
             }
             StructuredStmt::While { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => collect_first_assignments(body, out),
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => collect_first_assignments(body, out),
             StructuredStmt::For {
                 init, step, body, ..
             } => {
@@ -18182,7 +18798,9 @@ fn collect_sr_stmts(stmts: &[StructuredStmt], out: &mut BTreeSet<StackReg>) {
                 }
                 collect_sr_stmts(body, out);
             }
-            StructuredStmt::Loop { body } => collect_sr_stmts(body, out),
+            StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+                collect_sr_stmts(body, out)
+            }
             StructuredStmt::Labeled { body, .. } => {
                 collect_sr_stmts(std::slice::from_ref(body.as_ref()), out)
             }
@@ -18476,9 +19094,8 @@ fn all_writes_bool_compatible(
             }
             StructuredStmt::While { body, .. }
             | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
-                all_writes_bool_compatible(body, target, native_bools)
-            }
+            | StructuredStmt::Loop { body }
+            | StructuredStmt::Block(body) => all_writes_bool_compatible(body, target, native_bools),
             StructuredStmt::For {
                 init, step, body, ..
             } => {

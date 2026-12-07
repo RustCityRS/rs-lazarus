@@ -4383,6 +4383,7 @@ method	e	g	(Ljava/lang/String;Ljava/lang/Throwable;I)V			method_3154
 method	e	i	(II)Lae;			method_3155	
 method	e	i	(Lg;II)V			method_3156	
 method	e	m	([BIII)Z			method_3151	
+maybe_async	e	i	(Lg;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ea					class_111	
 field	ea	g	[I			field_1750	
 field	ea	i	[I			field_1751	
@@ -6680,6 +6681,7 @@ method	m	oo	(I)V			method_3460
 method	m	p	()V			method_3427	
 method	m	s	()V			method_3422	
 method	m	v	()V			method_3426	
+maybe_async	m	g	(Lg;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	n					class_192	
 field	n	a	I			field_2821	
 field	n	b	I			field_2812	

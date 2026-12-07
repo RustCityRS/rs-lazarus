@@ -1268,6 +1268,7 @@ method	bi	a	()V			method_314
 method	bi	f	(CI)C			method_2629	
 method	bi	r	()V			method_315	
 method	bi	r	(La;II)V			method_2630	
+maybe_async	bi	r	(La;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	bj					class_38	
 field	bj	a	I			field_625	
 field	bj	e	[I			field_630	
@@ -4527,6 +4528,7 @@ method	ed	a	(La;I)V			method_3442
 method	ed	cj	(Lf;IIII)V			method_3443	
 method	ed	ct	([Lfa;IIIIIIIII)V			method_3441	
 method	ed	v	(B)V			method_3444	
+maybe_async	ed	a	(La;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ee					class_115	
 field	ee	a	I			field_1799	
 field	ee	d	Ljava/lang/String;			field_1809	

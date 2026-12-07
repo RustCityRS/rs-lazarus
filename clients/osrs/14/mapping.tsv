@@ -6379,6 +6379,7 @@ method	m	c	(IIILaq;IB)V			method_3350
 method	m	l	(I)V			method_3351	
 method	m	t	(Ljava/awt/Component;I)V			method_3348	
 method	m	t	(Lt;I)V			method_3349	
+maybe_async	m	t	(Lt;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	n					class_175	
 field	n	ao	I			field_2663	
 field	n	b	I			field_2653	

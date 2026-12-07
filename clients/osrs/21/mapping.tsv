@@ -1961,6 +1961,7 @@ method	bz	m	(I)I			method_711
 method	bz	p	(II)I			method_705	
 method	bz	q	([B)[B			method_708	
 method	bz	u	(I)I			method_703	
+maybe_async	bz	i	(Li;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	c					class_55	
 field	c	a	[Ljava/lang/String;			field_772	
 field	c	b	[I			field_771	

@@ -197,6 +197,7 @@ method	ad	k	(Le;I)V			method_2272
 method	ad	l	(I)V			method_2278	
 method	ad	q	(Le;I)V			method_2274	
 method	ad	z	(I)V			method_2276	
+maybe_async	ad	e	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ae					class_6	
 field	ae	ak	I			field_108	
 field	ae	e	I			field_111	

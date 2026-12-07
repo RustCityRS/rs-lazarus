@@ -4467,6 +4467,7 @@ method	e	r	(Ldy;)V			method_1502
 method	e	t	(IIIIZI)Lcj;			method_3018	
 method	e	x	(B)Ldd;			method_2094	
 method	e	x	(CI)Z			method_3015	
+maybe_async	e	a	(La;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ea					class_111	
 field	ea	a	I			field_1745	
 field	ea	c	I			field_1744	

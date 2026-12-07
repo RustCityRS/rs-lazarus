@@ -70,11 +70,72 @@ impl StructCtx<'_> {
                 jump
             } else {
                 if !is_edge_suffix(outer, self.ex_edges(target)) {
+                    super::struct_debug_fail(7300);
                     return None;
                 }
                 self.structure_region(target, join, loops, outer, &mut HashSet::new(), depth + 1)?
             };
             branches.push((index, body));
+        }
+        out.extend(select_exit(temp, branches));
+        Some((out, join))
+    }
+
+    /// Structures a loop with multiple distinct non-terminal exits by recording the chosen exit
+    /// in a selector temp, breaking out of the labeled loop, and running the matching continuation
+    /// up to `join`.
+    pub(super) fn structure_loop_exits(
+        &self,
+        header: u32,
+        exits: BTreeSet<u32>,
+        join: Option<u32>,
+        loops: &[LoopFrame],
+        outer: &[BlockExceptionEdge],
+        depth: usize,
+    ) -> Option<(Vec<StructuredStmt>, Option<u32>)> {
+        let targets: BTreeMap<u32, i32> = exits.into_iter().zip(0..).collect();
+        let temp = self.alloc_temp()?;
+        let label = self.alloc_label();
+        let mut child_loops = loops.to_vec();
+        child_loops.push(LoopFrame {
+            label,
+            header,
+            exit: None,
+            latch: None,
+        });
+        self.try_exits.borrow_mut().push(TryExitScope {
+            label,
+            temp,
+            targets,
+            loop_depth: loops.len(),
+        });
+        let body = self.structure_region(
+            header,
+            None,
+            &child_loops,
+            outer,
+            &mut HashSet::new(),
+            depth + 1,
+        );
+        let scope = self.try_exits.borrow_mut().pop()?;
+        let mut out = vec![StructuredStmt::Labeled {
+            label,
+            body: Box::new(StructuredStmt::Loop { body: body? }),
+        }];
+        let mut branches = Vec::new();
+        for (target, index) in scope.targets {
+            let branch = if Some(target) == join {
+                Vec::new()
+            } else if let Some(jump) = self.region_jump(target, loops, true) {
+                jump
+            } else {
+                if !is_edge_suffix(outer, self.ex_edges(target)) {
+                    super::struct_debug_fail(7400);
+                    return None;
+                }
+                self.structure_region(target, join, loops, outer, &mut HashSet::new(), depth + 1)?
+            };
+            branches.push((index, branch));
         }
         out.extend(select_exit(temp, branches));
         Some((out, join))

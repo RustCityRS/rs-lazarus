@@ -40,7 +40,8 @@ export class JFileChooser {
     }
 
     // javax.swing.JFileChooser.showOpenDialog(Ljava/awt/Component;)I
-    showOpenDialog(_parent: Component | null): number {
+    // (Async because the filter's `accept` may be.)
+    async showOpenDialog(_parent: Component | null): Promise<number> {
         const path = typeof window === 'undefined' ? null : window.prompt(this.title, this.directory ?? '');
         if (!path) {
             return 1;
@@ -49,7 +50,7 @@ export class JFileChooser {
         if (!file.exists() || (this.mode === 1 && !file.isDirectory()) || (this.mode === 0 && file.isDirectory())) {
             return 1;
         }
-        if (!this.acceptAll && this.filter && !this.filter.accept(file)) {
+        if (!this.acceptAll && this.filter && !(await this.filter.accept(file))) {
             return 1;
         }
         this.selected = file;

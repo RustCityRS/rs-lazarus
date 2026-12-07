@@ -7148,6 +7148,7 @@ field	w	y	I			field_3002
 method	w	b	(Lb;II)V			method_3680	
 method	w	i	(Ljava/lang/CharSequence;IZI)Z			method_3681	
 method	w	t	(Leq;B)V			method_3679	
+maybe_async	w	b	(Lb;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	x					class_216	
 field	x	az	I			field_3017	
 field	x	b	Lfx;			field_3015	

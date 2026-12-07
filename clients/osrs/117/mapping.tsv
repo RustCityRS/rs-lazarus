@@ -668,6 +668,7 @@ method	an	v	(Leq;)V			method_2442
 method	an	w	(Leq;)V			method_2449	
 method	an	y	(Leq;)V			method_2443	
 method	an	z	(Lhv;Lhv;Lhv;Z)V			method_2447	
+maybe_async	an	f	(Lf;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ao					class_16	
 field	ao	ag	I			field_361	
 field	ao	aj	I			field_362	

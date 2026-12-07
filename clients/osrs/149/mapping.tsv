@@ -326,6 +326,8 @@ method	al	q	()I			method_87
 method	al	r	(S)I			method_83	
 method	al	t	(Ljava/lang/Object;)Z			method_84	
 method	al	y	()I			method_92	
+maybe_async	al	ia	([Lhy;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
+maybe_async	al	iq	(IIIIIIIS)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	am					class_14	
 field	am	a	I			field_138	
 field	am	e	Lhd;			field_136	
@@ -1543,6 +1545,7 @@ method	bv	a	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V			method
 method	bv	ae	(ILcg;ZI)I			method_3453	
 method	bv	j	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V			method_635	
 method	bv	n	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V			method_636	
+maybe_async	bv	ae	(ILcg;ZI)I				ScriptRunner.runWorldListCommands: world list opcode dispatcher; returns immediately for most opcodes, only worldlist_fetch can suspend
 class	bw					class_51	
 field	bw	a	I			field_539	
 field	bw	ah	I			field_531	
@@ -1844,6 +1847,7 @@ field	cf	v	Ljava/lang/String;			field_686
 method	cf	a	(Lbf;I)V			method_3509	
 method	cf	gl	(Ljava/lang/String;ZI)V			method_3507	
 method	cf	iz	(Lhy;I)Lhy;			method_3508	
+maybe_async	cf	a	(Lbf;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cg					class_62	
 field	cg	a	Lgc;			field_693	
 field	cg	e	I			field_697	
@@ -1929,6 +1933,7 @@ method	ci	l	(I)V			method_705
 method	ci	n	(B)Lej;			method_877	
 method	ci	r	(IIII)V			method_706	
 method	ci	v	(IIII)V			method_703	
+maybe_async	ci	c	(ILcg;ZI)I				ScriptRunner.runClientCommands: client opcode dispatcher; returns immediately for most opcodes, only if_close can suspend
 class	cj					class_65	
 field	cj	e	I			field_739	
 field	cj	iz	I			field_736	
@@ -5537,6 +5542,7 @@ method	fz	r	(I)[B			method_1894
 method	fz	s	(I[BI)Z			method_1898	
 method	fz	v	(I)[B			method_1895	
 method	fz	w	(I[BIZ)Z			method_1901	
+maybe_async	fz	j	(Lbf;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	g					class_164	
 field	g	a	I			field_2100	
 field	g	ac	I			field_2097	

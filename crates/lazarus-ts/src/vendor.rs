@@ -75,7 +75,6 @@ pub fn vendor_runtime_std(
         "$classpath.ts",
         "$reflection.ts",
         "$jni.ts",
-        "$resources.ts",
     ] {
         let Ok(entry_src) = std::fs::read_to_string(src_dir.join(entry)) else {
             continue;

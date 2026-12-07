@@ -350,6 +350,7 @@ method	ah	w	(Ldm;IB)V			method_114
 method	ah	x	()Z			method_127	
 method	ah	y	(Ldm;)V			method_118	
 method	ah	z	(I)Z			method_128	
+maybe_async	ah	l	(Ll;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ai					class_10	
 field	ai	b	I			field_145	
 field	ai	l	I			field_144	
@@ -4390,6 +4391,7 @@ field	dw	w	[[I			field_1656
 method	dw	b	(Ll;II)V			method_3056	
 method	dw	cn	(Ljava/lang/String;Lfc;B)Ljava/lang/String;			method_3054	
 method	dw	r	(Lgv;Lgv;B)V			method_3055	
+maybe_async	dw	b	(Ll;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dx					class_107	
 method	dx	a	([BI[BII)V			method_3066	
 method	dx	b	([SI[SII)V			method_3058	

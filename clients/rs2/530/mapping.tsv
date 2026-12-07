@@ -533,6 +533,7 @@ local	ag	a	(IIIIIIIII)V	9	58	i
 method	ag	a	(ILwa;Z)V			decode	
 method	ag	h	(I)V			Client.releaseStatics_ag	audit: only clears statics; no original home
 method	ag	j	(I)V			jagex3/worldmap/WorldMap.freeSceneMemory	audit: placed by what its body works on
+maybe_async	ag	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	ah					jagex3/statics/Statics_ah	holder: statics the obfuscator relocated here from other classes
 field	ah	h	I			field802	obfuscator junk field (call counter)
 field	ah	i	Ln;			jagex3/configdecoder/CursorType.spriteCache	
@@ -770,6 +771,7 @@ param	al	a	(Lge;IIZLge;)Lbg;	3		archive
 param	al	a	(Lge;IIZLge;)Lbg;	4		discardOrphans	
 local	al	a	(Lge;IIZLge;)Lbg;	8	148	provider	
 field	al	r	Lna;			jagex3/util/BrowserControl.showVideoAd	audit: client-ts declaration with the same text
+maybe_async	al	a	(Z)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	am					jagex3/graphics/SoftwareAlphaSprite	
 method	am	a	(IIIIIIDI)V			drawRotatedRadians	
 param	am	a	(IIIIIIDI)V	1		x	
@@ -2580,6 +2582,7 @@ local	client	i	(I)V	3	1794	tmp3
 local	client	i	(I)V	4	101	now	
 method	client	a	(B)V			mainLoop	
 param	client	a	(B)V	1		dummy	
+maybe_async	client	a	([Lbe;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					jagex3/ui/InterfaceStateStatics	client-ts name; only creates a ParticleBase, made by ParticleSystem
 field	cm	a	Lm;			jagex3/dash3d/TextureOp.textureProvider	
 field	cm	b	Ljava/lang/Thread;			jagex3/gameshell/GameShell.gameThread	
@@ -3633,6 +3636,7 @@ method	eg	a	(IIIIIIII)V			Client.loopInterface
 param	eg	a	(IIIIIIII)V	2		dummy	
 param	eg	a	(IIIIIIII)V	5		bottom	
 param	eg	a	(IIIIIIII)V	6		x	
+maybe_async	eg	a	(IIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	eh					jagex3/configdecoder/VarpType	
 field	eh	a	Z			jagex3/gameshell/GameShell.m_shutdown	
 field	eh	b	I			field129	obfuscator junk field (call counter)
@@ -5124,6 +5128,7 @@ param	gi	c	(I)V	1		dummy
 method	gi	a	(ILjl;)V			jagex3/game/script/ScriptRunner.run	home from client-ts, not cross-checked
 field	gi	H	I			jagex3/client/OrbitCamera.followTicks	audit: placed by its uses
 method	gi	a	(IIIIB)V			jagex3/dash3d/TextureShapeRaster.fillCircle	audit: placed by what its body works on
+maybe_async	gi	a	(ILjl;)V				CS2 hook entry: most scripts return directly without suspending
 class	gj					jagex3/io/AbstractWorld	
 field	gj	a	I			field190	obfuscator junk field (call counter)
 field	gj	b	I			Client.modeWhere	
@@ -5449,6 +5454,7 @@ method	gn	a	(B)V			Client.releaseStatics_gn	audit: only clears statics; no origi
 method	gn	a	(Z)Z			jagex3/util/BrowserControl.isShowingVideoAd	audit: placed by what its body works on
 method	gn	b	(Z)V			jagex3/ui/InterfaceList.redrawAll	audit: placed by what its body works on
 field	gn	t	Lve;			jagex3/configdecoder/QuickChatCatTypeList.local	audit: placed by its uses
+maybe_async	gn	a	(III[Lbe;IIIIBI)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	h					jagex3/configdecoder/ObjType	
 field	h	a	[S			retextureDest	
 field	h	b	I			femaleOffsetZ	
@@ -5566,6 +5572,7 @@ param	h	a	(Ljava/awt/Component;Z)V	0		surface
 param	h	a	(Ljava/awt/Component;Z)V	1		dummy	
 method	h	d	(I)Lw;			getModelUnlitLit	
 param	h	d	(I)Lw;	1		dummy	
+maybe_async	h	a	(BILjl;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	ha					jagex3/js5/Js5Compression	
 field	ha	a	I			field236	obfuscator junk field (call counter)
 field	ha	b	I			field237	obfuscator junk field (call counter)

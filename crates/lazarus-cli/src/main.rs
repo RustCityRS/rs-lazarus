@@ -6,7 +6,10 @@ use clap::{Parser, Subcommand};
 use lazarus_classfile::load_archive;
 use lazarus_hierarchy::{AuditReport, audit_archive, summarize_corpus};
 use lazarus_mapping::{MappingSet, NameResolver};
-use lazarus_ts::{EmitOptions, analyze_project_statics, discover_applet_parameters, emit_project};
+use lazarus_ts::{
+    EmitOptions, analyze_project_statics, discover_applet_parameters, emit_project,
+    splash_image_filename,
+};
 
 #[derive(Parser)]
 #[command(
@@ -58,6 +61,11 @@ enum Commands {
         #[arg(long)]
         jav_config: Option<PathBuf>,
 
+        /// Optional game label for titles and notices (e.g. `osrs`, `rs2`, `rs2/beta`, `rs3`;
+        /// inferred from the path when omitted)
+        #[arg(long)]
+        game: Option<String>,
+
         /// Optional revision label for provenance comments (e.g. `225`, `647`)
         #[arg(long)]
         rev: Option<String>,
@@ -70,6 +78,11 @@ enum Commands {
         /// date of the jar's newest entry)
         #[arg(long)]
         built: Option<String>,
+
+        /// Optional URL where the client's associated cache can be downloaded, linked in the
+        /// generated README (default: `cache.txt` beside the input JAR, if present)
+        #[arg(long)]
+        cache_url: Option<String>,
 
         /// Disable automatic static-member unscrambling/clustering on scattered JARs
         #[arg(long)]
@@ -145,9 +158,11 @@ fn main() -> ExitCode {
                 overlay,
                 mapping,
                 jav_config,
+                game,
                 rev,
                 std_path,
                 built,
+                cache_url,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -158,9 +173,11 @@ fn main() -> ExitCode {
                 overlay,
                 mapping,
                 jav_config,
+                game,
                 rev,
                 std_path,
                 built,
+                cache_url,
                 no_unscatter,
                 zig,
                 soundfont,
@@ -524,6 +541,64 @@ fn read_jav_config(input: &Path, explicit: Option<PathBuf>) -> Result<Option<Vec
     }
 }
 
+fn read_splash_image(
+    input: &Path,
+    jav_config_path: Option<&Path>,
+    jav_config: Option<&[u8]>,
+) -> Result<Option<(String, Vec<u8>)>, ExitCode> {
+    let Some(filename) = jav_config.and_then(splash_image_filename) else {
+        return Ok(None);
+    };
+    let mut candidates = Vec::with_capacity(2);
+    if let Some(cfg) = jav_config_path {
+        candidates.push(cfg.with_file_name(&filename));
+    }
+    let beside_jar = input.with_file_name(&filename);
+    if !candidates.contains(&beside_jar) {
+        candidates.push(beside_jar);
+    }
+    for path in candidates {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                println!("Using splash image from {}", path.display());
+                return Ok(Some((filename, bytes)));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                eprintln!("error reading {}: {err}", path.display());
+                return Err(ExitCode::FAILURE);
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn read_cache_url(input: &Path, explicit: Option<String>) -> Result<Option<String>, ExitCode> {
+    if let Some(url) = explicit {
+        let trimmed = url.trim();
+        return Ok((!trimmed.is_empty()).then(|| trimmed.to_string()));
+    }
+    let path = input.with_file_name("cache.txt");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let url = text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .map(str::to_string);
+            if url.is_some() {
+                println!("Using cache URL from {}", path.display());
+            }
+            Ok(url)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => {
+            eprintln!("error reading {}: {err}", path.display());
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
 /// Where a mapping file sits below the repository's `clients/` folder (`clients/rs2/742/mapping.tsv`),
 /// which the generated files' notice names so a reader knows where to send a fix.
 fn repository_mapping_path(path: &Path) -> Option<String> {
@@ -558,6 +633,37 @@ fn read_resource_directory(
     Ok(())
 }
 
+/// Infer a shorthand game label (`osrs`, `rs2`, `rs2/beta`, `rs3`, ...) from a `clients/` or `out/` path.
+fn game_label_from_path(path: &Path) -> Option<String> {
+    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parts: Vec<String> = full
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    for root in ["clients", "out"] {
+        let Some(at) = parts.iter().rposition(|p| p.eq_ignore_ascii_case(root)) else {
+            continue;
+        };
+        let Some(game) = parts.get(at + 1) else {
+            continue;
+        };
+        let lower = game.to_ascii_lowercase();
+        if matches!(lower.as_str(), "osrs" | "rs2" | "rs3" | "rsc") {
+            let beta = parts
+                .get(at + 2)
+                .is_some_and(|s| s.eq_ignore_ascii_case("beta"));
+            return Some(if beta { format!("{lower}/beta") } else { lower });
+        }
+        if lower == "beta" {
+            return Some("rs2/beta".to_string());
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_decompile(
     input: PathBuf,
@@ -565,9 +671,11 @@ fn run_decompile(
     overlay_path: Option<PathBuf>,
     mapping_path: Option<PathBuf>,
     jav_config_path: Option<PathBuf>,
+    game: Option<String>,
     rev: Option<String>,
     std_path: Option<String>,
     built: Option<String>,
+    cache_url: Option<String>,
     no_unscatter: bool,
     zig_path: Option<String>,
     soundfont_path: Option<String>,
@@ -613,6 +721,10 @@ fn run_decompile(
         Err(err) => eprintln!("warning: socket reader left as it is: {err}"),
     }
 
+    let game_label = game
+        .or_else(|| mapping_path.as_deref().and_then(game_label_from_path))
+        .or_else(|| game_label_from_path(&input))
+        .or_else(|| game_label_from_path(&out));
     let mapping_repo_path = mapping_path.as_deref().and_then(repository_mapping_path);
     let mappings = match mapping_path {
         Some(p) => match std::fs::read_to_string(&p) {
@@ -631,17 +743,26 @@ fn run_decompile(
         None => MappingSet::empty(),
     };
 
-    let jav_config = match read_jav_config(&input, jav_config_path) {
+    let jav_config = match read_jav_config(&input, jav_config_path.clone()) {
         Ok(config) => config,
         Err(code) => return code,
     };
+    let splash_image =
+        match read_splash_image(&input, jav_config_path.as_deref(), jav_config.as_deref()) {
+            Ok(image) => image,
+            Err(code) => return code,
+        };
+    let cache_url = match read_cache_url(&input, cache_url) {
+        Ok(url) => url,
+        Err(code) => return code,
+    };
     let mut resources = std::collections::BTreeMap::new();
-    if archive.classes.iter().any(|cf| cf.constant_pool.entries.iter().any(|entry|
-        matches!(entry, lazarus_classfile::ConstantPoolEntry::Utf8(s) if s == "getResourceAsStream"))) {
-        for path in std::iter::once(&input).chain(overlay_path.iter()) {
-            match lazarus_classfile::archive::classpath_resources(path) {
-                Ok(entries) => resources.extend(entries),
-                Err(err) => { eprintln!("error reading resources in {}: {err}", path.display()); return ExitCode::FAILURE; }
+    for path in std::iter::once(&input).chain(overlay_path.iter()) {
+        match lazarus_classfile::archive::classpath_resources(path) {
+            Ok(entries) => resources.extend(entries),
+            Err(err) => {
+                eprintln!("error reading resources in {}: {err}", path.display());
+                return ExitCode::FAILURE;
             }
         }
     }
@@ -654,6 +775,7 @@ fn run_decompile(
     }
     let options = EmitOptions {
         resources,
+        game_label,
         revision_label: rev,
         mapping_path: mapping_repo_path,
         runtime_package: "@lazarus/rt".to_string(),
@@ -663,7 +785,9 @@ fn run_decompile(
         soundfont_path,
         ffmpeg_path,
         jav_config,
+        splash_image,
         client_built: built.or_else(|| archive.built.clone()),
+        cache_url,
     };
 
     match emit_project(&archive.classes, &mappings, &out, &options) {
@@ -1087,4 +1211,68 @@ fn print_report(r: &AuditReport, show_apis: bool) {
         }
     }
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_cache_url_handles_file_override_and_missing() {
+        let dir = std::env::temp_dir().join(format!("lazarus-cli-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("client.jar");
+
+        // Missing cache.txt -> None
+        assert_eq!(read_cache_url(&jar, None).unwrap(), None);
+
+        // Explicit flag without file
+        assert_eq!(
+            read_cache_url(&jar, Some(" https://example.com/cache ".to_string())).unwrap(),
+            Some("https://example.com/cache".to_string())
+        );
+
+        // cache.txt with comments and blank lines
+        std::fs::write(
+            dir.join("cache.txt"),
+            "\n# comment\n  https://archive.openrs2.org/caches/runescape/241  \n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_cache_url(&jar, None).unwrap(),
+            Some("https://archive.openrs2.org/caches/runescape/241".to_string())
+        );
+
+        // Explicit flag overrides cache.txt; empty string suppresses it
+        assert_eq!(
+            read_cache_url(&jar, Some("https://example.com/override".to_string())).unwrap(),
+            Some("https://example.com/override".to_string())
+        );
+        assert_eq!(read_cache_url(&jar, Some("   ".to_string())).unwrap(), None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_splash_image_finds_local_file_from_jav_config() {
+        let dir = std::env::temp_dir().join(format!("lazarus-cli-splash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("client.jar");
+        let cfg = b"param=image=http://www.runescape.com/img/game/splash6.gif\n";
+
+        // No file beside JAR -> None
+        assert_eq!(read_splash_image(&jar, None, Some(cfg)).unwrap(), None);
+
+        // File beside JAR -> Some(("splash6.gif", bytes))
+        let gif = b"GIF89a...";
+        std::fs::write(dir.join("splash6.gif"), gif).unwrap();
+        assert_eq!(
+            read_splash_image(&jar, None, Some(cfg)).unwrap(),
+            Some(("splash6.gif".to_string(), gif.to_vec()))
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

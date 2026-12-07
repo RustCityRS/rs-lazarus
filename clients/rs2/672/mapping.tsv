@@ -1905,6 +1905,7 @@ method	client	l	(I)V			method_1202
 method	client	m	(I)V			method_1208	
 method	client	z	(Ljava/lang/String;)[C			method_1209	
 method	client	z	([C)Ljava/lang/String;			method_1210	
+maybe_async	client	a	([Ljava/lang/Object;[[Ljava/lang/Object;IIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_118	
 field	cm	i	[I			field_1002	
 field	cm	j	F			field_1006	
@@ -2695,6 +2696,7 @@ method	dla	a	([Ljava/lang/Object;I)V			method_1486
 method	dla	b	(B)[[Ljava/lang/Object;			method_1488	
 method	dla	z	(Ljava/lang/String;)[C			method_1490	
 method	dla	z	([C)Ljava/lang/String;			method_1491	
+maybe_async	dla	a	(B)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	dm					class_162	
 field	dm	a	I			field_1353	
 field	dm	b	I			field_1350	
@@ -2874,6 +2876,7 @@ method	dra	a	([Ljava/lang/Object;II)V			method_1545
 method	dra	a	([Ljava/lang/Object;[Ljava/lang/Object;B[Ljava/lang/Object;Z)[Ljava/lang/Object;			method_1543	
 method	dra	z	(Ljava/lang/String;)[C			method_1547	
 method	dra	z	([C)Ljava/lang/String;			method_1548	
+maybe_async	dra	a	([Ljava/lang/Object;II)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	ds					class_173	
 field	ds	a	I			field_1467	
 field	ds	b	I			field_1470	
@@ -3519,6 +3522,7 @@ method	epa	a	(IIIIIIIII)V			method_1813
 method	epa	a	(I[Ljava/lang/Object;)Lnn;			method_1812	
 method	epa	z	(Ljava/lang/String;)[C			method_1814	
 method	epa	z	([C)Ljava/lang/String;			method_1815	
+maybe_async	epa	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	eq					class_215	
 field	eq	a	I			field_1788	
 field	eq	b	I			field_1793	
@@ -3731,6 +3735,7 @@ method	f	a	([Ljava/lang/Object;B)V			method_1887
 method	f	a	([Ljava/lang/Object;[Ljava/lang/Object;II)V			method_1888	
 method	f	z	(Ljava/lang/String;)[C			method_1892	
 method	f	z	([C)Ljava/lang/String;			method_1893	
+sync	f	a	([Ljava/lang/Object;B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	fa					class_229	
 field	fa	nativeid	J			field_1896	
 method	fa	U	(Lia;I)V			method_1894	
@@ -4353,6 +4358,7 @@ method	fq	a	([Ljava/lang/Object;[Ljava/lang/Object;Z[Ljava/lang/Object;)[Ljava/l
 method	fq	b	(I[Ljava/lang/Object;)V			method_2093	
 method	fq	z	(Ljava/lang/String;)[C			method_2096	
 method	fq	z	([C)Ljava/lang/String;			method_2097	
+maybe_async	fq	a	(I[[Ljava/lang/Object;BIZIIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	fqa					class_262	
 field	fqa	a	I			field_2246	
 field	fqa	b	I			field_2244	
@@ -6102,6 +6108,8 @@ method	hp	s	(I)V			method_2695
 method	hp	ta	(IILaa;Laa;III)V			method_301	
 method	hp	v	(III)V			method_298	
 method	hp	va	()I			method_324	
+sync	hp	b	([Ljava/lang/Object;Lnh;I)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
+sync	hp	f	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
 class	hpa					class_350	
 field	hpa	i	[Ljava/lang/Object;			field_3101	
 field	hpa	j	[Ljava/lang/Object;			field_3102	
@@ -7147,6 +7155,7 @@ method	j	ta	(IILaa;Laa;III)V			method_301
 method	j	ua	(Lj;Lj;IZZ)V			method_60	
 method	j	v	(III)V			method_298	
 method	j	va	()I			method_324	
+sync	j	f	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
 class	ja					class_408	
 field	ja	a	I			field_3579	
 field	ja	b	I			field_3575	
@@ -8991,6 +9000,7 @@ method	kj	a	([Ljava/lang/Object;[Ljava/lang/Object;I)V			method_3582
 method	kj	b	([Ljava/lang/Object;I)V			method_3584	
 method	kj	z	(Ljava/lang/String;)[C			method_3585	
 method	kj	z	([C)Ljava/lang/String;			method_3586	
+maybe_async	kj	b	([Ljava/lang/Object;I)V				CS2 hook entry: most scripts return directly without suspending
 class	kja					class_472	
 field	kja	a	[F			field_4095	
 field	kja	b	I			field_4097	
@@ -11188,6 +11198,7 @@ method	nea	a	(I[Ljava/lang/Object;)Ljava/lang/String;			method_4349
 method	nea	b	(I[Ljava/lang/Object;)I			method_4347	
 method	nea	z	(Ljava/lang/String;)[C			method_4350	
 method	nea	z	([C)Ljava/lang/String;			method_4351	
+maybe_async	nea	a	(IIIIZII[Ljava/lang/Object;II)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	nf					class_598	
 field	nf	a	I			field_5187	
 field	nf	b	I			field_5185	
@@ -14839,6 +14850,7 @@ method	s	a	([Ljava/lang/Object;IZ)[I			method_5676
 method	s	a	([Ljava/lang/Object;Z)Z			method_5678	
 method	s	z	(Ljava/lang/String;)[C			method_5681	
 method	s	z	([C)Ljava/lang/String;			method_5682	
+sync	s	a	()V				World3D.waitForRenderWorkers: sleeps only while a render worker thread is busy; those exist only after the ::mc developer command (render cores default to 1)
 class	sa					class_813	
 field	sa	a	[Ljava/lang/Object;			field_7081	
 field	sa	b	[Lj;			field_7083	
@@ -17284,6 +17296,7 @@ method	ve	a	([Ljava/lang/Object;B)Z			method_6588
 method	ve	b	(B[Ljava/lang/Object;)V			method_6589	
 method	ve	z	(Ljava/lang/String;)[C			method_6590	
 method	ve	z	([C)Ljava/lang/String;			method_6591	
+sync	ve	b	(B[Ljava/lang/Object;)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	vea					class_956	
 field	vea	a	[Ljava/lang/Object;			field_8267	
 field	vea	b	I			field_8268	
@@ -18055,6 +18068,7 @@ method	wj	a	(IB[Ljava/lang/Object;)V			method_6878
 method	wj	a	([Ljava/lang/Object;I[Ljava/lang/Object;)V			method_6879	
 method	wj	z	(Ljava/lang/String;)[C			method_6880	
 method	wj	z	([C)Ljava/lang/String;			method_6881	
+maybe_async	wj	a	(IB[Ljava/lang/Object;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	wja					class_1011	
 field	wja	a	I			field_8671	
 field	wja	b	[Ljava/lang/Object;			field_8668	

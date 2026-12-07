@@ -22,7 +22,7 @@ pub struct LoadedArchive {
     pub built: Option<String>,
 }
 
-/// Read the non-class entries a client can open with its class loader.
+/// Read the non-class, non-`META-INF` entries a client can open with its class loader.
 pub fn classpath_resources(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut resources = BTreeMap::new();
     if path.extension().is_some_and(|ext| ext == "class") {
@@ -31,12 +31,23 @@ pub fn classpath_resources(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut zip = ZipArchive::new(File::open(path)?)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        if !entry.is_dir() && !entry.name()?.to_ascii_lowercase().ends_with(".class") {
-            let name = entry.name()?.into_owned();
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes)?;
-            resources.insert(name, bytes);
+        if entry.is_dir() {
+            continue;
         }
+        let name = entry.name()?.into_owned();
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".class")
+            || lower == "meta-inf"
+            || lower.starts_with("meta-inf/")
+            || lower.starts_with("meta-inf\\")
+            || lower.ends_with(".pack")
+            || lower.ends_with(".pack.gz")
+        {
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut bytes)?;
+        resources.insert(name, bytes);
     }
     Ok(resources)
 }
@@ -127,4 +138,42 @@ pub fn load_archive(path: impl AsRef<Path>) -> Result<LoadedArchive> {
         parse_warnings,
         built: newest.map(|(y, m, d, ..)| format!("{y:04}-{m:02}-{d:02}")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn classpath_resources_excludes_classes_and_meta_inf() {
+        let tmp =
+            std::env::temp_dir().join(format!("lazarus-archive-test-{}.jar", std::process::id()));
+        {
+            let file = File::create(&tmp).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("META-INF/MANIFEST.MF", opts).unwrap();
+            zip.write_all(b"Manifest-Version: 1.0\r\n").unwrap();
+            zip.start_file("META-INF/SIGN.SF", opts).unwrap();
+            zip.write_all(b"sig").unwrap();
+            zip.start_file("client.class", opts).unwrap();
+            zip.write_all(&[0xCA, 0xFE, 0xBA, 0xBE]).unwrap();
+            zip.start_file("inner.pack.gz", opts).unwrap();
+            zip.write_all(&[0x1F, 0x8B]).unwrap();
+            zip.start_file("candy_bar_middle.gif", opts).unwrap();
+            zip.write_all(b"GIF89a").unwrap();
+            zip.finish().unwrap();
+        }
+
+        let extracted = classpath_resources(&tmp).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(
+            extracted.get("candy_bar_middle.gif").map(Vec::as_slice),
+            Some(&b"GIF89a"[..])
+        );
+    }
 }

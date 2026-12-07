@@ -3955,6 +3955,7 @@ method	dj	r	([B)[B			method_3377
 method	dj	v	()[B			method_1076	
 method	dj	w	([B)[B			method_3369	
 method	dj	x	(Ljava/lang/Object;Z)[B			method_3370	
+maybe_async	dj	h	(Lh;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dk					class_94	
 field	dk	bi	I			field_1601	
 field	dk	bs	Lff;			field_1600	

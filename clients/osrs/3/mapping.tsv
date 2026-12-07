@@ -1655,6 +1655,7 @@ method	cb	s	(Ldc;IIIBZ)V			method_2218
 method	cb	t	()V			method_2223	
 method	cb	u	(Laj;Z)V			method_2220	
 method	cb	v	(Laj;Z)V			method_2217	
+maybe_async	cb	q	(Lds;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cc					class_58	
 field	cc	a	[I			field_876	
 field	cc	c	[I			field_878	

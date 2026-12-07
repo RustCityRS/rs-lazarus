@@ -1340,6 +1340,7 @@ method	bs	u	(Ljava/lang/String;I)Z			method_3514
 method	bs	v	(Ljava/lang/String;ZZ)V			method_3516	
 method	bs	w	(Lbl;I)V			method_3529	
 method	bs	x	(Ljava/lang/String;I)Z			method_3518	
+maybe_async	bs	w	(Lbl;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bt					class_48	
 field	bt	d	I			field_516	
 field	bt	dj	Lih;			field_510	
@@ -1674,6 +1675,7 @@ method	by	az	()V			method_656
 method	by	p	(I)Z			method_838	
 method	by	s	(Lbl;II)V			method_3552	
 method	by	w	(IIIII)V			method_3551	
+maybe_async	by	s	(Lbl;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	bz					class_54	
 field	bz	bg	I			field_638	
 field	bz	d	Lip;			field_636	
@@ -2020,6 +2022,7 @@ method	ci	in	(IIIIIIII)V			method_3683
 method	ci	q	(B)Leh;			method_879	
 method	ci	s	(III)I			method_3682	
 method	ci	u	()Leh;			method_876	
+maybe_async	ci	in	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	cj					class_65	
 field	cj	bd	I			field_767	
 field	cj	bn	I			field_766	
@@ -3959,6 +3962,7 @@ method	dw	w	(Lfz;Lgk;I)Lgk;			method_4248
 method	dw	x	([BII)V			method_1240	
 method	dw	xk	()V			method_1225	
 method	dw	y	(Z)V			method_1238	
+sync	dw	o	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dx					class_107	
 field	dx	e	[I			field_1500	
 field	dx	ea	I			field_1493	
@@ -6657,6 +6661,7 @@ method	hf	u	(I)Z			method_4640
 method	hf	v	(I)Z			method_4635	
 method	hf	x	(I)Z			method_4639	
 method	hf	y	(I)Z			method_4636	
+maybe_async	hf	ic	([Lhj;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	hg					class_198	
 field	hg	al	I			field_2591	
 field	hg	aq	Ljava/awt/Image;			field_2590	

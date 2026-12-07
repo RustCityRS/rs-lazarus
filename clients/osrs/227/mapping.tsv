@@ -479,6 +479,7 @@ method	av	aw	(I)V			method_235
 method	av	it	(Ldi;I)V			method_7181	
 method	av	lf	(Ldm;Lda;I)V			method_7185	
 method	av	ni	(IIIIIIIB)V			method_7182	
+maybe_async	av	ni	(IIIIIIIB)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	aw					class_23	
 field	aw	ab	Lvj;			field_117	
 field	aw	ac	I			field_116	
@@ -3174,6 +3175,8 @@ method	ct	aw	(Lpi;Lpi;Ltb;ZII)V			method_8061
 method	ct	aw	(Lvj;I)Ljava/lang/String;			method_8060	
 method	ct	bo	(ILdt;ZS)I			method_8059	
 method	ct	ir	(I)V			method_8055	
+sync	ct	at	(B)Lbi;				WaveCacheEntry.getWave: takes LazyWaveData.lock around wave decoding; every holder decodes without an await, so under fibers no other fiber can hold the lock and lock() never waits
+maybe_async	ct	aw	(Ldw;IIB)V				ScriptRunner.runHook: sets up the script state and calls executeScript; returns directly when the script does
 class	cu					class_74	
 field	cu	ab	I			field_881	
 field	cu	ac	I			field_870	
@@ -7427,6 +7430,7 @@ method	iz	dj	()V			method_2581
 method	iz	du	()V			method_2583	
 method	iz	dx	()V			method_2587	
 method	iz	nf	(II)V			method_8734	
+maybe_async	iz	bj	(ILdt;ZB)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	ja					class_236	
 field	ja	ab	[I			field_2538	
 field	ja	ac	I			field_2540	
@@ -9329,6 +9333,7 @@ field	ks	av	Lji;			field_3131
 field	ks	aw	I			field_3133	
 field	ks	bh	I			field_3140	
 method	ks	at	(Ldw;Ldt;IIB)V			method_9011	
+maybe_async	ks	at	(Ldw;Ldt;IIB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	kt					class_281	
 field	kt	ab	I			field_3147	
 field	kt	ac	I			field_3141	
@@ -9655,6 +9660,7 @@ field	le	at	Lny;			field_3210
 field	le	av	I			field_3207	
 field	le	aw	Lny;			field_3208	
 method	le	ab	(Ldw;B)V			method_9043	
+maybe_async	le	ab	(Ldw;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	lf					class_293	
 field	lf	ab	Z			field_3226	
 field	lf	ac	[[Lkd;			field_3216	
@@ -12017,6 +12023,7 @@ method	oc	at	()[Loc;			method_9274
 method	oc	aw	(I)I			method_7017	
 method	oc	mt	(IIIIIIB)V			method_9276	
 method	oc	nd	([Lnp;IIIIIIIB)V			method_9277	
+maybe_async	oc	nd	([Lnp;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	od					class_369	
 field	od	ab	I			field_4110	
 field	od	ac	I			field_4113	
@@ -12206,6 +12213,7 @@ field	oq	ay	Loq;			field_4232
 field	oq	az	Loq;			field_4222	
 method	oq	ae	(ILdt;ZI)I			method_9312	
 method	oq	jq	(Ldy;I)Z			method_9311	
+maybe_async	oq	ae	(ILdt;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	or					class_383	
 field	or	aa	Lor;			field_4261	
 field	or	ab	Lor;			field_4241	
@@ -22843,6 +22851,7 @@ method	sn	aw	(B)I			method_5940
 method	sn	dj	()V			method_5949	
 method	sn	du	()V			method_5938	
 method	sn	dx	()V			method_5939	
+sync	sn	ao	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	so					class_484	
 field	so	aa	I			field_5109	
 field	so	ab	I			field_5104	
@@ -22938,6 +22947,7 @@ method	ss	aw	([BIII)V			method_6005
 method	ss	dj	()V			method_6007	
 method	ss	du	()V			method_6009	
 method	ss	dx	()V			method_6008	
+sync	ss	at	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	st					class_489	
 field	st	go	Ljava/lang/String;			field_5130	
 field	st	oh	Lcx;			field_5131	
@@ -23530,6 +23540,7 @@ method	uj	az	()V			method_6208
 method	uj	pe	()V			method_6197	
 method	uj	pm	()V			method_6198	
 method	uj	qi	()V			method_6213	
+sync	uj	ae	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	uk					class_532	
 field	uk	ab	Luk;			field_5330	
 field	uk	ac	Luk;			field_5327	

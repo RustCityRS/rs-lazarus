@@ -293,6 +293,7 @@ method	ah	v	(Lcp;ILah;IB)Lcp;			method_66
 method	ah	w	(Lcp;I)Lcp;			method_59	
 method	ah	x	(Lcj;)V			method_61	
 method	ah	y	()V			method_79	
+maybe_async	ah	n	(Lz;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ai					class_10	
 field	ai	aa	I			field_128	
 field	ai	ab	I			field_110	
@@ -978,6 +979,7 @@ method	ay	u	(I[II)Lbp;			method_292
 method	ay	v	(II[I)Lbp;			method_284	
 method	ay	z	(II[II)Lbp;			method_281	
 method	ay	z	(Lz;I)V			method_2297	
+maybe_async	ay	z	(Lz;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	az					class_27	
 field	az	a	Lfc;			field_443	
 field	az	aa	I			field_412	

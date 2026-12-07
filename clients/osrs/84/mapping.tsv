@@ -4573,6 +4573,7 @@ method	eh	s	(Lde;)V			method_1359
 method	eh	t	()V			method_1358	
 method	eh	v	()I			method_1354	
 method	eh	w	()V			method_1357	
+maybe_async	eh	k	(Lp;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ei					class_119	
 field	ei	p	J			field_1858	
 method	ei	c	(II)I			method_1372	
@@ -4949,6 +4950,7 @@ method	eo	k	()I			method_2246
 method	eo	p	(I)I			method_2248	
 method	eo	p	(Lp;I)V			method_3349	
 method	eo	t	()[Leo;			method_3348	
+maybe_async	eo	p	(Lp;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ep					class_126	
 field	ep	ac	Lft;			field_2190	
 field	ep	c	I			field_2192	

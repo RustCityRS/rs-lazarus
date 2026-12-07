@@ -49,11 +49,18 @@ class ClientWorkflowTests(unittest.TestCase):
                 ]
                 if client == paths[0]:
                     files.append("wasm/test.wasm")
+                    files.append("resource/candy_bar_middle.gif")
+                    files.append("splash6.gif")
+                    files.append("dist/splash6.gif")
                 for name in files + ["node_modules/ignore.ts", "scratch.log"]:
                     target = project / name
                     target.parent.mkdir(parents=True, exist_ok=True)
                     key = (client.relative_to(root) / name).as_posix()
-                    data = key.encode() + b"\x00\xff"
+                    data = (
+                        b"param=image=splash6.gif\n"
+                        if client == paths[0] and name == "jav_config.ws"
+                        else key.encode() + b"\x00\xff"
+                    )
                     target.write_bytes(data)
                     if name in files:
                         expected[key] = data

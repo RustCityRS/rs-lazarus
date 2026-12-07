@@ -4258,6 +4258,7 @@ method	dv	s	(I)Ldv;			method_3133
 method	dv	t	(B)I			method_3140	
 method	dv	t	(IIB)Z			method_3137	
 method	dv	t	(Lt;II)V			method_3134	
+maybe_async	dv	t	(Lt;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dw					class_106	
 field	dw	a	I			field_1686	
 field	dw	ab	I			field_1689	

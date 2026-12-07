@@ -429,6 +429,7 @@ method	ag	w	(III)I			method_2105
 method	ag	w	(Ldl;I)V			method_155	
 method	ag	x	(I)Lag;			method_2100	
 method	ag	y	(I)Lag;			method_2102	
+maybe_async	ag	c	(Lc;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ah					class_9	
 field	ah	an	I			field_160	
 field	ah	as	Lbf;			field_157	

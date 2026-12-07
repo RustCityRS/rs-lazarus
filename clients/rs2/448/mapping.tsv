@@ -3307,6 +3307,7 @@ method	pd	e	(B)V			method_948
 method	pd	e	(I)Z			method_248	
 method	pd	f	(B)V			method_950	
 method	pd	f	(I)Lwd;			method_251	
+maybe_async	pd	a	(IIIIIIII[Lme;III)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	pe					class_104	
 field	pe	O	I			field_2388	
 field	pe	P	I			field_2389	
@@ -4278,6 +4279,7 @@ method	ud	a	(Lnb;I)I			method_1078
 method	ud	a	(Z)V			method_1087	
 method	ud	a	(ZII)Lvc;			method_1084	
 method	ud	b	(I)V			method_1083	
+maybe_async	ud	a	(IIIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ue					class_134	
 field	ue	a	Lqe;			field_3090	
 field	ue	b	I			field_3091	

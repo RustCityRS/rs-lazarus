@@ -267,6 +267,7 @@ method	ag	y	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V			method_
 method	ag	y	(Lel;ZB)V			method_2353	
 method	ag	y	(Lj;IB)V			method_2355	
 method	ag	z	(II)I			method_2354	
+maybe_async	ag	y	(Lj;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ah					class_9	
 field	ah	j	I			field_117	
 method	ah	a	(Ljava/awt/Component;IZ)V			method_93	
@@ -7494,3 +7495,4 @@ method	z	w	(Lde;)V			method_2289
 method	z	y	(I)Lcw;			method_2291	
 method	z	y	(I)V			method_3827	
 method	z	z	(I)Z			method_2293	
+maybe_async	z	j	(Lj;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend

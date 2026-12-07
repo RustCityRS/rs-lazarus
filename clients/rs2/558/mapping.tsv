@@ -1183,6 +1183,7 @@ method	client	i	(I)V			method_1270
 method	client	j	(I)V			method_1273	
 method	client	k	(I)V			method_1283	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lmb;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_55	
 field	cm	a	I			field_759	
 field	cm	b	I			field_760	
@@ -2830,6 +2831,7 @@ method	g	w	()V			method_1515
 method	g	x	()V			method_1521	
 method	g	y	()V			method_1522	
 method	g	z	()V			method_1525	
+sync	g	a	(Lpo;Ltc;Lhe;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	ga					class_122	
 field	ga	a	I			field_1793	
 field	ga	b	I			field_1794	
@@ -3248,6 +3250,7 @@ method	gf	a	(I)V			method_1568
 method	gf	a	(IB)I			method_1571	
 method	gf	a	(IIIIIIII)V			method_1569	
 method	gf	a	(Z)V			method_1570	
+maybe_async	gf	a	(IIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	gg					class_127	
 field	gg	n	I			field_2008	
 field	gg	o	[Lnc;			field_2009	
@@ -4243,6 +4246,9 @@ method	ir	a	(III)V			method_1781
 method	ir	a	(Leq;I)V			method_1779	
 method	ir	a	(Lgk;)V			method_1778	
 method	ir	a	(Lgk;I)V			method_1776	
+maybe_async	ir	a	(Leq;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	ir	a	(Lgk;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	ir	a	(Lgk;I)V				CS2 hook execution on the current script stack; returns directly when the script does
 class	is					class_178	
 field	is	A	Ljava/lang/String;			field_2633	
 field	is	n	Lfg;			field_2620	
@@ -5282,6 +5288,7 @@ method	ka	c	(I)V			method_556
 method	ka	c	(Z)Z			method_553	
 method	ka	d	(I)Z			method_557	
 method	ka	e	(I)V			method_558	
+sync	ka	e	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	kb					class_201	
 field	kb	a	[Lpr;			field_2971	
 field	kb	b	I			field_2972	
@@ -10967,7 +10974,7 @@ applet						colourid=0	Loading bar colour index.
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						havefirefox	
 applet						haveie6	
 applet						js	

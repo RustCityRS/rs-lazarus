@@ -2010,6 +2010,7 @@ method	bz	r	(IILjava/awt/Component;)V			method_588
 method	bz	s	(Ljava/awt/Graphics;IIII)V			method_598	
 method	bz	u	(Ldh;IIIIIIB)V			method_2723	
 method	bz	w	(IILjava/awt/Component;)V			method_594	
+maybe_async	bz	a	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	c					class_55	
 field	c	a	I			field_733	
 field	c	cm	I			field_728	
@@ -6904,6 +6905,7 @@ method	k	o	()I			method_2279
 method	k	r	()I			method_2276	
 method	k	u	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lau;			method_2273	
 method	k	w	(I)Lau;			method_2277	
+maybe_async	k	e	(Le;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	l					class_207	
 field	l	a	Lfq;			field_2890	
 field	l	c	I			field_2892	

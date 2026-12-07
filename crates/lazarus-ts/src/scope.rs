@@ -225,7 +225,8 @@ fn child_blocks(s: &StructuredStmt) -> Vec<&[StructuredStmt]> {
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => vec![body],
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => vec![body],
         StructuredStmt::Switch { cases, default, .. } => cases
             .iter()
             .map(|(_, b)| b.as_slice())
@@ -278,7 +279,7 @@ impl Walk<'_> {
                 self.block(body);
                 self.cond(cond);
             }
-            StructuredStmt::Loop { body } => self.block(body),
+            StructuredStmt::Loop { body } | StructuredStmt::Block(body) => self.block(body),
             StructuredStmt::For {
                 init,
                 cond,
@@ -486,7 +487,7 @@ fn stmt_access(s: &StructuredStmt, lv: LocalVar) -> Access {
             Access::None if cond_reads(cond) => Access::Read,
             a => a,
         },
-        StructuredStmt::Loop { body } => first_access(body, lv),
+        StructuredStmt::Loop { body } | StructuredStmt::Block(body) => first_access(body, lv),
         StructuredStmt::Switch {
             expr,
             cases,

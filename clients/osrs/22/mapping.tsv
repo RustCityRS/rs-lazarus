@@ -1041,6 +1041,7 @@ method	at	x	(Lda;II)V			method_363
 method	at	y	(Lda;I)V			method_360	
 method	at	z	(I)Lat;			method_2322	
 method	at	z	(I)V			method_2324	
+maybe_async	at	i	(Li;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	au					class_22	
 field	au	a	I			field_408	
 field	au	c	[S			field_402	

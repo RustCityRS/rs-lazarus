@@ -665,6 +665,7 @@ method	ak	r	(Ldt;I)V			method_257
 method	ak	v	(Lep;)V			method_2236	
 method	ak	x	(I)Lak;			method_2245	
 method	ak	x	(I)V			method_2244	
+maybe_async	ak	p	(Lp;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	al					class_13	
 field	al	i	Lfk;			field_239	
 field	al	n	I			field_241	

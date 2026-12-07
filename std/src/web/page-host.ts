@@ -12,6 +12,7 @@ import { exposeRenderWorkerStatus } from '../gpu/worker/status';
 import { PageAudio } from './page-audio';
 import { attachPageInput } from './page-input';
 import { deviceBackingSize, fitCanvasCss, snapToDevicePixels } from './scaler';
+import { SplashOverlay } from './splash';
 
 export interface PageHostConfig {
     /** id of the page's `<canvas>` (default `canvas`) */
@@ -52,6 +53,7 @@ export function startPageHost(config: PageHostConfig): Worker {
     const glSurface = overlay(2);
     canvas.parentElement!.insertBefore(wrap, canvas);
     wrap.append(canvas, scalerSurface, glSurface);
+    const splash = new SplashOverlay();
 
     // A transferred canvas no longer reports its size here; the worker tells it.
     const size = { width: canvas.width, height: canvas.height };
@@ -102,7 +104,10 @@ export function startPageHost(config: PageHostConfig): Worker {
     const worker = new Worker(config.worker, { type: 'module' });
     const send = (message: FromPage, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
     worker.postMessage(init, [init.canvas, init.glSurface, init.scalerSurface]);
-    worker.addEventListener('error', (e) => console.error('[lazarus] client worker failed:', e.message || e));
+    worker.addEventListener('error', (e) => {
+        splash.hide();
+        console.error('[lazarus] client worker failed:', e.message || e);
+    });
 
     const sendState = (): void => send({ t: PageMessage.State, state: readState() });
     window.addEventListener('resize', () => {
@@ -187,6 +192,7 @@ export function startPageHost(config: PageHostConfig): Worker {
                 canvas.focus();
                 return;
             case PageMessage.GlSurface:
+                if (m.visible) splash.hide();
                 glSurface.style.display = m.visible ? 'block' : 'none';
                 return;
             case PageMessage.Scaler:
@@ -194,6 +200,17 @@ export function startPageHost(config: PageHostConfig): Worker {
                 return;
             case PageMessage.SignlinkAudio:
                 audio.signlinkCommand(m.cmd);
+                return;
+            case PageMessage.Splash:
+                if (m.url !== null) {
+                    splash.show(wrap, {
+                        url: m.url,
+                        center: m.center !== false,
+                        bgColor: m.bgColor || '#000',
+                    });
+                } else {
+                    splash.hide();
+                }
                 return;
         }
     });

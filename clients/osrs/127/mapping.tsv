@@ -5350,6 +5350,7 @@ method	fq	s	(II)I			method_3536
 method	fq	x	(I)I			method_3543	
 method	fq	y	(I)I			method_3541	
 method	fq	z	(II)I			method_3538	
+maybe_async	fq	n	(Li;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fr					class_155	
 field	fr	dl	Lcu;			field_2143	
 method	fr	c	([Ljava/lang/String;[SII)V			method_3551	

@@ -4110,6 +4110,7 @@ method	dl	u	(IB)Lao;			method_3266
 method	dl	u	([BII[BI)I			method_1273	
 method	dl	v	([BI[BII)I			method_1276	
 method	dl	y	([BI[BII)I			method_1277	
+maybe_async	dl	l	(Lo;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dm					class_96	
 field	dm	af	I			field_1584	
 field	dm	ai	I			field_1585	
@@ -7273,6 +7274,7 @@ method	r	s	()V			method_3741
 method	r	t	()V			method_3773	
 method	r	w	()V			method_3738	
 method	r	z	()V			method_3740	
+maybe_async	r	o	(Lo;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	s					class_215	
 field	s	aq	I			field_3029	
 field	s	cj	I			field_3030	

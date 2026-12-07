@@ -3301,6 +3301,7 @@ field	co	y	I			field_1328
 method	co	u	([BI)[B			method_3222	
 method	co	y	(B)V			method_3223	
 method	co	y	(Ly;I)V			method_3224	
+maybe_async	co	y	(Ly;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cp					class_72	
 field	cp	a	[I			field_1344	
 field	cp	c	Z			field_1341	
@@ -5702,6 +5703,7 @@ method	fq	u	(I)Z			method_3606
 method	fq	v	(I)Z			method_3613	
 method	fq	x	(I)Z			method_3610	
 method	fq	z	(I)I			method_3617	
+maybe_async	fq	d	(Ly;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fr					class_155	
 field	fr	ab	I			field_2449	
 field	fr	gd	I			field_2453	

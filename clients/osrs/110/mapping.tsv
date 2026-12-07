@@ -7316,6 +7316,7 @@ method	p	o	(B)V			method_3801
 method	p	p	(IIIZIZI)V			method_3799	
 method	p	w	(II)I			method_3803	
 method	p	w	(Lw;I)V			method_3805	
+maybe_async	p	w	(Lw;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	q					class_222	
 field	q	ak	I			field_3074	
 field	q	bf	Ljava/awt/FontMetrics;			field_3078	
@@ -7335,6 +7336,7 @@ method	q	w	(II)Laa;			method_3808
 method	q	w	(Lhj;B)I			method_3809	
 method	q	x	(III)V			method_3806	
 method	q	x	(Lw;II)V			method_3807	
+maybe_async	q	x	(Lw;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	r					class_223	
 field	r	ay	I			field_3093	
 field	r	bd	Lfn;			field_3096	

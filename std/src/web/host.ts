@@ -11,6 +11,8 @@ import { HOLD_ALL_BYTES, flushDirtySync, initVirtualFs, loadAllPages } from './v
 import { startWorkerDisplay } from './worker-display';
 import { trackCanvasCursor } from './canvas-cursor';
 import { exposeRenderWorkerStatus } from '../gpu/worker/status';
+import { onFirstCanvasPresent } from './awt-host';
+import { SplashOverlay, type SplashOptions } from './splash';
 
 export interface AppletBootConfig {
     canvasId?: string;
@@ -76,18 +78,30 @@ export async function bootApplet<T extends Applet>(
         enablePcmOut(() => new PcmContext((port) => attachPcmPort(port)).start());
     }
     const namespace = config.storageNamespace ?? 'default';
-    return runApplet(applet, initCtor, config, canvas, location, async () => {
-        // Files in OPFS, held by the disk worker (copied once from this namespace's IndexedDB
-        // store). Without it (a page that is not cross-origin isolated), in IndexedDB with every
-        // page held in memory, as the client's reads are synchronous.
-        const disk = await startDiskWorker(namespace, `lazarus-fs-${namespace}`);
-        if (disk !== null) {
-            useDiskWorker(disk.link, disk.files);
-            return;
-        }
-        await initVirtualFs(namespace, HOLD_ALL_BYTES);
-        await loadAllPages();
-    });
+    const splashOverlay = new SplashOverlay();
+    return runApplet(
+        applet,
+        initCtor,
+        config,
+        canvas,
+        location,
+        async () => {
+            // Files in OPFS, held by the disk worker (copied once from this namespace's IndexedDB
+            // store). Without it (a page that is not cross-origin isolated), in IndexedDB with every
+            // page held in memory, as the client's reads are synchronous.
+            const disk = await startDiskWorker(namespace, `lazarus-fs-${namespace}`);
+            if (disk !== null) {
+                useDiskWorker(disk.link, disk.files);
+                return;
+            }
+            await initVirtualFs(namespace, HOLD_ALL_BYTES);
+            await loadAllPages();
+        },
+        {
+            show: (options) => splashOverlay.show(canvas.parentElement ?? document.body, options),
+            hide: () => splashOverlay.hide(),
+        },
+    );
 }
 
 async function bootInWorker<T extends Applet>(
@@ -121,12 +135,34 @@ async function bootInWorker<T extends Applet>(
     startWorkerDisplay(init, link, config.enableScaler !== false);
 
     const namespace = config.storageNamespace ?? 'default';
-    return runApplet(applet, initCtor, config, canvas, init.state, async () => {
-        // files go to OPFS (copied once from this namespace's IndexedDB store); IndexedDB otherwise
-        if (!(await initOpfs(namespace, `lazarus-fs-${namespace}`))) {
-            await initVirtualFs(namespace, config.maxCacheBytes);
-        }
-    });
+    return runApplet(
+        applet,
+        initCtor,
+        config,
+        canvas,
+        init.state,
+        async () => {
+            // files go to OPFS (copied once from this namespace's IndexedDB store); IndexedDB otherwise
+            if (!(await initOpfs(namespace, `lazarus-fs-${namespace}`))) {
+                await initVirtualFs(namespace, config.maxCacheBytes);
+            }
+        },
+        {
+            show: (options) =>
+                link.post({
+                    t: PageMessage.Splash,
+                    url: options.url,
+                    center: options.center,
+                    bgColor: options.bgColor,
+                }),
+            hide: () => link.post({ t: PageMessage.Splash, url: null }),
+        },
+    );
+}
+
+interface SplashSink {
+    show(options: SplashOptions): void;
+    hide(): void;
 }
 
 async function runApplet<T extends Applet>(
@@ -136,6 +172,7 @@ async function runApplet<T extends Applet>(
     canvas: HTMLCanvasElement,
     place: PagePlace,
     initStorage: () => Promise<void>,
+    splash: SplashSink,
 ): Promise<T> {
     const search = new URLSearchParams(place.search);
     // The applet's parameters, as the desktop client gets them: the `param=` lines of the server's
@@ -156,6 +193,21 @@ async function runApplet<T extends Applet>(
         params[k] = v;
     }
 
+    const imageParam = params.image?.trim();
+    if (imageParam) {
+        try {
+            const url = new URL(imageParam, `${place.origin}${place.pathname}`).href;
+            splash.show({
+                url,
+                center: params.centerimage?.trim().toLowerCase() !== 'false',
+                bgColor: params.boxbgcolor?.trim() || '#000',
+            });
+            onFirstCanvasPresent(() => splash.hide());
+        } catch {
+            // Ignore malformed splash URL.
+        }
+    }
+
     const codeBase =
         config.codeBase ??
         search.get('codebase') ??
@@ -169,36 +221,53 @@ async function runApplet<T extends Applet>(
     } else {
         const wsProto = place.protocol === 'https:' ? 'wss:' : 'ws:';
         const defaultWs = `${wsProto}//${place.host}/`;
-        // The lobby (lobbyid, on port 40000 + id or its alternate 10000 above) is at the world's /lobby.
-        const lobby = Number(params.lobbyid);
-        Socket.urlResolver = (_host, port) =>
-            lobby > 0 && (port === 40000 + lobby || port === 50000 + lobby) ? defaultWs + 'lobby' : defaultWs;
-    }
-
-    // Hydrate persistent storage & any client-specific preloaders before applet boot
-    await Promise.all([initStorage(), config.preload?.()]);
-
-    const mainFiber = ObjectOps.allocFiber();
-    ObjectOps.setFiber(mainFiber);
-    if (config.beforeInit) {
-        const host = (() => {
-            try {
-                return new URL(codeBase).hostname || '127.0.0.1';
-            } catch {
-                return '127.0.0.1';
+        // The lobby (lobbyid, or a numbered 1000..1999 lobby parameter in 669+, on port 40000 + id
+        // or its alternate 10000 above) is at the world's /lobby.
+        const lobbyIds = new Set<number>();
+        if (Number(params.lobbyid) > 0) lobbyIds.add(Number(params.lobbyid));
+        for (const [k, v] of Object.entries(params)) {
+            if (/^\d+$/.test(k) && /^\d+$/.test(v)) {
+                const n = Number(v);
+                if (n >= 1000 && n < 2000) lobbyIds.add(n);
             }
-        })();
-        await config.beforeInit(host);
+        }
+        Socket.urlResolver = (_host, port) =>
+            lobbyIds.has(port - 40000) || lobbyIds.has(port - 50000) ? defaultWs + 'lobby' : defaultWs;
     }
 
-    config.onBoot?.();
+    try {
+        // Hydrate persistent storage & any client-specific preloaders before applet boot
+        await Promise.all([initStorage(), config.preload?.()]);
 
-    ObjectOps.setFiber(mainFiber);
-    await initCtor(applet);
-    applet.configureHost(canvas, params, codeBase);
-    ObjectOps.setFiber(mainFiber);
-    await applet.init();
-    ObjectOps.setFiber(mainFiber);
-    await applet.start();
-    return applet;
+        const mainFiber = ObjectOps.allocFiber();
+        ObjectOps.setFiber(mainFiber);
+        if (config.beforeInit) {
+            const host = (() => {
+                try {
+                    return new URL(codeBase).hostname || '127.0.0.1';
+                } catch {
+                    return '127.0.0.1';
+                }
+            })();
+            await config.beforeInit(host);
+        }
+
+        config.onBoot?.();
+
+        ObjectOps.setFiber(mainFiber);
+        await initCtor(applet);
+        applet.configureHost(canvas, params, codeBase);
+        // Scripts on the client's page (a game server's session replay, say) reach the running
+        // applet here, as a page's scripts could reach an applet through its <applet> element.
+        (globalThis as { lazarusApplet?: Applet }).lazarusApplet = applet;
+        ObjectOps.setFiber(mainFiber);
+        await applet.init();
+        ObjectOps.setFiber(mainFiber);
+        await applet.start();
+        return applet;
+    } catch (err) {
+        onFirstCanvasPresent(null);
+        splash.hide();
+        throw err;
+    }
 }

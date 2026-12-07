@@ -1075,6 +1075,7 @@ method	client	h	(I)V			method_861
 method	client	i	(I)V			method_866	
 method	client	j	(I)V			method_871	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lsg;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_42	
 field	cm	a	[[[I			field_693	
 field	cm	b	I			field_694	
@@ -1205,6 +1206,7 @@ method	de	a	(Lmi;I)V			method_903
 method	de	a	(ZI)[[I			method_634	
 method	de	c	(I)V			method_904	
 method	de	k	(B)V			method_901	
+maybe_async	de	a	(III[Lsg;IIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	df					class_49	
 field	df	H	Lmh;			field_775	
 field	df	I	I			field_776	
@@ -1396,6 +1398,7 @@ method	e	a	(II)[I			method_644
 method	e	a	(IIIBIIII)V			method_960	
 method	e	a	(ZLei;I)V			method_958	
 method	e	c	(I)V			method_959	
+maybe_async	e	a	(ZLei;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	ea					class_58	
 field	ea	G	[J			field_881	
 field	ea	H	I			field_882	
@@ -1658,6 +1661,7 @@ method	el	a	(IIIZI)V			method_1011
 method	el	a	(Lmi;Z)V			method_1010	
 method	el	b	(B)V			method_1009	
 method	el	b	(II)V			method_1007	
+maybe_async	el	a	(B)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	em					class_70	
 field	em	A	I			field_1065	
 field	em	C	Lhi;			field_1066	
@@ -2241,6 +2245,7 @@ method	ge	d	(I)V			method_1111
 method	ge	e	(I)V			method_1116	
 method	ge	h	(B)V			method_645	
 method	ge	i	(B)V			method_1113	
+maybe_async	ge	a	(Lei;I)V				CS2 hook entry: most scripts return directly without suspending
 class	gf					class_90	
 field	gf	a	I			field_1442	
 field	gf	b	I			field_1443	
@@ -3734,6 +3739,7 @@ method	ki	a	(Lmi;II)V			method_643
 method	ki	c	(I)V			method_1371	
 method	ki	d	(I)I			method_1373	
 method	ki	i	(B)V			method_1374	
+maybe_async	ki	a	(IIIIIIIBI)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	kj					class_149	
 field	kj	a	I			field_2430	
 field	kj	b	I			field_2431	
@@ -6249,6 +6255,7 @@ method	rj	a	(ILbf;)Lbf;			method_467
 method	rj	a	(ILsg;)V			method_1803	
 method	rj	a	(Lhi;Z)V			method_1804	
 method	rj	b	(I)V			method_1802	
+maybe_async	rj	a	(I)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	rk					class_246	
 field	rk	a	I			field_4039	
 field	rk	b	B			field_4040	
@@ -6867,6 +6874,7 @@ method	ta	a	(IIIIIZII)V			method_1885
 method	ta	a	(Lhi;I)I			method_1880	
 method	ta	a	(Lmi;B)V			method_596	
 method	ta	a	(Lmi;BI)V			method_1883	
+maybe_async	ta	a	(IIIIIZII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	tb					class_263	
 field	tb	S	Lga;			field_4501	
 field	tb	T	I			field_4502	
@@ -8077,7 +8085,7 @@ method	wl	b	(II)V			method_2120
 method	wl	b	(Z)V			method_2122	
 applet						advert	
 applet						affid	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						haveie6	
 applet						js	
 applet						lang	

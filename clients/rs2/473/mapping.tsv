@@ -1673,6 +1673,7 @@ method	fd	a	(I)V			method_736
 method	fd	a	(ILgb;II)V			method_738	
 method	fd	a	(ILqa;)V			method_737	
 method	fd	a	(ZLva;)V			method_735	
+maybe_async	fd	a	(ILqa;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	fe					class_52	
 field	fe	A	Lcd;			field_1225	
 field	fe	B	Lcd;			field_1226	
@@ -5763,7 +5764,7 @@ method	wh	a	(JI)V			method_1340
 method	wh	a	(Lhh;IIZIFLkh;)[I			method_510	
 method	wh	a	(Lkh;BLhh;)Z			method_511	
 method	wh	a	(Lkh;Lkh;I)I			method_1338	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

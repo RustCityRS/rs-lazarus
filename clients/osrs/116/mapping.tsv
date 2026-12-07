@@ -3373,6 +3373,7 @@ method	cq	bu	(IIIII)V			method_3205
 method	cq	g	(Lb;IB)V			method_3206	
 method	cq	h	(II)V			method_3203	
 method	cq	x	(IIIZIZB)V			method_3202	
+maybe_async	cq	g	(Lb;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	cr					class_74	
 field	cr	b	[B			field_1337	
 field	cr	c	I			field_1331	
@@ -3622,6 +3623,7 @@ method	dc	j	(IILdh;Ldr;)Z			method_3233
 method	dc	r	(IIILdh;Ldr;)Z			method_3237	
 method	dc	x	(IIILdh;Ldr;)Z			method_3235	
 method	dc	y	(IIILdh;Ldr;)Z			method_3236	
+maybe_async	dc	b	(Lb;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dd					class_87	
 field	dd	a	B			field_1484	
 field	dd	aa	[I			field_1497	

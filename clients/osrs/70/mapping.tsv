@@ -3742,6 +3742,7 @@ method	dc	u	()I			method_3172
 method	dc	w	(Ljava/awt/event/KeyEvent;)V			method_1017	
 method	dc	x	(I)Z			method_3168	
 method	dc	x	(Lx;IB)V			method_3175	
+maybe_async	dc	x	(Lx;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dd					class_87	
 field	dd	bd	I			field_1565	
 field	dd	h	I			field_1564	

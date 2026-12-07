@@ -54,6 +54,7 @@ method	aa	v	(Lfv;I)V			method_397
 method	aa	w	(II)Lho;			method_381	
 method	aa	x	(II)Z			method_386	
 method	aa	y	(II)Lho;			method_392	
+maybe_async	aa	h	(Lbs;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ab					class_3	
 field	ab	ah	I			field_25	
 field	ab	az	I			field_31	
@@ -83,6 +84,7 @@ field	ac	t	I			field_38
 field	ac	this$0	Lao;			field_35	
 field	ac	u	I			field_43	
 method	ac	n	(ILcc;ZI)I			method_3297	
+maybe_async	ac	n	(ILcc;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	ad					class_5	
 field	ad	a	[[I			field_52	
 field	ad	b	Ljava/util/HashMap;			field_56	
@@ -681,6 +683,7 @@ method	ar	t	(II)I			method_3345
 method	ar	t	(IIZB)Ljava/lang/String;			method_3349	
 method	ar	u	(II)I			method_3347	
 method	ar	v	(II)I			method_3344	
+maybe_async	ar	ic	([Lhr;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	as					class_20	
 field	as	ab	I			field_198	
 field	as	b	Ljava/util/HashSet;			field_193	
@@ -3138,6 +3141,7 @@ field	dc	v	I			field_1220
 method	dc	f	(ILcc;ZB)I			method_4026	
 method	dc	i	(Lbs;S)V			method_4027	
 method	dc	q	(I)V			method_4028	
+maybe_async	dc	i	(Lbs;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dd					class_87	
 field	dd	dj	I			field_1237	
 field	dd	g	D			field_1233	
@@ -5326,6 +5330,7 @@ method	ft	vq	()V			method_1660
 method	ft	vr	()V			method_1671	
 method	ft	vv	()V			method_1667	
 method	ft	x	([BII)V			method_1679	
+maybe_async	ft	il	(IIIIIIIB)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	fu					class_158	
 field	fu	g	I			field_2067	
 field	fu	h	I			field_2061	

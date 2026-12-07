@@ -2064,6 +2064,7 @@ field	cd	y	I			field_862
 method	cd	an	(Laa;I)V			method_2812	
 method	cd	g	(III)I			method_2810	
 method	cd	q	(Lk;IB)V			method_2811	
+maybe_async	cd	q	(Lk;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ce					class_60	
 field	ce	b	I			field_871	
 field	ce	c	I			field_874	
@@ -3541,6 +3542,7 @@ method	cv	v	(IIIII)V			method_1032
 method	cv	w	()V			method_1039	
 method	cv	y	(Ljava/awt/Graphics;IIII)V			method_1035	
 method	cv	z	(Ljava/awt/Graphics;II)V			method_1049	
+maybe_async	cv	k	(Lk;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cw					class_79	
 field	cw	af	I			field_1455	
 field	cw	c	I			field_1446	

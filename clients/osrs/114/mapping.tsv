@@ -6704,6 +6704,7 @@ method	h	dp	(Ljava/lang/String;I)Z			method_3697
 method	h	j	([BIIII[Ldc;I)V			method_3701	
 method	h	p	(II)V			method_3699	
 method	h	s	(Ls;I)V			method_3698	
+maybe_async	h	s	(Ls;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ha					class_192	
 field	ha	j	J			field_2868	
 field	ha	p	J			field_2866	
@@ -7618,3 +7619,4 @@ method	z	dr	([Lfu;II)V			method_3883
 method	z	j	(Ls;II)V			method_3881	
 method	z	q	([BB)[B			method_3885	
 method	z	s	(Ley;Ljava/lang/Object;S)V			method_3882	
+maybe_async	z	j	(Ls;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend

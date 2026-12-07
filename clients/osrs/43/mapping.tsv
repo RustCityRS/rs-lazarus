@@ -1522,6 +1522,7 @@ method	bl	q	(I)I			method_528
 method	bl	r	(IB)I			method_530	
 method	bl	s	(I)I			method_532	
 method	bl	u	(I)I			method_535	
+maybe_async	bl	i	(Li;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bm					class_41	
 field	bm	b	Ljava/lang/String;			field_631	
 field	bm	ba	I			field_635	
@@ -6601,6 +6602,7 @@ method	r	s	(Lds;)V			method_2134
 method	r	s	(Lga;Lga;B)V			method_3421	
 method	r	u	()Ldt;			method_2138	
 method	r	v	()Ldt;			method_2141	
+maybe_async	r	b	(Li;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	s					class_183	
 field	s	af	I			field_2775	
 field	s	b	[I			field_2777	

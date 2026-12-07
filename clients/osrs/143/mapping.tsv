@@ -1416,6 +1416,7 @@ field	bn	v	B			field_499
 method	bn	b	(Lck;Lck;IZIZI)I			method_3365	
 method	bn	e	(CIB)I			method_3366	
 method	bn	ii	(IIIIIIII)V			method_3364	
+maybe_async	bn	ii	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	bo					class_43	
 field	bo	c	Ljavax/sound/sampled/SourceDataLine;			field_507	
 field	bo	e	I			field_508	
@@ -1592,6 +1593,7 @@ method	by	hb	([Lhf;IIIIIIIII)V			method_3399
 method	by	i	(Lbk;I)V			method_3401	
 method	by	iw	(Lhf;IIIIIII)V			method_3400	
 method	by	jn	(Ljava/lang/String;I)V			method_3402	
+maybe_async	by	i	(Lbk;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bz					class_54	
 field	bz	a	[I			field_600	
 field	bz	b	[[[B			field_606	
@@ -2685,6 +2687,7 @@ method	cm	k	(Ljava/lang/Object;)Z			method_747
 method	cm	m	(Ljava/lang/Object;)Z			method_750	
 method	cm	r	(Ljava/lang/Object;)Z			method_748	
 method	cm	y	(Ljava/lang/Object;Ljava/lang/Object;)I			method_746	
+maybe_async	cm	il	([Lhf;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	cn					class_70	
 field	cn	a	Z			field_1053	
 field	cn	b	Ljava/math/BigInteger;			field_1052	
@@ -2973,6 +2976,7 @@ method	cu	q	()Led;			method_839
 method	cu	v	(IIII)V			method_832	
 method	cu	x	(I)V			method_835	
 method	cu	y	(IIII)V			method_833	
+maybe_async	cu	c	(Lbk;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	cv					class_78	
 field	cv	a	[I			field_1200	
 field	cv	b	[Lfx;			field_1194	

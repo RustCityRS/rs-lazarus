@@ -33,7 +33,7 @@ export class DirectColorModel extends ColorModel {
     }
 
     // java.awt.image.ColorModel.createCompatibleSampleModel(II)Ljava/awt/image/SampleModel;
-    createCompatibleSampleModel(w: number, h: number): SampleModel {
+    override createCompatibleSampleModel(w: number, h: number): SampleModel {
         return new SampleModel(w | 0, h | 0);
     }
 }

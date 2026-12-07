@@ -880,6 +880,11 @@ pub(crate) fn mutable_static_accesses(
 ) -> HashMap<MethodKey, HashSet<String>> {
     let mut writes = HashSet::new();
     for m in methods.iter().flatten() {
+        // Pure shutdown cleanup helpers (`static void clear() { F = null; ... }`) only run on
+        // applet teardown and must not make immutable `<clinit>` tables look mutable at boot.
+        if is_nullout_helper(m) {
+            continue;
+        }
         visit_static_accesses(m, |field, write| {
             if write {
                 let owner = hierarchy

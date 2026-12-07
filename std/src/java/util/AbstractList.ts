@@ -3,13 +3,14 @@ import { IndexOutOfBoundsException } from '../lang/IndexOutOfBoundsException';
 import { IllegalStateException } from '../lang/IllegalStateException';
 import { IllegalArgumentException } from '../lang/IllegalArgumentException';
 import type { Collection } from './Collection';
+import { AbstractCollection } from './AbstractCollection';
 import { ConcurrentModificationException } from './ConcurrentModificationException';
 import type { List } from './List';
 import type { ListIterator } from './ListIterator';
 import { NoSuchElementException } from './NoSuchElementException';
 
 // java.util.AbstractList
-export abstract class AbstractList<T = unknown> implements List<T> {
+export abstract class AbstractList<T = unknown> extends AbstractCollection<T> implements List<T> {
     protected readonly items: Array<T | null> = [];
     protected version = 0;
 
@@ -100,7 +101,7 @@ export abstract class AbstractList<T = unknown> implements List<T> {
     }
 
     // java.util.AbstractCollection.isEmpty()Z
-    isEmpty(): boolean {
+    override isEmpty(): boolean {
         return this.size() === 0;
     }
 

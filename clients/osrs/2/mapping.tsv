@@ -1431,6 +1431,7 @@ method	bw	r	(I)Lbw;			method_2106
 method	bw	t	(CI)B			method_2107	
 method	bw	t	(IIIIB)V			method_2108	
 method	bw	t	(Lda;I)V			method_2110	
+maybe_async	bw	t	(Lda;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bx					class_52	
 field	bx	an	Ll;			field_788	
 field	bx	az	[Lfz;			field_786	

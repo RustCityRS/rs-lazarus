@@ -317,6 +317,7 @@ method	aj	m	()Z			method_102
 method	aj	n	(S)Z			method_98	
 method	aj	t	(IIII)V			method_99	
 method	aj	v	(IIII)V			method_100	
+maybe_async	aj	e	(Lf;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ak					class_12	
 field	ak	a	I			field_186	
 field	ak	aa	I			field_191	
@@ -4032,6 +4033,7 @@ method	dn	f	(Lf;I)V			method_3452
 method	dn	n	(IIILdd;Ldo;I)Z			method_3453	
 method	dn	n	([Lde;I)Lde;			method_3451	
 method	dn	t	(I)V			method_3455	
+maybe_async	dn	f	(Lf;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	do					class_98	
 field	do	aa	[[I			field_1674	
 field	do	ab	I			field_1663	

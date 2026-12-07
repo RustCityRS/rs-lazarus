@@ -3884,6 +3884,7 @@ method	di	op	(Ljava/awt/Graphics;)V			method_1108
 method	di	os	(Ljava/awt/Graphics;)V			method_1107	
 method	di	ov	(Ljava/awt/Graphics;)V			method_1106	
 method	di	oy	(Ljava/awt/Graphics;)V			method_1110	
+maybe_async	di	l	(Ll;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dj					class_93	
 field	dj	b	I			field_1596	
 field	dj	pl	I			field_1598	
@@ -4854,6 +4855,7 @@ method	en	y	()V			method_1464
 method	en	y	(II)V			method_3417	
 method	en	y	(Ll;II)V			method_3415	
 method	en	z	([BII)V			method_1476	
+maybe_async	en	y	(Ll;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	eo					class_125	
 field	eo	a	[[Ljava/lang/Object;			field_1916	
 field	eo	b	I			field_1918	

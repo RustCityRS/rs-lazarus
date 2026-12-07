@@ -60,7 +60,8 @@ export async function connectRenderer(backend: RenderBackend): Promise<RenderCon
     try {
         const ring = new RenderRing();
         const reply = new SharedArrayBuffer(64 * 1024, { maxByteLength: 256 * 1024 * 1024 });
-        worker = new Worker(url);
+        // The bundler emits the worker as an ES module (it can read `import.meta`).
+        worker = new Worker(url, { type: 'module' });
         const renderer = worker;
         const ready = await new Promise<boolean>((resolve, reject) => {
             const timer = setTimeout(() => resolve(false), 15000);

@@ -2287,6 +2287,7 @@ method	client	h	(B)V			method_1848
 method	client	h	(I)V			method_1855	
 method	client	i	(I)V			method_1861	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lvp;IIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_78	
 field	cm	a	[Ljh;			field_1257	
 field	cm	b	I			field_1258	
@@ -3695,6 +3696,7 @@ method	fc	a	(III)Z			method_2096
 method	fc	a	(I[Lvp;IIIIIIII)V			method_2094	
 method	fc	b	(B)V			method_2095	
 method	fc	b	(I)V			method_247	
+maybe_async	fc	a	(I[Lvp;IIIIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	fca					class_153	
 field	fca	a	Laq;			field_2137	
 field	fca	b	Z			field_2138	
@@ -3860,6 +3862,7 @@ method	fea	a	(IIIIZIIIII)V			method_2111
 method	fea	a	(Lgw;I)V			method_270	
 method	fea	a	(ZILgw;)V			method_2109	
 method	fea	b	(I)V			method_2112	
+maybe_async	fea	a	(IIIIZIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ff					class_158	
 field	ff	b	I			field_2252	
 field	ff	c	J			field_2253	
@@ -4649,6 +4652,7 @@ method	go	a	(II)Z			method_319
 method	go	a	(IIB[B)I			method_317	
 method	go	a	(Z)V			method_2226	
 method	go	a	(ZI)V			method_2225	
+sync	go	a	(I)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	gp					class_195	
 field	gp	a	Lmo;			field_2779	
 field	gp	b	Lkda;			field_2780	
@@ -5128,6 +5132,7 @@ method	haa	s	()V			method_1410
 method	haa	sa	()Z			method_979	
 method	haa	va	()I			method_966	
 method	haa	wa	()I			method_985	
+sync	haa	a	(Lm;Lpr;Lrd;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	hb					class_206	
 field	hb	i	I			field_3051	
 method	hb	a	()V			method_406	
@@ -5190,6 +5195,7 @@ method	hca	c	(I)I			method_417
 method	hca	c	(Z)V			method_418	
 method	hca	d	(I)V			method_2281	
 method	hca	e	(I)V			method_2282	
+sync	hca	c	(Z)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	hd					class_210	
 field	hd	a	J			field_3085	
 field	hd	b	Ljava/io/RandomAccessFile;			field_3086	
@@ -5277,6 +5283,7 @@ method	hf	a	(I[IIIIILqa;ILgw;II)V			method_436
 method	hf	a	(Ljava/lang/String;)Ljava/lang/Class;			method_2292	
 method	hf	a	(Lqa;I)V			method_432	
 method	hf	a	(Lqa;I[Lvba;I[BI)V			method_431	
+maybe_async	hf	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	hg					class_214	
 field	hg	h	B			field_3130	
 field	hg	i	B			field_3131	
@@ -11129,6 +11136,11 @@ method	qca	b	(IZ)V			method_3040
 method	qca	c	(I)V			method_3039	
 method	qca	c	(IZ)V			method_3042	
 method	qca	d	(I)Ljava/lang/String;			method_3041	
+maybe_async	qca	a	(IZ)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
+maybe_async	qca	a	(Lod;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	qca	a	(Lqs;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	qca	a	(Lqs;I)V				CS2 hook execution on the current script stack; returns directly when the script does
+maybe_async	qca	c	(IZ)V				High CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	qd					class_458	
 field	qd	k	I			field_6360	
 field	qd	l	I			field_6361	
@@ -14196,6 +14208,7 @@ method	uba	a	(B)V			method_1299
 method	uba	a	(I)V			method_1300	
 method	uba	a	(I[BIB)V			method_1301	
 method	uba	b	(I)V			method_3435	
+sync	uba	a	(I)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	uc					class_568	
 field	uc	C	I			field_8281	
 field	uc	D	S			field_8282	
@@ -15971,32 +15984,6 @@ method	ww	b	(I)Z			method_1587
 method	ww	c	(I)I			method_1589	
 method	ww	g	(I)Z			method_1591	
 method	ww	h	(I)I			method_1592	
-applet						advert	
-applet						affid	
-applet						colourid=0	Loading bar colour index.
-applet						cookiehost	
-applet						cookieprefix	
-applet						country	
-applet						demoaddress	
-applet						demoid=1	Startup lobby number.
-applet						force64mb	
-applet						frombilling	
-applet						game	
-applet						havefirefox	
-applet						haveie6	
-applet						js	
-applet						lang	
-applet						lobbyaddress=127.0.0.1	Lobby hostname.
-applet						lobbyid=1	Lobby number.
-applet						modewhat=0	Build type. `0` selects the live build.
-applet						modewhere=0	Connection mode. `0` selects the live ports.
-applet						objecttag	
-applet						quiturl	
-applet						settings	
-applet						sitesettings_member=1	Set to `1` for a members' account.
-applet						sskey	
-applet						worldflags	
-applet						worldid=1	World number.
 jni	a	A	(IIIII)V			sw3d:Toolkit.fillCircle	
 jni	a	B	(IIIIII)Z			sw3d:Toolkit.isSegmentVisible583	
 jni	a	CA	()I			sw3d:Toolkit.getFar	
@@ -16182,3 +16169,29 @@ jni	w	TA	(La;Lc;[[B[I[I[I[I)V			sw3d:MonoFont.create
 jni	a	WA	(S)Z			sw3d:askForMetrics(S)Z	
 jni	a	GA	(S)Z			sw3d:askForTexture(S)Z	
 jni	a	Q	()Ljava/lang/Object;			sw3d:buildShadow()Ljava/lang/Object;	
+applet						advert	
+applet						affid	
+applet						colourid=0	Loading bar colour index.
+applet						cookiehost	
+applet						cookieprefix	
+applet						country	
+applet						demoaddress	
+applet						demoid=1	Startup lobby number.
+applet						force64mb	
+applet						frombilling	
+applet						game=0	Which game. `0` selects RuneScape.
+applet						havefirefox	
+applet						haveie6	
+applet						js	
+applet						lang	
+applet						lobbyaddress=127.0.0.1	Lobby hostname.
+applet						lobbyid=1	Lobby number.
+applet						modewhat=0	Build type. `0` selects the live build.
+applet						modewhere=0	Connection mode. `0` selects the live ports.
+applet						objecttag	
+applet						quiturl	
+applet						settings	
+applet						sitesettings_member=1	Set to `1` for a members' account.
+applet						sskey	
+applet						worldflags	
+applet						worldid=1	World number.

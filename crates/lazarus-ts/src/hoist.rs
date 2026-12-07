@@ -152,7 +152,8 @@ pub(crate) fn has_dispatch(stmts: &[StructuredStmt]) -> bool {
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => has_dispatch(body),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => has_dispatch(body),
         StructuredStmt::Switch { cases, default, .. } => {
             cases.iter().any(|(_, b)| has_dispatch(b)) || has_dispatch(default)
         }
@@ -364,7 +365,9 @@ impl Env<'_> {
                     }
                     self.scan_stmts(body, s);
                 }
-                StructuredStmt::Loop { body } => self.scan_stmts(body, s),
+                StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
+                    self.scan_stmts(body, s)
+                }
                 StructuredStmt::Switch {
                     expr,
                     cases,
@@ -414,7 +417,8 @@ pub(crate) fn for_each_child_body(
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => f(body),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => f(body),
         StructuredStmt::Switch { cases, default, .. } => {
             for (_, b) in cases.iter_mut() {
                 f(b);
@@ -569,7 +573,7 @@ pub(crate) fn max_temp(stmts: &[StructuredStmt]) -> Option<u32> {
                     }
                     block(body, see);
                 }
-                StructuredStmt::Loop { body } => block(body, see),
+                StructuredStmt::Loop { body } | StructuredStmt::Block(body) => block(body, see),
                 StructuredStmt::Switch {
                     expr: e,
                     cases,

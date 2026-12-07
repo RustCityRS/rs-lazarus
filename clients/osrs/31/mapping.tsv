@@ -3028,6 +3028,7 @@ method	cr	k	()Ldb;			method_2085
 method	cr	p	()Ldb;			method_2082	
 method	cr	r	()Ldb;			method_2083	
 method	cr	w	(I)Ldb;			method_2081	
+maybe_async	cr	i	(Li;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cs					class_75	
 field	cs	ad	I			field_1250	
 field	cs	ao	I			field_1248	

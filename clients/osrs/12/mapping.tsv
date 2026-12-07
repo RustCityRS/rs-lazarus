@@ -1572,6 +1572,7 @@ method	bi	t	(III)I			method_2348
 method	bi	t	(I[II)Lbl;			method_572	
 method	bi	t	(Ljava/lang/CharSequence;I)I			method_2346	
 method	bi	y	(I[I)Lbl;			method_578	
+maybe_async	bi	d	(Ld;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bj					class_38	
 field	bj	d	I			field_586	
 method	bj	a	(Ljava/awt/Component;I)V			method_583	

@@ -34,6 +34,7 @@ method	aa	h	([Ldg;II)Ldg;			method_2400
 method	aa	m	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V			method_2	
 method	aa	m	(Lh;II)V			method_2399	
 method	aa	n	(Laz;IIII)V			method_2398	
+maybe_async	aa	m	(Lh;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ab					class_3	
 field	ab	ae	I			field_25	
 field	ab	bf	Ljava/awt/FontMetrics;			field_26	
@@ -3752,6 +3753,7 @@ method	dc	h	(Lh;I)V			method_3278
 method	dc	i	()[Ldc;			method_3277	
 method	dc	p	(I)Ldc;			method_3279	
 method	dc	q	()[Ldc;			method_3281	
+maybe_async	dc	h	(Lh;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dd					class_87	
 field	dd	ar	I			field_1570	
 field	dd	b	[I			field_1567	

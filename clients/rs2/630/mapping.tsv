@@ -804,6 +804,7 @@ method	bba	a	(I)Lhr;			method_1754
 method	bba	a	(IIIIIIIII)V			method_1887	
 method	bba	a	(I[IBIIIII)V			method_1885	
 method	bba	b	(I)V			method_1886	
+maybe_async	bba	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	bc					class_39	
 field	bc	A	Z			field_447	
 field	bc	B	[Lol;			field_448	
@@ -2465,6 +2466,7 @@ method	cl	a	(ZI)V			method_199
 method	cl	b	(B)V			method_208	
 method	cl	b	(II)V			method_205	
 method	cl	b	(Z)V			method_206	
+sync	cl	a	()V				World3D.waitForRenderWorkers: sleeps only while a render worker thread is busy; those exist only after the ::mc developer command (render cores default to 1)
 class	client					class_89	
 field	client	Ab	F			field_1494	
 field	client	Bb	[I			field_1495	
@@ -2518,6 +2520,7 @@ method	client	m	(I)V			method_2059
 method	client	main	([Ljava/lang/String;)V			main	
 method	client	n	(I)V			method_2067	
 method	client	o	(I)V			method_2068	
+maybe_async	client	a	([Lqk;IIIIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_90	
 field	cm	a	I			field_1500	
 field	cm	b	I			field_1501	
@@ -5254,6 +5257,7 @@ method	gr	a	(IIII)I			method_2454
 method	gr	a	(IIIZ[Lqk;IIIIII)V			method_2455	
 method	gr	a	(IILcs;)V			method_2459	
 method	gr	a	(Z)V			method_2458	
+maybe_async	gr	a	(IIIZ[Lqk;IIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	gs					class_226	
 field	gs	A	[[[I			field_3288	
 field	gs	B	I			field_3289	
@@ -6360,6 +6364,7 @@ method	i	ua	()I			method_856
 method	i	v	()V			method_853	
 method	i	w	(Z)V			method_1767	
 method	i	wa	()V			method_864	
+sync	i	d	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
 class	ia					class_265	
 field	ia	o	I			field_3893	
 field	ia	p	I			field_3894	
@@ -8976,6 +8981,11 @@ method	kt	b	(IZ)V			method_2891
 method	kt	c	(I)V			method_2898	
 method	kt	c	(IZ)V			method_2896	
 method	kt	d	(I)V			method_2903	
+maybe_async	kt	a	(Lfda;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	kt	a	(Lfda;I)V				CS2 hook execution on the current script stack; returns directly when the script does
+maybe_async	kt	a	(Ljj;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	kt	b	(IZ)V				High CS2 opcode dispatcher: only the selected blocking opcode can suspend
+maybe_async	kt	c	(IZ)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	ku					class_358	
 field	ku	i	I			field_4999	
 field	ku	j	Lhr;			field_5000	
@@ -10379,6 +10389,8 @@ method	lq	s	(I)V			method_852
 method	lq	ua	()I			method_856	
 method	lq	v	()V			method_853	
 method	lq	wa	()V			method_864	
+sync	lq	b	(Lsk;Lnl;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
+sync	lq	d	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
 class	lr					class_388	
 field	lr	A	I			field_5918	
 field	lr	B	I			field_5919	
@@ -12422,6 +12434,7 @@ method	oh	e	(I)V			method_1016
 method	oh	f	(I)Z			method_1018	
 method	oh	g	(I)J			method_3331	
 method	oh	h	(I)V			method_1021	
+sync	oh	b	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	oha					class_475	
 field	oha	a	I			field_7100	
 field	oha	b	Lfba;			field_7101	
@@ -12981,6 +12994,7 @@ method	pda	a	(II[BZ)I			method_1067
 method	pda	a	(ZI)Z			method_1068	
 method	pda	a	([ILkw;II[IB)Ltq;			method_3416	
 method	pda	b	(B)V			method_1066	
+sync	pda	a	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	pe					class_501	
 field	pe	a	Luia;			field_7460	
 field	pe	b	F			field_7461	
@@ -13553,6 +13567,7 @@ method	qe	f	(I)Z			method_1122
 method	qe	g	(I)V			method_1121	
 method	qe	h	(I)I			method_1117	
 method	qe	i	(I)V			method_3506	
+maybe_async	qe	a	(IIIIIIZIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	qea					class_535	
 field	qea	a	I			field_7800	
 field	qea	b	I			field_7801	
@@ -17624,6 +17639,7 @@ method	wca	a	(I)V			method_4072
 method	wca	a	(I[BIZ)V			method_1719	
 method	wca	a	(Z)V			method_4071	
 method	wca	b	(Z)V			method_1721	
+sync	wca	a	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	wd					class_727	
 field	wd	A	I			field_10280	
 field	wd	B	I			field_10281	
@@ -18034,35 +18050,6 @@ field	za	k	[I			field_10537
 method	za	a	(B)V			method_4141	
 method	za	a	(BLha;)V			method_4143	
 method	za	a	(BZ)V			method_4142	
-applet						additionalInfo	
-applet						advert	
-applet						affid	
-applet						colourid=0	Loading bar colour index.
-applet						cookiehost	
-applet						cookieprefix	
-applet						country	
-applet						demoaddress	
-applet						demoid=1	Startup lobby number.
-applet						force64mb	
-applet						frombilling	
-applet						game	
-applet						havefirefox	
-applet						haveie6	
-applet						js	
-applet						lang	
-applet						lobbyaddress=127.0.0.1	Lobby hostname.
-applet						lobbyid=1	Lobby number.
-applet						modewhat=0	Build type. `0` selects the live build.
-applet						modewhere=0	Connection mode. `0` selects the live ports.
-applet						objecttag	
-applet						quiturl	
-applet						settings	
-applet						sitesettings_member=1	Set to `1` for a members' account.
-applet						sskey	
-applet						under	
-applet						userFlow	
-applet						worldflags	
-applet						worldid=1	World number.
 jni	a	E	(JZ)V			sw3d:Worker.dispose	
 jni	a	H	(JJII)V			sw3d:Worker.drawTile	
 jni	a	HA	(JLha;II)V			sw3d:Worker.create	
@@ -18236,3 +18223,32 @@ jni	ya	aa	(Loa;I)V			sw3d:Pool.create
 jni	ya	ga	()V			sw3d:Pool.clear	
 jni	ya	r	()V			sw3d:Pool.service	
 jni	ya	w	(Z)V			sw3d:Pool.dispose	
+applet						additionalInfo	
+applet						advert	
+applet						affid	
+applet						colourid=0	Loading bar colour index.
+applet						cookiehost	
+applet						cookieprefix	
+applet						country	
+applet						demoaddress	
+applet						demoid=1	Startup lobby number.
+applet						force64mb	
+applet						frombilling	
+applet						game=0	Which game. `0` selects RuneScape.
+applet						havefirefox	
+applet						haveie6	
+applet						js	
+applet						lang	
+applet						lobbyaddress=127.0.0.1	Lobby hostname.
+applet						lobbyid=1	Lobby number.
+applet						modewhat=0	Build type. `0` selects the live build.
+applet						modewhere=0	Connection mode. `0` selects the live ports.
+applet						objecttag	
+applet						quiturl	
+applet						settings	
+applet						sitesettings_member=1	Set to `1` for a members' account.
+applet						sskey	
+applet						under	
+applet						userFlow	
+applet						worldflags	
+applet						worldid=1	World number.

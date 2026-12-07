@@ -240,6 +240,7 @@ method	am	aq	()V			method_130
 method	am	ar	()V			method_132	
 method	am	av	(Lak;)Lag;			method_129	
 method	am	bw	(ILcv;ZB)I			method_5982	
+maybe_async	am	al	(Ldx;III)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	an					class_14	
 field	an	ae	I			field_74	
 field	an	bb	I			field_76	
@@ -337,6 +338,7 @@ method	ar	ar	()Ljava/lang/String;			method_166
 method	ar	as	()Z			method_169	
 method	ar	av	()Z			method_164	
 method	ar	ax	()Z			method_168	
+maybe_async	ar	aj	(Ldx;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	as					class_19	
 field	as	aa	I			field_111	
 field	as	aj	[Ljava/security/cert/Certificate;			field_116	
@@ -5469,6 +5471,7 @@ method	gl	al	(J)V			method_7307
 method	gl	ax	(J)V			method_7305	
 method	gl	lm	([Lmy;IIIIIIII)V			method_7304	
 method	gl	mb	(I)V			method_7306	
+maybe_async	gl	lm	([Lmy;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	gm					class_170	
 field	gm	ag	I			field_1845	
 method	gm	ab	(Lsy;)V			method_1787	
@@ -8370,6 +8373,7 @@ method	js	by	()I			method_2826
 method	js	bz	(IILsy;)V			method_2831	
 method	js	lp	(Lmy;III)V			method_7726	
 method	js	lz	(IIIIIIII)V			method_7725	
+maybe_async	js	lz	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	jt					class_255	
 field	jt	ab	Lsn;			field_2975	
 field	jt	ac	Lkm;			field_2977	
@@ -20321,6 +20325,7 @@ method	pg	av	([BII)V			method_4569
 method	pg	dq	()V			method_4571	
 method	pg	dw	()V			method_4568	
 method	pg	io	(IIIIIIII)V			method_8196	
+sync	pg	ac	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	ph					class_399	
 field	ph	ak	[Lpb;			field_4551	
 field	ph	ap	I			field_4550	
@@ -20714,6 +20719,7 @@ method	px	ax	([BII)I			method_4822
 method	px	ay	()V			method_4824	
 method	px	dq	()V			method_4809	
 method	px	dw	()V			method_4815	
+sync	px	an	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	py					class_416	
 field	py	ab	I			field_4627	
 field	py	ac	Lrm;			field_4628	
@@ -21410,6 +21416,7 @@ method	re	av	([BII)V			method_5241
 method	re	ax	()V			method_5257	
 method	re	ay	()V			method_5259	
 method	re	az	(Z)V			method_5261	
+sync	re	ab	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	rf					class_449	
 field	rf	ab	I			field_4791	
 field	rf	ac	Lrf;			field_4795	

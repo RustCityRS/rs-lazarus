@@ -542,6 +542,7 @@ fn walk_structured<'a>(s: &'a StructuredStmt, depth: u32, cb: &mut impl FnMut(No
             walk_block(body, depth + 1, cb);
         }
         StructuredStmt::Loop { body } => walk_block(body, depth + 1, cb),
+        StructuredStmt::Block(body) => walk_block(body, depth, cb),
         StructuredStmt::Switch {
             expr,
             cases,
@@ -692,6 +693,7 @@ fn breaks_out(b: &[StructuredStmt]) -> bool {
             breaks_out(try_body) || catches.iter().any(|c| breaks_out(&c.body))
         }
         StructuredStmt::Labeled { body, .. } => breaks_out(std::slice::from_ref(body.as_ref())),
+        StructuredStmt::Block(body) => breaks_out(body),
         _ => false,
     })
 }
@@ -709,7 +711,8 @@ fn continues_labeled(b: &[StructuredStmt]) -> bool {
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => continues_labeled(body),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => continues_labeled(body),
         StructuredStmt::Switch { cases, default, .. } => {
             cases.iter().any(|(_, b)| continues_labeled(b)) || continues_labeled(default)
         }
@@ -739,6 +742,7 @@ fn continues(b: &[StructuredStmt]) -> bool {
             cases.iter().any(|(_, b)| continues(b)) || continues(default)
         }
         StructuredStmt::Labeled { body, .. } => continues(std::slice::from_ref(body.as_ref())),
+        StructuredStmt::Block(body) => continues(body),
         _ => false,
     })
 }
@@ -755,7 +759,8 @@ fn breaks_to(s: &StructuredStmt, label: u32) -> bool {
         StructuredStmt::While { body, .. }
         | StructuredStmt::For { body, .. }
         | StructuredStmt::DoWhile { body, .. }
-        | StructuredStmt::Loop { body } => look(body),
+        | StructuredStmt::Loop { body }
+        | StructuredStmt::Block(body) => look(body),
         StructuredStmt::Switch { cases, default, .. } => {
             cases.iter().any(|(_, b)| look(b)) || look(default)
         }
@@ -1341,6 +1346,7 @@ impl Analyzer<'_> {
                 }
                 out
             }
+            StructuredStmt::Block(body) => self.block(body, f),
             StructuredStmt::Labeled { label, body } => {
                 let mut ws = Writes::default();
                 walk_structured(body, 0, &mut |n, _| ws.node(env, n));

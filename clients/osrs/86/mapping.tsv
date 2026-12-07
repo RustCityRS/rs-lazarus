@@ -4606,6 +4606,7 @@ field	eh	p	I			field_1821
 field	eh	v	Z			field_1820	
 field	eh	z	I			field_1819	
 method	eh	o	(Ln;IB)V			method_3402	
+maybe_async	eh	o	(Ln;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ei					class_119	
 field	ei	a	I			field_1827	
 field	ei	as	I			field_1826	
@@ -5917,6 +5918,7 @@ method	fq	w	(B)[Leb;			method_3565
 method	fq	x	(Lae;IZLfz;I)Lcp;			method_1646	
 method	fq	y	(I)Z			method_3559	
 method	fq	z	(B)Lhe;			method_1664	
+maybe_async	fq	n	(Ln;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fr					class_155	
 field	fr	a	I			field_2590	
 field	fr	h	I			field_2592	

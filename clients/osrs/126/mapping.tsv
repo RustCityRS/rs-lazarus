@@ -255,6 +255,7 @@ method	af	n	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Law;			meth
 method	af	s	()I			method_87	
 method	af	u	(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Law;			method_89	
 method	af	y	()I			method_86	
+maybe_async	af	h	(Li;IS)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ag					class_8	
 field	ag	aa	Z			field_147	
 field	ag	ab	Ljava/lang/String;			field_123	
@@ -7439,6 +7440,7 @@ method	p	p	()Ldo;			method_2419
 method	p	s	()Ldo;			method_2418	
 method	p	v	()Ldo;			method_2420	
 method	p	y	()Ldo;			method_2421	
+maybe_async	p	i	(Li;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	q					class_225	
 field	q	cp	I			field_3155	
 field	q	e	I			field_3149	

@@ -1067,6 +1067,7 @@ method	be	e	(Lbl;I)V			method_3448
 method	be	fg	(I)V			method_3446	
 method	be	fh	(Lcp;II)V			method_3447	
 method	be	v	(Lcq;Lcq;IZI)I			method_3445	
+maybe_async	be	e	(Lbl;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bf					class_34	
 field	bf	ah	I			field_342	
 field	bf	ay	I			field_339	
@@ -1556,6 +1557,7 @@ field	bv	n	Ljava/lang/String;			field_525
 field	bv	y	B			field_522	
 method	bv	f	(ILcc;ZI)I			method_3502	
 method	bv	y	(I)[Lhm;			method_3503	
+maybe_async	bv	f	(ILcc;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	bw					class_51	
 field	bw	bu	Ljava/lang/String;			field_533	
 field	bw	e	Z			field_532	
@@ -6190,6 +6192,7 @@ method	hb	v	()[Lhb;			method_4519
 method	hb	w	()[Lhb;			method_4523	
 method	hb	y	()[Lhb;			method_4516	
 method	hb	z	(I)Lhb;			method_4520	
+maybe_async	hb	iu	([Lhg;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	hc					class_194	
 field	hc	d	I			field_2258	
 field	hc	e	Lhc;			field_2261	
@@ -7984,6 +7987,7 @@ method	iw	v	(I)Liw;			method_4729
 method	iw	w	(B)Z			method_2767	
 method	iw	y	(Lfh;IB)V			method_2769	
 method	iw	z	(I)Liw;			method_4728	
+maybe_async	iw	g	(ILcc;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	ix					class_242	
 field	ix	a	I			field_3246	
 field	ix	ag	I			field_3255	
@@ -9294,6 +9298,7 @@ method	r	e	(B)V			method_3277
 method	r	n	()V			method_3278	
 method	r	n	(Lbl;IB)V			method_5057	
 method	r	w	([BIIIIIIILej;[Lfo;B)V			method_5056	
+maybe_async	r	n	(Lbl;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	s					class_290	
 field	s	ax	I			field_3653	
 field	s	dd	Lid;			field_3654	

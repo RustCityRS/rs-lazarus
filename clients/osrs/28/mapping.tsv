@@ -20,6 +20,7 @@ method	a	a	(IZII)V			method_2101
 method	a	ae	(I)V			method_2099	
 method	a	b	(Lb;I)V			method_2102	
 method	a	dr	(Lfi;I)Z			method_2100	
+maybe_async	a	b	(Lb;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	aa					class_2	
 field	aa	b	I			field_31	
 field	aa	d	I			field_29	

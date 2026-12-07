@@ -1498,6 +1498,7 @@ pub fn eliminate_temps(method: &mut IrMethod) -> bool {
         changed |= substitute_temps(method);
         changed |= inline_adjacent_single_use_locals(method);
         changed |= substitute_this_copies(method);
+        changed |= substitute_param_copies(method);
         if !changed {
             break;
         }
@@ -2050,7 +2051,68 @@ fn substitute_this_copies(method: &mut IrMethod) -> bool {
     candidates.retain(|(lv, _)| !inc.contains(lv) && !params.contains(&lv.slot) && lv.slot != 0);
     let mut changed = false;
     for (lv, this) in candidates {
-        changed |= substitute_this_reads(method, lv, &this);
+        changed |= substitute_copy_reads(method, lv, &this);
+    }
+    changed
+}
+
+/// Locals an increment expression (`x++`) writes, in statements and branch conditions.
+fn incremented_locals(method: &IrMethod) -> HashSet<LocalVar> {
+    let mut inc = HashSet::new();
+    let mut note = |x: &IrExpr| {
+        if let IrExpr::PostIncLocal { var, .. } = x {
+            inc.insert(*var);
+        }
+    };
+    for b in &method.blocks {
+        for s in &b.stmts {
+            for e in stmt_exprs(s) {
+                visit_exprs(e, &mut note);
+            }
+        }
+        term_visit(&b.terminator, &mut |e| visit_exprs(e, &mut note));
+    }
+    inc
+}
+
+/// `x = p; ... use(x)` → `use(p)` for a parameter `p` the method never assigns, wherever every
+/// assignment of `x` that can reach the read is `x = p`, when `x`'s name says nothing (`var1`).
+/// The obfuscator copies arguments into locals and writes through the copy (`Object[] var1 =
+/// arg0; var1[1] = v;`); once the array is a struct, TypeScript ties a null check of
+/// `arg0.field_1` to `arg0` and does not see `var1.field_1 = v` change it, so a later check
+/// narrows the field to `never`.
+fn substitute_param_copies(method: &mut IrMethod) -> bool {
+    let params: HashSet<u16> = method.params.iter().map(|p| p.slot).collect();
+    if params.is_empty() {
+        return false;
+    }
+    let mut assigned: HashSet<u16> = incremented_locals(method).iter().map(|l| l.slot).collect();
+    let mut candidates: Vec<(LocalVar, IrExpr)> = Vec::new();
+    for b in &method.blocks {
+        for s in &b.stmts {
+            if let IrStmt::AssignLocal { dst, value } = s {
+                assigned.insert(dst.slot);
+                if let IrExpr::Local(src, _) = value
+                    && params.contains(&src.slot)
+                    && !candidates.iter().any(|(l, _)| l == dst)
+                {
+                    candidates.push((*dst, value.clone()));
+                }
+            }
+        }
+    }
+    candidates.retain(|(lv, src)| {
+        let IrExpr::Local(src, _) = src else {
+            return false;
+        };
+        !params.contains(&lv.slot)
+            && !assigned.contains(&src.slot)
+            && has_placeholder_name(method, lv)
+    });
+    // A copy of a copy: substitute in order, so `y = x` sees `x` as the parameter next round.
+    let mut changed = false;
+    for (lv, src) in candidates {
+        changed |= substitute_copy_reads(method, lv, &src);
     }
     changed
 }
@@ -2071,12 +2133,25 @@ impl Reach {
     }
 }
 
-fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> bool {
+/// Replaces the reads of `lv` that only `lv = source` can reach with `source`, a value that never
+/// changes in the method (`this`, or a parameter it never assigns). `Reach::this` stands for
+/// `lv = source`.
+fn substitute_copy_reads(method: &mut IrMethod, lv: LocalVar, source: &IrExpr) -> bool {
+    // `lv++` reads and writes `lv` in one expression, which the reaching assignments below do not
+    // see: after it, `lv` no longer holds `source`.
+    if incremented_locals(method).contains(&lv) {
+        return false;
+    }
+    let is_source = |value: &IrExpr| match (value, source) {
+        (IrExpr::This(_), IrExpr::This(_)) => true,
+        (IrExpr::Local(a, _), IrExpr::Local(b, _)) => a == b,
+        _ => false,
+    };
     let def_kind = |s: &IrStmt| -> Option<Reach> {
         match s {
             IrStmt::AssignLocal { dst, value } if *dst == lv => Some(Reach {
-                this: matches!(value, IrExpr::This(_)),
-                other: !matches!(value, IrExpr::This(_)),
+                this: is_source(value),
+                other: !is_source(value),
             }),
             _ => None,
         }
@@ -2122,7 +2197,7 @@ fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> 
         let mut visit = |x: &mut IrExpr, cur: Reach| {
             if matches!(x, IrExpr::Local(l, _) if *l == lv) {
                 if cur.this && !cur.other {
-                    *x = this.clone();
+                    *x = source.clone();
                     replaced = true;
                 } else if cur.this {
                     this_still_read = true;
@@ -2145,7 +2220,7 @@ fn substitute_this_reads(method: &mut IrMethod, lv: LocalVar, this: &IrExpr) -> 
         // No read sees `x = this` any more.
         for b in &mut method.blocks {
             b.stmts.retain(
-                |s| !matches!(s, IrStmt::AssignLocal { dst, value: IrExpr::This(_) } if *dst == lv),
+                |s| !matches!(s, IrStmt::AssignLocal { dst, value } if *dst == lv && is_source(value)),
             );
         }
         let still_used = method.blocks.iter().any(|b| {
@@ -2314,4 +2389,153 @@ fn inline_adjacent_single_use_locals(method: &mut IrMethod) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod param_copy_tests {
+    use std::collections::BTreeMap;
+
+    use lazarus_classfile::{FieldType, MemberRef, ReturnType};
+
+    use super::*;
+    use crate::types::{IrParam, TypeBucket};
+
+    fn slot(n: u16) -> LocalVar {
+        LocalVar {
+            slot: n,
+            bucket: TypeBucket::Ref,
+        }
+    }
+
+    fn obj(n: u16) -> IrExpr {
+        IrExpr::Local(slot(n), IrType::Ref("S".to_string()))
+    }
+
+    fn field() -> MemberRef {
+        MemberRef {
+            owner: "S".to_string(),
+            name: "f".to_string(),
+            descriptor: "LS;".to_string(),
+            is_interface: false,
+        }
+    }
+
+    /// `static void a(S arg0, S v) { S var2 = arg0; var2.f = v; extra; return arg0.f; }`
+    fn method(extra: Vec<IrStmt>) -> IrMethod {
+        let mut stmts = vec![
+            IrStmt::AssignLocal {
+                dst: slot(2),
+                value: obj(0),
+            },
+            IrStmt::PutField {
+                field: field(),
+                receiver: obj(2),
+                value: obj(1),
+            },
+        ];
+        stmts.extend(extra);
+        let param = |n| IrParam {
+            slot: n,
+            field_type: FieldType::Object("S".to_string()),
+            ir_type: IrType::Ref("S".to_string()),
+        };
+        IrMethod {
+            class_name: "A".to_string(),
+            method_name: "a".to_string(),
+            descriptor: "(LS;LS;)LS;".to_string(),
+            is_static: true,
+            params: vec![param(0), param(1)],
+            return_type: ReturnType::Type(FieldType::Object("S".to_string())),
+            blocks: vec![IrBlock {
+                id: 0,
+                start_pc: 0,
+                stmts,
+                terminator: IrTerminator::Return(Some(IrExpr::GetField {
+                    receiver: Box::new(obj(0)),
+                    field: field(),
+                    ty: IrType::Ref("S".to_string()),
+                })),
+                exception_edges: Vec::new(),
+                is_handler_entry: false,
+                handler_catch_type: None,
+            }],
+            locals: BTreeMap::from([(slot(2), IrType::Ref("S".to_string()))]),
+            stack_regs: BTreeMap::new(),
+            slot_names: BTreeMap::new(),
+            slot_origins: BTreeMap::new(),
+        }
+    }
+
+    fn receiver(m: &IrMethod) -> Option<&IrExpr> {
+        m.blocks[0].stmts.iter().find_map(|s| match s {
+            IrStmt::PutField { receiver, .. } => Some(receiver),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn writes_through_a_copy_of_an_argument_go_through_the_argument() {
+        let mut m = method(Vec::new());
+        assert!(substitute_param_copies(&mut m));
+        assert_eq!(receiver(&m), Some(&obj(0)));
+        assert!(
+            !m.blocks[0]
+                .stmts
+                .iter()
+                .any(|s| matches!(s, IrStmt::AssignLocal { .. })),
+            "the copy stays"
+        );
+        assert!(!m.locals.contains_key(&slot(2)));
+    }
+
+    #[test]
+    fn a_copy_that_is_incremented_keeps_its_copy() {
+        // `int pos = off; buf[pos++] = b; return pos - off;` (751's UTF-8 encoder): after
+        // `pos++`, `pos` is no longer `off`.
+        let int = |n: u16| LocalVar {
+            slot: n,
+            bucket: TypeBucket::Int,
+        };
+        let read = |n| IrExpr::Local(int(n), IrType::Int);
+        let mut m = method(Vec::new());
+        m.blocks[0].stmts = vec![
+            IrStmt::AssignLocal {
+                dst: int(5),
+                value: read(1),
+            },
+            IrStmt::ArrayStore {
+                elem: ArrayElemType::Byte,
+                array: obj(0),
+                index: IrExpr::PostIncLocal {
+                    var: int(5),
+                    delta: 1,
+                },
+                value: IrExpr::IntConst(7),
+            },
+        ];
+        m.blocks[0].terminator = IrTerminator::Return(Some(IrExpr::BinOp {
+            op: BinOp::ISub,
+            lhs: Box::new(read(5)),
+            rhs: Box::new(read(1)),
+            ty: IrType::Int,
+        }));
+        let before = m.clone();
+        assert!(!substitute_param_copies(&mut m));
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn a_reassigned_argument_or_a_named_copy_keeps_its_copy() {
+        let mut m = method(vec![IrStmt::AssignLocal {
+            dst: slot(0),
+            value: obj(1),
+        }]);
+        assert!(!substitute_param_copies(&mut m));
+        assert_eq!(receiver(&m), Some(&obj(2)));
+
+        let mut m = method(Vec::new());
+        m.slot_names.insert(2, "target".to_string());
+        assert!(!substitute_param_copies(&mut m));
+        assert_eq!(receiver(&m), Some(&obj(2)));
+    }
 }

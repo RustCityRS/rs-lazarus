@@ -335,6 +335,7 @@ method	ao	ax	()Z			method_172
 method	ao	ay	()Las;			method_175	
 method	ao	az	()Z			method_171	
 method	ao	ni	([Lnx;IIIIIIIB)V			method_6795	
+maybe_async	ao	ni	([Lnx;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ap					class_16	
 field	ap	ac	I			field_86	
 field	ap	ag	I			field_87	
@@ -2928,6 +2929,7 @@ method	co	aq	(IB)Lie;			method_7556
 method	co	au	([BI)V			method_998	
 method	co	av	()I			method_994	
 method	co	nm	(IIIIIIII)V			method_7557	
+maybe_async	co	nm	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	com/jagex/oldscape/pub/OAuthApi					com/jagex/oldscape/pub/OAuthApi	
 method	com/jagex/oldscape/pub/OAuthApi	getAccountHash	()J			getAccountHash	
 method	com/jagex/oldscape/pub/OAuthApi	isOnLoginScreen	()Z			isOnLoginScreen	
@@ -3203,6 +3205,7 @@ method	cv	ap	()Z			method_1025
 method	cv	ap	(II)I			method_7712	
 method	cv	aq	(B)Z			method_1026	
 method	cv	av	()Lbl;			method_1033	
+sync	cv	ag	(B)Lbl;				WaveCacheEntry.getWave: takes LazyWaveData.lock around wave decoding; every holder decodes without an await, so under fibers no other fiber can hold the lock and lock() never waits
 class	cw					class_76	
 field	cw	ab	[I			field_910	
 field	cw	ac	I			field_916	
@@ -3577,6 +3580,7 @@ method	df	au	(I)V			method_1158
 method	df	av	(I)V			method_1151	
 method	df	ax	()Llv;			method_1563	
 method	df	az	()Llv;			method_1562	
+maybe_async	df	aq	(Ldu;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	dg					class_86	
 field	dg	ab	I			field_1086	
 field	dg	ad	Ljava/lang/String;			field_1088	
@@ -9795,6 +9799,7 @@ method	mb	an	(Lmi;Lvs;)Lmb;			method_8570
 method	mb	ap	()Lmb;			method_8571	
 method	mb	au	()V			method_3641	
 method	mb	av	()Lmb;			method_8573	
+maybe_async	mb	ag	(Ldu;Ldg;III)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	mc					class_316	
 field	mc	aa	[I			field_3335	
 field	mc	ab	[I			field_3330	
@@ -10798,6 +10803,7 @@ method	no	aq	(IIB)Z			method_8716
 method	no	av	(II)V			method_8717	
 method	no	ht	(I)V			method_8720	
 method	no	je	(I)Lpr;			method_8711	
+maybe_async	no	ad	(Ldu;III)V				ScriptRunner.runHook: sets up the script state and calls executeScript; returns directly when the script does
 class	np					class_355	
 method	np	ab	(Ljava/lang/Object;Z)[B			method_8725	
 method	np	ae	([B)[B			method_8727	
@@ -22149,6 +22155,7 @@ method	sa	av	([BII)V			method_5494
 method	sa	db	()V			method_5496	
 method	sa	dc	()V			method_5491	
 method	sa	dz	()V			method_5490	
+sync	sa	ag	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	sb					class_471	
 field	sb	ad	Lsb;			field_4994	
 field	sb	ag	Ljava/lang/String;			field_4995	
@@ -22583,6 +22590,7 @@ method	sz	bh	(ILdg;ZI)I			method_9069
 method	sz	db	()V			method_5730	
 method	sz	dc	()V			method_5731	
 method	sz	dz	()V			method_5724	
+sync	sz	ap	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	ta					class_496	
 field	ta	ad	Ljava/lang/String;			field_5097	
 field	ta	ag	Ljava/lang/String;			field_5098	
@@ -23537,6 +23545,7 @@ method	us	ay	()J			method_6263
 method	us	az	()V			method_6259	
 method	us	pa	()V			method_6266	
 method	us	pu	()V			method_6250	
+sync	us	ak	(ZB)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	ut					class_541	
 field	ut	ad	Lmo;			field_5358	
 field	ut	ag	[[Ljava/lang/Object;			field_5362	

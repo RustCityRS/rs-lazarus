@@ -4073,6 +4073,7 @@ method	dk	ca	(B)V			method_3257
 method	dk	i	(J)V			method_3260	
 method	dk	j	(Lj;II)V			method_3258	
 method	dk	l	(J)V			method_3261	
+maybe_async	dk	j	(Lj;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dl					class_95	
 field	dl	a	[I			field_1637	
 field	dl	ak	I			field_1640	

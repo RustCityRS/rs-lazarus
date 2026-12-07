@@ -5348,6 +5348,7 @@ method	fb	cz	()I			method_1617
 method	fb	e	(II)V			method_1607	
 method	fb	o	(B)V			method_3554	
 method	fb	w	(II)V			method_1623	
+maybe_async	fb	a	(La;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fc					class_140	
 field	fc	a	Lgl;			field_2167	
 field	fc	ah	I			field_2169	

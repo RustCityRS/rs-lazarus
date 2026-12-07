@@ -450,6 +450,7 @@ method	an	w	(IIII)Z			method_411
 method	an	x	(Lfp;)V			method_432	
 method	an	y	(Lar;)V			method_430	
 method	an	z	(III)Z			method_421	
+maybe_async	an	ip	([Lho;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ao					class_16	
 field	ao	a	I			field_179	
 field	ao	b	I			field_190	
@@ -798,6 +799,7 @@ method	au	i	(Liq;Liq;B)Z			method_3360
 method	au	r	(II)Z			method_3359	
 method	au	t	(III)V			method_3356	
 method	au	w	(Lbu;II)V			method_3358	
+maybe_async	au	w	(Lbu;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	av					class_23	
 field	av	a	Laz;			field_259	
 field	av	ab	I			field_257	
@@ -1723,6 +1725,7 @@ method	c	v	()Ljava/lang/String;			method_703
 method	c	w	(B)Ljava/lang/String;			method_705	
 method	c	w	(B)Z			method_3516	
 method	c	y	()Ljava/lang/String;			method_704	
+maybe_async	c	i	(Lbu;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ca					class_56	
 field	ca	ed	I			field_607	
 field	ca	i	Liy;			field_609	

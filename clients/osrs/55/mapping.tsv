@@ -51,6 +51,7 @@ method	aa	t	(IB)Lam;			method_2150
 method	aa	t	(II)Lan;			method_2153	
 method	aa	w	()Lcx;			method_2139	
 method	aa	x	()Lcx;			method_2138	
+maybe_async	aa	o	(Lt;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ab					class_3	
 field	ab	b	I			field_39	
 field	ab	c	Lfl;			field_30	
@@ -1112,6 +1113,7 @@ method	b	v	(I)V			method_2322
 method	b	w	(IIII)V			method_2315	
 method	b	x	(I)V			method_2317	
 method	b	z	(I)V			method_2321	
+maybe_async	b	t	(Lt;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ba					class_29	
 field	ba	t	Ljava/awt/Component;			field_514	
 method	ba	g	(Ljava/awt/Graphics;II)V			method_609	

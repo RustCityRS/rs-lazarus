@@ -1593,6 +1593,7 @@ field	bw	o	Ljava/lang/String;			field_561
 field	bw	oj	I			field_564	
 method	bw	e	(III)I			method_3534	
 method	bw	p	(ILcr;ZI)I			method_3535	
+maybe_async	bw	p	(ILcr;ZI)I				ScriptRunner.runWorldListCommands: world list opcode dispatcher; returns immediately for most opcodes, only worldlist_fetch can suspend
 class	bx					class_52	
 field	bx	b	Ljava/lang/String;			field_572	
 field	bx	d	Ljava/lang/String;			field_571	
@@ -3063,6 +3064,7 @@ method	d	iu	(Lhj;B)Z			method_4014
 method	d	o	()I			method_3047	
 method	d	o	(Lbg;IB)V			method_4013	
 method	d	t	(ZB)V			method_4015	
+maybe_async	d	o	(Lbg;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	da					class_84	
 field	da	b	[I			field_1222	
 field	da	c	I			field_1231	
@@ -4268,6 +4270,7 @@ field	ee	o	I			field_1607
 method	ee	e	(IIILfb;Lfe;Z[I[II)I			method_4199	
 method	ee	e	(Lbg;I)V			method_4201	
 method	ee	jq	(Ljava/lang/String;S)V			method_4200	
+maybe_async	ee	e	(Lbg;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ef					class_116	
 field	ef	b	I			field_1621	
 field	ef	c	I			field_1618	
@@ -4991,6 +4994,7 @@ method	fe	u	(IIIIZ)V			method_1597
 method	fe	v	(IIIIZ)V			method_1612	
 method	fe	w	(IIIIZ)V			method_1602	
 method	fe	x	(II)V			method_1603	
+maybe_async	fe	ih	([Lhj;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ff					class_143	
 field	ff	ae	I			field_1955	
 field	ff	d	I			field_1957	
@@ -5182,6 +5186,7 @@ method	fn	iz	(Lhj;II)I			method_4392
 method	fn	ja	(Lhj;I)Lhj;			method_4390	
 method	fn	m	(J)V			method_4388	
 method	fn	u	(ILcr;ZI)I			method_4391	
+maybe_async	fn	u	(ILcr;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	fo					class_152	
 field	fo	ca	I			field_2043	
 field	fo	db	Lik;			field_2041	

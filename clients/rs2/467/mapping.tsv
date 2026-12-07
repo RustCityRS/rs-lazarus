@@ -2047,6 +2047,7 @@ method	kb	a	(IIII)V			method_776
 method	kb	a	(IJ)V			method_774	
 method	kb	a	(ZI)Z			method_773	
 method	kb	c	(I)V			method_777	
+maybe_async	kb	a	(BLef;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	kc					class_73	
 field	kc	A	I			field_1447	
 field	kc	Ab	I			field_1499	
@@ -5124,7 +5125,7 @@ method	wf	a	(II)V			method_1232
 method	wf	a	(I[B)V			method_214	
 method	wf	a	(Lkc;IZI)V			method_1230	
 method	wf	b	(I)[B			method_215	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

@@ -7179,6 +7179,7 @@ local	fb	run	()V	2	15	tmp2
 local	fb	run	()V	2	157	first	
 local	fb	run	()V	2	192	tmp2	
 local	fb	run	()V	2	216	tmp2	
+sync	fb	c	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	fba					jagex5/game/script/ClientScript	
 field	fba	r	I			longArgs	
 field	fba	s	[I			intOperands	
@@ -17128,6 +17129,7 @@ param	kb	a	(IB[BI)I	2		dummy
 param	kb	a	(IB[BI)I	3		dst	
 param	kb	a	(IB[BI)I	4		length	
 local	kb	a	(IB[BI)I	9	179	first	
+sync	kb	a	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	kba					jagex5/toolkit/x/XBillboard	
 field	kba	a	S			xan	
 field	kba	b	I			vertexA	

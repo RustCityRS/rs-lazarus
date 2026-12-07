@@ -7463,6 +7463,7 @@ field	t	v	Ljava/lang/String;			field_3142
 method	t	c	(I)V			method_3822	
 method	t	ca	(Lfy;II)I			method_3821	
 method	t	v	(Lv;II)V			method_3820	
+maybe_async	t	v	(Lv;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	u					class_225	
 field	u	a	I			field_3153	
 field	u	as	I			field_3146	

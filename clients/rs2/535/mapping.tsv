@@ -654,6 +654,8 @@ method	bi	d	(B)I			method_748
 method	bi	d	(I)Z			method_53	
 method	bi	e	(I)I			method_55	
 method	bi	f	(I)Z			method_56	
+sync	bi	a	(Z)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
+maybe_async	bi	a	(IIIIIIIII[Lse;)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	bj					class_25	
 method	bj	a	(Lbb;I)Lbb;			method_58	
 class	bk					class_26	
@@ -1091,6 +1093,7 @@ method	client	i	(I)V			method_824
 method	client	j	(I)V			method_827	
 method	client	k	(I)V			method_829	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lse;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	d					class_42	
 field	d	a	Ljava/applet/Applet;			field_709	
 field	d	b	Ljava/lang/String;			field_710	
@@ -2242,6 +2245,7 @@ method	gg	a	(I)V			method_1046
 method	gg	a	(IIIIIIIZ)V			method_1043	
 method	gg	a	(IIIIILnj;Z)Lke;			method_1045	
 method	gg	a	(ILse;II)V			method_1044	
+maybe_async	gg	a	(IIIIIIIZ)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	gh					class_88	
 field	gh	k	Z			field_1444	
 method	gh	a	()I			method_537	
@@ -3780,6 +3784,7 @@ method	lg	a	(Lwb;IB)V			method_1309
 method	lg	a	(ZILse;II)V			method_1311	
 method	lg	a	(ZLs;ZILs;II)I			method_1306	
 method	lg	b	(I)V			method_1310	
+maybe_async	lg	a	(Lwb;IB)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	lh					class_152	
 field	lh	a	I			field_2444	
 field	lh	b	I			field_2445	
@@ -4390,6 +4395,7 @@ method	nb	a	(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)Ljava/lang/
 method	nb	a	(Lwb;I)V			method_1408	
 method	nb	b	(I)V			method_1409	
 method	nb	b	(III)I			method_1407	
+maybe_async	nb	a	(Lwb;I)V				CS2 hook entry: most scripts return directly without suspending
 class	nc					class_173	
 field	nc	a	I			field_2879	
 field	nc	b	I			field_2880	
@@ -5023,6 +5029,7 @@ method	pg	a	([[[IZI[Ljb;)V			method_1559
 method	pg	b	(B)I			method_420	
 method	pg	b	(I)V			method_1555	
 method	pg	c	(I)V			method_1556	
+maybe_async	pg	a	(B)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	ph					class_204	
 field	ph	a	[I			field_3267	
 field	ph	b	I			field_3268	
@@ -5798,6 +5805,7 @@ method	sc	a	(I)V			method_1717
 method	sc	a	(IIIIIIIII)V			method_1716	
 method	sc	a	(Lhc;Lhc;Z)V			method_1714	
 method	sc	b	(Lhc;Lhc;Z)V			method_1715	
+maybe_async	sc	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	sd					class_238	
 field	sd	a	I			field_3723	
 field	sd	b	I			field_3724	
@@ -7259,7 +7267,7 @@ applet						affid
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						haveie6	
 applet						js	
 applet						lang	

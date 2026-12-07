@@ -7217,6 +7217,7 @@ method	m	f	()[Lm;			method_3740
 method	m	h	()I			method_2314	
 method	m	i	(Li;II)V			method_3741	
 method	m	v	(I)I			method_2313	
+maybe_async	m	i	(Li;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	n					class_218	
 field	n	d	I			field_3025	
 method	n	f	(IIILdq;)Z			method_2315	

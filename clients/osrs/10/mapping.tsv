@@ -6191,6 +6191,7 @@ method	h	n	(Ldr;II)V			method_3281
 method	h	q	()Ldf;			method_2074	
 method	h	u	()Ldf;			method_2069	
 method	h	v	(Lv;I)V			method_3279	
+maybe_async	h	v	(Lv;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	i					class_169	
 field	i	a	I			field_2536	
 field	i	ab	I			field_2537	

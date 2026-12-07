@@ -711,6 +711,7 @@ method	am	w	(I)V			method_234
 method	am	y	(I)Lam;			method_2285	
 method	am	z	(II)V			method_232	
 method	am	z	(Lel;Ljava/lang/String;Ljava/lang/String;B)[Lcv;			method_2295	
+maybe_async	am	v	(Lv;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	an					class_15	
 field	an	a	I			field_267	
 field	an	ai	I			field_268	

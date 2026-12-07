@@ -9,10 +9,11 @@ const clientDir = resolve(process.argv[2] ?? process.cwd());
 const runtimeWasmDir = join(clientDir, 'wasm');
 const port = Number(process.env.PORT ?? 3000);
 const upstreamHttp = (process.env.UPSTREAM ?? 'http://127.0.0.1:8080').replace(/\/$/, '');
-const upstreamWs = upstreamHttp.replace(/^http/i, 'ws') + '/';
+const upstreamWsBase = upstreamHttp.replace(/^http/i, 'ws');
 const upstreamHost = new URL(upstreamHttp).host;
 
 interface WsProxyData {
+    path: string;
     upstream: WebSocket | null;
     pending: Array<string | ArrayBuffer | Uint8Array>;
 }
@@ -24,7 +25,7 @@ const server = Bun.serve<WsProxyData>({
         const upgrade = req.headers.get('upgrade');
         if (upgrade && upgrade.toLowerCase() === 'websocket') {
             const ok = srv.upgrade(req, {
-                data: { upstream: null, pending: [] },
+                data: { path: `${url.pathname}${url.search}`, upstream: null, pending: [] },
             });
             if (ok) return undefined;
             return new Response('WebSocket upgrade failed', { status: 400 });
@@ -35,6 +36,8 @@ const server = Bun.serve<WsProxyData>({
                 headers: {
                     'content-type': 'text/html; charset=utf-8',
                     'cache-control': 'no-store',
+                    'cross-origin-opener-policy': 'same-origin',
+                    'cross-origin-embedder-policy': 'require-corp',
                 },
             });
         }
@@ -45,6 +48,19 @@ const server = Bun.serve<WsProxyData>({
             return new Response(Bun.file(join(clientDir, 'dist', 'jav_config.ws')), {
                 headers: { 'content-type': 'text/plain; charset=ISO-8859-1', 'cache-control': 'no-store' },
             });
+        }
+
+        // Static splash image or other root asset copied beside dist/jav_config.ws
+        if (/^\/[^/]+\.(gif|png|jpe?g|webp|ico)$/i.test(url.pathname) && !url.pathname.includes('..')) {
+            const fileName = url.pathname.slice(1);
+            const assetPath = existsSync(join(clientDir, 'dist', fileName))
+                ? join(clientDir, 'dist', fileName)
+                : join(clientDir, fileName);
+            if (existsSync(assetPath)) {
+                return new Response(Bun.file(assetPath), {
+                    headers: { 'cache-control': 'no-store' },
+                });
+            }
         }
 
         if (url.pathname.startsWith('/dist/')) {
@@ -66,6 +82,18 @@ const server = Bun.serve<WsProxyData>({
                 return new Response(Bun.file(wasmPath), {
                     headers: { 'content-type': ct },
                 });
+            }
+        }
+
+        if (url.pathname.startsWith('/resource/') && !url.pathname.includes('..')) {
+            const rel = decodeURIComponent(url.pathname.slice('/resource/'.length));
+            if (rel && !rel.includes('..') && !rel.includes('\\') && !rel.includes(':')) {
+                const resourcePath = join(clientDir, 'resource', rel);
+                if (existsSync(resourcePath)) {
+                    return new Response(Bun.file(resourcePath), {
+                        headers: { 'cache-control': 'no-store' },
+                    });
+                }
             }
         }
 
@@ -93,7 +121,7 @@ const server = Bun.serve<WsProxyData>({
     },
     websocket: {
         open(ws) {
-            const up = new WebSocket(upstreamWs, 'binary');
+            const up = new WebSocket(`${upstreamWsBase}${ws.data.path || '/'}`, 'binary');
             up.binaryType = 'arraybuffer';
             ws.data.upstream = up;
             up.onopen = () => {

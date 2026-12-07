@@ -3928,6 +3928,7 @@ field	dj	x	Lcy;			field_1528
 method	dj	dd	(Ljava/lang/String;I)Z			method_3079	
 method	dj	l	(Ljava/lang/Object;ZB)[B			method_3078	
 method	dj	l	(Lp;IS)V			method_3080	
+maybe_async	dj	l	(Lp;IS)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dk					class_94	
 field	dk	a	I			field_1534	
 field	dk	d	I			field_1529	
@@ -6764,6 +6765,7 @@ method	w	o	()V			method_2178
 method	w	p	(Leh;Ljava/lang/String;Ljava/lang/String;IZI)V			method_3511	
 method	w	p	(Lp;I)V			method_3515	
 method	w	x	()V			method_2177	
+maybe_async	w	p	(Lp;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	x					class_186	
 field	x	ae	I			field_2828	
 field	x	av	I			field_2831	

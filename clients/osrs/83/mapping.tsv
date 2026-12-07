@@ -7420,6 +7420,7 @@ method	y	cm	(Ljava/lang/String;Lfy;B)Ljava/lang/String;			method_3820
 method	y	n	(I)Z			method_3821	
 method	y	n	(II)Lc;			method_3819	
 method	y	n	(Ln;II)V			method_3822	
+maybe_async	y	n	(Ln;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	z					class_222	
 field	z	a	I			field_3142	
 field	z	c	Z			field_3122	

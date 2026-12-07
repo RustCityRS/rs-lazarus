@@ -266,7 +266,8 @@ export async function startDiskWorker(
     const url = URL.createObjectURL(new Blob([LAZARUS_DISK_WORKER], { type: 'text/javascript' }));
     let worker: Worker;
     try {
-        worker = new Worker(url);
+        // The bundler emits the worker as an ES module (it can read `import.meta`).
+        worker = new Worker(url, { type: 'module' });
     } catch (e) {
         URL.revokeObjectURL(url);
         console.warn('[disk] could not start the disk worker:', e);

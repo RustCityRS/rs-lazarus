@@ -5378,6 +5378,7 @@ method	eu	h	()V			method_1631
 method	eu	i	()V			method_1632	
 method	eu	u	(ILdh;Lef;)V			method_3281	
 method	eu	y	(ILdh;Lef;)V			method_3282	
+maybe_async	eu	c	(Li;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ev					class_132	
 field	ev	bt	Ljava/lang/String;			field_2327	
 method	ev	d	(IIIIII)I			method_3291	
@@ -6260,6 +6261,7 @@ method	ge	s	(J)Ljava/lang/String;			method_3395
 method	ge	u	(Ljava/lang/CharSequence;)Ljava/lang/String;			method_3397	
 method	ge	v	(J)Ljava/lang/String;			method_3390	
 method	ge	y	(Ljava/lang/CharSequence;)Ljava/lang/String;			method_3393	
+maybe_async	ge	i	(Li;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	gf					class_168	
 field	gf	c	[B			field_2627	
 field	gf	d	J			field_2621	

@@ -68,6 +68,7 @@ field	ab	u	Ljava/lang/String;			field_38
 field	ab	y	I			field_46	
 method	ab	v	(B)V			method_2166	
 method	ab	y	(Ly;I)V			method_2167	
+maybe_async	ab	y	(Ly;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ac					class_4	
 field	ac	a	I			field_49	
 field	ac	aj	I			field_48	
@@ -6579,6 +6580,7 @@ method	l	bc	(IIILjava/lang/String;I)V			method_3427
 method	l	bw	(IIIIIIII)V			method_3428	
 method	l	h	(I)V			method_3425	
 method	l	u	(Ly;II)V			method_3426	
+maybe_async	l	u	(Ly;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	m					class_187	
 field	m	bh	I			field_2754	
 field	m	bn	I			field_2753	

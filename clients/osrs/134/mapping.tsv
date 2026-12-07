@@ -4076,6 +4076,7 @@ method	eb	b	(Lx;I)V			method_3355
 method	eb	c	()V			method_1238	
 method	eb	dn	(Lfh;IIB)V			method_3357	
 method	eb	e	()V			method_1236	
+maybe_async	eb	b	(Lx;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ec					class_113	
 field	ec	b	[B			field_1663	
 field	ec	c	[I			field_1657	
@@ -4394,6 +4395,7 @@ method	eh	t	(Lgv;IIIZ)V			method_3397
 method	eh	v	(ILgv;Ljava/lang/String;Ljava/lang/String;IZ)V			method_3385	
 method	eh	x	()Z			method_3398	
 method	eh	z	()V			method_3391	
+maybe_async	eh	e	(Lx;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ei					class_119	
 field	ei	aa	I			field_1715	
 field	ei	ae	Z			field_1701	
@@ -7648,6 +7650,7 @@ method	q	c	(ILad;ZI)I			method_4043
 method	q	cn	(I)V			method_4041	
 method	q	dh	(Lfh;I)Z			method_4042	
 method	q	x	(ILad;ZB)I			method_4044	
+maybe_async	q	c	(ILad;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	r					class_226	
 field	r	ap	I			field_3185	
 field	r	az	I			field_3189	

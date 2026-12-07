@@ -7194,6 +7194,7 @@ method	o	r	(I)V			method_3745
 method	o	v	()I			method_2274	
 method	o	x	()I			method_2277	
 method	o	x	(Lhy;Lhy;Lhy;ZI)V			method_3749	
+maybe_async	o	i	(Li;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	p					class_220	
 field	p	ae	I			field_3036	
 field	p	an	Leg;			field_3037	

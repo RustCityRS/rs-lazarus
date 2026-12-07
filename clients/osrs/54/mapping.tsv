@@ -982,6 +982,7 @@ method	aw	m	(III)I			method_2305
 method	aw	o	()Lck;			method_2134	
 method	aw	z	()Z			method_1328	
 method	aw	z	([BIILcb;[Lgx;B)V			method_2303	
+maybe_async	aw	k	(Lk;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ax					class_25	
 field	ax	b	I			field_456	
 field	ax	k	Lac;			field_455	

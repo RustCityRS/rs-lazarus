@@ -70,6 +70,18 @@ export class Calendar {
         return new UtilDate(BigInt(this.date.getTime()));
     }
 
+    // java.util.Calendar.setTimeInMillis(J)V
+    setTimeInMillis(millis: bigint): void {
+        this.date = new globalThis.Date(Number(millis));
+        this.pendingFields = undefined;
+    }
+
+    // java.util.Calendar.getTimeInMillis()J
+    getTimeInMillis(): bigint {
+        this.resolveTime();
+        return BigInt(this.date.getTime());
+    }
+
     // java.util.Calendar.clear()V
     clear(): void {
         this.pendingFields = new globalThis.Date(0);

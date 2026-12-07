@@ -6018,6 +6018,7 @@ method	fw	p	(ILen;Lft;)V			method_3601
 method	fw	t	()V			method_3602	
 method	fw	v	()V			method_3604	
 method	fw	y	(ILen;Lft;)V			method_3600	
+maybe_async	fw	o	(Lo;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fx					class_161	
 field	fx	ao	I			field_2647	
 field	fx	ct	I			field_2650	

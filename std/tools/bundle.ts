@@ -31,6 +31,26 @@ if (fs.existsSync(wasmDir)) {
     }
 }
 
+// Classpath resources (`resource/`: loading-bar GIFs/PNGs, extracted from the JAR or copied from
+// the client's `resource/` directory), packed into `client.js` as base64 so `getResourceAsStream`
+// resolves synchronously in `dist/`.
+const resourceDir = resolve(clientDir, 'resource');
+const bakedResources: Record<string, string> = {};
+if (fs.existsSync(resourceDir)) {
+    const walkResources = (dir: string, prefix: string): void => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const rel = `${prefix}${entry.name}`;
+            const full = resolve(dir, entry.name);
+            if (entry.isDirectory()) {
+                walkResources(full, `${rel}/`);
+            } else if (entry.isFile()) {
+                bakedResources[rel] = fs.readFileSync(full).toString('base64');
+            }
+        }
+    };
+    walkResources(resourceDir, '');
+}
+
 const enum WorkerBackend {
     OpenGL,
     DirectX,
@@ -38,7 +58,10 @@ const enum WorkerBackend {
 
 type WorkerEntry = { module: string; start: string; backend?: WorkerBackend };
 
-/** Bakes a vendored runtime worker into client.js so the deployed applet needs no additional script URL. */
+/**
+ * Bakes a vendored runtime worker into client.js so the deployed applet needs no additional script URL.
+ * The worker is an ES module, so it must be started with `new Worker(url, { type: 'module' })`.
+ */
 async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> {
     if (!entries.length) return undefined;
     const first = entries[0];
@@ -57,7 +80,7 @@ async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> 
             entrypoints: [entry],
             target: 'browser',
             minify: production,
-            drop: production ? ['console'] : [],
+            drop: production ? ['console.log', 'console.debug', 'console.info'] : [],
         });
         if (!workerBuild.success) {
             throw new Error(workerBuild.logs.map(String).join('\n'));
@@ -89,9 +112,10 @@ const build = await Bun.build({
     // no `.map` file is emitted to disk.
     sourcemap: 'external',
     minify: production,
-    drop: production ? ['console'] : [],
+    drop: production ? ['console.log', 'console.debug', 'console.info'] : [],
     define: {
         LAZARUS_WASM: JSON.stringify(bakedWasm),
+        LAZARUS_RESOURCES: JSON.stringify(bakedResources),
         ...(diskWorker !== undefined ? { LAZARUS_DISK_WORKER: JSON.stringify(diskWorker) } : {}),
         LAZARUS_RENDER_WORKER: renderWorker === undefined ? 'undefined' : JSON.stringify(renderWorker),
         LAZARUS_RENDER_APIS: String(Number(bakeGl) | Number(bakeDx) << 1),
@@ -149,10 +173,28 @@ for (const line of fs.readFileSync(entrypoint, 'utf8').split(/\r?\n/)) {
 }
 const banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
 fs.writeFileSync(resolve(distDir, 'client.js'), banner + source);
-// The server serves the generated applet configuration next to the page.
+// The server serves the generated applet configuration (and any local splash image it names)
+// next to the page.
 const configPath = resolve(clientDir, 'jav_config.ws');
 if (fs.existsSync(configPath)) {
     fs.copyFileSync(configPath, resolve(distDir, 'jav_config.ws'));
+    const configText = fs.readFileSync(configPath, 'utf8');
+    let splashName: string | null = null;
+    for (const line of configText.split(/\r?\n/)) {
+        const m = /^param=image=(.+)$/.exec(line);
+        if (m) {
+            const candidate = m[1].trim();
+            if (candidate && candidate !== '.' && candidate !== '..' && !/[\\/:]/.test(candidate)) {
+                splashName = candidate;
+            }
+        }
+    }
+    if (splashName !== null) {
+        const splashSrc = resolve(clientDir, splashName);
+        if (fs.existsSync(splashSrc)) {
+            fs.copyFileSync(splashSrc, resolve(distDir, splashName));
+        }
+    }
 }
 // from older builds: a separate page script (its code is now inline in client.html), and the
 // page under its old name
@@ -168,7 +210,7 @@ async function buildPage(clientPath: string, wasm: Record<string, string>): Prom
         entrypoints: [pageEntry],
         target: 'browser',
         minify: production,
-        drop: production ? ['console'] : [],
+        drop: production ? ['console.log', 'console.debug', 'console.info'] : [],
         define: { LAZARUS_CLIENT: JSON.stringify(clientPath), LAZARUS_WASM: JSON.stringify(wasm) },
     });
     if (!pageBuild.success) {

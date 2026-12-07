@@ -714,6 +714,7 @@ method	client	f	(I)V			method_51
 method	client	g	(I)V			method_584	
 method	client	h	(I)V			method_586	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	(II[Lfd;)V				CS2 on-load hook dispatch: loops over widgets and returns directly when no script suspends
 class	d					class_23	
 field	d	A	I			field_522	
 field	d	B	[I			field_523	
@@ -2107,6 +2108,7 @@ method	ie	b	(I)Z			method_171
 method	ie	b	(IB)I			method_179	
 method	ie	b	(II)[B			method_172	
 method	ie	c	(II)V			method_356	
+maybe_async	ie	a	(ZLc;)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	j					class_63	
 field	j	B	I			field_1555	
 field	j	C	Lqd;			field_1556	
@@ -5075,7 +5077,7 @@ field	we	o	Lid;			field_3627
 method	we	a	(B)V			method_1217	
 method	we	a	(III)Lfd;			method_1218	
 method	we	a	(Lvb;IIIII)V			method_1216	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						lowmem=0	Set to `1` for low memory mode.

@@ -149,7 +149,7 @@ impl Da {
                 self.cond(cond, &cur);
                 Some(cur)
             }
-            StructuredStmt::Loop { body } => {
+            StructuredStmt::Loop { body } | StructuredStmt::Block(body) => {
                 self.block(body, Some(cur.clone()));
                 Some(cur)
             }

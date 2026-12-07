@@ -3181,6 +3181,7 @@ method	cp	l	(Ljava/lang/Throwable;Ljava/lang/String;)Lcp;			method_2842
 method	cp	n	(Ljava/lang/Throwable;)Ljava/lang/String;			method_2844	
 method	cp	p	(Lp;B)V			method_2840	
 method	cp	y	(Ljava/lang/String;Ljava/lang/Throwable;)V			method_2845	
+maybe_async	cp	p	(Lp;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cq					class_73	
 field	cq	a	I			field_1287	
 field	cq	au	I			field_1308	

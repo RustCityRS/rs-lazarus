@@ -4312,6 +4312,7 @@ method	dw	cy	(Lex;I)V			method_3155
 method	dw	g	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z			method_3152	
 method	dw	p	(Le;II)V			method_3153	
 method	dw	p	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z			method_3156	
+maybe_async	dw	p	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dx					class_107	
 field	dx	a	I			field_1730	
 field	dx	aw	I			field_1744	
@@ -6835,6 +6836,7 @@ method	v	ch	(Lex;I)Z			method_3531
 method	v	e	(Le;B)V			method_3535	
 method	v	g	(Ljava/io/File;ZI)Z			method_3530	
 method	v	o	(IIII)I			method_3538	
+maybe_async	v	e	(Le;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	w					class_197	
 field	w	a	Lw;			field_2893	
 field	w	cm	Lgb;			field_2895	

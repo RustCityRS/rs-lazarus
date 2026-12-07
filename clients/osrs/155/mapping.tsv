@@ -1713,6 +1713,7 @@ method	bw	v	(Lfg;)V			method_683
 method	bw	w	(IIB)V			method_682	
 method	bw	x	(IIB)V			method_686	
 method	bw	y	()I			method_675	
+maybe_async	bw	k	(Lbg;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	bx					class_52	
 field	bx	bp	I			field_630	
 field	bx	d	Lgn;			field_625	
@@ -3838,6 +3839,7 @@ method	dw	x	()J			method_1179
 method	dw	xm	()V			method_1186	
 method	dw	xo	()V			method_1169	
 method	dw	y	()V			method_1177	
+sync	dw	p	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dx					class_107	
 field	dx	b	I			field_1511	
 field	dx	d	I			field_1506	
@@ -5573,6 +5575,7 @@ method	fq	v	(IIII)V			method_1910
 method	fq	w	(II)V			method_1919	
 method	fq	x	(IIIIZ)V			method_1915	
 method	fq	y	()V			method_1912	
+maybe_async	fq	d	(Lbg;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fr					class_155	
 field	fr	cw	I			field_2083	
 field	fr	d	Ldz;			field_2081	
@@ -8238,6 +8241,7 @@ method	j	u	(I)V			method_2885
 method	j	v	(Ljava/lang/Integer;)V			method_2878	
 method	j	x	(I)V			method_2884	
 method	j	y	()I			method_2880	
+maybe_async	j	jh	([Lhj;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ja					class_246	
 field	ja	ct	Leh;			field_3300	
 field	ja	d	Lja;			field_3306	
@@ -9397,6 +9401,7 @@ field	p	bc	I			field_3656
 field	p	k	[Lie;			field_3657	
 field	p	o	I			field_3658	
 method	p	a	(ILcv;ZI)I			method_5100	
+maybe_async	p	a	(ILcv;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	q					class_288	
 field	q	ag	I			field_3664	
 field	q	ap	I			field_3663	

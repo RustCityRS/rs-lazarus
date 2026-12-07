@@ -3966,6 +3966,7 @@ method	eh	n	(Lcl;I)V			method_5624
 method	eh	n	(Lot;I)V			method_1119	
 method	eh	o	(Leb;)V			method_1120	
 method	eh	p	(ILbg;ZI)I			method_5623	
+maybe_async	eh	n	(Lcl;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ei					class_119	
 field	ei	c	Ljava/lang/String;			field_1439	
 field	ei	fd	[I			field_1444	
@@ -6600,6 +6601,7 @@ field	hm	m	[I			field_2386
 field	hm	n	I			field_2388	
 method	hm	c	(Lcl;IIB)V			method_6038	
 method	hm	jb	([Ljd;II)V			method_6039	
+maybe_async	hm	c	(Lcl;IIB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	hn					class_205	
 field	hn	a	J			field_2397	
 field	hn	c	I			field_2391	
@@ -7890,6 +7892,7 @@ method	j	m	(Ljava/util/Map$Entry;Ljava/util/Map$Entry;)I			method_2624
 method	j	n	(Ljava/util/Map$Entry;Ljava/util/Map$Entry;I)I			method_2620	
 method	j	o	(Ljava/lang/Object;Ljava/lang/Object;)I			method_2618	
 method	j	z	(Ljava/lang/Object;Ljava/lang/Object;)I			method_2619	
+maybe_async	j	jp	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	ja					class_246	
 field	ja	c	[Ljava/lang/String;			field_2959	
 field	ja	cq	I			field_2957	
@@ -9922,6 +9925,7 @@ field	lx	m	S			field_3888
 field	lx	n	I			field_3890	
 field	lx	t	I			field_3886	
 method	lx	ja	([Ljd;IIIIIIII)V			method_6445	
+maybe_async	lx	ja	([Ljd;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ly					class_324	
 method	ly	a	([ZI[ZII)V			method_6454	
 method	ly	aa	([Ljava/lang/Object;I[Ljava/lang/Object;II)V			method_6446	
@@ -10098,6 +10102,7 @@ method	mj	n	(III)I			method_6489
 method	mj	o	()Z			method_3351	
 method	mj	u	()V			method_3353	
 method	mj	z	([BII)V			method_3347	
+sync	mj	m	(B)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	mk					class_337	
 class	ml					class_338	
 field	ml	n	I			field_3925	
@@ -10402,6 +10407,7 @@ method	mw	v	()I			method_3533
 method	mw	x	()V			method_3521	
 method	mw	y	()I			method_3534	
 method	mw	z	(I)Z			method_3532	
+sync	mw	o	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	mx					class_350	
 field	mx	c	Lmx;			field_3983	
 field	mx	fa	Ljava/lang/String;			field_3982	
@@ -10648,6 +10654,7 @@ method	nn	u	([BII)V			method_3644
 method	nn	v	()J			method_3648	
 method	nn	y	(Z)V			method_3649	
 method	nn	z	(J)V			method_3643	
+sync	nn	k	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	no					class_368	
 field	no	a	Lkk;			field_4101	
 field	no	aa	I			field_4102	

@@ -6370,6 +6370,7 @@ class	gs					class_178
 field	gs	b	I			field_2678	
 field	gs	g	I			field_2679	
 method	gs	u	(Lb;II)V			method_3383	
+maybe_async	gs	u	(Lb;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	gt					class_179	
 field	gt	ab	I			field_2692	
 field	gt	al	I			field_2691	
@@ -6502,6 +6503,7 @@ method	h	b	(Lb;B)V			method_3396
 method	h	dj	(Lec;I)V			method_3395	
 method	h	f	(I)V			method_3397	
 method	h	u	(I)Lh;			method_3394	
+maybe_async	h	b	(Lb;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	i					class_184	
 field	i	b	Li;			field_2721	
 field	i	bx	Lef;			field_2725	

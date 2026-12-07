@@ -594,6 +594,7 @@ method	bg	a	(I)V			method_1179
 method	bg	a	(IIIBIIIII)V			method_1178	
 method	bg	a	(IZILtj;)V			method_1177	
 method	bg	a	(Lie;I)Ljava/lang/String;			method_1176	
+maybe_async	bg	a	(IIIBIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	bh					class_29	
 field	bh	A	I			field_421	
 field	bh	B	I			field_422	
@@ -1082,6 +1083,7 @@ method	client	l	(I)V			method_1280
 method	client	m	(I)V			method_1283	
 method	client	main	([Ljava/lang/String;)V			main	
 method	client	n	(I)V			method_1285	
+maybe_async	client	a	([Lsj;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_55	
 field	cm	a	J			field_693	
 field	cm	b	[B			field_694	
@@ -2666,6 +2668,7 @@ method	fq	a	(ILir;)V			method_1518
 method	fq	a	(Lfb;ZI)V			method_1082	
 method	fq	c	(II)[[I			method_1027	
 method	fq	d	(B)V			method_1521	
+maybe_async	fq	a	(III[Lsj;IIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	fr					class_119	
 field	fr	a	I			field_1697	
 field	fr	b	I			field_1698	
@@ -3729,6 +3732,9 @@ method	ip	a	(III)V			method_1718
 method	ip	a	(Lqg;I)V			method_1720	
 method	ip	a	(Lvk;)V			method_1722	
 method	ip	a	(Lvk;I)V			method_1723	
+maybe_async	ip	a	(Lqg;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	ip	a	(Lvk;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	ip	a	(Lvk;I)V				CS2 hook execution on the current script stack; returns directly when the script does
 class	iq					class_175	
 field	iq	a	Lne;			field_2370	
 field	iq	b	Lne;			field_2371	
@@ -4901,6 +4907,7 @@ method	kn	a	(Ltj;IIILbd;Lw;)Z			method_1900
 method	kn	a	(Z)V			method_1891	
 method	kn	a	(ZIII)I			method_1893	
 method	kn	b	(I)V			method_1899	
+maybe_async	kn	a	(IIIIIBII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ko					class_213	
 field	ko	A	I			field_2900	
 field	ko	B	I			field_2901	
@@ -5642,6 +5649,7 @@ method	ln	w	()V			method_1970
 method	ln	x	()V			method_1971	
 method	ln	y	()V			method_1972	
 method	ln	z	()V			method_1976	
+sync	ln	a	(Lug;Laj;Lai;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	lo					class_233	
 field	lo	k	[I			field_3298	
 field	lo	l	I			field_3299	
@@ -7385,6 +7393,7 @@ method	pq	c	(I)Z			method_642
 method	pq	d	(B)V			method_646	
 method	pq	d	(I)V			method_643	
 method	pq	e	(B)V			method_2267	
+sync	pq	d	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	pr					class_316	
 field	pr	a	I			field_4404	
 field	pr	b	I			field_4405	
@@ -10398,6 +10407,7 @@ method	vf	a	(ZIIBI)Lnn;			method_2706
 method	vf	c	(II)[[I			method_1027	
 method	vf	d	(B)V			method_2707	
 method	vf	d	(Z)V			method_2705	
+maybe_async	vf	d	(Z)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	vg					class_423	
 field	vg	n	I			field_6223	
 method	vg	a	(BLjava/awt/Component;)V			method_1028	
@@ -10993,7 +11003,7 @@ applet						colourid=0	Loading bar colour index.
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						havefirefox	
 applet						haveie6	
 applet						js	

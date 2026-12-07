@@ -1245,6 +1245,7 @@ method	fc	d	(I)Z			method_115
 method	fc	e	(I)V			method_47	
 method	fc	f	(I)V			method_46	
 method	fc	providesignlink	(Lwe;)V			providesignlink	
+maybe_async	fc	a	(IIIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	fd					class_41	
 field	fd	B	I			field_902	
 field	fd	C	I			field_903	
@@ -1306,6 +1307,7 @@ method	fe	a	(Z)V			method_646
 method	fe	a	(ZLsd;II)Ldf;			method_648	
 method	fe	a	([BI)V			method_118	
 method	fe	a	([Lia;IIIIIIIIIII)V			method_651	
+maybe_async	fe	a	([Lia;IIIIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	ff					class_43	
 field	ff	r	Ljava/nio/ByteBuffer;			field_944	
 method	ff	a	(I)[B			method_119	

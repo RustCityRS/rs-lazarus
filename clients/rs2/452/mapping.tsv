@@ -200,6 +200,7 @@ field	ae	Y	Lga;			field_150
 method	ae	a	(IIII)V			method_503	
 method	ae	a	(I[Lwa;IIIIIIIIBI)V			method_502	
 method	ae	b	(Z)V			method_501	
+maybe_async	ae	a	(I[Lwa;IIIIIIIIBI)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	af					class_7	
 field	af	Ab	Lrd;			field_178	
 field	af	Bb	Lrd;			field_179	
@@ -3857,6 +3858,7 @@ method	qd	a	(Ljava/awt/Component;B)V			method_1013
 method	qd	a	(Ljava/awt/Component;Lge;I)V			method_1009	
 method	qd	b	(I)V			method_1011	
 method	qd	c	(I)Z			method_1012	
+maybe_async	qd	a	(IIIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	qe					class_113	
 field	qe	Mb	I			field_2790	
 field	qe	Nb	Ln;			field_2791	

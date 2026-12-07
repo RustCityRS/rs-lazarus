@@ -5379,6 +5379,7 @@ field	fa	y	Ljava/lang/String;			field_2052
 field	fa	z	Ljava/lang/String;			field_2042	
 method	fa	l	(Ljava/lang/CharSequence;B)J			method_3507	
 method	fa	l	(Ll;I)V			method_3508	
+maybe_async	fa	l	(Ll;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fb					class_139	
 field	fb	l	[C			field_2308	
 field	fb	m	[I			field_2307	
@@ -5779,6 +5780,7 @@ method	fl	m	()I			method_1641
 method	fl	m	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V			method_3568	
 method	fl	o	()I			method_1639	
 method	fl	p	()I			method_1643	
+maybe_async	fl	e	(Ll;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fm					class_150	
 field	fm	cq	I			field_2540	
 field	fm	e	I			field_2537	

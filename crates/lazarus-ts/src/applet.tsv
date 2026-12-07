@@ -3,6 +3,7 @@ applet						colourid=0	Loading bar colour index.
 applet						demoid=1	Startup lobby number.
 applet						fl_icon	Alternate login flame icons. The client chooses its usual icons when omitted.
 applet						free=0	Set to `1` for a free-to-play world.
+applet						game=0	Which game. `0` selects RuneScape.
 applet						lobbyaddress=127.0.0.1	Lobby hostname.
 applet						lobbyid=1	Lobby number.
 applet						lowmem=0	Set to `1` for low memory mode.

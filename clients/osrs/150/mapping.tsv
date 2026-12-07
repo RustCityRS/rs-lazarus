@@ -259,6 +259,7 @@ method	ag	gg	(IIIIIIIB)V			method_3231
 method	ag	hx	(IIIIIIIB)V			method_3232	
 method	ag	ij	(Lho;IIIB)V			method_3233	
 method	ag	u	(I)I			method_3234	
+maybe_async	ag	hx	(IIIIIIIB)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	ah					class_9	
 method	ah	aj	(II)Lhs;			method_380	
 method	ah	am	(II)Lhs;			method_381	
@@ -1428,6 +1429,7 @@ field	bq	c	Ljava/lang/String;			field_493
 field	bq	o	Ljava/lang/String;			field_492	
 method	bq	am	(Lcx;I)V			method_3411	
 method	bq	c	(Lby;B)V			method_3410	
+maybe_async	bq	c	(Lby;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	br					class_46	
 field	br	al	I			field_507	
 field	br	c	I			field_496	
@@ -6128,6 +6130,7 @@ method	gz	h	(ILcv;ZI)I			method_4424
 method	gz	i	()V			method_2216	
 method	gz	o	()V			method_2214	
 method	gz	u	()V			method_2215	
+maybe_async	gz	h	(ILcv;ZI)I				ScriptRunner.runClientCommands: client opcode dispatcher; returns immediately for most opcodes, only if_close can suspend
 class	h					class_191	
 field	h	a	I			field_2255	
 field	h	ag	I			field_2254	
@@ -6980,6 +6983,7 @@ field	i	k	I			field_2882
 method	i	gn	(I)V			method_4491	
 method	i	im	([Lho;IIIIIIII)V			method_4492	
 method	i	p	(CI)Z			method_4490	
+maybe_async	i	im	([Lho;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	ia					class_219	
 field	ia	aa	I			field_2884	
 field	ia	c	Lip;			field_2889	
@@ -9451,6 +9455,7 @@ method	y	o	(Lby;II)V			method_4943
 method	y	o	(Lt;Lt;)I			method_3222	
 method	y	u	(IIIIIB)V			method_4942	
 method	y	y	(Ljava/lang/Object;)Z			method_3216	
+maybe_async	y	o	(Lby;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	z					class_296	
 field	z	ay	[Ljj;			field_3890	
 field	z	c	I			field_3889	

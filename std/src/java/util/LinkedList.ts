@@ -1,10 +1,10 @@
 import type { Collection } from './Collection';
-import { AbstractList } from './AbstractList';
+import { AbstractSequentialList } from './AbstractSequentialList';
 import { NoSuchElementException } from './NoSuchElementException';
 import type { Queue } from './Queue';
 
 // java.util.LinkedList
-export class LinkedList<T = unknown> extends AbstractList<T> implements Queue<T> {
+export class LinkedList<T = unknown> extends AbstractSequentialList<T> implements Queue<T> {
     // java.util.LinkedList.<init>()V
     // java.util.LinkedList.<init>(Ljava/util/Collection;)V
     constructor(collection?: Collection<T> | null) {

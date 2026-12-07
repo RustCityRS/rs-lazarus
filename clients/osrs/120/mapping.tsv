@@ -3221,6 +3221,7 @@ method	cr	w	(I)Z			method_842
 method	cr	x	(IB)V			method_833	
 method	cr	y	()V			method_848	
 method	cr	z	(I)Z			method_846	
+maybe_async	cr	g	(Ll;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	cs					class_75	
 field	cs	a	I			field_1358	
 field	cs	aa	[I			field_1385	
@@ -5231,6 +5232,7 @@ method	f	g	(II)Ljava/lang/String;			method_3686
 method	f	l	(IB)Laj;			method_3683	
 method	f	l	(IB)Lax;			method_3685	
 method	f	l	(Ll;I)V			method_3684	
+maybe_async	f	l	(Ll;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	fa					class_138	
 field	fa	ay	I			field_2047	
 method	fa	a	(Ljava/lang/CharSequence;)I			method_3701	

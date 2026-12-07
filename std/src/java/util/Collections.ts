@@ -75,6 +75,7 @@ function readOnly<T, U>(source: Collection<T>, wrap: (item: T | null) => U | nul
     return {
         clear: immutable,
         size: () => source.size(),
+        isEmpty: () => source.isEmpty(),
         contains: value => source.contains(value),
         add: immutable,
         addAll: immutable,

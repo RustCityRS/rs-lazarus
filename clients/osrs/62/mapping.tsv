@@ -1415,6 +1415,7 @@ method	bi	s	(Ljava/awt/Graphics;IIIII)V			method_620
 method	bi	u	(IILjava/awt/Component;)V			method_622	
 method	bi	v	(Ljava/awt/Graphics;II)V			method_629	
 method	bi	y	(Ljava/awt/Graphics;III)V			method_623	
+maybe_async	bi	k	(Lk;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	bj					class_38	
 field	bj	c	[I			field_596	
 field	bj	d	[I			field_597	
@@ -7071,3 +7072,4 @@ method	z	l	(IIII)V			method_3635
 method	z	s	(IIII)V			method_3632	
 method	z	u	(I)V			method_3636	
 method	z	y	(Lk;II)V			method_3634	
+maybe_async	z	y	(Lk;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend

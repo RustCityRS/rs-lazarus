@@ -1386,3 +1386,155 @@ fn stateful_counter_static_is_not_treated_as_intern_cache() {
     assert!(plan.lazy.contains("Consumer"));
     assert!(plan.intern_factories.is_empty());
 }
+
+#[test]
+fn shutdown_nullout_helper_does_not_mark_immutable_clinit_table_mutable() {
+    let mref = |owner: &str, name: &str, desc: &str| MemberRef {
+        owner: owner.into(),
+        name: name.into(),
+        descriptor: desc.into(),
+        is_interface: false,
+    };
+    let sfield = |name: &str, desc: &str| FieldInfo {
+        access_flags: AccessFlags(AccessFlags::PUBLIC | AccessFlags::STATIC),
+        name: name.into(),
+        descriptor: desc.into(),
+        constant_value: None,
+        signature: None,
+    };
+    let table_clinit = method(
+        "Trig",
+        "<clinit>",
+        "()V",
+        vec![IrStmt::PutStatic {
+            field: mref("Trig", "sin", "[I"),
+            value: IrExpr::NewArray {
+                elem: lazarus_ir::ArrayElemType::Int,
+                length: Box::new(IrExpr::IntConst(2048)),
+            },
+        }],
+        None,
+    );
+    let table_clear = static_method(
+        "Trig",
+        "clear",
+        "()V",
+        vec![IrStmt::PutStatic {
+            field: mref("Trig", "sin", "[I"),
+            value: IrExpr::Null,
+        }],
+        None,
+    );
+    let user_clinit = method(
+        "Model",
+        "<clinit>",
+        "()V",
+        vec![IrStmt::PutStatic {
+            field: mref("Model", "sinRef", "[I"),
+            value: IrExpr::GetStatic {
+                field: mref("Trig", "sin", "[I"),
+                ty: IrType::Array(Box::new(lazarus_ir::ArrayElemType::Int)),
+            },
+        }],
+        None,
+    );
+    let mut trig_cf = class_for(&table_clinit, &[]);
+    trig_cf.fields = vec![sfield("sin", "[I")];
+    let mut model_cf = class_for(&user_clinit, &[]);
+    model_cf.fields = vec![sfield("sinRef", "[I")];
+
+    let classes = vec![trig_cf, model_cf];
+    let lifted = vec![vec![table_clinit, table_clear], vec![user_clinit]];
+    let resolver = NameResolver::build(&classes, &MappingSet::default());
+    let hierarchy = ClassHierarchy::from_classes(&classes);
+    let internal: BTreeSet<String> = ["Trig".into(), "Model".into()].into();
+
+    let plan = promote_clinits_by_def_graph(
+        &classes,
+        &lifted,
+        &resolver,
+        &hierarchy,
+        &internal,
+        internal.clone(),
+        &BTreeSet::new(),
+        &HashMap::new(),
+    );
+    assert!(plan.eager.contains("Trig"));
+    assert!(plan.eager.contains("Model"));
+    assert!(plan.lazy.is_empty());
+}
+
+#[test]
+fn static_factory_with_new_array_arg_hoists_onto_field_declaration() {
+    let mref = |owner: &str, name: &str, desc: &str| MemberRef {
+        owner: owner.into(),
+        name: name.into(),
+        descriptor: desc.into(),
+        is_interface: false,
+    };
+    let factory_m = method(
+        "Factory",
+        "create",
+        "(I[Ljava/lang/Object;)[Ljava/lang/Object;",
+        vec![],
+        Some(IrExpr::Null),
+    );
+    let holder_clinit = method(
+        "Holder",
+        "<clinit>",
+        "()V",
+        vec![IrStmt::PutStatic {
+            field: mref("Holder", "item", "[Ljava/lang/Object;"),
+            value: IrExpr::Invoke {
+                kind: InvokeKind::Static,
+                method: mref(
+                    "Factory",
+                    "create",
+                    "(I[Ljava/lang/Object;)[Ljava/lang/Object;",
+                ),
+                receiver: None,
+                args: vec![
+                    IrExpr::IntConst(449),
+                    IrExpr::NewArray {
+                        elem: lazarus_ir::ArrayElemType::Ref("java/lang/Object".into()),
+                        length: Box::new(IrExpr::IntConst(2)),
+                    },
+                ],
+                ret_ty: IrType::Array(Box::new(lazarus_ir::ArrayElemType::Ref(
+                    "java/lang/Object".into(),
+                ))),
+            },
+        }],
+        None,
+    );
+    let factory_cf = class_for(&factory_m, &[]);
+    let mut holder_cf = class_for(&holder_clinit, &[]);
+    holder_cf.fields = vec![lazarus_classfile::FieldInfo {
+        access_flags: AccessFlags(AccessFlags::STATIC),
+        name: "item".into(),
+        descriptor: "[Ljava/lang/Object;".into(),
+        constant_value: None,
+        signature: None,
+    }];
+    let mut classes = vec![factory_cf, holder_cf];
+    let mut lifted = vec![vec![factory_m], vec![holder_clinit]];
+    let internal: BTreeSet<String> = ["Factory".into(), "Holder".into()].into();
+    let mut native_static_blocks: BTreeSet<String> = ["Holder".into()].into();
+    let mut hoisted: HashMap<(String, String, String), IrExpr> = HashMap::new();
+    hoist_promoted_static_field_inits(
+        &mut classes,
+        &mut lifted,
+        &internal,
+        &BTreeSet::new(),
+        &mut native_static_blocks,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &HashSet::new(),
+        &mut hoisted,
+    );
+    assert!(hoisted.contains_key(&("Holder".into(), "item".into(), "[Ljava/lang/Object;".into())));
+    assert!(
+        !native_static_blocks.contains("Holder"),
+        "empty static block should be dropped once all factory inits hoist"
+    );
+}

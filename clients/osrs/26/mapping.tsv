@@ -6533,6 +6533,7 @@ method	p	g	(Lg;I)V			method_3410
 method	p	m	()V			method_2112	
 method	p	r	(Ljava/lang/CharSequence;S)Ljava/lang/String;			method_3411	
 method	p	v	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;B)V			method_3407	
+maybe_async	p	g	(Lg;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	q					class_178	
 field	q	bn	I			field_2709	
 field	q	fe	I			field_2720	

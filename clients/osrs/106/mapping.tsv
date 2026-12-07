@@ -7523,6 +7523,7 @@ method	u	q	(I)V			method_3884
 method	u	r	(I)V			method_3873	
 method	u	t	(IIII)V			method_3877	
 method	u	u	(I)V			method_3867	
+maybe_async	u	k	(Lk;IS)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	v					class_226	
 field	v	a	I			field_3178	
 field	v	b	I			field_3169	

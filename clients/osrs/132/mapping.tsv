@@ -6783,6 +6783,7 @@ method	h	s	(II)I			method_3746
 method	h	u	(IIII)V			method_3749	
 method	h	w	(I)V			method_3753	
 method	h	z	(I)V			method_3751	
+maybe_async	h	p	(Lw;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ha					class_192	
 method	ha	d	([BIIIII)V			method_2150	
 method	ha	g	([BIIIIII)V			method_2147	

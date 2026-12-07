@@ -359,6 +359,10 @@ impl ClassHierarchy {
         self.classes.get(cls)?.superclass.as_deref()
     }
 
+    pub fn insert_superclass(&mut self, cls: impl Into<String>, sup: impl Into<String>) {
+        self.classes.entry(cls.into()).or_default().superclass = Some(sup.into());
+    }
+
     /// JVMS §5.4.3.2. Both getstatic and putstatic access the declaring class's single field,
     /// even when the constant pool names a subclass. Keep external references as supplied.
     pub(crate) fn resolve_static_field(&self, mut field: MemberRef) -> MemberRef {

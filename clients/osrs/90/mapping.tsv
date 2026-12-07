@@ -2383,6 +2383,7 @@ field	cl	x	Lcv;			field_951
 field	cl	y	I			field_940	
 method	cl	l	(Lm;IB)V			method_2853	
 method	cl	m	(CI)B			method_2854	
+maybe_async	cl	l	(Lm;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	client					class_68	
 field	client	a	Z			field_965	
 field	client	aa	I			field_984	
@@ -7692,3 +7693,4 @@ method	z	bh	(B)V			method_3961
 method	z	l	(J)V			method_3960	
 method	z	m	(Lm;I)V			method_3959	
 method	z	v	(IIB)I			method_3962	
+maybe_async	z	m	(Lm;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend

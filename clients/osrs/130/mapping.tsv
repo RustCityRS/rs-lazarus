@@ -161,6 +161,7 @@ method	ae	e	()Lcs;			method_2434
 method	ae	i	(B)Lcs;			method_2426	
 method	ae	u	(Ljava/applet/Applet;Ljava/lang/String;I)V			method_2474	
 method	ae	x	(Lr;II)V			method_2473	
+maybe_async	ae	x	(Lr;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	af					class_7	
 field	af	a	Z			field_99	
 field	af	ay	I			field_104	
@@ -7699,6 +7700,7 @@ method	u	u	(Li;Li;I)I			method_2455
 method	u	u	(Lr;I)V			method_3992	
 method	u	x	(IIIII)V			method_3991	
 method	u	x	(Ljava/lang/Object;Ljava/lang/Object;)I			method_2453	
+maybe_async	u	u	(Lr;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	v					class_230	
 field	v	a	I			field_3254	
 field	v	c	Z			field_3248	

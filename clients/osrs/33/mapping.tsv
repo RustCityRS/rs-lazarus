@@ -1233,6 +1233,7 @@ field	b	t	[Lao;			field_458
 method	b	b	(Lb;I)V			method_2259	
 method	b	bw	(B)V			method_2260	
 method	b	j	(B)V			method_2261	
+maybe_async	b	b	(Lb;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ba					class_29	
 field	ba	ac	I			field_469	
 field	ba	ak	I			field_464	

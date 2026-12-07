@@ -1439,6 +1439,7 @@ method	bl	a	(ZI)Z			method_109
 method	bl	b	(I)I			method_2093	
 method	bl	z	(Ljava/lang/String;)[C			method_2094	
 method	bl	z	([C)Ljava/lang/String;			method_2095	
+sync	bl	a	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	bm					class_59	
 field	bm	a	I			field_864	
 field	bm	b	Lhw;			field_870	
@@ -2193,6 +2194,7 @@ method	client	m	(I)V			method_2254
 method	client	main	([Ljava/lang/String;)V			main	
 method	client	z	(Ljava/lang/String;)[C			method_2272	
 method	client	z	([C)Ljava/lang/String;			method_2273	
+maybe_async	client	a	([Ljfa;IIIIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_95	
 field	cm	A	[Ljava/lang/String;			field_1297	
 field	cm	p	I			field_1287	
@@ -4909,6 +4911,7 @@ method	fg	d	(I)Z			method_318
 method	fg	e	(I)V			method_325	
 method	fg	z	(Ljava/lang/String;)[C			method_2725	
 method	fg	z	([C)Ljava/lang/String;			method_2726	
+sync	fg	a	(B)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	fga					class_188	
 field	fga	j	Ljava/lang/String;			field_2945	
 field	fga	k	I			field_2946	
@@ -7070,6 +7073,7 @@ method	i	ua	()I			method_894
 method	i	v	()V			method_880	
 method	i	w	(Z)V			method_1828	
 method	i	wa	()V			method_900	
+sync	i	a	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
 class	ia					class_279	
 field	ia	i	I			field_4104	
 field	ia	j	I			field_4103	
@@ -7411,6 +7415,7 @@ method	ih	a	(IIBI)I			method_3214
 method	ih	a	(IIIIIIIIIIII)V			method_3216	
 method	ih	z	(Ljava/lang/String;)[C			method_3219	
 method	ih	z	([C)Ljava/lang/String;			method_3220	
+maybe_async	ih	a	(IIIIIIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	iha					class_293	
 field	iha	a	I			field_4309	
 field	iha	b	[S			field_4311	
@@ -7927,6 +7932,7 @@ method	jaa	c	(I)V			method_836
 method	jaa	d	(I)Z			method_835	
 method	jaa	z	(Ljava/lang/String;)[C			method_3334	
 method	jaa	z	([C)Ljava/lang/String;			method_3335	
+maybe_async	jaa	a	([Ljfa;IIIIIIIIIZ)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	jaclib/hardware_info/HardwareInfo					jaclib/hardware_info/HardwareInfo	
 method	jaclib/hardware_info/HardwareInfo	getCPUInfo	()[I			getCPUInfo	
 method	jaclib/hardware_info/HardwareInfo	getDXDiagDisplayDevicesProps	()[[Ljava/lang/String;			getDXDiagDisplayDevicesProps	
@@ -10471,6 +10477,8 @@ method	lda	v	()V			method_880
 method	lda	wa	()V			method_900	
 method	lda	z	(Ljava/lang/String;)[C			method_3686	
 method	lda	z	([C)Ljava/lang/String;			method_3687	
+sync	lda	a	()V				Model.lockForSkin: waits only while another render thread draws the model; drawing has no await, so no other fiber can hold it
+sync	lda	b	(Ldfa;Lija;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	le					class_389	
 field	le	i	I			field_5663	
 field	le	j	I			field_5666	
@@ -17129,6 +17137,7 @@ method	sda	a	(I)V			method_4908
 method	sda	a	(III)Z			method_4910	
 method	sda	z	(Ljava/lang/String;)[C			method_4911	
 method	sda	z	([C)Ljava/lang/String;			method_4912	
+sync	sda	a	()V				World3D.waitForRenderWorkers: sleeps only while a render worker thread is busy; those exist only after the ::mc developer command (render cores default to 1)
 class	se					class_627	
 field	se	D	I			field_9564	
 field	se	E	[[I			field_9567	
@@ -18908,6 +18917,7 @@ method	ul	a	(Z)V			method_1619
 method	ul	b	(B)V			method_1617	
 method	ul	z	(Ljava/lang/String;)[C			method_5245	
 method	ul	z	([C)Ljava/lang/String;			method_5246	
+sync	ul	b	(B)V				Buffered stream close: joins its reader/writer thread with no spin loop; the close can finish in the background
 class	um					class_709	
 field	um	a	[[I			field_10581	
 field	um	b	I			field_10579	
@@ -19476,6 +19486,9 @@ method	vf	f	(I)V			method_5355
 method	vf	g	(I)Ljava/lang/String;			method_5358	
 method	vf	z	(Ljava/lang/String;)[C			method_5366	
 method	vf	z	([C)Ljava/lang/String;			method_5367	
+maybe_async	vf	a	(Lcha;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	vf	a	(Lcha;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
+maybe_async	vf	a	(Ldja;I)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	vfa					class_731	
 field	vfa	a	I			field_10870	
 field	vfa	b	I			field_10869	

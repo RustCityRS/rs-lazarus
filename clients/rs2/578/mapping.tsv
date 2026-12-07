@@ -1516,6 +1516,7 @@ method	cb	w	()V			method_1405
 method	cb	x	()V			method_1408	
 method	cb	y	()V			method_1409	
 method	cb	z	()V			method_1411	
+sync	cb	a	(Lon;Lau;Ltp;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	cc					class_48	
 field	cc	a	Ljava/lang/Object;			field_868	
 field	cc	b	Lcc;			field_869	
@@ -1725,6 +1726,7 @@ method	client	k	(I)V			method_1441
 method	client	l	(I)V			method_1442	
 method	client	m	(I)V			method_1444	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Lnk;IIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_59	
 field	cm	a	I			field_1005	
 field	cm	b	I			field_1006	
@@ -1750,6 +1752,7 @@ method	cm	b	(I)V			method_180
 method	cm	c	(B)I			method_183	
 method	cm	c	(I)V			method_1447	
 method	cm	d	(B)Lss;			method_185	
+maybe_async	cm	c	(I)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	cn					class_60	
 field	cn	H	[B			field_1018	
 field	cn	I	[I			field_1019	
@@ -5781,6 +5784,11 @@ method	lk	b	(I)Ljava/lang/String;			method_2041
 method	lk	b	(IZ)V			method_2046	
 method	lk	c	(I)V			method_2044	
 method	lk	d	(I)V			method_2045	
+maybe_async	lk	a	(IZ)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
+maybe_async	lk	a	(Lfn;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	lk	a	(Lfn;I)V				CS2 hook execution on the current script stack; returns directly when the script does
+maybe_async	lk	a	(Ljs;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	lk	b	(IZ)V				High CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	ll					class_252	
 field	ll	s	Lll;			field_3287	
 field	ll	t	I			field_3288	
@@ -5809,6 +5817,7 @@ method	lm	b	(Z)I			method_984
 method	lm	c	(B)J			method_987	
 method	lm	c	(I)V			method_2049	
 method	lm	d	(B)V			method_2052	
+maybe_async	lm	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	ln					class_254	
 field	ln	l	Z			field_3297	
 field	ln	m	I			field_3298	
@@ -5856,6 +5865,7 @@ field	lp	h	[[S			field_3325
 method	lp	a	(I)V			method_2063	
 method	lp	a	(III)V			method_2065	
 method	lp	a	(II[Lnk;BIIIIII)V			method_2064	
+maybe_async	lp	a	(II[Lnk;BIIIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	lq					class_257	
 field	lq	A	I			field_3337	
 field	lq	B	I			field_3338	
@@ -7660,6 +7670,7 @@ method	on	c	(I)V			method_723
 method	on	d	(I)V			method_717	
 method	on	e	(I)V			method_720	
 method	on	f	(I)V			method_2307	
+maybe_async	on	a	(IIIIIIIBII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	oo					class_320	
 field	oo	i	S			field_4523	
 field	oo	j	Lmr;			field_4524	
@@ -8097,6 +8108,7 @@ method	pp	c	(I)I			method_832
 method	pp	c	(Z)I			method_2378	
 method	pp	d	(I)Z			method_837	
 method	pp	e	(I)V			method_838	
+sync	pp	c	(B)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	pq					class_343	
 field	pq	a	I			field_4806	
 field	pq	b	I			field_4807	
@@ -9160,6 +9172,7 @@ method	rs	a	(I)V			method_2555
 method	rs	a	(III)I			method_2554	
 method	rs	a	(Ljava/lang/String;ZB)V			method_2556	
 method	rs	b	(I)V			method_2557	
+maybe_async	rs	a	(I)V				Top-level interface input traversal: returns immediately when no widget suspends
 class	rt					class_388	
 field	rt	a	I			field_5473	
 field	rt	b	I			field_5474	
@@ -11531,7 +11544,7 @@ applet						colourid=0	Loading bar colour index.
 applet						cookiehost	
 applet						cookieprefix	
 applet						country	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						havefirefox	
 applet						haveie6	
 applet						js	

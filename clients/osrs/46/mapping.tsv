@@ -4437,6 +4437,7 @@ field	e	r	Ljava/lang/String;			field_1709
 field	e	v	I			field_1718	
 field	e	y	I			field_1708	
 method	e	k	(Lm;II)V			method_3072	
+maybe_async	e	k	(Lm;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	ea					class_111	
 field	ea	g	Ljava/lang/Object;			field_1722	
 field	ea	k	Lfj;			field_1719	
@@ -4493,6 +4494,7 @@ method	ec	r	(Ldc;Z)V			method_3084
 method	ec	t	(Ler;IIIBZ)V			method_3090	
 method	ec	u	(Ler;IIIBZ)V			method_3082	
 method	ec	w	(Ler;IIIBZ)V			method_3089	
+maybe_async	ec	m	(Lm;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ed					class_114	
 field	ed	ab	I			field_1754	
 field	ed	cx	I			field_1755	

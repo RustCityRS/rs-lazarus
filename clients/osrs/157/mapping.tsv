@@ -968,6 +968,7 @@ method	b	m	(I)Z			method_3518
 method	b	n	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;B)V			method_3519	
 method	b	p	()V			method_695	
 method	b	t	(ILcw;ZI)I			method_3520	
+maybe_async	b	t	(ILcw;ZI)I				ScriptRunner.runChatCommands: chat opcode dispatcher; returns immediately for normal chat opcodes, only developer commands can suspend
 class	ba					class_29	
 field	ba	ac	I			field_291	
 field	ba	ad	I			field_299	
@@ -984,6 +985,7 @@ field	ba	z	I			field_297
 method	ba	c	(Lko;I)V			method_3524	
 method	ba	p	(Lbi;IB)V			method_3523	
 method	ba	x	(Lhy;B)Z			method_3522	
+maybe_async	ba	p	(Lbi;IB)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	bb					class_30	
 field	bb	ga	I			field_308	
 field	bb	i	I			field_311	
@@ -1030,6 +1032,7 @@ method	bd	v	(II)I			method_3531
 method	bd	w	()V			method_3538	
 method	bd	x	(II)I			method_3530	
 method	bd	y	(I)V			method_3529	
+maybe_async	bd	ia	([Lhk;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	be					class_33	
 field	be	d	[I			field_328	
 field	be	f	I			field_341	
@@ -1197,6 +1200,7 @@ method	bh	t	(Lcd;I)V			method_3590
 method	bh	v	(Ljava/lang/Object;Ljava/lang/Object;)I			method_466	
 method	bh	x	(Ljava/lang/Object;Ljava/lang/Object;)I			method_469	
 method	bh	z	(Ljava/lang/Object;)Z			method_471	
+maybe_async	bh	i	(ILcw;ZI)I				ScriptRunner.runAssortedCommands: CS2 opcode dispatcher; almost all opcodes return immediately, only blocking command handlers can suspend
 class	bi					class_37	
 field	bi	a	Lhy;			field_423	
 field	bi	b	I			field_419	
@@ -1468,6 +1472,7 @@ method	bn	v	(IIB)V			method_526
 method	bn	w	(I)V			method_641	
 method	bn	x	(Ljava/lang/Object;I)V			method_553	
 method	bn	y	(I)V			method_744	
+maybe_async	bn	ic	(IIIIIIIB)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	bo					class_43	
 field	bo	au	I			field_480	
 field	bo	qb	[S			field_482	
@@ -3336,6 +3341,7 @@ method	dj	w	()V			method_1039
 method	dj	wx	()V			method_1045	
 method	dj	x	([BIIB)I			method_1030	
 method	dj	y	()V			method_1032	
+sync	dj	j	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dk					class_94	
 field	dk	m	I			field_1251	
 class	dl					class_95	
@@ -3393,6 +3399,7 @@ method	dn	w	(I[I)Lde;			method_1062
 method	dn	x	(I)[Lig;			method_4181	
 method	dn	x	(II[I)Lde;			method_1072	
 method	dn	y	(I[I)Lde;			method_1068	
+maybe_async	dn	m	(Lbi;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	do					class_98	
 field	do	m	I			field_1272	
 method	do	e	(Lcm;)I			method_1076	

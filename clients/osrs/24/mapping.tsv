@@ -6347,6 +6347,7 @@ field	j	w	I			field_2616
 field	j	x	I			field_2614	
 field	j	z	Ljava/lang/String;			field_2624	
 method	j	a	(La;B)V			method_3315	
+maybe_async	j	a	(La;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	k					class_172	
 field	k	a	Lfq;			field_2635	
 field	k	av	I			field_2638	

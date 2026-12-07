@@ -730,6 +730,7 @@ method	as	v	(ZI)Lcx;			method_149
 method	as	w	(ZB)Z			method_143	
 method	as	x	(Ldn;I)V			method_158	
 method	as	y	(Ldn;I)V			method_177	
+maybe_async	as	s	(Lf;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	at					class_21	
 field	at	a	[Ljava/lang/String;			field_403	
 field	at	aa	I			field_402	
@@ -7180,6 +7181,7 @@ field	k	w	I			field_3004
 method	k	ax	(Lan;I)V			method_3755	
 method	k	f	(Lf;I)V			method_3757	
 method	k	q	(Ljava/lang/Throwable;I)Ljava/lang/String;			method_3756	
+maybe_async	k	f	(Lf;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	l					class_216	
 field	l	av	I			field_3025	
 field	l	be	Lfb;			field_3029	

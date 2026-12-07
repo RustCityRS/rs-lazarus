@@ -1370,6 +1370,7 @@ method	bh	q	(Lkc;II)Ljava/lang/String;			method_4333
 method	bh	t	()Z			method_594	
 method	bh	t	(IIII)I			method_4331	
 method	bh	w	(Ljava/lang/String;II)V			method_4339	
+maybe_async	bh	jf	([Lhi;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	bi					class_37	
 field	bi	a	[Ljava/lang/Object;			field_371	
 field	bi	c	Lhi;			field_369	
@@ -6405,6 +6406,7 @@ method	h	q	(Lo;Lo;)I			method_2065
 method	h	t	(Lo;Lo;)I			method_2058	
 method	h	v	(Ljava/lang/Object;Ljava/lang/Object;)I			method_2059	
 method	h	z	(Ljava/lang/Object;)Z			method_2063	
+maybe_async	h	a	(Lbi;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ha					class_192	
 field	ha	a	I			field_2366	
 field	ha	d	I			field_2368	
@@ -7265,6 +7267,7 @@ field	hr	q	Lhr;			field_2942
 field	hr	t	Lhr;			field_2943	
 field	hr	v	Ljava/lang/String;			field_2947	
 method	hr	ju	(IIIIIIII)V			method_5570	
+maybe_async	hr	ju	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	hs					class_210	
 field	hs	a	I			field_2949	
 field	hs	n	Lke;			field_2951	
@@ -9466,6 +9469,7 @@ method	kl	s	()V			method_3409
 method	kl	t	(S)I			method_3392	
 method	kl	v	(I)V			method_3395	
 method	kl	x	([BII)I			method_3407	
+sync	kl	v	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	km					class_285	
 field	km	a	Lkm;			field_3584	
 field	km	o	I			field_3583	
@@ -9490,6 +9494,7 @@ method	kn	o	()V			method_3412
 method	kn	q	()Z			method_3416	
 method	kn	t	([BIII)V			method_3413	
 method	kn	v	()Z			method_3417	
+sync	kn	n	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	ko					class_287	
 field	ko	a	Lhq;			field_3595	
 field	ko	n	Ljava/util/HashMap;			field_3594	
@@ -10788,6 +10793,7 @@ method	mh	r	()J			method_3999
 method	mh	t	([BIII)V			method_3995	
 method	mh	v	(B)J			method_4009	
 method	mh	x	(Z)V			method_4003	
+sync	mh	q	(ZS)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	mx					class_330	
 field	mx	be	I			field_3954	
 field	mx	n	I			field_3953	
@@ -11067,6 +11073,7 @@ method	v	t	(Lbi;II)V			method_6151
 method	v	t	(Lkc;I)Ljava/lang/Object;			method_4094	
 method	v	v	(Ljava/lang/Object;Lkc;)V			method_4097	
 method	v	x	(Ljava/lang/String;Lkc;)V			method_4103	
+maybe_async	v	t	(Lbi;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	w					class_341	
 field	w	a	I			field_4037	
 field	w	l	I			field_4040	

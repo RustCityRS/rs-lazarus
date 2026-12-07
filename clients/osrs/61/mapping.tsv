@@ -3042,6 +3042,7 @@ method	client	u	(I)V			method_834
 method	client	v	(II)V			method_864	
 method	client	w	(I)V			method_833	
 method	client	y	(B)V			method_837	
+maybe_async	client	g	(Lp;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	cm					class_69	
 field	cm	be	I			field_1229	
 field	cm	bx	I			field_1226	
@@ -6732,6 +6733,7 @@ method	n	c	(IB)V			method_3551
 method	n	cv	(Leq;I)V			method_3550	
 method	n	p	(Lp;B)V			method_3552	
 method	n	s	(IIII)I			method_3549	
+maybe_async	n	p	(Lp;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	o					class_193	
 field	o	bb	I			field_2794	
 field	o	bo	I			field_2790	

@@ -649,6 +649,7 @@ method	an	n	(Lds;Ljava/lang/Object;I)V			method_2395
 method	an	n	(Ln;I)V			method_2398	
 method	an	q	(Ln;I)V			method_2400	
 method	an	s	(I)V			method_2402	
+maybe_async	an	n	(Ln;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ao					class_16	
 field	ao	e	I			field_265	
 field	ao	ev	I			field_273	
@@ -881,6 +882,7 @@ method	au	w	(Ln;II)V			method_2448
 method	au	x	(III)V			method_234	
 method	au	y	(I)V			method_225	
 method	au	z	(IIZ)V			method_228	
+maybe_async	au	w	(Ln;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	av					class_23	
 field	av	ai	Ljava/lang/String;			field_425	
 field	av	ba	I			field_411	

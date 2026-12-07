@@ -3690,6 +3690,7 @@ method	de	e	(J)V			method_2955
 method	de	f	(Lf;I)V			method_2956	
 method	de	n	(J)V			method_2954	
 method	de	u	(I)V			method_2957	
+maybe_async	de	f	(Lf;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	df					class_89	
 field	df	a	I			field_1446	
 field	df	aa	[Z			field_1469	

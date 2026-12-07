@@ -183,6 +183,7 @@ method	aj	b	(B)V			method_1360
 method	aj	b	(I)V			method_1359	
 method	aj	b	(II)V			method_7	
 method	aj	c	(I)V			method_1361	
+maybe_async	aj	b	(B)V				Top-level interface input traversal: returns immediately when no widget suspends
 class	ak					class_12	
 field	ak	h	I			field_120	
 field	ak	i	I			field_121	
@@ -1381,6 +1382,7 @@ method	client	l	(I)V			method_1551
 method	client	m	(I)V			method_1552	
 method	client	main	([Ljava/lang/String;)V			main	
 method	client	n	(I)V			method_1555	
+maybe_async	client	a	([Lat;IIIIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_63	
 field	cm	a	I			field_872	
 field	cm	b	I			field_873	
@@ -3336,6 +3338,7 @@ method	gd	c	(I)V			method_322
 method	gd	c	(Z)V			method_1861	
 method	gd	d	(I)I			method_1859	
 method	gd	e	(I)V			method_327	
+sync	gd	e	(I)V				Js5NetQueue.recordCRCFailure: closes the stream after a checksum failure; the close (which waits for its writer thread) can finish in the background
 class	ge					class_148	
 field	ge	C	I			field_2049	
 field	ge	E	Lgp;			field_2050	
@@ -3716,6 +3719,7 @@ method	hb	a	(IIIIIZZ)V			method_1922
 method	hb	a	(IZ)V			method_353	
 method	hb	a	(Z)V			method_1924	
 method	hb	b	(B)V			method_357	
+maybe_async	hb	a	(IIIIIIIIII)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	hc					class_170	
 field	hc	a	I			field_2291	
 field	hc	b	[I			field_2292	
@@ -4827,6 +4831,11 @@ method	jj	b	(IZ)V			method_2087
 method	jj	c	(I)V			method_2085	
 method	jj	c	(IZ)V			method_2088	
 method	jj	d	(I)V			method_2086	
+maybe_async	jj	a	(IZ)V				Low CS2 opcode dispatcher: only the selected blocking opcode can suspend
+maybe_async	jj	a	(Lho;I)V				CS2 interpreter loop: resumes at the same instruction only after a blocking opcode
+maybe_async	jj	a	(Lwi;)V				CS2 hook entry: most scripts return directly without suspending
+maybe_async	jj	a	(Lwi;I)V				CS2 hook execution on the current script stack; returns directly when the script does
+maybe_async	jj	b	(IZ)V				High CS2 opcode dispatcher: only the selected blocking opcode can suspend
 class	jk					class_224	
 field	jk	C	I			field_2860	
 field	jk	D	I			field_2861	
@@ -6057,6 +6066,7 @@ method	mb	a	(BLdk;)V			method_2275
 method	mb	a	(I)V			method_2273	
 method	mb	a	(Lmb;IIIII)V			method_2272	
 method	mb	a	(Z)V			method_2274	
+maybe_async	mb	a	(B)V				Top-level interface draw entry: returns immediately when no widget suspends
 class	mc					class_285	
 field	mc	A	I			field_3642	
 field	mc	B	I			field_3643	
@@ -7449,6 +7459,7 @@ method	of	a	(Ljp;Lur;IIILza;ZBII)Le;			method_2462
 method	of	b	(I)V			method_2458	
 method	of	b	(III)Z			method_2461	
 method	of	c	(B)V			method_2460	
+maybe_async	of	a	(IIII[Lat;ZIIII)V				Recursive interface drawing: skips empty or clipped branches immediately; only blocking widget content can suspend
 class	og					class_335	
 field	og	a	I			field_4495	
 field	og	b	I			field_4496	
@@ -12101,6 +12112,7 @@ method	vp	ta	()I			method_1294
 method	vp	u	(SS)V			method_1307	
 method	vp	va	(I[IIIIIZ)V			method_1313	
 method	vp	za	(IIII)V			method_1281	
+sync	vp	a	(Lc;Lrr;Lvk;II)V				ModelLitImpl.drawModel: its skin/draw lock waits only while another render thread draws the model; drawing has no await
 class	vq					class_506	
 field	vq	a	I			field_7491	
 field	vq	b	Lkc;			field_7492	
@@ -12399,6 +12411,7 @@ method	wd	b	(I)V			method_3091
 method	wd	c	(B)V			method_3088	
 method	wd	c	(I)V			method_3093	
 method	wd	d	(B)V			method_3092	
+maybe_async	wd	a	(IIIIIIIII)V				Interface group draw entry: returns immediately when its widgets need no async work
 class	we					class_517	
 field	we	a	I			field_7612	
 field	we	b	I			field_7613	
@@ -12956,29 +12969,6 @@ method	za	x	()Z			method_1215
 method	za	y	()V			method_1202	
 method	za	ya	(I)V			method_1213	
 method	za	z	()V			method_1206	
-applet						advert	
-applet						affid	
-applet						colourid=0	Loading bar colour index.
-applet						cookiehost	
-applet						cookieprefix	
-applet						country	
-applet						demoaddress	
-applet						demoid=1	Startup lobby number.
-applet						frombilling	
-applet						game	
-applet						havefirefox	
-applet						haveie6	
-applet						js	
-applet						lang	
-applet						lobbyaddress=127.0.0.1	Lobby hostname.
-applet						lobbyid=1	Lobby number.
-applet						modewhat=0	Build type. `0` selects the live build.
-applet						modewhere=0	Connection mode. `0` selects the live ports.
-applet						objecttag	
-applet						quiturl	
-applet						settings	
-applet						sitesettings_member=1	Set to `1` for a members' account.
-applet						worldid=1	World number.
 jni	b	FA	(Lw;Ljava/awt/Canvas;II)V			sw3d:Surface.create	
 jni	b	TA	(IIII)V			sw3d:Surface.presentRegion	
 jni	b	U	(Ljava/awt/Canvas;II)V			sw3d:Surface.resize	
@@ -13164,3 +13154,26 @@ jni	xa	za	(IIII)V			sw3d:Model.animateAll
 jni	w	X	(S)Z			sw3d:askForMetrics(S)Z	
 jni	w	m	(S)Z			sw3d:askForTexture(S)Z	
 jni	w	qa	()Ljava/lang/Object;			sw3d:buildShadow()Ljava/lang/Object;	
+applet						advert	
+applet						affid	
+applet						colourid=0	Loading bar colour index.
+applet						cookiehost	
+applet						cookieprefix	
+applet						country	
+applet						demoaddress	
+applet						demoid=1	Startup lobby number.
+applet						frombilling	
+applet						game=0	Which game. `0` selects RuneScape.
+applet						havefirefox	
+applet						haveie6	
+applet						js	
+applet						lang	
+applet						lobbyaddress=127.0.0.1	Lobby hostname.
+applet						lobbyid=1	Lobby number.
+applet						modewhat=0	Build type. `0` selects the live build.
+applet						modewhere=0	Connection mode. `0` selects the live ports.
+applet						objecttag	
+applet						quiturl	
+applet						settings	
+applet						sitesettings_member=1	Set to `1` for a members' account.
+applet						worldid=1	World number.

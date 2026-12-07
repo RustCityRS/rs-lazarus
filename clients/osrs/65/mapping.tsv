@@ -4955,6 +4955,7 @@ method	ep	v	(IB)Lbq;			method_1550
 method	ep	w	(IIS)V			method_1525	
 method	ep	y	(II)Lep;			method_3218	
 method	ep	z	(Las;IZLfy;I)Lcy;			method_1532	
+maybe_async	ep	n	(Ln;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	eq					class_127	
 field	eq	al	I			field_2005	
 field	eq	c	I			field_2002	

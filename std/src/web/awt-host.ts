@@ -56,6 +56,7 @@ export function unregisterCanvasPresenter(canvas: HTMLCanvasElement): void {
 export function notifyCanvasPresented(ctx: CanvasRenderingContext2D | null, resized = false): void {
     const canvas = ctx?.canvas;
     if (!canvas) return;
+    notifyFirstCanvasPresent(canvas);
     canvasPresenters.get(canvas)?.(resized);
 }
 
@@ -67,6 +68,8 @@ export function notifyCanvasResized(canvas: HTMLCanvasElement): void {
 
 /** Primary browser host `<canvas>` registered by `Applet.configureHost`, shared with fullscreen `Frame`s. */
 let primaryHostCanvas: HTMLCanvasElement | null = null;
+/** One-shot callback fired the first time the primary host canvas paints or shows a GL surface. */
+let firstPresentCallback: (() => void) | null = null;
 /** Suppresses spurious canvas `blur` events while the browser transitions into fullscreen. */
 let suppressFocusLostUntil = 0;
 
@@ -76,6 +79,17 @@ export function getPrimaryHostCanvas(): HTMLCanvasElement | null {
 
 export function setPrimaryHostCanvas(canvas: HTMLCanvasElement | null): void {
     primaryHostCanvas = canvas;
+}
+
+export function onFirstCanvasPresent(callback: (() => void) | null): void {
+    firstPresentCallback = callback;
+}
+
+export function notifyFirstCanvasPresent(canvas: HTMLCanvasElement | OffscreenCanvas | null): void {
+    if (firstPresentCallback === null || canvas === null || canvas !== primaryHostCanvas) return;
+    const cb = firstPresentCallback;
+    firstPresentCallback = null;
+    cb();
 }
 
 export function setSuppressFocusLostUntil(timestampMs: number): void {

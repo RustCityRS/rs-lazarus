@@ -301,6 +301,7 @@ method	ai	n	()Ldy;			method_2331
 method	ai	s	(Ldm;II)Z			method_2405	
 method	ai	w	(Le;II)V			method_2403	
 method	ai	y	()Ldy;			method_2330	
+maybe_async	ai	w	(Le;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	aj					class_11	
 field	aj	cj	Lhu;			field_151	
 field	aj	e	Lam;			field_153	
@@ -3493,6 +3494,7 @@ field	cu	s	Lch;			field_1381
 field	cu	w	I			field_1379	
 method	cu	dp	(Lfg;II)Ljava/lang/String;			method_3221	
 method	cu	e	(Le;B)V			method_3222	
+maybe_async	cu	e	(Le;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	cv					class_78	
 field	cv	a	[I			field_1387	
 field	cv	b	[I			field_1405	

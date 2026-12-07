@@ -2690,6 +2690,7 @@ method	cm	fe	(Ljo;IIII)V			method_4610
 method	cm	jm	([Lhv;IIIIIIII)V			method_4611	
 method	cm	o	(III)I			method_4609	
 method	cm	v	(I)Lde;			method_758	
+maybe_async	cm	jm	([Lhv;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	cn					class_70	
 field	cn	y	I			field_1045	
 class	co					class_71	
@@ -3359,6 +3360,7 @@ method	dc	cw	(IIIIIIIIJ)V			method_1108
 method	dc	gx	(IIIIZB)V			method_4748	
 method	dc	hc	(Lgt;I)V			method_4750	
 method	dc	v	(I)Lde;			method_758	
+maybe_async	dc	c	(Lbc;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	dd					class_87	
 field	dd	c	J			field_1258	
 field	dd	fk	Lfv;			field_1261	
@@ -3394,6 +3396,7 @@ method	dd	x	(Z)V			method_1026
 method	dd	xc	()V			method_1016	
 method	dd	y	(J)V			method_1032	
 method	dd	z	(Z)V			method_1020	
+sync	dd	u	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	de					class_88	
 field	de	a	[B			field_1265	
 field	de	aa	I			field_1292	
@@ -4428,6 +4431,7 @@ method	ed	w	()V			method_1376
 method	ed	x	([BII)I			method_1366	
 method	ed	y	(II)Z			method_1358	
 method	ed	z	([BII)I			method_1374	
+sync	ed	i	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	ee					class_115	
 field	ee	bb	I			field_1659	
 field	ee	y	Z			field_1658	
@@ -4775,6 +4779,7 @@ method	fb	u	()Z			method_1474
 method	fb	v	()V			method_1482	
 method	fb	y	(I)Z			method_1475	
 method	fb	y	(Liu;Liu;Liu;Liu;S)V			method_5008	
+sync	fb	n	(B)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	fc					class_140	
 field	fc	ah	I			field_1814	
 field	fc	c	Led;			field_1815	
@@ -8788,6 +8793,7 @@ field	k	x	I			field_3521
 field	k	y	I			field_3518	
 method	k	i	(I)I			method_5490	
 method	k	y	(Lbc;I)V			method_5491	
+maybe_async	k	y	(Lbc;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	ka					class_273	
 field	ka	c	Llt;			field_3523	
 field	ka	k	B			field_3527	

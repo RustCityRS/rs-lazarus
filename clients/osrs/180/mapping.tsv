@@ -3682,6 +3682,7 @@ method	dk	ym	()V			method_1176
 method	dk	yq	()V			method_1183	
 method	dk	yu	()V			method_1184	
 method	dk	z	()V			method_1174	
+sync	dk	w	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dl					class_95	
 field	dl	af	Lclient;			field_1328	
 field	dl	e	I			field_1329	
@@ -5226,6 +5227,7 @@ method	fh	u	()I			method_1759
 method	fh	w	([BIIB)I			method_1760	
 method	fh	x	()I			method_1763	
 method	fh	z	([BII)I			method_1765	
+sync	fh	o	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
 class	fi					class_146	
 field	fi	e	[I			field_1877	
 field	fi	l	[I			field_1873	
@@ -5327,6 +5329,7 @@ method	fr	o	()Z			method_1793
 method	fr	q	(I)V			method_1788	
 method	fr	u	([BII)V			method_1794	
 method	fr	w	()Z			method_1792	
+sync	fr	q	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
 class	fs					class_156	
 field	fs	au	I			field_1928	
 field	fs	by	I			field_1923	
@@ -6379,6 +6382,7 @@ method	hb	m	(IB)Lib;			method_5279
 method	hb	o	(I)Z			method_5277	
 method	hb	u	(I)Z			method_5278	
 method	hb	w	(I)Z			method_5280	
+maybe_async	hb	jm	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	hc					class_194	
 field	hc	d	I			field_2382	
 field	hc	ef	[I			field_2384	
@@ -7724,6 +7728,7 @@ field	il	q	I			field_3093
 field	il	w	I			field_3096	
 method	il	im	(Lho;I)Z			method_5445	
 method	il	jr	([Lho;IIIIIIII)V			method_5446	
+maybe_async	il	jr	([Lho;IIIIIIII)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	im					class_231	
 field	im	av	I			field_3104	
 field	im	bb	I			field_3112	
@@ -7984,6 +7989,7 @@ method	ir	w	(II[II)[B			method_2584
 method	ir	x	(IS)[B			method_2616	
 method	ir	y	(B)V			method_2595	
 method	ir	z	(II)V			method_2664	
+maybe_async	ir	m	(Lby;S)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	is					class_237	
 field	is	f	Lis;			field_3192	
 field	is	g	Ljava/lang/String;			field_3193	
@@ -9611,6 +9617,7 @@ method	l	q	(IS)I			method_5707
 method	l	u	()Ljava/lang/String;			method_3427	
 method	l	w	()Ljava/lang/String;			method_3429	
 method	l	w	(III)I			method_5709	
+maybe_async	l	f	(Lby;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	la					class_300	
 field	la	a	I			field_3710	
 field	la	f	I			field_3706	

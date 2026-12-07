@@ -6700,6 +6700,7 @@ method	s	j	(Lj;I)V			method_3504
 method	s	n	(Leg;Leg;Ljava/lang/String;Ljava/lang/String;B)Lgk;			method_3506	
 method	s	p	()V			method_2140	
 method	s	r	(I)V			method_3505	
+maybe_async	s	j	(Lj;I)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	t					class_181	
 field	t	fa	I			field_2765	
 field	t	i	I			field_2767	

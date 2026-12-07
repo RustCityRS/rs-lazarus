@@ -3839,6 +3839,7 @@ method	dx	x	(I)J			method_1199
 method	dx	xc	()V			method_1202	
 method	dx	xn	()V			method_1193	
 method	dx	z	()J			method_1208	
+sync	dx	g	(ZI)V				File.closeFile: fd.sync() then close; std RandomAccessFile.close already flushes in the background, so the sync can finish in the background too
 class	dy					class_108	
 field	dy	b	[I			field_1451	
 field	dy	d	[I			field_1454	
@@ -4039,6 +4040,7 @@ method	ef	t	()V			method_1284
 method	ef	u	()V			method_1281	
 method	ef	x	(Lfs;II)V			method_4189	
 method	ef	x	(Ljava/net/URL;)Led;			method_1273	
+maybe_async	ef	it	([Lhx;IIIIIIIB)V				InterfaceList.updateComponentEvents: recursive per-tick widget input traversal; returns immediately for inactive widgets, only clicked ops or world map hover scripts can suspend
 class	eg					class_117	
 field	eg	b	Ljava/applet/Applet;			field_1530	
 field	eg	g	Ljava/lang/String;			field_1529	
@@ -6094,6 +6096,7 @@ method	ha	v	(Lfs;)V			method_2100
 method	ha	w	()V			method_2101	
 method	ha	x	(Lfs;I)V			method_2085	
 method	ha	z	(Lfs;)V			method_2098	
+maybe_async	ha	s	(Lbv;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	hb					class_193	
 field	hb	a	Lhb;			field_2295	
 field	hb	b	Lhb;			field_2288	
@@ -8254,6 +8257,7 @@ field	jp	x	I			field_3368
 method	jp	b	(B)I			method_3282	
 method	jp	is	(IIIIIIII)V			method_4799	
 method	jp	s	()I			method_3283	
+maybe_async	jp	is	(IIIIIIII)V				InterfaceList.drawInterface: interface group input traversal entry calling updateComponentEvents; returns immediately when no widget suspends
 class	jq					class_262	
 field	jq	b	Ljq;			field_3370	
 field	jq	g	I			field_3373	
@@ -9671,6 +9675,7 @@ method	x	jt	(Lhx;B)Z			method_5109
 method	x	n	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V			method_5110	
 method	x	s	()I			method_3283	
 method	x	u	(II)I			method_5105	
+maybe_async	x	b	(Lbv;B)V				ScriptRunner.run: most scripts return without waiting; if_close and developer commands can suspend
 class	y					class_304	
 field	y	aw	I			field_3953	
 field	y	b	I			field_3954	

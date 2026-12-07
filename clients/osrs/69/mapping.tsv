@@ -6547,6 +6547,7 @@ method	h	c	()Lcx;			method_2239
 method	h	g	(Lg;II)V			method_3438	
 method	h	j	(I)Lcx;			method_2236	
 method	h	k	()Lcx;			method_2238	
+maybe_async	h	g	(Lg;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	hc					class_192	
 field	hc	ax	I			field_2755	
 field	hc	ay	I			field_2754	

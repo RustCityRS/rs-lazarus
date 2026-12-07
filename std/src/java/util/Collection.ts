@@ -16,6 +16,8 @@ export interface Collection<T = unknown> extends Iterable<T> {
     addAll(c: Collection<T> | null): boolean;
     // java.util.Collection.size()I
     size(): number;
+    // java.util.Collection.isEmpty()Z
+    isEmpty(): boolean;
     // java.util.Collection.toArray()[Ljava/lang/Object;
     toArray(): Array<T | null> | null;
 }

@@ -1149,6 +1149,7 @@ method	client	i	(I)V			method_800
 method	client	j	(I)V			method_809	
 method	client	k	(I)V			method_813	
 method	client	main	([Ljava/lang/String;)V			main	
+maybe_async	client	a	([Loh;IIIIIII)V				Recursive interface input traversal: returns immediately for inactive widgets; only active hooks or actions can suspend
 class	cm					class_43	
 field	cm	a	Z			field_781	
 field	cm	b	Lbf;			field_782	
@@ -3595,6 +3596,7 @@ method	lc	a	(IILbf;)Lbf;			method_250
 method	lc	a	(Lkb;I)V			method_1278	
 method	lc	b	(Lol;I)V			method_249	
 method	lc	d	(I)V			method_1277	
+maybe_async	lc	a	(IIIIIIBI)V				Interface group input traversal entry: returns immediately when no widget suspends
 class	ld					class_150	
 field	ld	a	Z			field_2371	
 field	ld	b	I			field_2372	
@@ -4868,6 +4870,7 @@ method	oh	a	([Llf;IIIIZ[BIIII)V			method_1476
 method	oh	b	(I)V			method_1479	
 method	oh	b	(III)Lti;			method_1477	
 method	oh	b	(ILol;)[I			method_1480	
+maybe_async	oh	a	(ILof;I)V				CS2 script interpreter: most scripts return directly; only blocking opcodes or error reporting can suspend
 class	oi					class_194	
 field	oi	Z	I			field_3264	
 field	oi	ab	I			field_3265	
@@ -5873,6 +5876,7 @@ method	rl	a	(ZI)[[I			method_450
 method	rl	b	(B)V			method_1662	
 method	rl	b	(I)[[[I			method_451	
 method	rl	c	(I)V			method_1661	
+maybe_async	rl	a	(ILof;)V				CS2 hook entry: most scripts return directly without suspending
 class	s					class_236	
 field	s	a	I			field_3909	
 field	s	b	I			field_3910	
@@ -7663,7 +7667,7 @@ method	wl	c	(Z)V			method_2009
 method	wl	d	(II)V			method_2005	
 applet						advert	
 applet						affid	
-applet						game	
+applet						game=0	Which game. `0` selects RuneScape.
 applet						js	
 applet						lang	
 applet						members	

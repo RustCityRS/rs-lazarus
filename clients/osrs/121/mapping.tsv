@@ -5310,6 +5310,7 @@ field	ff	x	I			field_2086
 method	ff	ac	(B)V			method_3644	
 method	ff	q	(CB)Z			method_3645	
 method	ff	x	(Lx;II)V			method_3646	
+maybe_async	ff	x	(Lx;II)V				ScriptRunner.executeScript: most scripts return directly; if_close and developer commands can suspend
 class	fg					class_144	
 field	fg	j	B			field_2093	
 field	fg	r	Ljava/lang/String;			field_2095	
