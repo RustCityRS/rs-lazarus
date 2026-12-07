@@ -62,6 +62,11 @@ enum Commands {
         #[arg(long)]
         rev: Option<String>,
 
+        /// The client's own name for its notice and page title, e.g. `FunOrb Pool`
+        /// (default: `RuneScape <rev>`)
+        #[arg(long)]
+        name: Option<String>,
+
         /// Relative path from output directory to `std/` (default: `../../std`)
         #[arg(long, alias = "runtime-path")]
         std_path: Option<String>,
@@ -146,6 +151,7 @@ fn main() -> ExitCode {
                 mapping,
                 jav_config,
                 rev,
+                name,
                 std_path,
                 built,
                 no_unscatter,
@@ -159,6 +165,7 @@ fn main() -> ExitCode {
                 mapping,
                 jav_config,
                 rev,
+                name,
                 std_path,
                 built,
                 no_unscatter,
@@ -566,6 +573,7 @@ fn run_decompile(
     mapping_path: Option<PathBuf>,
     jav_config_path: Option<PathBuf>,
     rev: Option<String>,
+    name: Option<String>,
     std_path: Option<String>,
     built: Option<String>,
     no_unscatter: bool,
@@ -664,6 +672,7 @@ fn run_decompile(
         ffmpeg_path,
         jav_config,
         client_built: built.or_else(|| archive.built.clone()),
+        client_name: name,
     };
 
     match emit_project(&archive.classes, &mappings, &out, &options) {

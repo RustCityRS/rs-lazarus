@@ -105,6 +105,9 @@ pub struct EmitOptions {
     pub jav_config: Option<Vec<u8>>,
     /// When the client was built (`YYYY-MM-DD`), which the generated files' notice states.
     pub client_built: Option<String>,
+    /// The client's own name for its notice and page title, e.g. `FunOrb Pool`
+    /// (default: `RuneScape {revision_label}`).
+    pub client_name: Option<String>,
 }
 
 impl Default for EmitOptions {
@@ -121,6 +124,7 @@ impl Default for EmitOptions {
             ffmpeg_path: None,
             jav_config: None,
             client_built: None,
+            client_name: None,
         }
     }
 }
@@ -1086,6 +1090,7 @@ pub fn emit_project(
             &init_method_name,
             init_is_native,
             options.revision_label.as_deref(),
+            options.client_name.as_deref(),
             signlink_audio.as_ref(),
             provide_signlink.as_ref(),
             &tables,
@@ -1122,6 +1127,7 @@ pub fn emit_project(
     }
     let about = notice::About::new(
         options.revision_label.as_deref(),
+        options.client_name.as_deref(),
         options.mapping_path.as_deref(),
         options.client_built.as_deref(),
         applet_params,
@@ -4573,6 +4579,7 @@ fn write_boot_files(
     init_method_name: &str,
     init_is_native: bool,
     rev_label: Option<&str>,
+    client_name: Option<&str>,
     signlink_audio: Option<&SignlinkBridgeRef>,
     provide_signlink: Option<&ProvideSignlinkRef>,
     tables: &[&str],
@@ -4597,28 +4604,28 @@ fn write_boot_files(
             extra_imports,
             "import {{ Bzip2Wasm }} from './std/natives/bzip2';"
         );
-        preloads.push("Bzip2Wasm.load('/wasm/js5-bzip.wasm')".to_string());
+        preloads.push("Bzip2Wasm.load('wasm/js5-bzip.wasm')".to_string());
     }
     if uses_inflate_wasm {
         let _ = writeln!(
             extra_imports,
             "import {{ InflateWasm }} from './std/natives/inflate';"
         );
-        preloads.push("InflateWasm.load('/wasm/js5-inflate.wasm')".to_string());
+        preloads.push("InflateWasm.load('wasm/js5-inflate.wasm')".to_string());
     }
     if uses_whirlpool_wasm {
         let _ = writeln!(
             extra_imports,
             "import {{ WhirlpoolWasm }} from './std/natives/whirlpool';"
         );
-        preloads.push("WhirlpoolWasm.load('/wasm/js5-whirlpool.wasm')".to_string());
+        preloads.push("WhirlpoolWasm.load('wasm/js5-whirlpool.wasm')".to_string());
     }
     if uses_image_wasm {
         let _ = writeln!(
             extra_imports,
             "import {{ ImageWasm }} from './std/natives/image';"
         );
-        preloads.push("ImageWasm.load('/wasm/image-decode.wasm')".to_string());
+        preloads.push("ImageWasm.load('wasm/image-decode.wasm')".to_string());
     }
     // Native libraries are instantiated before boot so the client's synchronous System.load
     // can link them.
@@ -4628,7 +4635,7 @@ fn write_boot_files(
             "import {{ {} }} from './std/{}';",
             lib.ts_export, lib.ts_module
         );
-        preloads.push(format!("{}.load('/wasm/{}.wasm')", lib.ts_export, lib.name));
+        preloads.push(format!("{}.load('wasm/{}.wasm')", lib.ts_export, lib.name));
     }
     for lib in script_libraries {
         let _ = writeln!(
@@ -4828,9 +4835,10 @@ void bootApplet(applet, {init_cb}, {{
     // which would start it in a worker; one left by an older build would be bundled, so it goes.
     let _ = std::fs::remove_file(src_dir.join("page.ts"));
 
-    let title = match rev_label {
-        Some(r) => format!("RuneScape {r} (rs-lazarus)"),
-        None => "RuneScape 2 (rs-lazarus)".to_string(),
+    let title = match (client_name, rev_label) {
+        (Some(n), _) => format!("{n} (rs-lazarus)"),
+        (None, Some(r)) => format!("RuneScape {r} (rs-lazarus)"),
+        (None, None) => "RuneScape 2 (rs-lazarus)".to_string(),
     };
     let html = format!(
         r#"<!DOCTYPE html>
@@ -11324,7 +11332,9 @@ impl<'a> MethodEmitCtx<'a> {
         // the body of a constructor whose one parameter is optional runs when it is passed,
         // after what the folded empty constructor also did (before any declaration when that
         // was no more than the superclass constructor)
-        let mut guard_at = None;
+        // The guard's start is a marker line, found again after the passes below have
+        // inserted and removed lines above it (a byte offset would go stale).
+        let mut guard_marked = false;
         let mut guard_stmt = None;
         if is_single_native_ctor && optional_ctor {
             let shared = match self.optional_shared {
@@ -11346,7 +11356,8 @@ impl<'a> MethodEmitCtx<'a> {
                     if method.name == "<init>")
             };
             if structured[..common].iter().all(is_init_call) {
-                guard_at = Some(super_at);
+                out.insert_str(super_at, OPTIONAL_GUARD_MARK);
+                guard_marked = true;
             } else {
                 guard_stmt = Some(common);
             }
@@ -11722,7 +11733,8 @@ impl<'a> MethodEmitCtx<'a> {
         };
         for (i, st) in emit_slice.iter().enumerate() {
             if guard_stmt == Some(i) {
-                guard_at = Some(out.len());
+                out.push_str(OPTIONAL_GUARD_MARK);
+                guard_marked = true;
             }
             self.emit_structured_stmt(st, 2, out)?;
         }
@@ -11753,7 +11765,11 @@ impl<'a> MethodEmitCtx<'a> {
         }
         drop_unused_stack_decls(out, stack_decls_at);
         self.name_synthetic_variables(structured, out);
-        if let Some(at) = guard_at {
+        if let Some(at) = guard_marked
+            .then(|| out.rfind(OPTIONAL_GUARD_MARK))
+            .flatten()
+        {
+            out.replace_range(at..at + OPTIONAL_GUARD_MARK.len(), "");
             let body: String = out[at..]
                 .split_inclusive('\n')
                 .map(|l| {
@@ -18102,6 +18118,9 @@ fn collect_first_assignments(stmts: &[StructuredStmt], out: &mut Vec<(String, Ir
 }
 
 /// Removes `let $sN_x: ...;` declarations written at `from` that nothing after them uses.
+/// Marks where an optional-parameter constructor's `if (arg !== undefined)` guard begins.
+const OPTIONAL_GUARD_MARK: &str = "        // $lazarus-optional-guard\n";
+
 fn drop_unused_stack_decls(out: &mut String, from: usize) {
     let tail = out[from..].to_string();
     let mut kept = String::with_capacity(tail.len());

@@ -73,6 +73,16 @@ export class URL {
         return this.href;
     }
 
+    // java.net.URL.getFile()Ljava/lang/String;
+    getFile(): string {
+        try {
+            const url = new globalThis.URL(this.href);
+            return url.pathname + url.search;
+        } catch {
+            return '';
+        }
+    }
+
     // java.net.URL.getHost()Ljava/lang/String;
     getHost(): string | null {
         if (this.explicitHost !== undefined) {

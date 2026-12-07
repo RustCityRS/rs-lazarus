@@ -2201,6 +2201,10 @@ pub fn find_param_int_ranges(
                 None => HashMap::new(),
             };
 
+            let mut caller_ranges = caller_ranges;
+            let stack_ranges =
+                add_constant_local_ranges(m, &mut caller_ranges, const_int_fields, hierarchy);
+
             // Determine blocks reachable from entry under `caller_ranges` + `const_int_fields`.
             let reachable =
                 reachable_blocks_under_ranges(m, &caller_ranges, const_int_fields, hierarchy);
@@ -2216,7 +2220,7 @@ pub fn find_param_int_ranges(
                             value,
                             &caller_ranges,
                             const_int_fields,
-                            &temp_ranges,
+                            &ArgRanges { temps: &temp_ranges, stacks: &stack_ranges },
                             hierarchy,
                         )
                     {
@@ -2227,7 +2231,7 @@ pub fn find_param_int_ranges(
                         &families.target_to_family,
                         &caller_ranges,
                         const_int_fields,
-                        &temp_ranges,
+                        &ArgRanges { temps: &temp_ranges, stacks: &stack_ranges },
                         hierarchy,
                         &mut live_families,
                         &mut stats,
@@ -2240,7 +2244,7 @@ pub fn find_param_int_ranges(
                     &families.target_to_family,
                     &caller_ranges,
                     const_int_fields,
-                    &temp_ranges,
+                    &ArgRanges { temps: &temp_ranges, stacks: &stack_ranges },
                     hierarchy,
                     &mut live_families,
                     &mut stats,
@@ -2270,6 +2274,78 @@ pub fn find_param_int_ranges(
         }
     }
     result
+}
+
+/// Adds int locals (not parameters) whose every write evaluates to a known domain, so a dummy
+/// argument staged in a local first (`flag = 0; m(x, flag != 0)`) still counts as a constant.
+/// The verifier makes every read follow some write, so the union of the writes bounds the local.
+fn add_constant_local_ranges(
+    m: &IrMethod,
+    ranges: &mut HashMap<LocalVar, IntDomain>,
+    const_fields: &HashMap<StaticFieldKey, i32>,
+    hierarchy: &ClassHierarchy,
+) -> HashMap<StackReg, IntDomain> {
+    let param_slots: HashSet<u16> = m.params.iter().map(|p| p.slot).collect();
+    let mut postinc: HashSet<LocalVar> = HashSet::new();
+    let mut defs: HashMap<LocalVar, Vec<&IrExpr>> = HashMap::new();
+    let mut stack_defs: HashMap<StackReg, Vec<&IrExpr>> = HashMap::new();
+    for b in &m.blocks {
+        for s in &b.stmts {
+            if let IrStmt::AssignLocal { dst, value } = s {
+                defs.entry(*dst).or_default().push(value);
+            }
+            if let IrStmt::AssignStackReg { reg, value, .. } = s {
+                stack_defs.entry(*reg).or_default().push(value);
+            }
+            collect_postinc_locals_stmt(s, &mut postinc);
+        }
+        collect_postinc_locals_term(&b.terminator, &mut postinc);
+    }
+    let mut found: Vec<(LocalVar, IntDomain)> = Vec::new();
+    for (lv, values) in &defs {
+        if lv.bucket != crate::types::TypeBucket::Int
+            || param_slots.contains(&lv.slot)
+            || postinc.contains(lv)
+            || ranges.contains_key(lv)
+        {
+            continue;
+        }
+        let mut dom: Option<IntDomain> = None;
+        for v in values {
+            match eval_range_int_with_temps(v, ranges, const_fields, None, hierarchy) {
+                Some(d) => dom = Some(dom.map_or(d.clone(), |cur| cur.union(&d))),
+                None => {
+                    dom = None;
+                    break;
+                }
+            }
+        }
+        if let Some(d) = dom {
+            found.push((*lv, d));
+        }
+    }
+    ranges.extend(found);
+    // Stack registers carried across blocks: same rule, evaluated after the locals above.
+    let mut stacks: HashMap<StackReg, IntDomain> = HashMap::new();
+    for (reg, values) in &stack_defs {
+        if reg.bucket != crate::types::TypeBucket::Int {
+            continue;
+        }
+        let mut dom: Option<IntDomain> = None;
+        for v in values {
+            match eval_range_int_with_temps(v, ranges, const_fields, None, hierarchy) {
+                Some(d) => dom = Some(dom.map_or(d.clone(), |cur| cur.union(&d))),
+                None => {
+                    dom = None;
+                    break;
+                }
+            }
+        }
+        if let Some(d) = dom {
+            stacks.insert(*reg, d);
+        }
+    }
+    stacks
 }
 
 fn reachable_blocks_under_ranges(
@@ -2350,10 +2426,21 @@ fn eval_call_arg_range(
     e: &IrExpr,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
 ) -> Option<IntDomain> {
-    eval_range_int_with_temps(e, caller_ranges, const_fields, Some(temp_ranges), hierarchy)
+    if let IrExpr::StackReg(reg, _) = e {
+        return arg_ranges.stacks.get(reg).cloned();
+    }
+    eval_range_int_with_temps(e, caller_ranges, const_fields, Some(arg_ranges.temps), hierarchy)
+}
+
+/// Known int ranges inside the method `find_param_int_ranges` is scanning, besides its locals:
+/// the block's temps, and the stack registers carried across blocks (so a dummy argument pushed
+/// in one block and passed in the next is still seen as a constant).
+struct ArgRanges<'a> {
+    temps: &'a HashMap<u32, IntDomain>,
+    stacks: &'a HashMap<StackReg, IntDomain>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2363,7 +2450,7 @@ fn record_call_args(
     target_to_family: &HashMap<MethodKey, usize>,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
     live_families: &mut HashSet<usize>,
     stats: &mut HashMap<usize, BTreeMap<usize, ArgSummary>>,
@@ -2378,7 +2465,7 @@ fn record_call_args(
         let entry = stats.entry(fid).or_default();
         for (idx, arg) in args.iter().enumerate() {
             let new_val =
-                eval_call_arg_range(arg, caller_ranges, const_fields, temp_ranges, hierarchy);
+                eval_call_arg_range(arg, caller_ranges, const_fields, arg_ranges, hierarchy);
             match entry.get_mut(&idx) {
                 None => {
                     entry.insert(
@@ -2426,7 +2513,7 @@ fn collect_call_arg_ranges_expr(
     target_to_family: &HashMap<MethodKey, usize>,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
     live_families: &mut HashSet<usize>,
     stats: &mut HashMap<usize, BTreeMap<usize, ArgSummary>>,
@@ -2447,7 +2534,7 @@ fn collect_call_arg_ranges_expr(
                     target_to_family,
                     caller_ranges,
                     const_fields,
-                    temp_ranges,
+                    arg_ranges,
                     hierarchy,
                     live_families,
                     stats,
@@ -2461,7 +2548,7 @@ fn collect_call_arg_ranges_expr(
                     target_to_family,
                     caller_ranges,
                     const_fields,
-                    temp_ranges,
+                    arg_ranges,
                     hierarchy,
                     live_families,
                     stats,
@@ -2480,7 +2567,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2499,7 +2586,7 @@ fn collect_call_arg_ranges_expr(
                     target_to_family,
                     caller_ranges,
                     const_fields,
-                    temp_ranges,
+                    arg_ranges,
                     hierarchy,
                     live_families,
                     stats,
@@ -2514,7 +2601,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2528,7 +2615,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2540,7 +2627,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2563,7 +2650,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2577,7 +2664,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2589,7 +2676,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2607,7 +2694,7 @@ fn collect_call_arg_ranges_expr(
                     target_to_family,
                     caller_ranges,
                     const_fields,
-                    temp_ranges,
+                    arg_ranges,
                     hierarchy,
                     live_families,
                     stats,
@@ -2627,7 +2714,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2639,7 +2726,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2651,7 +2738,7 @@ fn collect_call_arg_ranges_expr(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2670,7 +2757,7 @@ fn collect_call_arg_ranges_stmt(
     target_to_family: &HashMap<MethodKey, usize>,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
     live_families: &mut HashSet<usize>,
     stats: &mut HashMap<usize, BTreeMap<usize, ArgSummary>>,
@@ -2689,7 +2776,7 @@ fn collect_call_arg_ranges_stmt(
             target_to_family,
             caller_ranges,
             const_fields,
-            temp_ranges,
+            arg_ranges,
             hierarchy,
             live_families,
             stats,
@@ -2707,7 +2794,7 @@ fn collect_call_arg_ranges_stmt(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2718,7 +2805,7 @@ fn collect_call_arg_ranges_stmt(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2729,7 +2816,7 @@ fn collect_call_arg_ranges_stmt(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2745,7 +2832,7 @@ fn collect_call_arg_ranges_stmt(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2756,7 +2843,7 @@ fn collect_call_arg_ranges_stmt(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2773,7 +2860,7 @@ fn collect_call_arg_ranges_cond(
     target_to_family: &HashMap<MethodKey, usize>,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
     live_families: &mut HashSet<usize>,
     stats: &mut HashMap<usize, BTreeMap<usize, ArgSummary>>,
@@ -2787,7 +2874,7 @@ fn collect_call_arg_ranges_cond(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2798,7 +2885,7 @@ fn collect_call_arg_ranges_cond(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2811,7 +2898,7 @@ fn collect_call_arg_ranges_cond(
             target_to_family,
             caller_ranges,
             const_fields,
-            temp_ranges,
+            arg_ranges,
             hierarchy,
             live_families,
             stats,
@@ -2824,7 +2911,7 @@ fn collect_call_arg_ranges_cond(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2835,7 +2922,7 @@ fn collect_call_arg_ranges_cond(
                 target_to_family,
                 caller_ranges,
                 const_fields,
-                temp_ranges,
+                arg_ranges,
                 hierarchy,
                 live_families,
                 stats,
@@ -2852,7 +2939,7 @@ fn collect_call_arg_ranges_term(
     target_to_family: &HashMap<MethodKey, usize>,
     caller_ranges: &HashMap<LocalVar, IntDomain>,
     const_fields: &HashMap<StaticFieldKey, i32>,
-    temp_ranges: &HashMap<u32, IntDomain>,
+    arg_ranges: &ArgRanges<'_>,
     hierarchy: &ClassHierarchy,
     live_families: &mut HashSet<usize>,
     stats: &mut HashMap<usize, BTreeMap<usize, ArgSummary>>,
@@ -2865,7 +2952,7 @@ fn collect_call_arg_ranges_term(
             target_to_family,
             caller_ranges,
             const_fields,
-            temp_ranges,
+            arg_ranges,
             hierarchy,
             live_families,
             stats,
@@ -2879,7 +2966,7 @@ fn collect_call_arg_ranges_term(
             target_to_family,
             caller_ranges,
             const_fields,
-            temp_ranges,
+            arg_ranges,
             hierarchy,
             live_families,
             stats,
