@@ -173,6 +173,13 @@ export class Thread implements Runnable {
         this.wakeSleep?.();
     }
 
+    // java.lang.Thread.stop()V
+    // A fiber cannot be killed from outside: wake it like interrupt, so a sleeping loop that checks
+    // its own flags (as clients calling stop do when the applet stops) can finish.
+    stop(): void {
+        this.interrupt();
+    }
+
     // java.lang.Thread.isInterrupted()Z
     isInterrupted(): boolean {
         return this.interruptedFlag;

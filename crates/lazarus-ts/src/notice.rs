@@ -31,6 +31,8 @@ pub(crate) struct About<'a> {
     /// when it was decompiled (today), `YYYY-MM-DD`
     decompiled: String,
     params: Parameters,
+    /// whether the client's host check was deleted (see `lazarus_ir::accept_any_host`)
+    host_check_deleted: bool,
 }
 
 impl<'a> About<'a> {
@@ -52,7 +54,14 @@ impl<'a> About<'a> {
             splash_image,
             decompiled: today(),
             params,
+            host_check_deleted: false,
         }
+    }
+
+    /// Says in the README that the client's host check was deleted, when it was.
+    pub(crate) fn with_host_check_deleted(mut self, deleted: bool) -> Self {
+        self.host_check_deleted = deleted;
+        self
     }
 
     /// Puts the notice at the top of the project's source files and page, and writes its README.
@@ -288,6 +297,11 @@ impl<'a> About<'a> {
             out.push_str(" (the lobby's at `/lobby`)");
         }
         out.push_str(". `ws` sets another URL.\n");
+        if self.host_check_deleted {
+            out.push_str(
+                "- The host check is deleted: the client runs on any host, not only Jagex's.\n",
+            );
+        }
         out.push_str("- Files (cache, settings) are kept in the browser's storage for the site.\n");
         out.push_str("- Threads take turns on the page's main thread.\n");
         let has_gl = has_gl_driver(&std);
@@ -434,7 +448,7 @@ fn game_from_segments(segments: &[&str]) -> Option<String> {
         "osrs" => "Old School RuneScape",
         "rs2" => "RuneScape 2",
         "rs3" => "RuneScape 3",
-        "rsc" => "RuneScape Classic",
+        "rs1" | "rsc" => "RuneScape Classic",
         "beta" => return Some("RuneScape 2 Beta".to_string()),
         _ => return None,
     };
@@ -543,7 +557,22 @@ mod tests {
             splash_image: None,
             decompiled: "2026-12-02".to_string(),
             params: Parameters::default(),
+            host_check_deleted: false,
         }
+    }
+
+    #[test]
+    fn differences_say_when_the_host_check_was_deleted() {
+        let dir = std::env::temp_dir().join("lazarus-notice-no-such-client");
+        let line = "- The host check is deleted: the client runs on any host, not only Jagex's.\n";
+        let mut diff = String::new();
+        about().write_differences(&dir, &mut diff);
+        assert!(!diff.contains("host check"), "{diff}");
+        let mut diff = String::new();
+        about()
+            .with_host_check_deleted(true)
+            .write_differences(&dir, &mut diff);
+        assert!(diff.contains(line), "{diff}");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { PageMessage, pageLink } from '../../web/page-link';
+import type { Image } from './Image';
 import { Window } from './Window';
 
 // java.awt.Frame
@@ -22,6 +23,10 @@ export class Frame extends Window {
         } else {
             pageLink()?.post({ t: PageMessage.Title, title });
         }
+    }
+    // java.awt.Frame.setIconImage(Ljava/awt/Image;)V
+    // The page's own favicon stands for the window icon.
+    setIconImage(_image: Image | null): void {
     }
     // java.awt.Frame.setResizable(Z)V
     setResizable(_resizable: boolean): void {

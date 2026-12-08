@@ -834,33 +834,37 @@ fn is_known_jdk_superclass_method(sup: &str, name: &str, desc: &str) -> bool {
                 | ("iterator", "()Ljava/util/Iterator;")
                 | ("size", "()I")
         ),
-        "java/applet/Applet" => matches!(
-            (name, desc),
-            ("init", "()V")
-                | ("start", "()V")
-                | ("stop", "()V")
-                | ("destroy", "()V")
-                | ("paint", "(Ljava/awt/Graphics;)V")
-                | ("update", "(Ljava/awt/Graphics;)V")
-                | ("getGraphics", "()Ljava/awt/Graphics;")
-                | ("getParameter", "(Ljava/lang/String;)Ljava/lang/String;")
-                | ("getCodeBase", "()Ljava/net/URL;")
-                | ("getDocumentBase", "()Ljava/net/URL;")
-                | ("getAppletContext", "()Ljava/applet/AppletContext;")
-                | ("repaint", "()V")
-                | ("resize", "(II)V")
-        ),
+        "java/applet/Applet" => {
+            matches!(
+                (name, desc),
+                ("init", "()V")
+                    | ("start", "()V")
+                    | ("stop", "()V")
+                    | ("destroy", "()V")
+                    | ("paint", "(Ljava/awt/Graphics;)V")
+                    | ("update", "(Ljava/awt/Graphics;)V")
+                    | ("getGraphics", "()Ljava/awt/Graphics;")
+                    | ("getParameter", "(Ljava/lang/String;)Ljava/lang/String;")
+                    | ("getCodeBase", "()Ljava/net/URL;")
+                    | ("getDocumentBase", "()Ljava/net/URL;")
+                    | ("getAppletContext", "()Ljava/applet/AppletContext;")
+                    | ("repaint", "()V")
+                    | ("resize", "(II)V")
+            ) || is_classic_component_override(name, desc)
+        }
         "java/awt/Frame" | "java/awt/Window" | "java/awt/Container" | "java/awt/Component"
-        | "java/awt/Canvas" => matches!(
-            (name, desc),
-            ("paint", "(Ljava/awt/Graphics;)V")
-                | ("update", "(Ljava/awt/Graphics;)V")
-                | ("getGraphics", "()Ljava/awt/Graphics;")
-                | ("repaint", "()V")
-                | ("resize", "(II)V")
-                | ("show", "()V")
-                | ("toFront", "()V")
-        ),
+        | "java/awt/Canvas" | "java/awt/Panel" => {
+            matches!(
+                (name, desc),
+                ("paint", "(Ljava/awt/Graphics;)V")
+                    | ("update", "(Ljava/awt/Graphics;)V")
+                    | ("getGraphics", "()Ljava/awt/Graphics;")
+                    | ("repaint", "()V")
+                    | ("resize", "(II)V")
+                    | ("show", "()V")
+                    | ("toFront", "()V")
+            ) || is_classic_component_override(name, desc)
+        }
         "java/util/ArrayList" | "java/util/AbstractList" | "java/util/LinkedList" => {
             matches!(
                 (name, desc),
@@ -898,6 +902,27 @@ fn is_known_jdk_superclass_method(sup: &str, name: &str, desc: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Component methods RuneScape Classic's applet and frame override: the Java 1.0 event handlers
+/// that Component.handleEvent passes each event to, and createImage.
+fn is_classic_component_override(name: &str, desc: &str) -> bool {
+    matches!(
+        (name, desc),
+        (
+            "createImage",
+            "(II)Ljava/awt/Image;" | "(Ljava/awt/image/ImageProducer;)Ljava/awt/Image;"
+        ) | ("handleEvent" | "postEvent", "(Ljava/awt/Event;)Z")
+            | (
+                "mouseDown" | "mouseUp" | "mouseDrag" | "mouseMove" | "mouseEnter" | "mouseExit",
+                "(Ljava/awt/Event;II)Z"
+            )
+            | ("keyDown" | "keyUp", "(Ljava/awt/Event;I)Z")
+            | (
+                "action" | "gotFocus" | "lostFocus",
+                "(Ljava/awt/Event;Ljava/lang/Object;)Z"
+            )
+    )
 }
 
 fn is_known_jdk_method(anc: &str, name: &str, desc: &str) -> bool {

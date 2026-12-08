@@ -651,7 +651,7 @@ fn game_label_from_path(path: &Path) -> Option<String> {
             continue;
         };
         let lower = game.to_ascii_lowercase();
-        if matches!(lower.as_str(), "osrs" | "rs2" | "rs3" | "rsc") {
+        if matches!(lower.as_str(), "osrs" | "rs1" | "rs2" | "rs3" | "rsc") {
             let beta = parts
                 .get(at + 2)
                 .is_some_and(|s| s.eq_ignore_ascii_case("beta"));

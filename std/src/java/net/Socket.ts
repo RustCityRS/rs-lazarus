@@ -273,6 +273,11 @@ export class Socket {
     setTcpNoDelay(_on: boolean): void {
     }
 
+    // java.net.Socket.getLocalAddress()Ljava/net/InetAddress;
+    getLocalAddress(): InetAddress {
+        return InetAddress.getLocalHost();
+    }
+
     // java.net.Socket.close()V
     close(): void {
         this.closed = true;

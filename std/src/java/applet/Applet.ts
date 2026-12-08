@@ -70,6 +70,11 @@ export class Applet extends Container {
         return this.docBaseUrl ?? this.getCodeBase();
     }
 
+    // java.applet.Applet.showStatus(Ljava/lang/String;)V
+    // Browsers no longer show page script messages in the status bar.
+    showStatus(_msg: string | null): void {
+    }
+
     // java.applet.Applet.getAppletContext()Ljava/applet/AppletContext;
     getAppletContext(): AppletContext | null {
         return {

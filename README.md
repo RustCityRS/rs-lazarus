@@ -16,6 +16,7 @@ Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript project
   - encoded string literals
 - Moves statics that the obfuscator scattered into unrelated classes back to the class they belong to.
 - Follows the applet's `destroy()` callback and inlines groups of single-use static helpers that only clear references. Shutdown keeps the original field writes in order, and helpers exposed through reflection or JNI keep their declarations.
+- Lets the client run on whatever host serves it: the check of the page's host against Jagex's domains and test addresses, which the clients from 2004 to RuneScape 3 make before they start, accepts any host. No host is named in its place.
 - Simplifies the IR: folds constant branches, merges blocks, collapses `StringBuffer` chains into string concatenation, folds array initializers and post-increments, and removes the temporaries the lifter introduced.
 - Rebuilds control flow as `if`/`while`/`for`/`switch`/`try` with labeled `break`/`continue`, falling back to a `$pc` switch loop only for irreducible regions.
 - Applies the mapping file (packages, classes, fields, methods, parameters, locals) and carries names across override groups. Packaged JVM classes keep their original paths and member names. Unmapped obfuscated names get Fernflower-style defaults (`class_1`, `method_1`, `var1`, `arg0`).
@@ -93,7 +94,7 @@ In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or 
 
 ### Add a revision
 
-Create `clients/<game>/<revision>/` and put the game JAR there as `client.jar`. The game is `rs2` for RuneScape 2, `osrs` for Old School RuneScape and `rs3` for RuneScape 3. A beta client goes in its game's `beta` folder: `clients/rs2/beta/<revision>/`, and likewise `clients/osrs/beta/` and `clients/rs3/beta/`. Include `loader.jar` if the client needs a loader overlay, `jav_config.ws` if you have its launcher settings, and `cache.txt` with a download URL for its cache if you want the generated README to link to it. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
+Create `clients/<game>/<revision>/` and put the game JAR there as `client.jar`. The game is `rs1` for RuneScape Classic, `rs2` for RuneScape 2, `osrs` for Old School RuneScape and `rs3` for RuneScape 3. A beta client goes in its game's `beta` folder: `clients/rs2/beta/<revision>/`, and likewise `clients/osrs/beta/` and `clients/rs3/beta/`. Include `loader.jar` if the client needs a loader overlay, `jav_config.ws` if you have its launcher settings, and `cache.txt` with a download URL for its cache if you want the generated README to link to it. Place the revision's mapping beside the JAR as `mapping.tsv`, or generate one from the new folder with `init-mapping`.
 
 ```sh
 ../../../target/release/lazarus init-mapping client.jar -o mapping.tsv

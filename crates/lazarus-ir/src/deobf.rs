@@ -25,7 +25,10 @@ mod comparisons;
 mod dead_stores;
 mod discarded_reads;
 mod field_multipliers;
+mod host_check;
 mod ref_webs;
+
+pub use host_check::accept_any_host;
 
 pub use field_multipliers::{
     FieldEncoding, decode_field_multipliers, decode_field_multipliers_after,
@@ -1073,6 +1076,20 @@ fn find_closed_internal_methods(
         "mouseWheelMoved",
         "focusGained",
         "focusLost",
+        // Java 1.0 event handlers (Component.handleEvent), overridden by RuneScape Classic.
+        "handleEvent",
+        "postEvent",
+        "mouseDown",
+        "mouseUp",
+        "mouseDrag",
+        "mouseMove",
+        "mouseEnter",
+        "mouseExit",
+        "keyDown",
+        "keyUp",
+        "action",
+        "gotFocus",
+        "lostFocus",
         "windowActivated",
         "windowClosed",
         "windowClosing",
@@ -1872,6 +1889,20 @@ fn jdk_callback_names() -> HashSet<&'static str> {
         "mouseWheelMoved",
         "focusGained",
         "focusLost",
+        // Java 1.0 event handlers (Component.handleEvent), overridden by RuneScape Classic.
+        "handleEvent",
+        "postEvent",
+        "mouseDown",
+        "mouseUp",
+        "mouseDrag",
+        "mouseMove",
+        "mouseEnter",
+        "mouseExit",
+        "keyDown",
+        "keyUp",
+        "action",
+        "gotFocus",
+        "lostFocus",
         "windowActivated",
         "windowClosed",
         "windowClosing",

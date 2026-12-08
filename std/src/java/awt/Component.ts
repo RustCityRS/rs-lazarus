@@ -8,6 +8,7 @@ import type { Color } from './Color';
 import type { Container } from './Container';
 import type { Cursor } from './Cursor';
 import type { Dimension } from './Dimension';
+import { Event, isOldActionKey, oldEventKey } from './Event';
 import { FocusEvent } from './event/FocusEvent';
 import type { FocusListener } from './event/FocusListener';
 import { KeyEvent } from './event/KeyEvent';
@@ -55,8 +56,9 @@ export class Component implements ImageObserver {
     protected $graphics: Graphics = new Graphics2D(null);
     // java.awt.Component.width:I
     protected compWidth = 0;
-    private x = 0;
-    private y = 0;
+    // `$`-named: a client subclass can declare its own x or y (RuneScape Classic's GameShell does).
+    private $x = 0;
+    private $y = 0;
     // java.awt.Component.height:I
     protected compHeight = 0;
     // java.awt.Component.visible:Z
@@ -75,6 +77,11 @@ export class Component implements ImageObserver {
     private readonly focusListeners: FocusListener[] = [];
     /** stops the page's input listeners on the attached canvas */
     private detachInput: (() => void) | null = null;
+    /**
+     * Set once a 1.1 listener is added (AWT's newEventsOnly). Until then the component takes Java
+     * 1.0 events through postEvent and handleEvent, as the oldest clients expect.
+     */
+    private newEventsOnly = false;
 
     // java.awt.Component.<init>()V
     $jdkInit(..._args: unknown[]): void {
@@ -122,6 +129,13 @@ export class Component implements ImageObserver {
 
     /** Hands one input event to this component's listeners. */
     $input(event: AwtInput): void {
+        if (!this.newEventsOnly) {
+            const old = this.$oldEvent(event);
+            if (old !== null) {
+                void this.postEvent(old);
+            }
+            return;
+        }
         switch (event.k) {
             case AwtInputType.Mouse: {
                 const me = new MouseEvent(event.x, event.y, event.button, event.modifiers);
@@ -238,6 +252,159 @@ export class Component implements ImageObserver {
         presentCursor(canvas, cursor);
     }
 
+    /** The Java 1.0 event for an input event (AWTEvent.convertToOld), or null if it has none. */
+    private $oldEvent(event: AwtInput): Event | null {
+        const when = BigInt(Date.now());
+        switch (event.k) {
+            case AwtInputType.Mouse: {
+                let id: number;
+                switch (event.kind) {
+                    case MouseInputKind.Pressed: id = Event.MOUSE_DOWN; break;
+                    case MouseInputKind.Released: id = Event.MOUSE_UP; break;
+                    case MouseInputKind.Moved: id = Event.MOUSE_MOVE; break;
+                    case MouseInputKind.Dragged: id = Event.MOUSE_DRAG; break;
+                    case MouseInputKind.Entered: id = Event.MOUSE_ENTER; break;
+                    case MouseInputKind.Exited: id = Event.MOUSE_EXIT; break;
+                    default: return null;
+                }
+                const old = new Event(this, when, id, event.x, event.y, 0, event.modifiers & 0xf);
+                if (id === Event.MOUSE_DOWN || id === Event.MOUSE_UP) {
+                    old.clickCount = 1;
+                }
+                return old;
+            }
+            case AwtInputType.Key: {
+                if (event.kind === KeyInputKind.Typed) {
+                    return null;
+                }
+                const key = oldEventKey(event.keyCode, event.keyChar);
+                if (key === 0) {
+                    return null;
+                }
+                const pressed = event.kind === KeyInputKind.Pressed;
+                const id = isOldActionKey(key)
+                    ? (pressed ? Event.KEY_ACTION : Event.KEY_ACTION_RELEASE)
+                    : (pressed ? Event.KEY_PRESS : Event.KEY_RELEASE);
+                return new Event(this, when, id, 0, 0, key, event.modifiers & 0xf);
+            }
+            case AwtInputType.Focus:
+                return new Event(this, event.gained ? Event.GOT_FOCUS : Event.LOST_FOCUS, null);
+            default:
+                return null;
+        }
+    }
+
+    // java.awt.Component.postEvent(Ljava/awt/Event;)Z
+    postEvent(e: Event | null): boolean | Promise<boolean> {
+        const evt = e!;
+        const passOn = (handled: boolean): boolean | Promise<boolean> => {
+            const parent = this.parent;
+            if (handled || parent === null) {
+                return handled;
+            }
+            const { x, y } = evt;
+            evt.translate(this.$x, this.$y);
+            const restore = (up: boolean): boolean => {
+                if (!up) {
+                    evt.x = x;
+                    evt.y = y;
+                }
+                return up;
+            };
+            const up = parent.postEvent(evt);
+            return up instanceof Promise ? up.then(restore) : restore(up);
+        };
+        const handled = this.handleEvent(evt);
+        return handled instanceof Promise ? handled.then(passOn) : passOn(handled);
+    }
+
+    // java.awt.Component.handleEvent(Ljava/awt/Event;)Z
+    handleEvent(evt: Event | null): boolean | Promise<boolean> {
+        const e = evt!;
+        switch (e.id) {
+            case Event.MOUSE_ENTER:
+                return this.mouseEnter(e, e.x, e.y);
+            case Event.MOUSE_EXIT:
+                return this.mouseExit(e, e.x, e.y);
+            case Event.MOUSE_MOVE:
+                return this.mouseMove(e, e.x, e.y);
+            case Event.MOUSE_DOWN:
+                return this.mouseDown(e, e.x, e.y);
+            case Event.MOUSE_DRAG:
+                return this.mouseDrag(e, e.x, e.y);
+            case Event.MOUSE_UP:
+                return this.mouseUp(e, e.x, e.y);
+            case Event.KEY_PRESS:
+            case Event.KEY_ACTION:
+                return this.keyDown(e, e.key);
+            case Event.KEY_RELEASE:
+            case Event.KEY_ACTION_RELEASE:
+                return this.keyUp(e, e.key);
+            case Event.ACTION_EVENT:
+                return this.action(e, e.arg);
+            case Event.GOT_FOCUS:
+                return this.gotFocus(e, e.arg);
+            case Event.LOST_FOCUS:
+                return this.lostFocus(e, e.arg);
+        }
+        return false;
+    }
+
+    // java.awt.Component.mouseDown(Ljava/awt/Event;II)Z
+    mouseDown(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.mouseDrag(Ljava/awt/Event;II)Z
+    mouseDrag(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.mouseUp(Ljava/awt/Event;II)Z
+    mouseUp(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.mouseMove(Ljava/awt/Event;II)Z
+    mouseMove(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.mouseEnter(Ljava/awt/Event;II)Z
+    mouseEnter(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.mouseExit(Ljava/awt/Event;II)Z
+    mouseExit(_evt: Event | null, _x: number, _y: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.keyDown(Ljava/awt/Event;I)Z
+    keyDown(_evt: Event | null, _key: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.keyUp(Ljava/awt/Event;I)Z
+    keyUp(_evt: Event | null, _key: number): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.action(Ljava/awt/Event;Ljava/lang/Object;)Z
+    action(_evt: Event | null, _what: unknown): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.gotFocus(Ljava/awt/Event;Ljava/lang/Object;)Z
+    gotFocus(_evt: Event | null, _what: unknown): boolean | Promise<boolean> {
+        return false;
+    }
+
+    // java.awt.Component.lostFocus(Ljava/awt/Event;Ljava/lang/Object;)Z
+    lostFocus(_evt: Event | null, _what: unknown): boolean | Promise<boolean> {
+        return false;
+    }
+
     // java.awt.Component.getParent()Ljava/awt/Container;
     getParent(): Container | null {
         return this.parent;
@@ -245,7 +412,7 @@ export class Component implements ImageObserver {
 
     // java.awt.Component.getLocation()Ljava/awt/Point;
     getLocation(): Point {
-        return new Point(this.x, this.y);
+        return new Point(this.$x, this.$y);
     }
 
     // java.awt.Component.getLocationOnScreen()Ljava/awt/Point;
@@ -302,10 +469,9 @@ export class Component implements ImageObserver {
     }
 
     // java.awt.Component.createImage(Ljava/awt/image/ImageProducer;)Ljava/awt/Image;
-    createImage(producer: ImageProducer | null): Image;
     // java.awt.Component.createImage(II)Ljava/awt/Image;
-    createImage(width: number, height: number): Image;
-    // Implements the java.awt.Component.createImage overloads above.
+    // One signature, not overloads: a client override of createImage(II) takes both shapes and
+    // hands a producer back here.
     createImage(producerOrWidth: ImageProducer | number | null, height?: number): Image {
         if (typeof producerOrWidth === 'number') {
             const img = new Image();
@@ -374,20 +540,25 @@ export class Component implements ImageObserver {
         return { width: this.compWidth, height: this.compHeight };
     }
 
+    // java.awt.Component.size()Ljava/awt/Dimension;
+    size(): Dimension {
+        return this.getSize();
+    }
+
     // java.awt.Component.setLocation(II)V
     setLocation(x: number, y: number): void {
-        this.x = x;
-        this.y = y;
+        this.$x = x;
+        this.$y = y;
     }
 
     // java.awt.Component.getX()I
     getX(): number {
-        return this.x;
+        return this.$x;
     }
 
     // java.awt.Component.getY()I
     getY(): number {
-        return this.y;
+        return this.$y;
     }
 
     // java.awt.Component.getWidth()I
@@ -452,6 +623,7 @@ export class Component implements ImageObserver {
     // java.awt.Component.addFocusListener(Ljava/awt/event/FocusListener;)V
     addFocusListener(l: FocusListener | null): void {
         if (l) {
+            this.newEventsOnly = true;
             this.focusListeners.push(l);
         }
     }
@@ -465,6 +637,7 @@ export class Component implements ImageObserver {
     // java.awt.Component.addKeyListener(Ljava/awt/event/KeyListener;)V
     addKeyListener(l: KeyListener | null): void {
         if (l) {
+            this.newEventsOnly = true;
             this.keyListeners.push(l);
         }
     }
@@ -478,6 +651,7 @@ export class Component implements ImageObserver {
     // java.awt.Component.addMouseListener(Ljava/awt/event/MouseListener;)V
     addMouseListener(l: MouseListener | null): void {
         if (l) {
+            this.newEventsOnly = true;
             this.mouseListeners.push(l);
         }
     }
@@ -491,6 +665,7 @@ export class Component implements ImageObserver {
     // java.awt.Component.addMouseMotionListener(Ljava/awt/event/MouseMotionListener;)V
     addMouseMotionListener(l: MouseMotionListener | null): void {
         if (l) {
+            this.newEventsOnly = true;
             this.mouseMotionListeners.push(l);
         }
     }
@@ -504,6 +679,7 @@ export class Component implements ImageObserver {
     // java.awt.Component.addMouseWheelListener(Ljava/awt/event/MouseWheelListener;)V
     addMouseWheelListener(l: MouseWheelListener | null): void {
         if (l) {
+            this.newEventsOnly = true;
             this.mouseWheelListeners.push(l);
         }
     }

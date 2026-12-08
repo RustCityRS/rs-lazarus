@@ -49,8 +49,8 @@ use lazarus_ir::deobf::{
 use lazarus_ir::{
     ArrayElemType, BinOp, ClassHierarchy, CmpOp, DroppedParamsMap, InvokeKind, IrBlock,
     IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalNames, LocalVar, MethodKey,
-    NonNullSigs, StackReg, StaticFieldKey, TypeBucket, UnOp, decode_jagstring_literals,
-    decode_zkm_strings, deobfuscate_method, find_constant_int_fields,
+    NonNullSigs, StackReg, StaticFieldKey, TypeBucket, UnOp, accept_any_host,
+    decode_jagstring_literals, decode_zkm_strings, deobfuscate_method, find_constant_int_fields,
     find_non_null_signatures_with_ctor_fields, find_param_int_ranges, find_readonly_params,
     find_unused_dummy_params, find_zkm_flow_flags, fold_constant_int_arrays,
     fold_post_deobf_opaque_predicates, hoist_field_initializers, hoist_late_static_initializers,
@@ -402,6 +402,10 @@ pub fn emit_project(
         ));
     }
     decode_jagstring_literals(classes, &mut lifted_by_class);
+    let host_checks = accept_any_host(&mut lifted_by_class, &hierarchy);
+    if host_checks > 0 {
+        eprintln!("host allow-lists: {host_checks} accept any host");
+    }
     resolve_constant_class_instantiation(classes, &mut lifted_by_class);
     let numeric_applet_params = applet::collect_numeric_params(&lifted_by_class, &hierarchy);
     let effective_jav_config: Option<std::borrow::Cow<'_, [u8]>> =
@@ -827,6 +831,20 @@ pub fn emit_project(
         }
     }
     drop(all_deobf);
+    // The runtime's JDK method returns non-null, so an override of one of its overloads does too.
+    for cf in &classes_owned {
+        for m in cf.methods.iter().filter(|m| !m.access_flags.is_static()) {
+            let key = (cf.this_class.clone(), m.name.clone(), m.descriptor.clone());
+            if jdk_overload_guard(&m.name, &m.descriptor).is_some()
+                && resolver
+                    .methods
+                    .get(&key)
+                    .is_some_and(|rm| rm.is_jdk_override)
+            {
+                non_null_sigs.non_null_returns.insert(key);
+            }
+        }
+    }
 
     let src_dir = out_dir.join("src");
     std::fs::create_dir_all(&src_dir)?;
@@ -1268,7 +1286,8 @@ pub fn emit_project(
         options.cache_url.as_deref(),
         options.splash_image.as_ref().map(|(n, _)| n.as_str()),
         applet_params,
-    );
+    )
+    .with_host_check_deleted(host_checks > 0);
     about.stamp(out_dir)?;
     if src_dir.join("boot.ts").is_file() {
         vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
@@ -11609,6 +11628,14 @@ impl<'a> MethodEmitCtx<'a> {
             );
 
         let is_native_static_block = is_clinit && self.has_native_static;
+        let overload_guard = jdk_overload_guard(&self.method.name, &self.method.descriptor)
+            .filter(|_| !is_static && rm.is_jdk_override && kept_param_arg_names.len() == 2);
+        if let Some(guard) = &overload_guard {
+            self.imports.use_jdk_type(guard.other_param_class);
+            let other = self.imports.jdk_symbol(guard.other_param_class);
+            param_decls[0] = format!("{}: {other} | number | null", kept_param_arg_names[0]);
+            param_decls[1] = format!("{}: number = 0", kept_param_arg_names[1]);
+        }
         let sig = if null_prefix {
             format!(
                 "    static #{}WithNull({}): void",
@@ -11688,6 +11715,16 @@ impl<'a> MethodEmitCtx<'a> {
             let _ = writeln!(out, "    {{");
         } else {
             let _ = writeln!(out, "{sig} {{");
+        }
+        if let Some(guard) = &overload_guard {
+            let first = &kept_param_arg_names[0];
+            let _ = writeln!(
+                out,
+                "        if (typeof {first} !== 'number') {{
+            return super.{}({first});
+        }}",
+                guard.name
+            );
         }
         if self.conditional_body {
             self.imports.use_jvm_val("runWithSuspension");
@@ -13025,6 +13062,8 @@ impl<'a> MethodEmitCtx<'a> {
             .chain(self.stack_reg_alias.values())
             .map(String::as_str)
             .collect();
+        // A class can be named `e` too (RuneScape Classic's jagex/client/e): the body may refer to it.
+        let names_a_class = |n: &str| self.resolver.classes.values().any(|c| c.ts_name == n);
         let name = (1..)
             .map(|n| {
                 if n == 1 {
@@ -13033,7 +13072,7 @@ impl<'a> MethodEmitCtx<'a> {
                     format!("e{n}")
                 }
             })
-            .find(|n| !taken.contains(n.as_str()))?;
+            .find(|n| !taken.contains(n.as_str()) && !names_a_class(n))?;
         self.stack_reg_alias.insert(ex_reg, name.clone());
         Some(name)
     }
@@ -16990,6 +17029,26 @@ fn compute_cyclic_classes(
         }
     }
     st.cyclic
+}
+
+/// A JDK method whose overloads the runtime declares as one method, of which a client overrides
+/// one. In JavaScript the override also receives calls meant for the other overload, so it takes
+/// both parameter shapes and passes the other one to the runtime: RuneScape Classic's applet
+/// overrides `createImage(int, int)` and still calls `createImage(ImageProducer)`.
+struct JdkOverloadGuard {
+    name: &'static str,
+    /// The class of the other overload's single parameter.
+    other_param_class: &'static str,
+}
+
+fn jdk_overload_guard(name: &str, desc: &str) -> Option<JdkOverloadGuard> {
+    match (name, desc) {
+        ("createImage", "(II)Ljava/awt/Image;") => Some(JdkOverloadGuard {
+            name: "createImage",
+            other_param_class: "java/awt/image/ImageProducer",
+        }),
+        _ => None,
+    }
 }
 
 fn format_imports(
