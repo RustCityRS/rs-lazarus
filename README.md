@@ -120,3 +120,7 @@ Client JARs in `clients/` are sourced from:
 
 - [OpenRS2 Archive](https://archive.openrs2.org/)
 - [runetech/osrs-gamepacks](https://github.com/runetech/osrs-gamepacks)
+
+## Login RSA key
+
+RuneScape 2 clients from revision 186 to 597 (2003 to 2009) encrypt the login block with the same RSA key. Jagex's original key is published here: [Jagex's login RSA key used from revision 186 to revision 597](https://rune-server.org/threads/jagexs-login-rsa-key-used-from-revision-186-to-revision-597.700119/).
