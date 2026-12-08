@@ -35689,3 +35689,17 @@ method	zz	h	(CIIIZLce;II)V			method_9417
 method	zz	j	(CIIIZ)V			method_9413	
 method	zz	r	(CIIIZLce;II)V			method_9418	
 method	zz	w	(CIIIZ)V			method_9415	
+maybe_async	aav	a	(Lsv;Lsq;I)V				CS2 opcode dispatch. Immediate handlers return directly. Only a handler that suspends needs to yield.
+maybe_async	client	ls	(Leh;[Leq;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	dl	x	(Laer;II)V				CS2 hook execution on the current script state.
+maybe_async	fl	kv	(I)V				Top-level interface draw entry.
+sync	oi	d	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+sync	ou	v	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+maybe_async	qt	d	(Laer;I)V				CS2 hook entry.
+maybe_async	sh	kh	(IIIIIIIII)V				Interface group draw entry.
+maybe_async	sl	lb	(Laet;IIIIIIIIIB)V				Sub-interface entry for recursive interface traversal.
+maybe_async	ue	kx	([Leq;IIIIIIIIZI)V				Recursive interface drawing, including widgets with blocking content.
+maybe_async	uw	lo	(B)V				Top-level interface input traversal.
+maybe_async	vp	y	(Lakf;ILsq;B)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+sync	yd	h	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+sync	yd	hk	(Lkt;Ldx;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1

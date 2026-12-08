@@ -37580,3 +37580,37 @@ method	zz	s	(II)Lyd;			method_10205
 method	zz	t	(II)V			method_10199	
 method	zz	u	()V			method_10201	
 method	zz	z	(II)V			method_10197	
+maybe_async	aba	rd	(IZZ)V				Apply a resident GL material immediately, preserving texture and effect loading on a miss.
+maybe_async	aba	re	(IZ)V				Propagate suspension from GL material binding only when it needs to load resources.
+maybe_async	aba	rh	(I)V				Apply the default GL material flags and propagate a pending material load.
+maybe_async	abg	ig	(Lmc;)V				Skip absent billboards immediately. Rendering a textured billboard can require material data.
+maybe_async	abg	ip	(Lmo;)V				Draw prepared GPU mesh batches until a buffer, texture or environment map needs to load.
+maybe_async	abn	qn	()Ljq;				Return immediately when no environment map is active. Resolving an active map can suspend.
+maybe_async	abr	hn	()V				Draw prepared GL model batches immediately while their buffers and materials are ready.
+sync	abt	w	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+maybe_async	ac	b	(Lagy;I)V				CS2 hook entry.
+maybe_async	aes	k	(IIII)Z				Check an empty minimap tile immediately. A scenery object can require its definition or map-scene sprite.
+maybe_async	agk	jx	(B)V				Draw the root and any dragged interface synchronously until a widget or group load suspends.
+maybe_async	bg	o	(IIIZZ)V				Reuse the active GL material effect. Activating a new effect can require texture data.
+maybe_async	bo	o	(Ldz;I)Lzk;				Return a resident GL material texture immediately. A missing texture may require image data.
+maybe_async	bo	s	(Ldz;)Lzk;				Use the material texture at its configured size and suspend only when a texture load requires it.
+maybe_async	client	kr	(Lft;[Lfm;IIIIIIIII)V				Recurse through widget input without suspending for inactive widgets. Active subinterfaces and hooks can suspend.
+maybe_async	ga	i	(Lagy;IB)V				Run a hook immediately when its script is cached and its instructions complete synchronously.
+maybe_async	gv	jg	(IIIIIIIIB)V				Draw a cached interface group immediately when its widgets need no asynchronous work.
+maybe_async	hi	f	(Lpj;Lvb;I)V				CS2 opcode dispatch. Immediate handlers return directly. Only a handler that suspends needs to yield.
+maybe_async	ho	ky	(I)V				Skip input traversal when no root interface is open. Its loaded widgets can run blocking hooks.
+maybe_async	ip	o	(II)Lfm;				Return a cached component immediately and yield when its interface group must be loaded.
+maybe_async	iw	o	(Ldz;I)Lix;				Return a cached GPU texture immediately. A miss checks the archive before creating the texture.
+maybe_async	iw	s	(Ldz;)Lix;				Look up the GPU texture at its configured size. A missing texture can require image data.
+maybe_async	ks	kd	(Lahy;IIIIIIIIII)V				Enter a loaded subinterface immediately. Loading its group or closing an inactive subinterface can suspend.
+maybe_async	on	d	(Lamu;ILvb;I)V				Execute cached CS2 instructions until an opcode blocks or error reporting needs I/O.
+maybe_async	on	h	(Lpi;Lsi;III)Z				Skip an absent minimap marker immediately. A present object can require its definition or its transformed variants.
+sync	qb	z	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+sync	qk	b	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+maybe_async	qs	ln	(II)V				Update animations in a loaded interface immediately when its descendants complete synchronously.
+maybe_async	qu	az	(Lahl;Z[[[BIB)Z				Cull a scene entity immediately when visibility is known. Occlusion or a nearby entity update can suspend.
+maybe_async	ti	kz	([Lfm;IIIIIIIIZI)V				Draw visible widgets recursively. Empty or clipped branches return directly. Drawing uncached content can suspend.
+maybe_async	ty	o	(II)Lamu;				Return a cached CS2 script immediately. A miss reads and decodes its archive entry.
+maybe_async	ve	n	(I[II)Z				Return immediately for loaded interface groups. Read missing groups from the archive.
+maybe_async	wd	lg	([Lfm;II)V				Visit the widget animation tree until a subinterface or model animation needs to load.
+maybe_async	z	b	(Lzx;III)Lamu;				Return a cached event script immediately. A miss looks up its archive group and reads the script.

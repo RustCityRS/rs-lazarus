@@ -34900,3 +34900,22 @@ jni	za	H	(IIII)V			sw3d:Surface.present
 jni	za	ma	(Z)V			sw3d:Surface.dispose	
 jni	za	n	(Lja;Ljava/awt/Canvas;II)V			sw3d:Surface.create	
 jni	za	wa	(Ljava/awt/Canvas;II)V			sw3d:Surface.resize	
+maybe_async	client	kb	(Les;[Leq;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	cx	p	(Laca;IB)V				CS2 hook execution on the current script state.
+maybe_async	ez	ki	(IIIIIIIIB)V				Interface group draw entry.
+sync	h	bp	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	h	bt	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	h	y	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+maybe_async	mf	kc	(I)V				Top-level interface draw entry.
+sync	nc	i	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+sync	nd	k	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+maybe_async	nd	u	(Laif;ILqn;B)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+maybe_async	nf	ks	(I)V				Top-level interface input traversal.
+maybe_async	oi	kd	(Lacm;IIIIIIIIII)V				Sub-interface entry for recursive interface traversal.
+maybe_async	sr	z	(Lqh;Lqn;B)V				CS2 opcode dispatcher. Only the selected opcode can suspend.
+maybe_async	ta	i	(Laca;I)V				CS2 hook entry.
+sync	xe	bp	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	xe	bt	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	xe	gg	(Ljb;Laay;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	xe	y	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+maybe_async	yl	kn	([Leq;IIIIIIIIZI)V				Recursive interface drawing, including widgets with blocking content.

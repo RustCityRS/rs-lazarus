@@ -22161,3 +22161,5 @@ applet						haveie6=false
 applet						image=http://www.runescape.com/img/game/splash2.gif	
 applet						java_arguments=-Xmx256m-Xss2m-Dsun.java2d.noddraw=true-XX:CompileThreshold=1500-Xincgc-XX:+UseConcMarkSweepGC-XX:+UseParNewGC	
 applet						separate_jvm=true	
+sync	yl	bj	()V				Model raster lock (lockForSkin): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	yl	gy	(Lka;Ldi;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1

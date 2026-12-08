@@ -35750,3 +35750,17 @@ method	zz	y	(I)Z			method_9449
 method	zz	y	(Lakp;I)I			method_16847	
 method	zz	yt	(Lsx;I)V			method_16846	
 method	zz	z	()Z			method_9453	
+maybe_async	aaj	u	(Lse;Lsx;B)V				CS2 opcode dispatcher. Only the selected opcode can suspend.
+maybe_async	adm	i	(Lakn;ILsx;B)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+maybe_async	client	kx	(Lew;[Len;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	el	kj	(I)V				Top-level interface draw entry.
+maybe_async	ey	kc	(IIIIIIIIB)V				Interface group draw entry.
+maybe_async	ey	kw	(Laep;IIIIIIIIII)V				Sub-interface entry for recursive interface traversal.
+maybe_async	kv	g	(Laeh;IB)V				CS2 hook execution on the current script state.
+maybe_async	lk	kp	(I)V				Top-level interface input traversal.
+sync	op	y	(S)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+sync	ow	t	(B)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+maybe_async	pg	kk	([Len;IIIIIIIIZI)V				Recursive interface drawing, including widgets with blocking content.
+maybe_async	vc	t	(Laeh;B)V				CS2 hook entry.
+sync	yg	f	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+sync	yg	ga	(Lka;Ldt;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1

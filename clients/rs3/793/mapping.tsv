@@ -37862,3 +37862,38 @@ method	zz	e	([B)[B			method_10144
 method	zz	i	(Lahj;[BI)V			method_10142	
 method	zz	p	(Lahj;[B)V			method_10148	
 method	zz	x	([B)[B			method_10145	
+maybe_async	abf	qc	(IZZ)V				Apply a resident GL material immediately, preserving texture and effect loading on a miss.
+maybe_async	abf	qj	(I)V				Apply the default GL material flags and propagate a pending material load.
+maybe_async	abf	qm	(IZ)V				Propagate suspension from GL material binding only when it needs to load resources.
+sync	abi	s	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+maybe_async	abq	pl	()Ljc;				Return immediately when no environment map is active. Resolving an active map can suspend.
+maybe_async	abu	gs	()V				Draw prepared GL model batches immediately while their buffers and materials are ready.
+maybe_async	abw	gj	(Lmb;)V				Skip absent billboards immediately. Rendering a textured billboard can require material data.
+maybe_async	abw	gu	(Lmi;)V				Draw prepared GPU mesh batches until a buffer, texture or environment map needs to load.
+maybe_async	acw	lt	([Lfz;II)V				Visit the widget animation tree until a subinterface or model animation needs to load.
+maybe_async	adf	a	(I[IB)Z				Return immediately for loaded interface groups. Read missing groups from the archive.
+maybe_async	aej	kn	(IIIIIIIIB)V				Draw a cached interface group immediately when its widgets need no asynchronous work.
+maybe_async	afj	kc	(I)V				Draw the root and any dragged interface synchronously until a widget or group load suspends.
+maybe_async	afr	d	(Lpa;Lva;S)V				CS2 opcode dispatch. Immediate handlers return directly. Only a handler that suspends needs to yield.
+maybe_async	aic	e	(Lzb;III)Lamr;				Return a cached event script immediately. A miss looks up its archive group and reads the script.
+maybe_async	bs	i	(IIIZZ)V				Reuse the active GL material effect. Activating a new effect can require texture data.
+maybe_async	bx	lw	(II)V				Update animations in a loaded interface immediately when its descendants complete synchronously.
+maybe_async	client	lf	(Lfp;[Lfz;IIIIIIIII)V				Recurse through widget input without suspending for inactive widgets. Active subinterfaces and hooks can suspend.
+maybe_async	cm	w	(Lpd;Lsu;III)Z				Skip an absent minimap marker immediately. A present object can require its definition or its transformed variants.
+maybe_async	ct	b	(Ldx;)Laaa;				Use the material texture at its configured size and suspend only when a texture load requires it.
+maybe_async	ct	i	(Ldx;I)Laaa;				Return a resident GL material texture immediately. A missing texture may require image data.
+maybe_async	dk	i	(IS)Lfz;				Return a cached component immediately and yield when its interface group must be loaded.
+maybe_async	gx	i	(II)Lamr;				Return a cached CS2 script immediately. A miss reads and decodes its archive entry.
+maybe_async	iq	b	(Ldx;)Lis;				Look up the GPU texture at its configured size. A missing texture can require image data.
+maybe_async	iq	i	(Ldx;I)Lis;				Return a cached GPU texture immediately. A miss checks the archive before creating the texture.
+maybe_async	kw	lc	(I)V				Skip input traversal when no root interface is open. Its loaded widgets can run blocking hooks.
+maybe_async	no	z	(IIII)Z				Check an empty minimap tile immediately. A scenery object can require its definition or map-scene sprite.
+maybe_async	nr	g	(Lamr;ILva;I)V				Execute cached CS2 instructions until an opcode blocks or error reporting needs I/O.
+sync	ql	e	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+maybe_async	ql	e	(Lagr;B)V				CS2 hook entry.
+sync	qy	x	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+maybe_async	rm	af	(Lahe;Z[[[BIB)Z				Cull a scene entity immediately when visibility is known. Occlusion or a nearby entity update can suspend.
+maybe_async	sn	c	(Lagr;IB)V				Run a hook immediately when its script is cached and its instructions complete synchronously.
+maybe_async	vp	v	(Lda;IIIIIIII)V				Draw an empty minimap tile immediately. Scenery decorations can require definitions, sprites or renderer operations.
+maybe_async	x	lk	(Lahf;IIIIIIIIIB)V				Enter a loaded subinterface immediately. Loading its group or closing an inactive subinterface can suspend.
+maybe_async	zx	kb	([Lfz;IIIIIIIIZB)V				Draw visible widgets recursively. Empty or clipped branches return directly. Drawing uncached content can suspend.

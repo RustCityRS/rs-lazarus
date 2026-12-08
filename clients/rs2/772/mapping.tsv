@@ -36791,3 +36791,37 @@ method	zz	adn	(Lum;I)V			method_17305
 method	zz	d	(Lqu;I)V			method_17306	
 method	zz	g	(Laln;I)V			method_17307	
 method	zz	qz	(Lum;I)V			method_17308	
+maybe_async	aac	gc	()V				Draw prepared GL model batches immediately while their buffers and materials are ready.
+maybe_async	aae	gd	(Llt;)V				Draw prepared GPU mesh batches until a buffer, texture or environment map needs to load.
+maybe_async	aae	gw	(Llh;)V				Skip absent billboards immediately. Rendering a textured billboard can require material data.
+sync	aah	j	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+maybe_async	aak	op	()Lju;				Return immediately when no environment map is active. Resolving an active map can suspend.
+maybe_async	aap	pm	(IZ)V				Propagate suspension from GL material binding only when it needs to load resources.
+maybe_async	aap	pt	(IZZ)V				Apply a resident GL material immediately, preserving texture and effect loading on a miss.
+maybe_async	aap	px	(I)V				Apply the default GL material flags and propagate a pending material load.
+maybe_async	aik	kq	(B)V				Top-level interface draw entry.
+maybe_async	bp	d	(IIIZZ)V				Reuse the active GL material effect. Activating a new effect can require texture data.
+maybe_async	client	kt	(Lfi;[Lfq;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	ct	a	(Lcw;)Lzj;				Use the material texture at its configured size and suspend only when a texture load requires it.
+maybe_async	ct	d	(Lcw;I)Lzj;				Return a resident GL material texture immediately. A missing texture may require image data.
+maybe_async	cv	x	(Ldn;IIIIIIIB)V				Draw an empty minimap tile immediately. Scenery decorations can require definitions, sprites or renderer operations.
+maybe_async	d	r	(IIII)Z				Check an empty minimap tile immediately. A scenery object can require its definition or map-scene sprite.
+maybe_async	dl	b	(I[II)Z				Return immediately for loaded interface groups. Read missing groups from the archive.
+maybe_async	fx	kx	(IIIIIIIIB)V				Draw a cached interface group immediately when its widgets need no asynchronous work.
+maybe_async	gi	r	(Lagj;IB)V				CS2 hook execution on the current script state.
+maybe_async	gv	lc	([Lfq;II)V				Visit the widget animation tree until a subinterface or model animation needs to load.
+maybe_async	gy	g	(Lagj;B)V				CS2 hook entry.
+maybe_async	ii	a	(Lcw;)Lig;				Look up the GPU texture at its configured size. A missing texture can require image data.
+maybe_async	ii	d	(Lcw;I)Lig;				Return a cached GPU texture immediately. A miss checks the archive before creating the texture.
+maybe_async	kf	kj	(Lagn;IIIIIIIIII)V				Sub-interface entry for recursive interface traversal.
+maybe_async	ll	d	(II)Lfq;				Return a cached component immediately and yield when its interface group must be loaded.
+maybe_async	mm	c	(Lalg;ILum;B)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+maybe_async	nt	z	(Loy;Lum;I)V				CS2 opcode dispatcher. Only the selected opcode can suspend.
+maybe_async	ou	ki	([Lfq;IIIIIIIIZB)V				Recursive interface drawing, including widgets with blocking content.
+sync	qe	g	(B)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+sync	qn	p	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+maybe_async	qt	ae	(Lagx;Z[[[BIB)Z				Cull a scene entity immediately when visibility is known. Occlusion or a nearby entity update can suspend.
+maybe_async	rf	kn	(I)V				Top-level interface input traversal.
+maybe_async	x	d	(II)Lalg;				Return a cached CS2 script immediately. A miss reads and decodes its archive entry.
+maybe_async	yr	lo	(II)V				Update animations in a loaded interface immediately when its descendants complete synchronously.
+maybe_async	ys	g	(Lyr;IIB)Lalg;				Return a cached event script immediately. A miss looks up its archive group and reads the script.

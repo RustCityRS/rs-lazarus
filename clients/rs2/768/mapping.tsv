@@ -36115,3 +36115,17 @@ method	zz	n	()Z			method_9613
 method	zz	p	()Z			method_9608	
 method	zz	u	(I)V			method_9609	
 method	zz	w	()V			method_9612	
+maybe_async	acl	jl	(I)V				Top-level interface input traversal.
+maybe_async	client	kv	(Lej;[Lem;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	dz	d	(Lmr;Lsl;I)V				CS2 opcode dispatcher. Only the selected opcode can suspend.
+maybe_async	eh	w	(Laee;IB)V				CS2 hook execution on the current script state.
+sync	oh	h	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+sync	ou	v	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+maybe_async	pk	v	(Laee;I)V				CS2 hook entry.
+maybe_async	pw	jd	(Laei;IIIIIIIIIB)V				Sub-interface entry for recursive interface traversal.
+maybe_async	rl	jc	(IIIIIIIIB)V				Interface group draw entry.
+maybe_async	ti	jg	([Lem;IIIIIIIIZB)V				Recursive interface drawing, including widgets with blocking content.
+maybe_async	ur	e	(Lakg;ILsl;I)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+maybe_async	wk	jv	(B)V				Top-level interface draw entry.
+sync	ys	hb	(Lkx;Ldm;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1
+sync	ys	z	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.

@@ -35846,3 +35846,17 @@ applet						haveie6=true
 applet						image=http://www.runescape.com/img/game/splash2.gif	
 applet						java_arguments=-Xmx256m -Xss2m -Dsun.java2d.noddraw=true -XX:CompileThreshold=1500 -Xincgc -XX:+UseConcMarkSweepGC -XX:+UseParNewGC	
 applet						separate_jvm=true	
+maybe_async	adp	kp	(IIIIIIIII)V				Interface group draw entry.
+maybe_async	aew	km	([Lea;IIIIIIIIZB)V				Recursive interface drawing, including widgets with blocking content.
+maybe_async	client	kl	(Lec;[Lea;IIIIIIIII)V				Recursive interface input traversal.
+maybe_async	ij	u	(Laeu;I)V				CS2 hook entry.
+maybe_async	ky	kg	(Laep;IIIIIIIIII)V				Sub-interface entry for recursive interface traversal.
+maybe_async	no	g	(Lsa;Lsg;I)V				CS2 opcode dispatcher. Only the selected opcode can suspend.
+sync	oa	h	(B)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+sync	oi	u	(I)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+maybe_async	os	kc	(I)V				Top-level interface draw entry.
+maybe_async	uw	j	(Laka;ILsg;I)V				CS2 interpreter loop. Resume on the same script state after a blocking opcode.
+maybe_async	vi	p	(Laeu;II)V				CS2 hook execution on the current script state.
+maybe_async	vv	ky	(B)V				Top-level interface input traversal.
+sync	yw	e	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+sync	yw	gc	(Lkf;Ldi;I)V				Model raster lock (drawModel): waits only with more than one render thread; every live write of the thread count keeps it at 1

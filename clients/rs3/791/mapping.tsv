@@ -38258,3 +38258,35 @@ method	zz	u	(II)V			method_10244
 method	zz	w	(I)V			method_10250	
 method	zz	x	(I)V			method_10248	
 method	zz	z	(II)Lkr;			method_10235	
+maybe_async	abe	qx	()Ljc;				Return immediately when no environment map is active. Resolving an active map can suspend.
+maybe_async	abk	gz	()V				Draw prepared GL model batches immediately while their buffers and materials are ready.
+maybe_async	abo	gs	(Lmy;)V				Draw prepared GPU mesh batches until a buffer, texture or environment map needs to load.
+maybe_async	abo	gv	(Lmg;)V				Skip absent billboards immediately. Rendering a textured billboard can require material data.
+sync	abq	v	()V				The model skin lock only waits with multiple software raster workers. Both live calls setting the worker count keep it at one.
+maybe_async	abv	qm	(I)V				Apply the default GL material flags and propagate a pending material load.
+maybe_async	abv	rb	(IZ)V				Propagate suspension from GL material binding only when it needs to load resources.
+maybe_async	abv	rp	(IZZ)V				Apply a resident GL material immediately, preserving texture and effect loading on a miss.
+maybe_async	adz	u	(Lzd;III)Lamt;				Return a cached event script immediately. A miss looks up its archive group and reads the script.
+maybe_async	aeg	kj	(IIIIIIIIB)V				Draw a cached interface group immediately when its widgets need no asynchronous work.
+maybe_async	aj	u	(Lagq;I)V				CS2 hook entry.
+maybe_async	ajf	q	(I[II)Z				Return immediately for loaded interface groups. Read missing groups from the archive.
+maybe_async	ap	b	(Lpc;Lvx;I)V				CS2 opcode dispatch. Immediate handlers return directly. Only a handler that suspends needs to yield.
+maybe_async	by	a	(IIIZZ)V				Reuse the active GL material effect. Activating a new effect can require texture data.
+maybe_async	c	a	(IB)Lfh;				Return a cached component immediately and yield when its interface group must be loaded.
+maybe_async	ci	a	(Ldu;I)Laap;				Return a resident GL material texture immediately. A missing texture may require image data.
+maybe_async	ci	z	(Ldu;)Laap;				Use the material texture at its configured size and suspend only when a texture load requires it.
+maybe_async	client	lo	(Lfz;[Lfh;IIIIIIIII)V				Recurse through widget input without suspending for inactive widgets. Active subinterfaces and hooks can suspend.
+maybe_async	ht	ld	(Lahq;IIIIIIIIII)V				Enter a loaded subinterface immediately. Loading its group or closing an inactive subinterface can suspend.
+maybe_async	iu	a	(Ldu;I)Lih;				Return a cached GPU texture immediately. A miss checks the archive before creating the texture.
+maybe_async	iu	z	(Ldu;)Lih;				Look up the GPU texture at its configured size. A missing texture can require image data.
+maybe_async	jz	c	(Lamt;ILvx;I)V				Execute cached CS2 instructions until an opcode blocks or error reporting needs I/O.
+maybe_async	ke	kh	(I)V				Draw the root and any dragged interface synchronously until a widget or group load suspends.
+maybe_async	ma	ke	([Lfh;IIIIIIIIZB)V				Draw visible widgets recursively. Empty or clipped branches return directly. Drawing uncached content can suspend.
+maybe_async	mp	lw	(IB)V				Update animations in a loaded interface immediately when its descendants complete synchronously.
+maybe_async	pt	f	(Lagq;II)V				Run a hook immediately when its script is cached and its instructions complete synchronously.
+maybe_async	pw	a	(II)Lamt;				Return a cached CS2 script immediately. A miss reads and decodes its archive entry.
+sync	qc	u	(S)V				BufferedOutputWriter.close: waits for the writer thread to flush; the close can finish in the background
+sync	ql	e	(I)V				BufferedInputReader.close: waits for the reader thread to stop; the close can finish in the background
+maybe_async	rd	ae	(Lahy;Z[[[BIB)Z				Cull a scene entity immediately when visibility is known. Occlusion or a nearby entity update can suspend.
+maybe_async	uk	lb	(I)V				Skip input traversal when no root interface is open. Its loaded widgets can run blocking hooks.
+maybe_async	wr	lu	([Lfh;IB)V				Visit the widget animation tree until a subinterface or model animation needs to load.

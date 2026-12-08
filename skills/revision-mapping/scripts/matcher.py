@@ -116,6 +116,7 @@ class Matcher:
         self.mth = {}      # S method key -> T method key
         self.score = {}
         self.mvotes = {}
+        self._inv_fixed = None  # T class -> S class while self.cls cannot change (see match_methods)
         # scattered statics (relocation targets in the source mapping) say nothing about a class
         self.scattered = any("." in r[6] for r in s_rows if r[0] in ("field", "method"))
         # T methods no call reaches (the obfuscator's leftover copies; lazarus leaves them out):
@@ -150,7 +151,7 @@ class Matcher:
         return DESC_CLASS.sub(sub, t)
 
     def t_type(self, t):
-        inv = self.inv_cls
+        inv = self._inv_fixed if self._inv_fixed is not None else self.inv_cls
         def sub(m):
             n = m.group(1)
             if n in self.T.internal:
@@ -370,6 +371,15 @@ class Matcher:
         return all(p in ("I", "B", "Z", "S") for p in left)
 
     def match_methods(self, threshold=0.5):
+        # self.cls does not change while methods are matched: build its inverse once, not once per
+        # t_type call (millions of descriptor checks; this was ~75% of a match's time)
+        self._inv_fixed = self.inv_cls
+        try:
+            return self._match_methods(threshold)
+        finally:
+            self._inv_fixed = None
+
+    def _match_methods(self, threshold):
         S, T = self.S.jar, self.T.jar
         inv_c = self.inv_cls
         stoks = {k: self.tokens("S", m) for k, m in S["methods"].items() if k not in self.s_dead}
