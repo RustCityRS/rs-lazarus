@@ -1,3 +1,4 @@
+import { flushKept, refreshKept } from '../../../jvm/kept-arrays';
 import { ArrayIndexOutOfBoundsException } from '../../lang/ArrayIndexOutOfBoundsException';
 import type { Hashtable } from '../../util/Hashtable';
 import { Image } from '../Image';
@@ -102,6 +103,7 @@ export class BufferedImage extends Image {
         if (pixels === null || x < 0 || y < 0 || x + width > this.width || y + height > this.height) {
             throw new ArrayIndexOutOfBoundsException();
         }
+        refreshKept(pixels, y * this.width + x, (y + height - 1) * this.width + x + width);
         const argb = this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE;
         const opaqueRgb = isStandardOpaqueRgbModel(this.cmodel);
         for (let row = 0; row < height; row++) {
@@ -138,6 +140,11 @@ export class BufferedImage extends Image {
         if (!rgbArray || !this.rasterData) {
             return;
         }
+        // a kept raster is written back as one span: the columns around the rectangle in it are
+        // brought up to date first, so they go back unchanged
+        const first = (startY | 0) * this.width + (startX | 0);
+        const end = first + ((h | 0) - 1) * this.width + (w | 0);
+        if ((w | 0) > 0 && (h | 0) > 0) refreshKept(this.rasterData, first, end);
         for (let row = 0; row < (h | 0); row++) {
             const dstRow = ((startY | 0) + row) * this.width + (startX | 0);
             const srcRow = (offset | 0) + row * (scansize | 0);
@@ -145,6 +152,7 @@ export class BufferedImage extends Image {
                 this.rasterData[dstRow + col] = rgbArray[srcRow + col];
             }
         }
+        if ((w | 0) > 0 && (h | 0) > 0) flushKept(this.rasterData, first, end);
     }
 
     /** The full raster as ARGB words for AWT cursor images. */
@@ -154,6 +162,7 @@ export class BufferedImage extends Image {
             return null;
         }
         if (this.imageType === TYPE_INT_ARGB || this.imageType === TYPE_INT_ARGB_PRE) {
+            refreshKept(raster);
             return raster;
         }
         return this.getRGB(0, 0, this.width, this.height, null, 0, this.width);
@@ -181,6 +190,7 @@ export class BufferedImage extends Image {
         const target = this.imageData;
         const rgba = target.data;
         const imgW = this.width;
+        if (w > 0 && h > 0) refreshKept(raster, y * imgW + x, (y + h - 1) * imgW + x + w);
 
         if (
             LITTLE_ENDIAN &&

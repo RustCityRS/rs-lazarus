@@ -708,6 +708,13 @@ export class JniMethod {
      */
     call: ScriptNative = this.linker;
 
+    /**
+     * Whether it is linked to a library compiled to WebAssembly rather than one in TypeScript: it
+     * reaches arrays only through JNI's array functions, so it can take the WasmGC build's arrays
+     * as they are (`useModuleArrays`). False until linked.
+     */
+    library = false;
+
     constructor(
         readonly owner: string,
         readonly name: string,
@@ -726,6 +733,7 @@ export class JniMethod {
     /** Back to linking on the next call (a static initializer was deferred to it). */
     unlink(): void {
         this.call = this.linker;
+        this.library = false;
     }
 
     private link(): void {
@@ -733,12 +741,14 @@ export class JniMethod {
         const script = findScript(this.owner, this.name, this.descriptor);
         if (script !== null) {
             this.call = script;
+            this.library = false;
         } else {
             const found = findSymbol(this.owner, this.name, this.descriptor);
             if (found === null) {
                 throw unsatisfiedLink(`${this.owner.replace(/\//g, '.')}.${this.name}${this.descriptor}`);
             }
             this.call = libraryCall(found.lib, found.fn, this.params, this.ret);
+            this.library = true;
         }
         let set = linkedNatives.get(this.owner);
         if (set === undefined) {
@@ -1015,6 +1025,38 @@ type PrimitiveArray =
     | Float32Array
     | Float64Array;
 
+/**
+ * Java arrays held outside JavaScript: the WasmGC build keeps the client's arrays in its module.
+ * A native of a library compiled to WebAssembly gets them as they are (see `JniMethod.library`)
+ * and reaches their elements only through JNI's array functions, which copy just the range it
+ * asks for between the array and the library's memory. Registered by the WasmGC build's glue.
+ */
+export interface ModuleArrays {
+    /** Bytes per element if `value` is one of the module's arrays (0: an array of references), else -1. */
+    elementSize(value: unknown): number;
+    length(array: unknown): number;
+    /** Copies elements [start, start + length) of `array` into `memory` at `address`. */
+    read(array: unknown, start: number, length: number, memory: WebAssembly.Memory, address: number): void;
+    /** Copies `length` elements from `memory` at `address` into `array` from `start`. */
+    write(array: unknown, start: number, length: number, memory: WebAssembly.Memory, address: number): void;
+    /** An element of an array of references, as JavaScript sees it. */
+    get(array: unknown, index: number): unknown;
+    set(array: unknown, index: number, value: unknown): void;
+}
+
+let moduleArrays: ModuleArrays | null = null;
+
+/** Lets natives take the module's arrays as they are (the WasmGC build). */
+export function useModuleArrays(arrays: ModuleArrays): void {
+    moduleArrays = arrays;
+}
+
+/** The module's arrays' element size for `value`, or -1 for any other value. */
+function moduleElementSize(value: unknown): number {
+    if (moduleArrays === null || value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || Array.isArray(value)) return -1;
+    return moduleArrays.elementSize(value);
+}
+
 function primitiveArray(handle: number): PrimitiveArray | null {
     const value = jniObject(handle);
     if (value === null) {
@@ -1026,6 +1068,19 @@ function primitiveArray(handle: number): PrimitiveArray | null {
 
 /** Copies elements [start, start + length) between a Java array and library memory. */
 function copyRegion(lib: JniLibrary, handle: number, start: number, length: number, ptr: number, toNative: boolean): void {
+    const value = jniObject(handle);
+    if (moduleElementSize(value) > 0) {
+        const arrays = moduleArrays!;
+        const n = arrays.length(value);
+        if (start < 0 || length < 0 || start + length > n) {
+            setPending(new ArrayIndexOutOfBoundsException(`${start}+${length} of ${n}`));
+            return;
+        }
+        if (length === 0) return;
+        if (toNative) arrays.read(value, start, length, lib.memory, ptr);
+        else arrays.write(value, start, length, lib.memory, ptr);
+        return;
+    }
     const array = primitiveArray(handle);
     if (array === null) return;
     if (start < 0 || length < 0 || start + length > array.length) {
@@ -1269,9 +1324,14 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 setPending(new NullPointerException(null));
                 return 0;
             }
+            if (moduleElementSize(value) >= 0) return moduleArrays!.length(value) | 0;
             return (value.length ?? 0) | 0;
         },
-        array_element_size: (handle: number) => primitiveArray(handle)?.BYTES_PER_ELEMENT ?? 4,
+        array_element_size: (handle: number) => {
+            const size = moduleElementSize(jniObject(handle));
+            if (size > 0) return size;
+            return primitiveArray(handle)?.BYTES_PER_ELEMENT ?? 4;
+        },
         new_object_array: (length: number, init: number) => {
             if (length < 0) {
                 setPending(new JavaError(`NegativeArraySizeException: ${length}`));
@@ -1285,11 +1345,13 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 setPending(new NullPointerException(null));
                 return;
             }
-            if (index < 0 || index >= array.length) {
+            const module = moduleElementSize(array) === 0;
+            if (index < 0 || index >= (module ? moduleArrays!.length(array) : array.length)) {
                 setPending(new ArrayIndexOutOfBoundsException(index));
                 return;
             }
-            array[index] = jniObject(valueHandle);
+            if (module) moduleArrays!.set(array, index, jniObject(valueHandle));
+            else array[index] = jniObject(valueHandle);
         },
         get_object_array_element: (handle: number, index: number) => {
             const value = jniObject(handle) as unknown[] | null;
@@ -1297,11 +1359,12 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
                 setPending(new NullPointerException(null));
                 return 0;
             }
-            if (index < 0 || index >= value.length) {
+            const module = moduleElementSize(value) === 0;
+            if (index < 0 || index >= (module ? moduleArrays!.length(value) : value.length)) {
                 setPending(new ArrayIndexOutOfBoundsException(index));
                 return 0;
             }
-            return local(value[index]);
+            return local(module ? moduleArrays!.get(value, index) : value[index]);
         },
         new_array: (type: number, length: number) => {
             if (length < 0) {
@@ -1315,6 +1378,12 @@ function hostImports(lib: JniLibrary): Record<string, (...args: never[]) => unkn
         set_array_region: (handle: number, start: number, length: number, ptr: number) =>
             copyRegion(lib, handle, start, length, ptr, false),
         copy_array: (handle: number, ptr: number, capacity: number) => {
+            const value = jniObject(handle);
+            if (moduleElementSize(value) > 0) {
+                const n = moduleArrays!.length(value);
+                if (n <= capacity && n > 0) moduleArrays!.read(value, 0, n, lib.memory, ptr);
+                return n;
+            }
             const array = primitiveArray(handle);
             if (array === null) return 0;
             if (array.length <= capacity && array.length > 0) {

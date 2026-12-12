@@ -13,8 +13,18 @@ const monitorWaiters = new WeakMap<object, Array<() => void>>();
 const monitorLocks = new WeakMap<object, MonitorLock>();
 const identityHashes = new WeakMap<object, number>();
 let nextIdentityHash = 1;
-let currentFiber = 0;
+/**
+ * The current fiber's id (0: none yet). A WasmGC build replaces the cell with the module's
+ * `env.fiber` global (`useFiberCell`), so the module reads and sets it without calling out.
+ */
+let fiberCell: { value: number } = { value: 0 };
 let nextFiberId = 1;
+
+/** Keeps the current fiber in `cell` from now on (a WebAssembly.Global the client module imports). */
+export function useFiberCell(cell: { value: number }): void {
+    cell.value = fiberCell.value;
+    fiberCell = cell;
+}
 /** calls started without waiting (`ObjectOps.detach`) since the current task began */
 let detachedThisTask = 0;
 
@@ -43,11 +53,11 @@ function acquireMonitor(target: unknown, fiber: number): void | Promise<void> {
             return new Promise<void>(resolve => {
                 lock.waiters.push({ fiber, resolve });
             }).then(() => {
-                currentFiber = fiber;
+                fiberCell.value = fiber;
             });
         }
     }
-    currentFiber = fiber;
+    fiberCell.value = fiber;
 }
 
 function identityHashCode(obj: object): number {
@@ -206,14 +216,14 @@ export const ObjectOps = {
     },
 
     fiber(): number {
-        if (currentFiber === 0) {
-            currentFiber = nextFiberId++;
+        if (fiberCell.value === 0) {
+            fiberCell.value = nextFiberId++;
         }
-        return currentFiber;
+        return fiberCell.value;
     },
 
     setFiber(fiberId: number): void {
-        currentFiber = fiberId;
+        fiberCell.value = fiberId;
     },
 
     /**
@@ -240,7 +250,7 @@ export const ObjectOps = {
     },
 
     useFiber<T>(fiberId: number, value: T): T {
-        currentFiber = fiberId;
+        fiberCell.value = fiberId;
         return value;
     },
 
@@ -279,7 +289,7 @@ export const ObjectOps = {
         const f = fiberId !== undefined && fiberId !== 0 ? fiberId : ObjectOps.fiber();
         resetTimeSlice(f);
         if (typeof target !== 'object' || target === null) {
-            currentFiber = f;
+            fiberCell.value = f;
             return;
         }
         const lock = monitorLocks.get(target);
@@ -318,7 +328,7 @@ export const ObjectOps = {
                     reacquired.depth = savedDepth;
                 }
             }
-            currentFiber = f;
+            fiberCell.value = f;
         }
     },
 

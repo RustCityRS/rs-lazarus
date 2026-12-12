@@ -1,7 +1,8 @@
 //! Vendors the exact subset of `std/src/` modules needed by a decompiled client into
 //! `out/<client>/src/std/` and compiles the C WASM kernels from `std/csrc/` via `zig cc`
 //! directly into `out/<client>/wasm/`, producing a 100% self-contained standalone TypeScript
-//! project with zero external dependencies and zero prebuilt `.wasm` binaries in the repo.
+//! project with zero external dependencies. The repo's one prebuilt `.wasm` is the WasmGC build's
+//! compiler (`std/tools/wasm/lazarus-wasm.wasm`, from `crates/lazarus-wasm`).
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write as _;
@@ -42,12 +43,17 @@ pub fn locate_runtime_dir(explicit: Option<&str>) -> Option<PathBuf> {
 ///
 /// Zero files are seeded blindly: `wgsl/*`, `gpu/*`, `natives/*`, and `web/audio.ts`
 /// are included strictly when reachable from the emitted client classes or `src/boot.ts`.
+///
+/// With `wasm_build` (a client decompiled with Java types, for the WasmGC build), a client that
+/// reaches `java.nio` or `sun.misc.Unsafe` also gets `natives/memory.ts`: the WasmGC build keeps
+/// those classes' memory itself, direct buffers in native memory, and allocates it there.
 #[allow(clippy::too_many_arguments)]
 pub fn vendor_runtime_std(
     out_dir: &Path,
     src_dir: &Path,
     imports_list: &[&ImportCollector],
     jni_libraries: &[&JniLibrary],
+    wasm_build: bool,
     explicit_runtime_path: Option<&str>,
     explicit_zig_path: Option<&str>,
     explicit_soundfont_path: Option<&str>,
@@ -72,6 +78,7 @@ pub fn vendor_runtime_std(
     for entry in [
         "boot.ts",
         "page.ts",
+        "wasm-entry.ts",
         "$classpath.ts",
         "$reflection.ts",
         "$jni.ts",
@@ -79,7 +86,7 @@ pub fn vendor_runtime_std(
         let Ok(entry_src) = std::fs::read_to_string(src_dir.join(entry)) else {
             continue;
         };
-        let into = if entry == "page.ts" {
+        let into = if matches!(entry, "page.ts" | "wasm-entry.ts") {
             &mut page_seeds
         } else {
             &mut seeds
@@ -132,6 +139,18 @@ pub fn vendor_runtime_std(
     let client_visited = runtime_closure(&rt_src, &seeds);
     seeds.extend(page_seeds);
     let mut visited = runtime_closure(&rt_src, &seeds);
+    // The WasmGC build carries java.nio and Unsafe's memory access itself (tools/wasm/runtime):
+    // direct buffers and Unsafe's blocks live in native memory, from natives/memory's allocator,
+    // which takes back what is freed. Nothing the client imports reaches it.
+    if wasm_build
+        && ["java/nio/Buffer.ts", "sun/misc/Unsafe.ts"]
+            .iter()
+            .any(|f| visited.contains(*f))
+        && rt_src.join("natives/memory.ts").is_file()
+    {
+        let memory = BTreeSet::from(["natives/memory.ts".to_string()]);
+        visited.extend(runtime_closure(&rt_src, &memory));
+    }
 
     // Include `wgsl/wgsl.d.ts` only if at least one `.wgsl` shader was actually pulled in.
     if visited.iter().any(|p| p.ends_with(".wgsl")) && rt_src.join("wgsl/wgsl.d.ts").is_file() {
@@ -225,12 +244,47 @@ fn runtime_closure(rt_src: &Path, seeds: &BTreeSet<String>) -> BTreeSet<String> 
     visited
 }
 
+/// The WasmGC build's tools (`std/tools/wasm/`) a client decompiled with Java types gets, its
+/// compiler (`lazarus-wasm.wasm`) included, so it can build the WasmGC client from its own
+/// TypeScript (`bun tools/wasm/build.ts .`). Not `build-compiler.ts`, which builds that compiler
+/// from rs-lazarus's crates.
+const WASM_TOOLS: &[&str] = &[
+    "build.ts",
+    "frontend.ts",
+    "backend.ts",
+    "optimize.ts",
+    "glue.ts",
+    "lazarus-wasm.wasm",
+];
+/// `std/tools/wasm/`'s folder of runtime classes compiled into the module (frontend.ts `runtimeDir`).
+const WASM_RUNTIME: &str = "runtime";
+
+/// Copies the files under `from` (if it is a folder) to the same places under `to`.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies `std/tools/` (the bundler) into `out_dir/tools/`, so the client can build its `dist/` from
 /// its `src/` by itself, and returns `std/package.json`'s `devDependencies`, which that and
-/// type-checking it take, for the client's own `package.json`.
+/// type-checking it take, for the client's own `package.json`. With `wasm_tools` (a client
+/// decompiled with Java types), the WasmGC build's tools go to `out_dir/tools/wasm/`.
 pub fn vendor_tools(
     out_dir: &Path,
     explicit_runtime_path: Option<&str>,
+    wasm_tools: bool,
 ) -> Result<Vec<(String, String)>> {
     let Some(runtime_dir) = locate_runtime_dir(explicit_runtime_path) else {
         return Ok(Vec::new());
@@ -245,6 +299,22 @@ pub fn vendor_tools(
         if entry.file_type()?.is_file() {
             std::fs::copy(entry.path(), tools.join(entry.file_name()))?;
         }
+    }
+    let wasm_dir = runtime_dir.join("tools/wasm");
+    if wasm_tools && wasm_dir.is_dir() {
+        std::fs::create_dir_all(tools.join("wasm"))?;
+        for name in WASM_TOOLS {
+            let from = wasm_dir.join(name);
+            if from.is_file() {
+                std::fs::copy(&from, tools.join("wasm").join(name))?;
+            }
+        }
+        // the runtime classes the module carries itself (java.nio, SoftReference, monitors),
+        // which the front end compiles in place of std's
+        copy_tree(
+            &wasm_dir.join(WASM_RUNTIME),
+            &tools.join("wasm").join(WASM_RUNTIME),
+        )?;
     }
     let package = std::fs::read_to_string(runtime_dir.join("package.json"))?;
     let package: serde_json::Value = serde_json::from_str(&package).map_err(|e| {
@@ -289,6 +359,44 @@ pub fn bundle_client(out_dir: &Path, explicit_runtime_path: Option<&str>) -> Res
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(crate::EmitError::Io(std::io::Error::other(format!(
             "failed to bundle client.js (exit {:?}):\n{stdout}{stderr}",
+            output.status.code()
+        ))));
+    }
+    Ok(())
+}
+
+/// Runs `std/tools/wasm/build.ts` to build the WasmGC client in `dist/` from the emitted sources.
+pub fn build_wasm_client(out_dir: &Path, explicit_runtime_path: Option<&str>) -> Result<()> {
+    let runtime_dir = locate_runtime_dir(explicit_runtime_path).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "could not locate std/ (pass --std-path)",
+        )
+    })?;
+    let build = runtime_dir.join("tools/wasm/build.ts");
+    if !build.is_file() {
+        return Err(crate::EmitError::Io(std::io::Error::other(format!(
+            "{} not found: the WasmGC build needs std's tools/wasm",
+            build.display()
+        ))));
+    }
+    let bun = std::env::var_os("BUN").unwrap_or_else(|| "bun".into());
+    let output = Command::new(&bun)
+        .arg(build)
+        .arg(out_dir)
+        .output()
+        .map_err(|e| {
+            let bun = bun.to_string_lossy();
+            std::io::Error::new(
+                e.kind(),
+                format!("failed to invoke `{bun}` to build the WasmGC client: {e}"),
+            )
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(crate::EmitError::Io(std::io::Error::other(format!(
+            "failed to build the WasmGC client (exit {:?}):\n{stdout}{stderr}",
             output.status.code()
         ))));
     }

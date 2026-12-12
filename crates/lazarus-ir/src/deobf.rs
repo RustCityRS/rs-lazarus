@@ -13139,7 +13139,7 @@ fn simplify_int_expr(e: &mut IrExpr) -> bool {
                 }
                 UnOp::L2I => {
                     // Only lower `L2I(LAdd/LSub(I2L(x), ...))` (where an `int` was widened to `long`
-                    // solely for an obfuscated `int` update) — never lower `L2I(LSub(longA, longField * D64))`,
+                    // solely for an obfuscated `int` update) -- never lower `L2I(LSub(longA, longField * D64))`,
                     // which would truncate a 64-bit field decoder before `field_multipliers` sees it.
                     fn lower_l2i_inner(e: &IrExpr) -> Option<IrExpr> {
                         match e {
@@ -15604,7 +15604,7 @@ fn rewrite_jagstring_calls_term(
 ///   in the whole program, inside its own `<clinit>` entry block before any call/branch/side effect.
 /// - Every reference to the field (direct `GetStatic` or any reaching-def local/temp/stackreg alias)
 ///   across the entire program must be strictly read-only (`ArrayLoad`, `ArrayLength`, null check,
-///   or alias copy) — never mutated via `ArrayStore`, passed to a call, stored in a field, or returned.
+///   or alias copy) -- never mutated via `ArrayStore`, passed to a call, stored in a field, or returned.
 /// - Only in-bounds `IntConst` indices are folded, preserving `ArrayIndexOutOfBoundsException`
 ///   and dynamic-index reads intact.
 pub fn fold_constant_int_arrays(

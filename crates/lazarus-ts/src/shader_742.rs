@@ -43,11 +43,19 @@ pub(crate) fn decoder_epilogue(
     let defines = field("et", "r", "[Leq;")?;
     let key = field("eq", "n", string)?;
     let value = field("eq", "k", string)?;
+    // A plain loop, not `some(d => ...)`: the WasmGC build compiles this TypeScript and has no closures.
     Some(format!(
         "        // Lazarus patch for the mislabeled ShaderMode 5 entry in the 742 GLSL Model table.
+        const patchDefines = this.{defines};
         if (this.{name} === 'UnderwaterGround' && this.{vertex} === 'Model.vertex.glsl' &&
-            this.{fragment} === 'Model.fragment.glsl' && this.{defines}?.some(d => d?.{key} === 'ShaderMode' && d.{value} === '5')) {{
-            this.{name} = 'UnderwaterGroundSpecular';
+            this.{fragment} === 'Model.fragment.glsl' && patchDefines !== null) {{
+            for (let patchIndex = 0; patchIndex < patchDefines.length; patchIndex++) {{
+                const define = patchDefines[patchIndex];
+                if (define !== null && define.{key} === 'ShaderMode' && define.{value} === '5') {{
+                    this.{name} = 'UnderwaterGroundSpecular';
+                    break;
+                }}
+            }}
         }}
 "
     ))

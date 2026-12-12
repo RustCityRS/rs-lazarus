@@ -5,15 +5,30 @@ import { minify } from 'terser';
 import { clientPropertyMangling } from './bundleProperties';
 import { nth_identifier } from './identifier.js';
 
-const clientDirArg = process.argv[2];
+// `--entry <file>`: another entry module than src/boot.ts (the WasmGC build's src/wasm-boot.ts),
+// bundled the same way, its client members not mangled (the glue names them).
+// `--out <name>`: dist/<name> in place of dist/client.js, without the page that loads client.js.
+const args = process.argv.slice(2);
+const option = (name: string): string | undefined => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    const value = args[i + 1];
+    args.splice(i, 2);
+    return value;
+};
+const entryArg = option('--entry');
+const outName = option('--out') ?? 'client.js';
+const clientDirArg = args[0];
 if (!clientDirArg) {
-    console.error('Usage: bun std/tools/bundle.ts <clientDir> [dev]');
+    console.error('Usage: bun std/tools/bundle.ts <clientDir> [dev] [--entry <file> --out <name>]');
     process.exit(1);
 }
 
 const clientDir = resolve(clientDirArg);
-const production = process.argv[3] !== 'dev';
-const entrypoint = resolve(clientDir, 'src', 'boot.ts');
+const production = args[1] !== 'dev';
+const bootPath = resolve(clientDir, 'src', 'boot.ts');
+const entrypoint = entryArg ? resolve(clientDir, entryArg) : bootPath;
+const mainEntry = entrypoint === bootPath;
 if (!fs.existsSync(entrypoint)) {
     console.error(`Missing client entrypoint: ${entrypoint}`);
     process.exit(1);
@@ -21,12 +36,13 @@ if (!fs.existsSync(entrypoint)) {
 
 // The client's WASM files (wasm/: its natives, the JS5 decompressors), baked into client.js
 // deflated and in base64 (runtime jvm/wasmAsset.ts inflates them), so a server needs only the page
-// and client.js. Deflated they take two fifths of the space plain base64 does.
+// and client.js. Deflated they take two fifths of the space plain base64 does. A TypeScript build
+// leaves out the client itself (client.wasm), left there by a WasmGC build.
 const wasmDir = resolve(clientDir, 'wasm');
 const bakedWasm: Record<string, string> = {};
 if (fs.existsSync(wasmDir)) {
     for (const name of fs.readdirSync(wasmDir).sort()) {
-        if (!name.endsWith('.wasm')) continue;
+        if (!name.endsWith('.wasm') || (mainEntry && name === 'client.wasm')) continue;
         bakedWasm[name] = deflateRawSync(fs.readFileSync(resolve(wasmDir, name)), { level: 9 }).toString('base64');
     }
 }
@@ -92,7 +108,7 @@ async function buildWorker(entries: WorkerEntry[]): Promise<string | undefined> 
 }
 
 // The generated boot entry preloads the graphics libraries used by this applet.
-const boot = fs.readFileSync(entrypoint, 'utf8');
+const boot = fs.readFileSync(bootPath, 'utf8');
 const hasGl = boot.includes('initJoglWebGpu') || boot.includes('JagglLibrary');
 const hasDx = boot.includes('JagdxLibrary');
 const dx: WorkerEntry = { module: 'std/gpu/dx/render-worker', start: 'runRenderWorker', backend: WorkerBackend.DirectX };
@@ -149,7 +165,7 @@ if (production) {
         compress: { ecma: 2020, pure_getters: hasClassInitializers ? false : 'strict' },
         mangle: {
             nth_identifier,
-            properties: clientPropertyMangling(clientDir, 'src/boot.ts', resolvedSources),
+            properties: mainEntry ? clientPropertyMangling(clientDir, 'src/boot.ts', resolvedSources) : false,
         },
     });
     if (!compressed.code) {
@@ -167,12 +183,16 @@ for (const stale of ['boot.js', 'boot.js.map', 'client.js.map']) {
 // The notice the decompiler put at the top of the client's files (that they are generated, and
 // where to change them), from boot.ts's leading comment.
 const notice: string[] = [];
-for (const line of fs.readFileSync(entrypoint, 'utf8').split(/\r?\n/)) {
+for (const line of fs.readFileSync(bootPath, 'utf8').split(/\r?\n/)) {
     if (!line.startsWith('//')) break;
     notice.push(line.replace(/^\/\/ ?/, '').replaceAll('*/', '* /'));
 }
 const banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
-fs.writeFileSync(resolve(distDir, 'client.js'), banner + source);
+fs.writeFileSync(resolve(distDir, outName), banner + source);
+if (outName !== 'client.js') {
+    console.log(`[lazarus-bundle] Built ${resolve(distDir, outName)} (${(source.length / 1024).toFixed(1)} KB, ${production ? 'minified' : 'dev'})`);
+    process.exit(0);
+}
 // The server serves the generated applet configuration (and any local splash image it names)
 // next to the page.
 const configPath = resolve(clientDir, 'jav_config.ws');

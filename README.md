@@ -1,6 +1,6 @@
 # rs-lazarus
 
-Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript projects that run in the browser.
+Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript projects that run in the browser, compiled to WebAssembly (WasmGC).
 
 ## What it does
 
@@ -36,6 +36,7 @@ Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript project
   - class members in a fixed order: statics first, then fields, the constructor and methods, each sorted by access, with `readonly` fields before mutable ones
 - Swaps JDK and native classes (`java.*`, `jaggl`, `jagdx`, `jaclib`, `jagtheora`, ...) for the TypeScript runtime and copies in only the runtime modules the client uses.
 - Compiles the C WASM kernels the client needs with `zig cc` (software and hardware 3D, bzip2, inflate, Whirlpool, Theora, MIDI synth), optionally with an Opus-encoded SoundFont baked in.
+- Compiles the TypeScript to a WasmGC module, optimized with Binaryen's `wasm-opt`, so a hand edit of the TypeScript reaches it. `--typescript` runs the TypeScript as it is instead.
 - Writes the boot code, reflection and JNI tables, `tsconfig.json`, `package.json` and `client.html`, bundles and minifies the client into `dist/client.js`, and deletes stale files left by earlier runs.
 
 ## Usage
@@ -43,11 +44,24 @@ Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript project
 ### Requirements
 
 - Rust 1.95 or newer (the workspace uses edition 2024)
-- [Bun](https://bun.sh), on `PATH` or named by the `BUN` environment variable, to bundle the client
+- [Bun](https://bun.sh), on `PATH` or named by the `BUN` environment variable, to compile and bundle the client
 - [zig](https://ziglang.org), to compile the WASM kernels. It is found through `--zig`, the `ZIG` environment variable, `PATH`, or the Python `ziglang` package.
 - the runtime's packages, installed with `bun install` in `std/`
 - `ffmpeg`, only when using `--soundfont`
 
+### Browser compatibility
+
+| Browser | JS / Wasm engine | WasmGC client (default)                                                                      | TypeScript client (optional) |
+|---------|------------------|----------------------------------------------------------------------------------------------|------------------------------|
+| Chrome  | V8               | [137](https://developer.chrome.com/release-notes/137)                                        | 103                          |
+| Firefox | SpiderMonkey     | [153](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/153)                 | 113                          |
+| Safari  | JavaScriptCore   | [27](https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes) | 16.4                         |
+
+The default WasmGC build uses garbage collection, exception handling (`exnref`) and JavaScript Promise Integration (JSPI). For Chromium-based browsers such as desktop Edge or Brave, use the Chromium version they embed. On iOS, browsers built on WebKit follow the Safari row.
+
+With `--typescript`, the game logic runs as JavaScript and native routines still run as WebAssembly. The TypeScript column gives the first versions that can unpack bundled native modules with `DecompressionStream('deflate-raw')`. The oldest versions that run a complete TypeScript client have yet to be verified. [MDN browser compatibility data](https://developer.mozilla.org/en-US/docs/Web/API/DecompressionStream/DecompressionStream#browser_compatibility)
+
+For either build, OpenGL and DirectX modes require a WebGPU adapter and a secure context.
 ### Build
 
 ```sh
@@ -78,12 +92,14 @@ For a client included in this repository, run the command in its revision README
 | `--zig <path>`           | the `zig` compiler for the WASM kernels                                                      |
 | `--std-path <path>`      | path from the output directory to `std/` (default `../../std`)                               |
 | `--no-unscatter`         | leave scattered statics where the obfuscator put them                                        |
+| `--typescript`           | bundle the TypeScript as it is instead of compiling it to WasmGC                             |
+| `--java-types`           | with `--typescript`: keep Java's primitive types, so it can be compiled to WasmGC later      |
 | `--soundfont <file.sf2>` | SoundFont to Opus-encode and bake into the MIDI synth                                        |
 | `--ffmpeg <path>`        | the `ffmpeg` used to encode `--soundfont`                                                    |
 | `--built <YYYY-MM-DD>`   | when the client was built, for its notices (default: the jar's newest entry)                 |
 | `--cache-url <url>`      | URL to the client's associated cache, linked in the generated README (default: `cache.txt` beside the input JAR, if present) |
 
-The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws`, `tools/` (the bundler, so `bun install && bun run build` rebuilds `dist/` there), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client reads the `jav_config.ws` served next to the page. The page's query string can override its values. Each output's README lists the parameters. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
+The output directory holds `src/` (the client and the runtime modules it uses), `wasm/`, `dist/client.js`, `dist/jav_config.ws`, `tools/` (the WasmGC compiler and the bundler, so `bun install && bun run build` rebuilds `dist/` there, and `bun run build:ts` builds it from the TypeScript as it is), `client.html`, `README.md`, `tsconfig.json` and `package.json`. The client reads the `jav_config.ws` served next to the page. The page's query string can override its values. Each output's README lists the parameters. To type-check it with the runtime's TypeScript, after installing its own packages (`@webgpu/types` for a client with the GPU driver):
 
 ```sh
 (cd out/rs2/647 && bun install)

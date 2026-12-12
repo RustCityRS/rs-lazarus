@@ -49,6 +49,11 @@ export default class ByteBuffer extends Buffer {
         return new ByteBuffer(-1, 0, capacity, capacity, null, 0);
     }
 
+    // Not java.nio: a direct buffer of `capacity` bytes over storage kept elsewhere (BufferStorage.external).
+    static overStorage(storage: BufferStorage, capacity: number): ByteBuffer {
+        return new ByteBuffer(-1, 0, capacity, capacity, null, 0, storage);
+    }
+
     // java.nio.ByteBuffer.slice()Ljava/nio/ByteBuffer;
     slice(): ByteBuffer {
         const size = this.remaining();

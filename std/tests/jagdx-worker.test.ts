@@ -8,7 +8,7 @@ import { attachPeer, createPeer, nativeOf, release } from '../src/natives/peers'
 import { jagdxBindings, jagdxNative } from '../src/natives/jagdx/bindings';
 import { deviceContextSignature, PAYLOAD_CHUNK, peerDeviceSignature, renderOps } from '../src/gpu/dx/render-abi';
 import { RenderClient } from '../src/gpu/dx/render-client';
-import { D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, LockBufferStruct } from '../src/natives/jagdx/resources';
+import { D3D_OK, D3DERR_DEVICELOST, D3DERR_DEVICENOTRESET, D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, E_FAIL, LockBufferStruct } from '../src/natives/jagdx/resources';
 import { Control, RenderRing, RenderWriter } from '../src/gpu/dx/render-ring';
 import { RenderReplay } from '../src/gpu/dx/render-worker';
 import { onNextBrowserTurn } from '../src/web/browser-turn';
@@ -330,7 +330,7 @@ test('jagdx peer devices submit to the worker, retain output peers on failure an
     } as unknown as gpu.BrowserGlCanvas);
     const bindings = new RenderClient(worker, writer, reply).bindings();
     const call = (owner: string, sig: string, peer: Peer, ...args: unknown[]) => bindings['jagdx/' + owner].natives[sig](peer, ...args);
-    const device = new Peer(), local = new Peer(), vb = new Peer(), geometry = new Peer(), back = new Peer(), surface = new Peer(), pixels = new Peer();
+    const device = new Peer(), local = new Peer(), vb = new Peer(), geometry = new Peer(), back = new Peer(), surface = new Peer(), pixels = new Peer(), chain = new Peer();
     const commands: string[] = [];
     const consume = (code: number, at: number) => {
         const op = renderOps[code - 4];
@@ -386,8 +386,16 @@ test('jagdx peer devices submit to the worker, retain output peers on failure an
         expect(memory.view(frame.address, frame.size)).toEqual(result);
         expect([frame.rowPitch, frame.slicePitch]).toEqual([20, 0]);
         expect(commands).toContain('Release');
+
+        // 647 only counts failures once its chain has been released by the Reset path.
+        expect(dc('_GetSwapChain(ILjagdx/IDirect3DSwapChain;)I', 0, chain)).toBe(D3D_OK);
+        Atomics.store(ring.control, Control.Lost, 1);
+        expect(call('IDirect3DSwapChain', 'Present(I)I', chain, 0)).toBe(E_FAIL);
+        expect(dc('TestCooperativeLevel()I')).toBe(D3DERR_DEVICENOTRESET);
+        chain.reference.setPeer(0n);
+        expect(dc('Reset(Ljagdx/D3DPRESENT_PARAMETERS;)I', null)).toBe(D3DERR_DEVICELOST);
     } finally {
-        for (const peer of [local, pixels, surface, back, geometry, vb, device]) peer.reference.setPeer(0n);
+        for (const peer of [local, pixels, surface, back, geometry, vb, chain, device]) peer.reference.setPeer(0n);
         writer.flush();
         ring.drain(consume);
         overlay.mockRestore();
@@ -559,4 +567,69 @@ test('the jagdx FIFO snapshots uploads, handles wrap and oversized records, and 
     while (Atomics.load(ring.control, Control.Read) !== Atomics.load(ring.control, Control.Write)) drain();
     expect(snapshots).toEqual([[255, 0, 128, 7], Array.from({ length: 699 }, (_, i) => i % 251)]);
     expect(consumed).toEqual([upload.code, upload.code, ...Array(37).fill(state.code), ...Array(3).fill(present.code), state.code]);
+});
+
+test('permanent worker GPU loss frees peers, completes queued replies and lets 742 count failures', async () => {
+    const ring = new RenderRing();
+    const writer = new RenderWriter(ring);
+    const overlay = spyOn(gpu, 'renderWorkerOverlay').mockReturnValue({
+        isDisplayable: () => true, getWidth: () => 64, getHeight: () => 32,
+        getSize: () => ({ width: 64, height: 32 }),
+        transfer(report: (...n: number[]) => void) { report(64, 32, 64, 32); return {}; },
+        identifyWorker() {},
+        dispose() {},
+    } as unknown as gpu.BrowserGlCanvas);
+    const worker = { postMessage(m: { ack: Int32Array }) { Atomics.store(m.ack, 0, 1); } } as Worker;
+    const client = new RenderClient(worker, writer, new SharedArrayBuffer(64));
+    const bindings = client.bindings();
+    const call = (owner: string, method: string, ...args: unknown[]) => bindings['jagdx/' + owner].natives[method](null, ...args);
+    const state = renderOps.find(op => op.name === 'SetRenderState')!;
+    const native = spyOn(jagdxBindings['jagdx/IDirect3DDevice'].natives, state.name + state.descriptor).mockReturnValue(0);
+    try {
+        let drop!: () => void;
+        const lost = new Promise(resolve => { drop = () => resolve({ reason: 'unknown', message: 'GPU process exited' }); });
+        gpu.GpuDevice.install({ lost } as GPUDevice);
+        const replay = new RenderReplay(ring, new SharedArrayBuffer(64));
+        const device = call('IDirect3D', deviceContextSignature, 0n, 0, 0, {}, 0, null);
+        const dc = (method: string, ...args: unknown[]) => call('IDirect3DDevice', method, device, ...args);
+        const query = dc('CreateEventQuery(J)J');
+        expect(call('IUnknown', 'AddRef(J)I', query)).toBe(2);
+        writer.flush();
+        ring.drain(replay.consume);
+        const local = replay['handles'].get(Number(query))!;
+        expect(nativeOf(local)?.refs).toBe(2);
+        const scratch = replay['transferAddress'](64);
+        const chain = dc('GetSwapChain(JI)J', 0);
+        expect(dc('TestCooperativeLevel(J)I')).toBe(D3D_OK);
+        expect(call('IDirect3DSwapChain', 'Present(JI)I', chain, 0)).toBe(D3D_OK);
+        dc('SetRenderState(JII)I', 7, 1);
+        writer.send(renderOps.find(op => op.download)!, 0, [null, 0n, 0, 4, 0, 0n], undefined, 4);
+        writer.flush();
+        drop();
+        await Promise.resolve();
+        expect(Atomics.load(ring.control, Control.Lost)).toBe(1);
+        expect(nativeOf(local)).toBeNull();
+        expect(memory.owns(Number(scratch), 64)).toBe(false);
+        expect(client.createDevice({}, null)).toBe(0n);
+        expect(call('IUnknown', 'Release(J)I', query)).toBe(1);
+        expect(call('IUnknown', 'Release(J)I', query)).toBe(0);
+        writer.flush();
+        while (ring.drain(replay.consume));
+        expect(replay['handles'].size).toBe(0);
+        expect(Atomics.load(ring.control, Control.Presented)).toBe(1);
+        expect(Atomics.load(ring.control, Control.ReplyDone)).toBe(1);
+        expect(Atomics.load(ring.control, Control.Result)).toBe(D3DERR_DEVICELOST);
+        expect(native).not.toHaveBeenCalled();
+        expect(() => ring.check()).not.toThrow();
+        // 742 only counts errors other than DEVICELOST. A resize checks cooperative level before Reset.
+        for (let frame = 0; frame <= 50; frame++) {
+            expect(call('IDirect3DSwapChain', 'Present(JI)I', chain, 0)).toBe(E_FAIL);
+        }
+        expect(dc('TestCooperativeLevel(J)I')).toBe(D3DERR_DEVICELOST);
+        expect(dc('Reset(JLjagdx/D3DPRESENT_PARAMETERS;)I', null)).toBe(D3DERR_DEVICELOST);
+    } finally {
+        native.mockRestore();
+        overlay.mockRestore();
+        gpu.GpuDevice.uninstall();
+    }
 });

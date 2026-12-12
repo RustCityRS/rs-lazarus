@@ -4,7 +4,8 @@ export const WRAP = 0, PAYLOAD_CHUNK = 1, RESIZE = 3;
 
 // A single producer and consumer. Positions count words modulo 2^32, independently of the
 // physical wrap. Read advances only after the native finishes using the record's inline bytes.
-export const enum Control { Write, Read, Presented, Failed, ReplyDone, Result }
+/** Lost: set by a worker whose WebGPU device the browser dropped; the page then answers as for a lost device. */
+export const enum Control { Write, Read, Presented, Failed, ReplyDone, Result, Lost }
 const HEADER = 1024;
 const ERROR_OFFSET = 32;
 

@@ -71,7 +71,7 @@ function bindComMethods(classes: Record<string, ScriptClass>, client: RenderClie
         const peers = op.fields.flatMap((field, i) => i > 0 && field === 'J' ? [i] : []);
         const objects = op.fields.flatMap((field, i) => field.startsWith('[') || field.startsWith('L') ? [i + 1] : []);
         const backBuffer = op.name === 'GetBackBuffer';
-        const remote = client.link(op);
+        const remote = client.link(op, true);
         natives[signature] = function (self) {
             const handle = workerHandle(self);
             if (!handle) return Reflect.apply(original, null, arguments);

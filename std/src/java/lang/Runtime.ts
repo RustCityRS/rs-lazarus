@@ -21,7 +21,41 @@ const DEFAULT_FALLBACK_USED_BYTES = 8 * 1024 * 1024; // 8 MiB (< 16 MiB so 530+ 
 const DEFAULT_FALLBACK_TOTAL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_FALLBACK_MAX_BYTES = 256 * 1024 * 1024;
 
+/**
+ * The JS heap in use when the runtime loaded: mostly the runtime's and the client's code, which a
+ * JVM keeps outside the Java heap. Left out of used and total memory, so the client sees about
+ * what its own objects take: 530+ wait up to 5 s at startup while more than 16 MiB is in use,
+ * which a WasmGC build (its module's objects on the JS heap) would otherwise always do.
+ */
+const LOAD_BASELINE = readJsHeap()?.used ?? 0;
+
+/** How long a heap reading is reused: performance.memory takes a millisecond or more to read. */
+const HEAP_READING_MS = 100;
+let lastReading: HeapMetrics | null = null;
+let lastReadingAt = 0;
+
 function readHeapMetrics(): HeapMetrics {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (lastReading !== null && now - lastReadingAt < HEAP_READING_MS) {
+        return lastReading;
+    }
+    const heap = readJsHeap();
+    if (heap === null) {
+        lastReading = {
+            used: DEFAULT_FALLBACK_USED_BYTES,
+            total: DEFAULT_FALLBACK_TOTAL_BYTES,
+            max: DEFAULT_FALLBACK_MAX_BYTES,
+        };
+    } else {
+        const base = Math.min(LOAD_BASELINE, heap.used);
+        lastReading = { used: heap.used - base, total: heap.total - base, max: heap.max };
+    }
+    lastReadingAt = now;
+    return lastReading;
+}
+
+/** The JS heap as the browser (or Node) reports it, or null when it does not. */
+function readJsHeap(): HeapMetrics | null {
     if (typeof performance !== 'undefined') {
         const mem = (performance as unknown as { memory?: PerformanceMemoryInfo }).memory;
         if (mem && typeof mem.usedJSHeapSize === 'number' && mem.usedJSHeapSize > 0) {
@@ -58,11 +92,7 @@ function readHeapMetrics(): HeapMetrics {
             // Fall through to defaults
         }
     }
-    return {
-        used: DEFAULT_FALLBACK_USED_BYTES,
-        total: DEFAULT_FALLBACK_TOTAL_BYTES,
-        max: DEFAULT_FALLBACK_MAX_BYTES,
-    };
+    return null;
 }
 
 // java.lang.Runtime

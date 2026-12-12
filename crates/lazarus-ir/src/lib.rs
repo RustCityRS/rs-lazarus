@@ -1,6 +1,7 @@
 pub mod deobf;
 pub mod jsr;
 pub mod lift;
+mod scissor_bounds;
 pub mod temps;
 pub mod types;
 pub mod webs;
@@ -18,6 +19,7 @@ pub use deobf::{
     strip_monitors,
 };
 pub use lift::{LocalNames, lift_method, lift_method_named};
+pub use scissor_bounds::clamp_scissor_bounds;
 pub use types::{
     ArrayElemType, BinOp, BlockExceptionEdge, ClassHierarchy, CmpOp, InvokeKind, IrBlock,
     IrCondition, IrError, IrExpr, IrMethod, IrParam, IrStmt, IrTerminator, IrType, LocalVar,

@@ -13,7 +13,8 @@ for root in sys.argv[1:]:
     for d, dirs, fs in os.walk(src):
         dirs[:] = [x for x in dirs if not (d == src and x == "std")]
         for f in fs:
-            if f.endswith(".ts"):
+            # the WasmGC build's glue (src/wasm-*.ts) lists every class: not a use
+            if f.endswith(".ts") and not (d == src and f.startswith("wasm-")):
                 p = os.path.join(d, f)
                 files[p] = open(p, encoding="utf8").read()
     empty = []

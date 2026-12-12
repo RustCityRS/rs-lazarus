@@ -1,3 +1,4 @@
+import { refreshKept } from '../../../jvm/kept-arrays';
 import type { Hashtable } from '../../util/Hashtable';
 import { ColorModel } from './ColorModel';
 import type { ImageConsumer } from './ImageConsumer';
@@ -194,6 +195,7 @@ export class MemoryImageSource implements ImageProducer {
     private sendPixels(ic: ImageConsumer, x: number, y: number, w: number, h: number): void {
         const model = this.model ?? new ColorModel();
         const pixels = this.pixels;
+        refreshKept(pixels, this.offset + y * this.scan + x, this.offset + (y + h - 1) * this.scan + x + w);
         const rgb = new Int32Array(w * h);
         let to = 0;
         for (let row = 0; row < h; row++) {

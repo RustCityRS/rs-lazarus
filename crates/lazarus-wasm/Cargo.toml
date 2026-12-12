@@ -1,0 +1,29 @@
+[package]
+name = "lazarus-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "Experimental: compiles a lazarus IR dump (LAZARUS_WASM_DUMP) to a WasmGC module, for the speed test"
+
+# Its own workspace while it is an experiment, so the main Cargo.toml and Cargo.lock stay as they are.
+[workspace]
+
+# The wasm32 build a decompiled client ships (its tools/wasm/lazarus-wasm.wasm) is this library as
+# a cdylib: std/tools/wasm/build-compiler.ts runs
+#   cargo rustc --release --lib --target wasm32-unknown-unknown --crate-type cdylib
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "lazarus-wasm"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["unbounded_depth"] }
+lazarus-classfile = { path = "../lazarus-classfile" }
+lazarus-ir = { path = "../lazarus-ir" }
+lazarus-cfg = { path = "../lazarus-cfg" }
+wasm-encoder = "0.264"
+wasmparser = "0.264"

@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@webgpu/types": "0.1.74",
+    "binaryen": "132.0.0",
     "terser": "5.51.4",
     "typescript": "7.0.2",
     "typescript6": "npm:typescript@6.0.3"

@@ -17,7 +17,7 @@ Header: `kind class member desc slot start name comment` (tab-separated, 8 cells
 | `jni` | class member desc | `lib:Class.native`, `lib:name(desc)` (callback), `lib:name:desc` (field) |
 | `sync` | class member desc | empty; `comment` says why the method may skip the wait |
 | `maybe_async` | class member desc | empty for a static or independent instance method with both immediate and blocking paths |
-| `applet` | — | `param` or `param=value`; comment documents it (goes to dist/jav_config.ws + README) |
+| `applet` | -- | `param` or `param=value`; comment documents it (goes to dist/jav_config.ws + README) |
 
 - `class/member/desc` are the revision's obfuscated names and JVM descriptor.
 - `slot`: JVM local slot (`this` = 0 in instance methods; long/double take two).

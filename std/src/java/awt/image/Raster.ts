@@ -1,3 +1,4 @@
+import { refreshKept } from '../../../jvm/kept-arrays';
 import type { Point } from '../Point';
 import type { DataBuffer } from './DataBuffer';
 import { DataBufferInt } from './DataBufferInt';
@@ -20,6 +21,7 @@ export class Raster {
     // Copies raster samples for java.awt.image.BufferedImage.getData()Ljava/awt/image/Raster;.
     copy(): Raster {
         const data = this.dataBuffer instanceof DataBufferInt ? this.dataBuffer.data : null;
+        refreshKept(data);
         return new Raster(this.sampleModel, new DataBufferInt(data?.slice() ?? null), this.bands);
     }
 
@@ -30,6 +32,7 @@ export class Raster {
         if (!sample || !pixels || x < 0 || y < 0 || width < 0 || height < 0 || x + width > sample.width || y + height > sample.height) {
             throw new RangeError('Raster bounds');
         }
+        if (width > 0 && height > 0) refreshKept(pixels, y * sample.width + x, (y + height - 1) * sample.width + x + width);
         const out = dest ?? new Int32Array(width * height * this.bands);
         if (out.length < width * height * this.bands) {
             throw new RangeError('Pixel array too small');

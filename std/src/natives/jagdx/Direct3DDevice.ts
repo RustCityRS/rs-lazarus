@@ -16,7 +16,7 @@ import { GLX as E } from '../../gpu/GlEnums';
 import ByteBuffer from '../../java/nio/ByteBuffer';
 import { GLContext } from '../../gpu/GlTypes';
 import * as memory from '../memory';
-import { addRef, createPeer, peerObject, release, type NativeObject } from '../peers';
+import { addRef, createPeer, nativeOf, peerObject, release, type NativeObject } from '../peers';
 import {
     SurfaceKind,
     D3D_OK,
@@ -24,6 +24,7 @@ import {
     D3DLOCK_DISCARD,
     D3DLOCK_READONLY,
     D3DUSAGE_DYNAMIC,
+    E_FAIL,
     DeclarationResource,
     GeometryResource,
     LightStruct,
@@ -273,6 +274,22 @@ function warnOnce(message: string): void {
     console.warn('[jagdx] ' + message);
 }
 
+// 742 names the device by its handle on every call. Drop the cached reference on disposal.
+let lastHandle = 0n;
+let lastDevice: Direct3DDevice | null = null;
+
+/** The device behind a 647 jaclib peer or a 742 handle. */
+export function device(self: object | bigint): Direct3DDevice {
+    if (self === lastHandle && lastDevice !== null && lastDevice.gone !== true) return lastDevice;
+    const value = nativeOf<Direct3DDevice>(self);
+    if (value === null) throw new Error('IllegalStateException: jagdx device released');
+    if (typeof self === 'bigint') {
+        lastHandle = self;
+        lastDevice = value;
+    }
+    return value;
+}
+
 export default class Direct3DDevice implements NativeObject {
     refs?: number;
     gone?: boolean;
@@ -368,6 +385,9 @@ export default class Direct3DDevice implements NativeObject {
         if (this.disposed) {
             return;
         }
+        if (lastDevice === this) {
+            lastDevice = null;
+        }
         this.releaseTargets();
         this.disposed = true;
         if (GLContext.getCurrent() === this.context) {
@@ -381,6 +401,17 @@ export default class Direct3DDevice implements NativeObject {
     windowSize(): [number, number] {
         const surface = this.drawable.surface;
         return [surface.logicalWidth ? surface.logicalWidth() : surface.width(), surface.logicalHeight ? surface.logicalHeight() : surface.height()];
+    }
+
+    /**
+     * WebGPU device loss is permanent. Present reports E_FAIL so 742 counts the failure toward
+     * toolkit fallback. Its D3DERR_DEVICELOST branch retries Reset indefinitely. On resize, 742
+     * checks TestCooperativeLevel and can skip a Reset whose failure would call System.exit.
+     * On any failed Present, 647 needs DEVICENOTRESET to release its chain and count failed resets.
+     */
+    get lost(): boolean {
+        const gpu = this.drawable.factory.device();
+        return gpu === null || gpu.lost;
     }
 
     /** Makes the device's context current; false while its canvas has no size. */
@@ -1488,6 +1519,9 @@ export default class Direct3DDevice implements NativeObject {
     }
 
     present(): number {
+        if (this.lost) {
+            return E_FAIL;
+        }
         if (!this.ensureCurrent()) {
             return D3DERR_INVALIDCALL;
         }

@@ -19,6 +19,20 @@ function isWeakRefTarget(val: unknown): val is object {
     return (typeof val === 'object' && val !== null) || typeof val === 'function';
 }
 
+// For the WasmGC build's own SoftReference (std/tools/wasm/runtime/java/lang/ref): its front end
+// turns calls of these into imports that take the module's references as they are (no JS mirror
+// in between), so a WeakRef holds the object itself. Kept here so they are vendored with this.
+
+/** A WeakRef to `target`, or null when nothing can be one (a string, a number, null). */
+export function weakRefTo(target: unknown): unknown {
+    return isWeakRefTarget(target) ? new WeakRef(target) : null;
+}
+
+/** What `ref` (from weakRefTo) still holds, or null once it was collected. */
+export function derefWeak(ref: unknown): unknown {
+    return ref === null ? null : ((ref as WeakRef<object>).deref() ?? null);
+}
+
 function unlink(pin: SoftPin): void {
     if (pin.older === null) {
         oldest = pin.newer;
@@ -111,8 +125,14 @@ export class SoftReference extends Reference {
         this.fallbackRef = null;
     }
 
+    /** Also trimmed with these: a WasmGC module's own SoftReference pins (its trimPinned). */
+    static readonly trimHooks: Array<(fraction: number) => void> = [];
+
     // Releases strong host references retained for java.lang.ref.SoftReference.
     static trimPinned(fraction = 0.5): void {
+        for (const hook of SoftReference.trimHooks) {
+            hook(fraction);
+        }
         const toDrop = Math.floor(softRefPins.size * Math.max(0, Math.min(1, fraction)));
         if (toDrop <= 0) {
             return;

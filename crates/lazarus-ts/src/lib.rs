@@ -27,6 +27,7 @@ mod static_null;
 mod unsafe_copy;
 pub mod unscatter;
 pub mod vendor;
+mod wasm_dump;
 
 pub use applet::{
     discover_applet_parameters, discover_numeric_applet_parameters, sanitize_empty_numeric_params,
@@ -49,7 +50,7 @@ use lazarus_ir::deobf::{
 use lazarus_ir::{
     ArrayElemType, BinOp, ClassHierarchy, CmpOp, DroppedParamsMap, InvokeKind, IrBlock,
     IrCondition, IrExpr, IrMethod, IrStmt, IrTerminator, IrType, LocalNames, LocalVar, MethodKey,
-    NonNullSigs, StackReg, StaticFieldKey, TypeBucket, UnOp, accept_any_host,
+    NonNullSigs, StackReg, StaticFieldKey, TypeBucket, UnOp, accept_any_host, clamp_scissor_bounds,
     decode_jagstring_literals, decode_zkm_strings, deobfuscate_method, find_constant_int_fields,
     find_non_null_signatures_with_ctor_fields, find_param_int_ranges, find_readonly_params,
     find_unused_dummy_params, find_zkm_flow_flags, fold_constant_int_arrays,
@@ -119,6 +120,29 @@ pub struct EmitOptions {
     pub client_built: Option<String>,
     /// Optional URL where the client's associated cache can be downloaded, linked in the README.
     pub cache_url: Option<String>,
+    /// Print Java's primitive types (`int`, `short`, `byte`, `char`, `float`, `double`, `long`,
+    /// aliases from `std/jvm/types.ts`) instead of `number` and `bigint`, for the WasmGC compiler.
+    pub java_types: bool,
+    /// Build `dist/` as the WasmGC client (`std/tools/wasm/build.ts`) instead of bundling the
+    /// TypeScript as it is. Needs `java_types`.
+    pub wasm: bool,
+}
+
+/// Set from [`EmitOptions::java_types`] for the type printers, which take no options.
+static JAVA_TYPES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn java_types() -> bool {
+    JAVA_TYPES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The TypeScript name of a primitive: Java's alias with [`EmitOptions::java_types`], else the JS
+/// type.
+fn primitive_ts(java: &'static str, imports: &mut ImportCollector) -> String {
+    if java_types() {
+        imports.use_jvm_type(java);
+        return java.to_string();
+    }
+    if java == "long" { "bigint" } else { "number" }.to_string()
 }
 
 impl Default for EmitOptions {
@@ -138,6 +162,8 @@ impl Default for EmitOptions {
             splash_image: None,
             client_built: None,
             cache_url: None,
+            java_types: false,
+            wasm: false,
         }
     }
 }
@@ -221,6 +247,7 @@ pub fn emit_project(
     out_dir: &Path,
     options: &EmitOptions,
 ) -> Result<EmitSummary> {
+    JAVA_TYPES.store(options.java_types, std::sync::atomic::Ordering::Relaxed);
     let input_classes = classes;
     let mut classes_owned: Vec<ClassFile> = classes.to_vec();
     let decoys = deadcode::drop_decoy_classes(&mut classes_owned);
@@ -402,6 +429,10 @@ pub fn emit_project(
         ));
     }
     decode_jagstring_literals(classes, &mut lifted_by_class);
+    let clipped_edges = clamp_scissor_bounds(classes, &mut lifted_by_class, &hierarchy);
+    if clipped_edges > 0 {
+        eprintln!("scissor bounds: corrected {clipped_edges} upper edges");
+    }
     let host_checks = accept_any_host(&mut lifted_by_class, &hierarchy);
     if host_checks > 0 {
         eprintln!("host allow-lists: {host_checks} accept any host");
@@ -955,6 +986,13 @@ pub fn emit_project(
         emitted_classes.push((&cf.this_class, rc, imports, body));
         method_counts.push((&cf.this_class, m_total, m_struct, m_disp));
     }
+    wasm_dump::write(
+        &classes_owned,
+        &lifted_by_class,
+        &resolver,
+        &hierarchy,
+        &non_null_sigs.hoisted_field_inits,
+    )?;
 
     // Compute boot-entry and reflective roots before dead-class cleanup so we never drop any
     // class that `boot.ts` or `Class.forName(...)` instantiates by name.
@@ -1238,6 +1276,7 @@ pub fn emit_project(
             detect_applet_tunes(&resolver, &applet_obf).as_ref(),
             &init_method_name,
             init_is_native,
+            options.wasm,
             options.revision_label.as_deref(),
             &page_title,
             signlink_audio.as_ref(),
@@ -1261,14 +1300,19 @@ pub fn emit_project(
         &src_dir,
         &all_import_refs,
         &jni_libraries,
+        options.java_types,
         options.runtime_local_path.as_deref(),
         options.zig_path.as_deref(),
         options.soundfont_path.as_deref(),
         options.ffmpeg_path.as_deref(),
     )?;
     // the bundler, so the client can build its dist/ by itself
-    let dev_deps = vendor::vendor_tools(out_dir, options.runtime_local_path.as_deref())?;
-    write_project_configs(out_dir, &dev_deps)?;
+    let dev_deps = vendor::vendor_tools(
+        out_dir,
+        options.runtime_local_path.as_deref(),
+        options.java_types,
+    )?;
+    write_project_configs(out_dir, &dev_deps, options.wasm)?;
     // every file says it is generated, and where to change it
     let config_path = out_dir.join("jav_config.ws");
     match &effective_jav_config {
@@ -1287,10 +1331,15 @@ pub fn emit_project(
         options.splash_image.as_ref().map(|(n, _)| n.as_str()),
         applet_params,
     )
-    .with_host_check_deleted(host_checks > 0);
+    .with_host_check_deleted(host_checks > 0)
+    .with_wasm(options.wasm);
     about.stamp(out_dir)?;
     if src_dir.join("boot.ts").is_file() {
-        vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
+        if options.wasm {
+            vendor::build_wasm_client(out_dir, options.runtime_local_path.as_deref())?;
+        } else {
+            vendor::bundle_client(out_dir, options.runtime_local_path.as_deref())?;
+        }
     }
 
     Ok(summary)
@@ -4771,6 +4820,7 @@ fn write_boot_files(
     applet_tunes: Option<&AppletTunes>,
     init_method_name: &str,
     init_is_native: bool,
+    wasm: bool,
     rev_label: Option<&str>,
     page_title: &str,
     signlink_audio: Option<&SignlinkBridgeRef>,
@@ -5036,9 +5086,18 @@ void bootApplet(applet, {init_cb}, {{
     );
     std::fs::write(src_dir.join("boot.ts"), boot_ts)?;
 
-    // The client runs on the page's main thread: client.html loads `client.js` (from boot.ts),
-    // which draws on the page's canvas and keeps files in IndexedDB. No page entry (`page.ts`),
-    // which would start it in a worker; one left by an older build would be bundled, so it goes.
+    if wasm {
+        let entry = r#"import { startWebKitClientWorker } from './std/web/page-host';
+
+if (!startWebKitClientWorker(import.meta.url)) {
+    void import('./wasm-boot');
+}
+"#;
+        std::fs::write(src_dir.join("wasm-entry.ts"), entry)?;
+    } else {
+        let _ = std::fs::remove_file(src_dir.join("wasm-entry.ts"));
+    }
+    // Both builds load a single client.js from the page, including hosts that embed the HTML.
     let _ = std::fs::remove_file(src_dir.join("page.ts"));
 
     let title = format!("{page_title} (rs-lazarus)");
@@ -5093,8 +5152,23 @@ void bootApplet(applet, {init_cb}, {{
 
 /// Writes the client's `package.json` and `tsconfig.json`. Its dev dependencies are `std`'s
 /// (`dev_deps`, from `std/package.json`): what formatting, type-checking and bundling it take,
-/// leaving out `@webgpu/types` for a client without the GPU driver.
-fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)]) -> Result<()> {
+/// leaving out `@webgpu/types` for a client without the GPU driver. Its `build` script makes the
+/// same `dist/` the decompiler did: the WasmGC client (`wasm`), or the TypeScript as it is. The other
+/// of the two, where the project can build it, is `build:ts` or `build:wasm`.
+fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)], wasm: bool) -> Result<()> {
+    const BUNDLE: &str = "bun tools/bundle.ts .";
+    const BUILD_WASM: &str = "bun tools/wasm/build.ts .";
+    let builds: &[(&str, &str)] = if wasm {
+        &[("build", BUILD_WASM), ("build:ts", BUNDLE)]
+    } else if out_dir.join("tools/wasm/build.ts").is_file() {
+        &[("build", BUNDLE), ("build:wasm", BUILD_WASM)]
+    } else {
+        &[("build", BUNDLE)]
+    };
+    let builds: Vec<String> = builds
+        .iter()
+        .map(|(name, command)| format!("    \"{name}\": \"{command}\""))
+        .collect();
     let gpu = out_dir.join("src").join("std").join("gpu").is_dir();
     let deps: Vec<String> = dev_deps
         .iter()
@@ -5115,14 +5189,15 @@ fn write_project_configs(out_dir: &Path, dev_deps: &[(String, String)]) -> Resul
   "imports": {{ "{CLIENT_PACKAGE_IMPORT}": "./src/index.ts" }},
   "scripts": {{
     "typecheck": "tsc --noEmit",
-    "build": "bun tools/bundle.ts ."
+{builds}
   }},
   "devDependencies": {{
 {}
   }}
 }}
 "#,
-        deps.join(",\n")
+        deps.join(",\n"),
+        builds = builds.join(",\n"),
     );
     std::fs::write(out_dir.join("package.json"), pkg)?;
 
@@ -8345,6 +8420,32 @@ fn config_opcode_parameter(
     })
 }
 
+/// Whether `ir` reads or writes an instance field declared by `class`.
+fn uses_instance_fields_of(ir: &IrMethod, class: &str) -> bool {
+    let mut found = false;
+    let mut look = |e: &IrExpr| {
+        if let IrExpr::GetField { field, .. } | IrExpr::PostIncField { field, .. } = e
+            && field.owner == class
+        {
+            found = true;
+        }
+    };
+    for block in &ir.blocks {
+        for stmt in &block.stmts {
+            if let IrStmt::PutField { field, .. } = stmt
+                && field.owner == class
+            {
+                return true;
+            }
+            for e in lazarus_ir::temps::stmt_exprs(stmt) {
+                lazarus_ir::temps::visit_exprs_pub(e, &mut look);
+            }
+        }
+        lazarus_ir::temps::term_visit_mut(&mut block.terminator.clone(), &mut |e| look(e));
+    }
+    found
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_class(
     cf: &ClassFile,
@@ -8780,7 +8881,9 @@ fn emit_class(
     let mut fin_init_entries: Vec<String> = Vec::new();
     let mut fin_accessors: Vec<String> = Vec::new();
     // TypeScript checks textual initialization order even for a fully constructed instance
-    // read from a static block. Declare these instance fields before that block.
+    // read from a static block. Declare these instance fields before that block. The jar's
+    // `<clinit>` covers what was hoisted out of it; the lifted one also has code that other
+    // classes' initialisers sent here.
     let static_reads_instance = cf
         .methods
         .iter()
@@ -8791,7 +8894,11 @@ fn emit_class(
                 matches!(insn.op, lazarus_classfile::Instruction::GetField(idx)
             if cf.constant_pool.field_ref(idx).is_ok_and(|f| f.owner == cf.this_class))
             })
-        });
+        })
+        || lifted_methods
+            .iter()
+            .find(|m| m.method_name == "<clinit>")
+            .is_some_and(|ir| uses_instance_fields_of(ir, &cf.this_class));
     for f in &cf.fields {
         let fkey = (cf.this_class.clone(), f.name.clone(), f.descriptor.clone());
         if dead_fields.contains(&fkey) {
@@ -9234,6 +9341,7 @@ fn emit_class(
                 &field_facts.array_lengths,
             )
         };
+        wasm_dump::record_body(&cf.this_class, &m.name, &m.descriptor, &structured);
         let readonly_params = find_readonly_params(ir);
         let prefix = null_prefixes.get(&key);
         let mut bodies = std::iter::once((structured.as_slice(), false))
@@ -9369,8 +9477,16 @@ fn emit_class(
             .partition(|m| m.section == Section::Method);
         lay_out_members(instance, &mut body);
         let ts = &rc.ts_name;
-        let _ = writeln!(body, "}}\n\nexport const {ts} = class {ts} {{");
-        if runtime_interfaces.contains(&cf.this_class) {
+        let token = runtime_interfaces.contains(&cf.this_class);
+        let _ = writeln!(body, "}}\n");
+        // Inside `class {ts} { ... }` the name is the class, not the interface: its instance check
+        // names the interface through this alias, so the class passes as the interface's token
+        // (`checkCastInterface<{ts}>(value, {ts})`).
+        if token {
+            let _ = writeln!(body, "type $Interface = {ts};\n");
+        }
+        let _ = writeln!(body, "export const {ts} = class {ts} {{");
+        if token {
             imports.use_jvm_val("interfaceToken");
             let _ = writeln!(
                 body,
@@ -9379,7 +9495,7 @@ fn emit_class(
             );
             let _ = writeln!(
                 body,
-                "    static readonly [Symbol.hasInstance] = interfaceToken<{ts}>(this.interfaceName)[Symbol.hasInstance];"
+                "    static readonly [Symbol.hasInstance] = interfaceToken<$Interface>(this.interfaceName)[Symbol.hasInstance];"
             );
         }
         lay_out_members(statics, &mut body);
@@ -11633,8 +11749,11 @@ impl<'a> MethodEmitCtx<'a> {
         if let Some(guard) = &overload_guard {
             self.imports.use_jdk_type(guard.other_param_class);
             let other = self.imports.jdk_symbol(guard.other_param_class);
-            param_decls[0] = format!("{}: {other} | number | null", kept_param_arg_names[0]);
-            param_decls[1] = format!("{}: number = 0", kept_param_arg_names[1]);
+            // the override's own parameters are ints (Java's `createImage(int, int)`): typed so,
+            // the WasmGC compiler gives the override its Java descriptor
+            let int = primitive_ts("int", &mut self.imports);
+            param_decls[0] = format!("{}: {other} | {int} | null", kept_param_arg_names[0]);
+            param_decls[1] = format!("{}: {int} = 0", kept_param_arg_names[1]);
         }
         let sig = if null_prefix {
             format!(
@@ -14853,6 +14972,11 @@ impl<'a> MethodEmitCtx<'a> {
                     IrType::Ref(cls) if cls == "java/lang/String" => {
                         Ok(format!("(typeof ({e}) === 'string' ? 1 : 0)"))
                     }
+                    // every non-null reference is an Object (its TypeScript type is `unknown`,
+                    // no value to test against)
+                    IrType::Ref(cls) if cls == "java/lang/Object" => {
+                        Ok(format!("(({e}) !== null ? 1 : 0)"))
+                    }
                     IrType::Array(elem) => match primitive_array_ctor(elem) {
                         Some(ctor) => Ok(format!("(({e}) instanceof {ctor} ? 1 : 0)")),
                         None => Ok(format!("(Array.isArray({e}) ? 1 : 0)")),
@@ -16800,15 +16924,13 @@ fn field_type_to_ts(
 ) -> String {
     match ft {
         FieldType::Base(BaseType::Boolean) => "boolean".to_string(),
-        FieldType::Base(
-            BaseType::Byte
-            | BaseType::Short
-            | BaseType::Char
-            | BaseType::Int
-            | BaseType::Float
-            | BaseType::Double,
-        ) => "number".to_string(),
-        FieldType::Base(BaseType::Long) => "bigint".to_string(),
+        FieldType::Base(BaseType::Byte) => primitive_ts("byte", imports),
+        FieldType::Base(BaseType::Short) => primitive_ts("short", imports),
+        FieldType::Base(BaseType::Char) => primitive_ts("char", imports),
+        FieldType::Base(BaseType::Int) => primitive_ts("int", imports),
+        FieldType::Base(BaseType::Float) => primitive_ts("float", imports),
+        FieldType::Base(BaseType::Double) => primitive_ts("double", imports),
+        FieldType::Base(BaseType::Long) => primitive_ts("long", imports),
         FieldType::Object(cls) => {
             if cls == "java/lang/Object" {
                 "unknown".to_string()
@@ -16843,8 +16965,10 @@ fn ir_type_to_ts(
     imports: &mut ImportCollector,
 ) -> String {
     match ty {
-        IrType::Int | IrType::Float | IrType::Double => "number".to_string(),
-        IrType::Long => "bigint".to_string(),
+        IrType::Int => primitive_ts("int", imports),
+        IrType::Float => primitive_ts("float", imports),
+        IrType::Double => primitive_ts("double", imports),
+        IrType::Long => primitive_ts("long", imports),
         IrType::Void => "void".to_string(),
         IrType::Null => "unknown".to_string(),
         IrType::Ref(cls) | IrType::Uninitialized { class: cls, .. } => {

@@ -13,7 +13,7 @@ import { packLight, packVertexElements, presentParameters, returnBackBufferSize,
 import { Control, RenderWriter } from './render-ring';
 import {
     TextureKind,
-    D3D_OK, D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, textureDescription, textureFormat,
+    D3D_OK, D3DERR_DEVICELOST, D3DERR_DEVICENOTRESET, D3DERR_INVALIDCALL, D3DLOCK_DISCARD, D3DLOCK_READONLY, D3DUSAGE_DYNAMIC, E_FAIL, textureDescription, textureFormat,
     lockTextureRegion, renderTargetFormat, surfaceRectFits, textureTransferBytes, unlockTextureRegion, updateTextureLevel,
     GeometryWrites, type LightStruct, type Lock, type LockBufferStruct, SurfaceKind, type TextureDescription, type TextureLock, type VertexElement,
 } from '../../natives/jagdx/resources';
@@ -135,7 +135,7 @@ export class RenderClient {
 
     /** IDirect3D9::CreateDevice transfers a fresh overlay. Failure before exposing a handle allows local creation on a fresh canvas. */
     createDevice(canvas: object | null, params: object | null): bigint {
-        if (!this.enabled || !canvas) {
+        if (!this.enabled || !canvas || this.lost) {
             return 0n;
         }
         const overlay = renderWorkerOverlay(canvas);
@@ -187,6 +187,11 @@ export class RenderClient {
                 overlay.dispose();
             }
         }
+    }
+
+    /** This worker's WebGPU device is permanently unavailable. See Direct3DDevice.lost. */
+    private get lost(): boolean {
+        return Atomics.load(this.writer.ring.control, Control.Lost) !== 0;
     }
 
     /** Mirrors the references taken by IUnknown, GetSurfaceLevel and the device's bound targets. */
@@ -295,6 +300,9 @@ export class RenderClient {
         switch (op.name) {
             case 'Reset':
             case 'CreateAdditionalSwapChain': {
+                if (op.name === 'Reset' && this.lost) {
+                    return D3DERR_DEVICELOST;
+                }
                 const size = d.overlay.getSize();
                 const params = presentParameters(a[2], size.width, size.height);
                 returnBackBufferSize(a[2], params);
@@ -532,12 +540,17 @@ export class RenderClient {
     }
 
     /** Links each jagdx draw or state native to the worker command for its JNI descriptor. */
-    link(op: RenderOp): (args: Args) => unknown {
+    link(op: RenderOp, peer = false): (args: Args) => unknown {
         const submit = (a: Args): number => {
             this.writer.send(op, 0, a);
             return D3D_OK;
         };
         switch (op.name) {
+            case 'TestCooperativeLevel': {
+                // 647 must enter Reset to release its swap chain. 742 can decline Reset on resize.
+                const lost = peer ? D3DERR_DEVICENOTRESET : D3DERR_DEVICELOST;
+                return () => this.lost ? lost : D3D_OK;
+            }
             case 'SetTexture': case 'SetSamplerState': case 'SetVertexDeclaration': case 'SetVertexShader': case 'SetPixelShader':
             case 'SetViewport': case 'SetScissorRect': case 'Clear': case 'GetRenderTargetData':
                 return submit;
@@ -618,7 +631,7 @@ export class RenderClient {
             case 'Release': case 'Destroy':
                 this.writer.send(op, 0, a);
                 return this.drop(h);
-            case 'Issue': case 'IsSignaled': case 'TestCooperativeLevel': case 'BeginScene': case 'EndScene':
+            case 'Issue': case 'IsSignaled': case 'BeginScene': case 'EndScene':
                 return D3D_OK;
             case 'SetLight':
                 if (a[2] < 0 || !peerObject(a[3])) {
@@ -705,6 +718,9 @@ export class RenderClient {
             case 'Present':
                 if (this.resources.get(h)?.kind !== ResourceKind.Chain) {
                     return D3DERR_INVALIDCALL;
+                }
+                if (this.lost) {
+                    return E_FAIL;
                 }
                 this.writer.present(op, a);
                 return D3D_OK;

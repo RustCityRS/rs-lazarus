@@ -2088,7 +2088,7 @@ fn polish_structured(stmts: &mut Vec<StructuredStmt>) {
     // (`if (x != C) { if (x == K) { ... } else { ... } }`), and recover `v >= lo && v < hi` ranges.
     fold_loop_else_if_chains(stmts);
     fold_else_exit_chains(stmts, true);
-    chain_guards_at_the_end(stmts);
+    chain_guards_at_the_end(stmts, false);
     flatten_disjoint_ne_guards_in_stmts(stmts);
     normalize_else_if_ranges_in_stmts(stmts);
     merge_duplicated_branch_tails(stmts);
@@ -4110,7 +4110,17 @@ fn chain_exiting_arm(body: &mut Vec<StructuredStmt>, tail: bool) {
 /// guard before other statements stays a guard. The arms keep their `return;` for what reads the
 /// statements (an arm that leaves); the emitter leaves it out where the method ends. "Where the
 /// method ends" follows the emitter: through `if` arms, `try` bodies and catches but `finally`.
-fn chain_guards_at_the_end(stmts: &mut Vec<StructuredStmt>) {
+///
+/// A bare `if (c) { return; }` there only skipped the statements after it, which were the body of
+/// an `if (!c)` whose jump to the end the obfuscator turned into a `return;`. It becomes that `if`
+/// again when the `if` before it tests the same value (`if (op == 140) { ...; return; }
+/// if (op != 249) { return; } ...` -> `... else if (op == 249) { ... }`), and anywhere in an arm
+/// (`arm`: a body of an `if` with an `else`, or of the `if` that ends one), where leaving early
+/// reads as a jump out of the chain (`if (x <= 32767) { return; } x -= 65536;` ->
+/// `if (x > 32767) { x -= 65536; }`). In an arm a guard with a body takes the rest as its `else`
+/// the same way (`if (!(o instanceof Animated)) { change(); return; } animate();` ->
+/// `if (...) { change(); } else { animate(); }`).
+fn chain_guards_at_the_end(stmts: &mut Vec<StructuredStmt>, arm: bool) {
     // `if (c) { return; }` alone would leave an empty `if (c) {} else if (d)`.
     fn guard(s: &StructuredStmt) -> bool {
         matches!(s, StructuredStmt::If { then_body, else_body, .. }
@@ -4118,12 +4128,61 @@ fn chain_guards_at_the_end(stmts: &mut Vec<StructuredStmt>) {
                 && then_body.len() >= 2
                 && matches!(then_body.last(), Some(StructuredStmt::Return(None))))
     }
+    fn bare(s: &StructuredStmt) -> bool {
+        matches!(s, StructuredStmt::If { then_body, else_body, .. }
+            if else_body.is_empty() && matches!(then_body[..], [StructuredStmt::Return(None)]))
+    }
+    fn same_subject(prev: &StructuredStmt, next: &StructuredStmt) -> bool {
+        let (StructuredStmt::If { cond: a, .. }, StructuredStmt::If { cond: b, .. }) = (prev, next)
+        else {
+            return false;
+        };
+        compared_subject(a).is_some_and(|s| compared_subject(b) == Some(s))
+    }
     let Some(mut end) = stmts
         .iter()
         .rposition(|s| !matches!(s, StructuredStmt::Return(None)))
     else {
         return;
     };
+    // From the last, so each `if` made holds no guard of this body. A guard that already ends
+    // with the statements after it (structuring copied them in) just loses the copy:
+    // `if (c) { A; T; return; } T` -> `if (c) { A } T`.
+    let mut limit = end;
+    loop {
+        let found = if arm {
+            stmts[..limit].iter().rposition(|s| bare(s) || guard(s))
+        } else {
+            (1..limit)
+                .rev()
+                .find(|&b| bare(&stmts[b]) && same_subject(&stmts[b - 1], &stmts[b]))
+        };
+        let Some(b) = found else { break };
+        limit = b;
+        let mut rest: Vec<StructuredStmt> = stmts.drain(b + 1..=end).collect();
+        let is_bare = bare(&stmts[b]);
+        if let StructuredStmt::If {
+            cond,
+            then_body,
+            else_body,
+        } = &mut stmts[b]
+        {
+            let kept = then_body.len() - 1;
+            if is_bare {
+                *cond = cond.clone().invert();
+                *then_body = std::mem::take(&mut rest);
+            } else if kept > rest.len() && then_body[kept - rest.len()..kept] == rest[..] {
+                then_body.truncate(kept - rest.len());
+            } else {
+                *else_body = std::mem::take(&mut rest);
+            }
+        }
+        end = b + rest.len();
+        stmts.splice(b + 1..b + 1, rest);
+        if !arm {
+            break;
+        }
+    }
     while end > 0 && matches!(stmts[end], StructuredStmt::If { .. }) && guard(&stmts[end - 1]) {
         let next = stmts.remove(end);
         end -= 1;
@@ -4137,19 +4196,41 @@ fn chain_guards_at_the_end(stmts: &mut Vec<StructuredStmt>) {
             else_body,
             ..
         } => {
-            chain_guards_at_the_end(then_body);
-            chain_guards_at_the_end(else_body);
+            let arm = arm || !else_body.is_empty();
+            chain_guards_at_the_end(then_body, arm);
+            chain_guards_at_the_end(else_body, true);
         }
         StructuredStmt::TryCatch { try_body, catches } => {
-            chain_guards_at_the_end(try_body);
+            chain_guards_at_the_end(try_body, arm);
             for c in catches
                 .iter_mut()
                 .filter(|c| c.catch_type.as_deref() != Some(FINALLY_CATCH))
             {
-                chain_guards_at_the_end(&mut c.body);
+                chain_guards_at_the_end(&mut c.body, arm);
             }
         }
         _ => {}
+    }
+}
+
+/// The value an `if` compares with constants: `op` in `op == 3` or `op >= 30 && op < 35`.
+fn compared_subject(cond: &IrCondition) -> Option<KnownKey> {
+    match cond {
+        IrCondition::IntCmp {
+            lhs: x,
+            rhs: IrExpr::IntConst(_),
+            ..
+        }
+        | IrCondition::IntCmp {
+            lhs: IrExpr::IntConst(_),
+            rhs: x,
+            ..
+        } => expr_to_known_key(x),
+        IrCondition::And(a, b) | IrCondition::Or(a, b) => {
+            let s = compared_subject(a)?;
+            (compared_subject(b)? == s).then_some(s)
+        }
+        _ => None,
     }
 }
 
@@ -5355,7 +5436,7 @@ mod tests {
         let guard = |k| arm(k, vec![work(k), ret()], vec![]);
         let chained = |s: Vec<StructuredStmt>| {
             let mut s = s;
-            chain_guards_at_the_end(&mut s);
+            chain_guards_at_the_end(&mut s, false);
             s
         };
 
@@ -5417,6 +5498,196 @@ mod tests {
                     body: vec![guard(0), arm(1, vec![work(1)], vec![])],
                 }],
             }],
+        ] {
+            assert_eq!(chained(kept.clone()), kept);
+        }
+    }
+
+    #[test]
+    fn bare_return_guards_at_the_end_become_the_ifs_they_skipped() {
+        let local = |slot| {
+            IrExpr::Local(
+                LocalVar {
+                    slot,
+                    bucket: TypeBucket::Int,
+                },
+                IrType::Int,
+            )
+        };
+        let cmp = |op, slot, k| IrCondition::IntCmp {
+            op,
+            lhs: local(slot),
+            rhs: IrExpr::IntConst(k),
+        };
+        let work = |k| StructuredStmt::Ir(IrStmt::Expr(IrExpr::IntConst(k)));
+        let iff = |cond, then_body, else_body| StructuredStmt::If {
+            cond,
+            then_body,
+            else_body,
+        };
+        let ret = || StructuredStmt::Return(None);
+        let bare = |cond| iff(cond, vec![ret()], vec![]);
+        let chained = |s: Vec<StructuredStmt>| {
+            let mut s = s;
+            chain_guards_at_the_end(&mut s, false);
+            s
+        };
+
+        // 647's ObjType.decode: `if (op == 7) { x = ...; if (x <= 32767) { return; } x -= 65536;
+        // return; } ... if (op != 249) { return; } params...`, the guards of an `else if` chain.
+        let arm7 = |inner: Vec<StructuredStmt>| iff(cmp(CmpOp::Eq, 1, 7), inner, vec![]);
+        assert_eq!(
+            chained(vec![
+                arm7(vec![
+                    work(1),
+                    bare(cmp(CmpOp::Le, 2, 32767)),
+                    work(2),
+                    ret()
+                ]),
+                bare(cmp(CmpOp::Ne, 1, 249)),
+                work(3),
+                work(4),
+                ret(),
+            ]),
+            vec![
+                iff(
+                    cmp(CmpOp::Eq, 1, 7),
+                    vec![
+                        work(1),
+                        iff(cmp(CmpOp::Gt, 2, 32767), vec![work(2)], vec![]),
+                        ret()
+                    ],
+                    vec![iff(cmp(CmpOp::Eq, 1, 249), vec![work(3), work(4)], vec![])]
+                ),
+                ret(),
+            ]
+        );
+
+        // 647's if_player ops: separate `if (op == 9) { ... }`s, the last one's jump made a
+        // `return;`. It comes back as its own `if`; the others stay separate.
+        assert_eq!(
+            chained(vec![
+                iff(cmp(CmpOp::Eq, 1, 9), vec![work(9)], vec![]),
+                bare(cmp(CmpOp::Ne, 1, 10)),
+                work(10),
+            ]),
+            vec![
+                iff(cmp(CmpOp::Eq, 1, 9), vec![work(9)], vec![]),
+                iff(cmp(CmpOp::Eq, 1, 10), vec![work(10)], vec![]),
+            ]
+        );
+
+        // In an arm every bare guard goes, the later ones inside the earlier.
+        assert_eq!(
+            chained(vec![iff(
+                cmp(CmpOp::Eq, 1, 0),
+                vec![work(0)],
+                vec![
+                    work(1),
+                    bare(cmp(CmpOp::Eq, 2, 0)),
+                    work(2),
+                    bare(cmp(CmpOp::Eq, 3, 0)),
+                    work(3),
+                ]
+            )]),
+            vec![iff(
+                cmp(CmpOp::Eq, 1, 0),
+                vec![work(0)],
+                vec![
+                    work(1),
+                    iff(
+                        cmp(CmpOp::Ne, 2, 0),
+                        vec![work(2), iff(cmp(CmpOp::Ne, 3, 0), vec![work(3)], vec![])],
+                        vec![]
+                    ),
+                ]
+            )]
+        );
+
+        // 647's attachLocAnim: `else if (layer == 3) { if (o == null) { return; }
+        // if (!(o instanceof Animated)) { change(); return; } animate(); }`.
+        assert_eq!(
+            chained(vec![iff(
+                cmp(CmpOp::Eq, 1, 2),
+                vec![work(2)],
+                vec![iff(
+                    cmp(CmpOp::Eq, 1, 3),
+                    vec![
+                        bare(cmp(CmpOp::Eq, 2, 0)),
+                        iff(cmp(CmpOp::Eq, 3, 0), vec![work(3), ret()], vec![]),
+                        work(4),
+                    ],
+                    vec![]
+                )]
+            )]),
+            vec![iff(
+                cmp(CmpOp::Eq, 1, 2),
+                vec![work(2)],
+                vec![iff(
+                    cmp(CmpOp::Eq, 1, 3),
+                    vec![iff(
+                        cmp(CmpOp::Ne, 2, 0),
+                        vec![iff(
+                            cmp(CmpOp::Eq, 3, 0),
+                            vec![work(3), ret()],
+                            vec![work(4)]
+                        )],
+                        vec![]
+                    )],
+                    vec![]
+                )]
+            )]
+        );
+
+        // 647's SeqType: `else if (op == 19) { if (volumes == null) { init; put; return; } put; }`
+        // keeps one `put`.
+        assert_eq!(
+            chained(vec![iff(
+                cmp(CmpOp::Eq, 1, 18),
+                vec![work(18)],
+                vec![iff(
+                    cmp(CmpOp::Eq, 1, 19),
+                    vec![
+                        iff(cmp(CmpOp::Eq, 2, 0), vec![work(1), work(2), ret()], vec![]),
+                        work(2),
+                    ],
+                    vec![]
+                )]
+            )]),
+            vec![iff(
+                cmp(CmpOp::Eq, 1, 18),
+                vec![work(18)],
+                vec![iff(
+                    cmp(CmpOp::Eq, 1, 19),
+                    vec![iff(cmp(CmpOp::Eq, 2, 0), vec![work(1)], vec![]), work(2)],
+                    vec![]
+                )]
+            )]
+        );
+
+        // Left as they are: a guard clause in the method body, one after an `if` on another
+        // value, and one inside a lone `if` (not an arm).
+        for kept in [
+            vec![work(0), bare(cmp(CmpOp::Eq, 1, 0)), work(1)],
+            vec![
+                iff(cmp(CmpOp::Eq, 2, 9), vec![work(9)], vec![]),
+                bare(cmp(CmpOp::Ne, 1, 10)),
+                work(10),
+            ],
+            vec![iff(
+                cmp(CmpOp::Eq, 1, 0),
+                vec![work(1), bare(cmp(CmpOp::Eq, 2, 0)), work(2)],
+                vec![],
+            )],
+            vec![iff(
+                cmp(CmpOp::Eq, 1, 0),
+                vec![
+                    work(1),
+                    iff(cmp(CmpOp::Eq, 2, 0), vec![work(2), ret()], vec![]),
+                    work(3),
+                ],
+                vec![],
+            )],
         ] {
             assert_eq!(chained(kept.clone()), kept);
         }

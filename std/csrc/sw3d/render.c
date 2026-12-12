@@ -6114,6 +6114,42 @@ static float depthAsTheToolkitPassesIt(float depth) {
     return (float) bits;
 }
 
+/* drawParticles' copies of the client's particle arrays, grown as needed and kept between draws. */
+static int *particlePlaces;
+static int *particleColours;
+static int *particleSizes;
+static short *particleTextures;
+static int particleCapacity;
+
+/* Room for `count` particles in the kept buffers: 0 if memory ran out. */
+static int reserveParticles(int count) {
+    if (count <= particleCapacity) {
+        return 1;
+    }
+    int *places = realloc(particlePlaces, (size_t) count * 3 * sizeof(int));
+    if (places == NULL) {
+        return 0;
+    }
+    particlePlaces = places;
+    int *colours = realloc(particleColours, (size_t) count * sizeof(int));
+    if (colours == NULL) {
+        return 0;
+    }
+    particleColours = colours;
+    int *sizes = realloc(particleSizes, (size_t) count * sizeof(int));
+    if (sizes == NULL) {
+        return 0;
+    }
+    particleSizes = sizes;
+    short *textures = realloc(particleTextures, (size_t) count * sizeof(short));
+    if (textures == NULL) {
+        return 0;
+    }
+    particleTextures = textures;
+    particleCapacity = count;
+    return 1;
+}
+
 /**
  * Draws a cloud of particles, each one a point the client has already worked out where to put.
  *
@@ -6136,22 +6172,28 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawParticles(JNIEnv *env, jobject self,
     int *colours = NULL;
     int *sizes = NULL;
     short *textures = NULL;
-    int direct = 0;
+    int kept = 0;
 
-#ifdef SW3D_WASM
+    /* The client passes scratch arrays far longer than the particles drawn, and JNI here copies a
+     * whole array for GetPrimitiveArrayCritical, so only the first `count` of each are copied, into
+     * buffers kept between draws. */
     if ((int) (*env)->GetArrayLength(env, placesArray) >= count * 3
         && (int) (*env)->GetArrayLength(env, coloursArray) >= count
         && (int) (*env)->GetArrayLength(env, sizesArray) >= count
-        && (int) (*env)->GetArrayLength(env, texturesArray) >= count) {
-        places = (int *) (*env)->GetPrimitiveArrayCritical(env, placesArray, NULL);
-        colours = (int *) (*env)->GetPrimitiveArrayCritical(env, coloursArray, NULL);
-        sizes = (int *) (*env)->GetPrimitiveArrayCritical(env, sizesArray, NULL);
-        textures = (short *) (*env)->GetPrimitiveArrayCritical(env, texturesArray, NULL);
-        direct = 1;
+        && (int) (*env)->GetArrayLength(env, texturesArray) >= count
+        && reserveParticles(count)) {
+        places = particlePlaces;
+        colours = particleColours;
+        sizes = particleSizes;
+        textures = particleTextures;
+        (*env)->GetIntArrayRegion(env, placesArray, 0, count * 3, (jint *) places);
+        (*env)->GetIntArrayRegion(env, coloursArray, 0, count, (jint *) colours);
+        (*env)->GetIntArrayRegion(env, sizesArray, 0, count, (jint *) sizes);
+        (*env)->GetShortArrayRegion(env, texturesArray, 0, count, (jshort *) textures);
+        kept = 1;
     }
-#endif
 
-    if (!direct) {
+    if (!kept) {
         places = calloc((size_t) count * 3, sizeof(int));
         colours = calloc((size_t) count, sizeof(int));
         sizes = calloc((size_t) count, sizeof(int));
@@ -6223,12 +6265,7 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawParticles(JNIEnv *env, jobject self,
         }
     }
 
-    if (direct) {
-        (*env)->ReleasePrimitiveArrayCritical(env, placesArray, places, JNI_ABORT);
-        (*env)->ReleasePrimitiveArrayCritical(env, coloursArray, colours, JNI_ABORT);
-        (*env)->ReleasePrimitiveArrayCritical(env, sizesArray, sizes, JNI_ABORT);
-        (*env)->ReleasePrimitiveArrayCritical(env, texturesArray, textures, JNI_ABORT);
-    } else {
+    if (!kept) {
         free(places);
         free(colours);
         free(sizes);

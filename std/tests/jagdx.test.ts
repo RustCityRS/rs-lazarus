@@ -13,10 +13,11 @@ import ByteBuffer from '../src/java/nio/ByteBuffer';
 import { JniMethod, jniLoadFile, registerJniClass } from '../src/jvm/jni';
 import { JaclibLibrary } from '../src/natives/jaclib';
 import { JagdxLibrary } from '../src/natives/jagdx';
+import { jagdxNative } from '../src/natives/jagdx/bindings';
 import Direct3DDevice from '../src/natives/jagdx/Direct3DDevice';
-import type { DeclarationResource, LightStruct } from '../src/natives/jagdx/resources';
+import { D3DERR_DEVICELOST, D3DERR_DEVICENOTRESET, E_FAIL, SwapChainResource, type DeclarationResource, type LightStruct } from '../src/natives/jagdx/resources';
 import * as memory from '../src/natives/memory';
-import { peerObject } from '../src/natives/peers';
+import { createPeer, peerObject, release } from '../src/natives/peers';
 import { Unsafe } from '../src/sun/misc/Unsafe';
 
 /** Decode D3D9 instruction tokens through the same translator as the cache shaders. */
@@ -350,6 +351,31 @@ test('jagdx uploads and downloads emissive A32B32G32R32F material rows at the ca
             memory.free(address);
             d3d.dispose();
         }
+    }
+});
+
+test('permanent local GPU loss reports a counted Present failure before an additional swap chain can blit', async () => {
+    const gpu = new GpuDevice({ lost: Promise.resolve({ message: 'GPU process exited' }) } as GPUDevice, 'bgra8unorm');
+    const drawable = new WebGpuDrawableFactory(FALLBACK_CAPS_PROFILE, { device: gpu }).getGLDrawable({ width: 8, height: 8 }, null, null) as WebGpuDrawable;
+    const context = drawable.createContext(null) as WebGpuContext;
+    const device = new Direct3DDevice(drawable, context, context.driver());
+    const handle = createPeer(device);
+    const chain = jagdxNative('jagdx/IDirect3DDevice', 'GetSwapChain', '(JI)J')(null, handle, 0) as bigint;
+    const additional = new SwapChainResource(device, device.windowSurface(false));
+    const blit = spyOn(device, 'stretchRect');
+    try {
+        await Promise.resolve();
+        expect(jagdxNative('jagdx/IDirect3DSwapChain', 'Present', '(JI)I')(null, chain, 0)).toBe(E_FAIL);
+        expect(additional.present()).toBe(E_FAIL);
+        expect(blit).not.toHaveBeenCalled();
+        expect(jagdxNative('jagdx/IDirect3DDevice', 'TestCooperativeLevel', '(J)I')(null, handle)).toBe(D3DERR_DEVICELOST);
+        expect(jagdxNative('jagdx/IDirect3DDevice', 'TestCooperativeLevel', '()I')(handle)).toBe(D3DERR_DEVICENOTRESET);
+        expect(jagdxNative('jagdx/IDirect3DDevice', 'Reset', '(Ljagdx/D3DPRESENT_PARAMETERS;)I')(handle, null)).toBe(D3DERR_DEVICELOST);
+    } finally {
+        blit.mockRestore();
+        additional.dispose();
+        release(chain);
+        release(handle);
     }
 });
 

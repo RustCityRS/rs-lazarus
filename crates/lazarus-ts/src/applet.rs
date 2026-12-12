@@ -849,7 +849,7 @@ pub(crate) fn collect_numeric_params(
 }
 
 /// Discover numeric applet parameter names directly from classfiles (without running full
-/// decompilation) — useful for auditing and repairing `jav_config.ws` files.
+/// decompilation) -- useful for auditing and repairing `jav_config.ws` files.
 pub fn discover_numeric_applet_parameters(
     classes: &[ClassFile],
 ) -> crate::Result<BTreeSet<String>> {

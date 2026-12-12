@@ -10,6 +10,8 @@ import type Direct3DDevice from './Direct3DDevice';
 // HRESULTs.
 export const D3D_OK = 0;
 export const D3DERR_INVALIDCALL = 0x8876086c | 0;
+export const D3DERR_DEVICELOST = 0x88760868 | 0;
+export const D3DERR_DEVICENOTRESET = 0x88760869 | 0;
 export const D3DERR_NOTAVAILABLE = 0x8876087a | 0;
 export const E_FAIL = 0x80004005 | 0;
 
@@ -299,6 +301,7 @@ export class SwapChainResource implements NativeObject {
     /** IDirect3DSwapChain9::Present displays this chain's back buffer in the drawable. */
     present(): number {
         if (this.additionalBackBuffer) {
+            if (this.device.lost) return E_FAIL;
             const source = peerObject<SurfaceResource>(this.additionalBackBuffer)!;
             const window = this.device.windowSurface(false);
             try {

@@ -1000,12 +1000,14 @@ pub fn analyze_static_affinity(
         }
     }
 
+    // A total order: the relocations were collected from hash sets, and overloads share a name.
     report.relocations.sort_by(|a, b| {
         a.dst_owner
             .cmp(&b.dst_owner)
             .then_with(|| a.is_method.cmp(&b.is_method))
             .then_with(|| a.src_owner.cmp(&b.src_owner))
             .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.descriptor.cmp(&b.descriptor))
     });
 
     report

@@ -2,7 +2,7 @@ import { MouseInputKind } from '../../web/touch-surface';
 import { notifyCanvasResized } from '../../web/awt-host';
 import { applyCanvasCursor } from '../../web/canvas-cursor';
 import { PageMessage, pageLink, setInputTarget } from '../../web/page-link';
-import { KeyInputKind, AwtInputType, attachPageInput, type AwtInput } from '../../web/page-input';
+import { KeyInputKind, AwtInputType, attachPageInput, canvasInput, type AwtInput } from '../../web/page-input';
 import { ProducedImage } from '../../web/produced-image';
 import type { Color } from './Color';
 import type { Container } from './Container';
@@ -51,6 +51,7 @@ function presentCursor(canvas: HTMLCanvasElement, cursor: Cursor | null): void {
 export class Component implements ImageObserver {
     // java.awt.Component.LOCK:Ljava/lang/Object;
     private static readonly TREE_LOCK: object = {};
+    private static readonly PEER: ComponentPeer = {};
     protected $canvas: HTMLCanvasElement | null = null;
     protected $ctx: CanvasRenderingContext2D | null = null;
     protected $graphics: Graphics = new Graphics2D(null);
@@ -111,14 +112,23 @@ export class Component implements ImageObserver {
         this.$ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
         this.$graphics = new Graphics2D(this.$ctx);
 
+        const { input, reset } = canvasInput(canvas, event => this.$input(event));
         if (isPageCanvas(canvas)) {
-            this.detachInput = attachPageInput(canvas, {
-                input: (event) => this.$input(event),
+            const detach = attachPageInput(canvas, {
+                input,
                 wantsWheel: () => this.mouseWheelListeners.length > 0,
             });
+            this.detachInput = () => {
+                detach();
+                reset();
+            };
         } else {
-            setInputTarget(this);
-            this.detachInput = () => setInputTarget(null, this);
+            const target = { $input: input };
+            setInputTarget(target);
+            this.detachInput = () => {
+                setInputTarget(null, target);
+                reset();
+            };
         }
     }
 
@@ -589,8 +599,9 @@ export class Component implements ImageObserver {
     }
     // java.awt.Component.getPeer()Ljava/awt/peer/ComponentPeer;
     getPeer(): ComponentPeer | null {
-        // No native peer exists in the browser.
-        return null;
+        // No native peer exists in the browser, but a displayable component has one, and clients ask
+        // whether there is one yet (583-586's renderers refuse to start without).
+        return this.isDisplayable() ? Component.PEER : null;
     }
     // java.awt.Component.setVisible(Z)V
     setVisible(visible: boolean): void {

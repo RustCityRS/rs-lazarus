@@ -88,6 +88,16 @@ enum Commands {
         #[arg(long)]
         no_unscatter: bool,
 
+        /// Bundle `dist/client.js` from the TypeScript as it is, instead of compiling it to
+        /// WasmGC
+        #[arg(long)]
+        typescript: bool,
+
+        /// With `--typescript`: keep Java's primitive types (`int`, `long`, `float`, ...) in the
+        /// TypeScript in place of `number` and `bigint`, so it can be compiled to WasmGC later
+        #[arg(long, requires = "typescript")]
+        java_types: bool,
+
         /// Path to the `zig` compiler used to build WASM kernels from `std/csrc/`
         #[arg(long)]
         zig: Option<String>,
@@ -164,6 +174,8 @@ fn main() -> ExitCode {
                 built,
                 cache_url,
                 no_unscatter,
+                typescript,
+                java_types,
                 zig,
                 soundfont,
                 ffmpeg,
@@ -179,6 +191,8 @@ fn main() -> ExitCode {
                 built,
                 cache_url,
                 no_unscatter,
+                java_types || !typescript,
+                !typescript,
                 zig,
                 soundfont,
                 ffmpeg,
@@ -677,6 +691,8 @@ fn run_decompile(
     built: Option<String>,
     cache_url: Option<String>,
     no_unscatter: bool,
+    java_types: bool,
+    wasm: bool,
     zig_path: Option<String>,
     soundfont_path: Option<String>,
     ffmpeg_path: Option<String>,
@@ -788,6 +804,8 @@ fn run_decompile(
         splash_image,
         client_built: built.or_else(|| archive.built.clone()),
         cache_url,
+        java_types,
+        wasm,
     };
 
     match emit_project(&archive.classes, &mappings, &out, &options) {

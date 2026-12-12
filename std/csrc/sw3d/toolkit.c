@@ -1194,6 +1194,10 @@ const PointLight *pointLight(int which) {
  *
  * Only the first four are kept. A count above four is cut to four, and the strength array is
  * read for as many lights as are kept.
+ *
+ * The client passes its shared scratch arrays (24573 ints), so only the kept lights' numbers are
+ * copied out of them: JNI here copies a whole array for GetIntArrayElements, and this runs for
+ * every entity drawn. An array too short for the kept lights keeps as many as it describes.
  */
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_setLights(JNIEnv *env, jobject self, jint count, jintArray described,
         jfloatArray strengths) {
@@ -1206,10 +1210,25 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setLights(JNIEnv *env, jobject self, ji
         return;
     }
 
-    jint *places = (*env)->GetIntArrayElements(env, described, NULL);
-    jfloat *strong = (*env)->GetFloatArrayElements(env, strengths, NULL);
+    int describedLights = (int) (*env)->GetArrayLength(env, described) / 5;
+    int strengthLights = (int) (*env)->GetArrayLength(env, strengths);
+    if (kept > describedLights) {
+        kept = describedLights;
+    }
+    if (kept > strengthLights) {
+        kept = strengthLights;
+    }
+    litCount = kept;
+    if (kept <= 0) {
+        return;
+    }
 
-    if (places != NULL && strong != NULL) {
+    jint places[POINT_LIGHTS * 5];
+    jfloat strong[POINT_LIGHTS];
+    (*env)->GetIntArrayRegion(env, described, 0, kept * 5, places);
+    (*env)->GetFloatArrayRegion(env, strengths, 0, kept, strong);
+
+    {
         for (int light = 0; light < kept; light++) {
             const jint *described5 = &places[(size_t) light * 5];
             PointLight *into = &lights[light];
@@ -1226,13 +1245,5 @@ JNIEXPORT void JNICALL Java_sw3d_Toolkit_setLights(JNIEnv *env, jobject self, ji
             into->reach = (float) (int32_t) (range * range) * held * 256.0f;
             into->colour = (uint32_t) described5[4];
         }
-    }
-
-    if (places != NULL) {
-        (*env)->ReleaseIntArrayElements(env, described, places, JNI_ABORT);
-    }
-
-    if (strong != NULL) {
-        (*env)->ReleaseFloatArrayElements(env, strengths, strong, JNI_ABORT);
     }
 }

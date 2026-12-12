@@ -3,6 +3,7 @@ import { IllegalArgumentException } from './IllegalArgumentException';
 import { InterruptedException } from './InterruptedException';
 import { ObjectOps } from '../../jvm';
 import { resetTimeSlice, setFiberPriority, sleepInternal } from '../../jvm/thread-scheduler';
+import { perfSleepEnd, perfSleepStart } from '../../web/perf-overlay';
 import type { Runnable } from './Runnable';
 import { ThreadGroup } from './ThreadGroup';
 
@@ -200,10 +201,13 @@ export class Thread implements Runnable {
         }
         const thread = this.currentThread();
         if (!thread.interruptedFlag) {
-            resetTimeSlice(ObjectOps.fiber());
+            const fiber = ObjectOps.fiber();
+            resetTimeSlice(fiber);
+            perfSleepStart(fiber);
             await sleepInternal(millis, wake => {
                 thread.wakeSleep = wake;
             });
+            perfSleepEnd(fiber);
             thread.wakeSleep = undefined;
         }
         if (thread.interruptedFlag) {

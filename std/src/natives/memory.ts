@@ -14,7 +14,9 @@
 export const RESERVED = 1 << 20;
 const ALIGN = 16;
 const PAGE = 65536;
-const INITIAL_PAGES = 512; // 32 MiB
+// The reserved area and 1 MiB of blocks: committed from the start, so no more than a client with
+// little native memory needs (530 HD: direct buffers only); growth is by half again.
+const INITIAL_PAGES = RESERVED / PAGE + 16; // 2 MiB
 const MAXIMUM_PAGES = 65536; // 4 GiB, all of wasm32
 
 const wasmMemory = new WebAssembly.Memory({ initial: INITIAL_PAGES, maximum: MAXIMUM_PAGES });
@@ -36,6 +38,7 @@ let scalarEnd = 0;
 const freeStarts: number[] = [];
 const freeEnds: number[] = [];
 let top = RESERVED;
+let highWater = RESERVED;
 let grown = 0;
 
 /** How many times the memory has grown: a view taken before a change of this is stale. */
@@ -91,7 +94,10 @@ function reserve(span: number): number {
         blockViews.clear();
         grown++;
     }
+    // Freeing the last block lowers top. Only its reused bytes need clearing, fresh pages start zeroed.
+    if (base < highWater) new Uint8Array(wasmMemory.buffer, base, Math.min(span, highWater - base)).fill(0);
     top = base + span;
+    if (top > highWater) highWater = top;
     return base;
 }
 

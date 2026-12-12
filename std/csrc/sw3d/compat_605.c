@@ -18,6 +18,7 @@
 /* Canonical exports defined in the other sw3d translation units. */
 extern void JNICALL Java_sw3d_Toolkit_dispose(JNIEnv *env, jobject self, jboolean unused);
 extern void JNICALL Java_sw3d_Toolkit_setCamera(JNIEnv *env, jobject self, jlong matrix);
+extern void JNICALL Java_sw3d_Toolkit_clearDepth(JNIEnv *env, jobject self);
 extern void JNICALL Java_sw3d_Toolkit_describeTexture(
     JNIEnv *env, jobject self, jshort texture, jshort averageColour, jint alphaBlendMode,
     jbyte effectType, jbyte effectParam1, jint effectParam2, jboolean small, jbyte alpha,
@@ -177,6 +178,29 @@ static float depthBiasOffset = 0.0f;
 
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_setCamera583(JNIEnv *env, jobject self, jobject matrix) {
     Java_sw3d_Toolkit_setCamera(env, self, nativeIdOf(env, matrix));
+}
+
+/*
+ * Revisions 583..617 never clear the distances: their toolkit's method for it is an empty Java one,
+ * as it is in the client's own software renderer, which paints from the back forwards (618 makes
+ * it a native, `Toolkit.clearDepth`). This renderer keeps distances, so left alone a frame stays
+ * hidden behind the ones before it. Whatever the client draws under a camera it has just set (the
+ * world, a model in an interface) starts with them cleared instead. Only when something is drawn:
+ * it also sets a camera twice for every name over a head, to find where that goes.
+ */
+static int distancesStale;
+
+JNIEXPORT void JNICALL Java_sw3d_Toolkit_setPaintingCamera583(JNIEnv *env, jobject self, jobject matrix) {
+    Java_sw3d_Toolkit_setCamera583(env, self, matrix);
+    distancesStale = 1;
+}
+
+/* Before anything that is drawn under the camera. */
+static void startPainting(JNIEnv *env, jobject self) {
+    if (distancesStale) {
+        distancesStale = 0;
+        Java_sw3d_Toolkit_clearDepth(env, self);
+    }
 }
 
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_setRenderTargetSprite583(JNIEnv *env, jobject self, jobject sprite) {
@@ -418,22 +442,26 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_dispose583(JNIEnv *env, jobject self, jb
 }
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawTile583(
     JNIEnv *env, jobject self, jobject ground, jint x, jint z) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawTile(env, self, nativeIdOf(env, self), nativeIdOf(env, ground), x, z);
 }
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawMap583(
     JNIEnv *env, jobject self, jobject ground, jint originAcross, jint originDown,
     jint size, jint fromX, jint fromZ, jint toX, jint toZ, jobjectArray visible) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawMap(
         env, self, nativeIdOf(env, self), nativeIdOf(env, ground),
         originAcross, originDown, size, fromX, fromZ, toX, toZ, visible);
 }
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawModel583(
     JNIEnv *env, jobject self, jobject model, jobject matrix, jintArray cylinder, jint flags) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawModel(
         env, self, nativeIdOf(env, self), nativeIdOf(env, model), nativeIdOf(env, matrix), cylinder, flags);
 }
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawModelOrtho583(
     JNIEnv *env, jobject self, jobject model, jobject matrix, jintArray cylinder, jint smaller, jint unused) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawModelOrtho(
         env, self, nativeIdOf(env, self), nativeIdOf(env, model), nativeIdOf(env, matrix), cylinder, smaller, unused);
 }
@@ -450,12 +478,14 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_mergeNormals583(
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawWideLine583(
     JNIEnv *env, jobject self, jobject surface,
     jint x1, jint y1, jint x2, jint y2, jint colour, jint width, jint mode) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawWideLine(
         env, self, nativeIdOf(env, self), surface, x1, y1, x2, y2, colour, width, mode);
 }
 JNIEXPORT void JNICALL Java_sw3d_Worker_drawParticles583(
     JNIEnv *env, jobject self, jobject toolkit,
     jintArray places, jintArray colours, jintArray sizes, jshortArray textures, jint count) {
+    startPainting(env, self);
     Java_sw3d_Worker_drawParticles(
         env, self, nativeIdOf(env, self), toolkit, places, colours, sizes, textures, count);
 }
@@ -473,6 +503,7 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawModels583(
     if (models == NULL) {
         return;
     }
+    startPainting(env, self);
     jlong workerId = nativeIdOf(env, self);
     jlong matrixId = nativeIdOf(env, matrix);
     jsize count = (*env)->GetArrayLength(env, models);
@@ -491,6 +522,7 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawModelWithParticles583(
     jshortArray textures, jbyteArray extraBytes, jint particleCount, jintArray extraInts) {
     (void) extraBytes;
     (void) extraInts;
+    startPainting(env, self);
     jlong workerId = nativeIdOf(env, self);
     if (model != NULL) {
         Java_sw3d_Worker_drawModel(
@@ -508,6 +540,7 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_drawModelsWithParticles583(
     jshortArray textures, jbyteArray extraBytes, jint particleCount, jintArray extraInts) {
     (void) extraBytes;
     (void) extraInts;
+    startPainting(env, self);
     jlong workerId = nativeIdOf(env, self);
     if (models != NULL) {
         jlong matrixId = nativeIdOf(env, matrix);

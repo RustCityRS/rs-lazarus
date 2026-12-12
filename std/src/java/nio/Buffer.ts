@@ -60,6 +60,18 @@ export class BufferStorage {
         this.byteView = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
 
+    /**
+     * Not java.nio: storage whose bytes are kept elsewhere and read and written where they are, `view()`
+     * (asked again when a WebAssembly memory growth replaces the memory's buffer). The WasmGC build's direct
+     * buffers cross to the runtime as buffers over their native memory (tools/wasm/glue.ts nioIn).
+     */
+    static external(view: () => Uint8Array): BufferStorage {
+        const bytes = view();
+        const storage = new BufferStorage(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        storage.nativeView = view;
+        return storage;
+    }
+
     /** JNI GetDirectBufferAddress. Keep all existing views attached to the same native allocation. */
     pin(allocate: (source: Uint8Array) => () => Uint8Array): void {
         if (this.nativeView) {

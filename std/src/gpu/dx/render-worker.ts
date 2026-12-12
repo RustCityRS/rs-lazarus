@@ -1,16 +1,16 @@
 import { RenderCommand, type RenderStart } from '../worker/connection';
-import { ensureWebGpuDevice } from '..';
+import { ensureWebGpuDevice, GpuDevice } from '..';
 import { prepareWorkerReadback } from '../PixelReadback';
 import { transferredGlSurface } from '../WorkerGlCanvas';
 import { registerJniClass } from '../../jvm/jni';
 import * as memory from '../../natives/memory';
-import { createPeer, peerObject, release } from '../../natives/peers';
+import { createPeer, free, peerObject, release } from '../../natives/peers';
 import { jagdxBindings, jagdxNative } from '../../natives/jagdx/bindings';
 import type Direct3DDevice from '../../natives/jagdx/Direct3DDevice';
 import { deviceContextSignature, FORGET_HANDLE, PAYLOAD_CHUNK, peerDeclarationOp, peerLightOp, renderOps, RESIZE, type RenderOp } from './render-abi';
 import { unpackLight, unpackVertexElements, type RenderMessage } from './render-protocol';
 import { Control, RenderRing } from './render-ring';
-import { D3D_OK, DeclarationResource, LightStruct, type GeometryResource, type SwapChainResource } from '../../natives/jagdx/resources';
+import { D3D_OK, D3DERR_DEVICELOST, DeclarationResource, LightStruct, type GeometryResource, type SwapChainResource } from '../../natives/jagdx/resources';
 
 /** The Java fields read by the existing Direct3D bindings when invoked in this worker. */
 class PresentParameters {
@@ -39,8 +39,12 @@ export class RenderReplay {
     private scratchSize = 0;
     private chunks: Uint8Array | null = null;
     private readonly light = new LightStruct();
+    private lost = false;
     /** Dispatches a record from the shared FIFO and identifies Present as a canvas task boundary. */
     readonly consume = (code: number, at: number): boolean => {
+        if (this.lost) {
+            return this.skip(code);
+        }
         const words = this.ring.words, id = words[at + 2];
         if (code === PAYLOAD_CHUNK) {
             this.chunks = this.ring.readChunk(at, this.chunks);
@@ -71,6 +75,44 @@ export class RenderReplay {
     /** Replays the page's jagdx calls against this worker's own native heap, COM peers and WebGPU device. */
     constructor(readonly ring: RenderRing, public reply: SharedArrayBuffer) {
         this.inlineCalls = renderOps.map(op => this.inlineCall(op));
+        // Observe loss even when the FIFO is idle. The worker owns a single GPU for its lifetime.
+        GpuDevice.current()?.device.lost.then(info => this.deviceLost(info.message), () => {});
+    }
+
+    /** No Reset can restore these peers. Skipped releases and target changes would otherwise pin them. */
+    private deviceLost(message: string): void {
+        this.lost = true;
+        Atomics.store(this.ring.control, Control.Lost, 1);
+        console.warn('[jagdx] WebGPU device lost: ' + message);
+        for (const handle of this.handles.values()) {
+            // A peer can have several aliases or outstanding caller and device references.
+            try {
+                free(handle);
+            } catch (error) {
+                console.warn('[jagdx] failed to dispose a lost device resource', error);
+            }
+        }
+        this.handles.clear();
+        for (const display of this.displays.values()) {
+            display.surface.dispose();
+        }
+        this.displays.clear();
+        this.chunks = null;
+        if (this.scratch) {
+            memory.free(this.scratch);
+            this.scratch = 0n;
+            this.scratchSize = 0;
+        }
+    }
+
+    /** Keep draining the FIFO to complete frame fences and synchronous readbacks queued before loss. */
+    private skip(code: number): boolean {
+        const op = renderOps[code - 4];
+        if (op?.download) {
+            Atomics.store(this.ring.control, Control.Result, D3DERR_DEVICELOST);
+            Atomics.store(this.ring.control, Control.ReplyDone, 1);
+        }
+        return op?.name === 'Present';
     }
 
     /** Decode common IDirect3DDevice9 binding, state and draw signatures directly from the FIFO. */
@@ -109,6 +151,7 @@ export class RenderReplay {
 
     /** IDirect3D9::CreateDevice on the transferred drawable. Only a successfully realized device is exposed. */
     attach(message: Extract<RenderMessage, { t: RenderCommand.Attach }>): boolean {
+        if (this.lost) return false;
         const display = transferredGlSurface(message.canvas, message.sizes);
         const { surface } = display;
         try {

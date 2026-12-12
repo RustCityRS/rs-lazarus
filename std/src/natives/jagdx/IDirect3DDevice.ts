@@ -5,13 +5,15 @@ import { Direct3DShaderError, translateDirect3DShader } from '../../gpu/dx/Direc
 import { jniGetField, type ScriptClass } from '../../jvm/jni';
 import * as memory from '../memory';
 import * as peers from '../peers';
-import Direct3DDevice from './Direct3DDevice';
+import { device, type default as Direct3DDevice } from './Direct3DDevice';
 import { fillBackBufferSize } from './IDirect3D';
 import { geometry } from './IDirect3DVertexBuffer';
 import { texture } from './IDirect3DTexture';
 import {
     SurfaceKind,
     D3D_OK,
+    D3DERR_DEVICELOST,
+    D3DERR_DEVICENOTRESET,
     D3DERR_INVALIDCALL,
     DeclarationResource,
     type ElementListStruct,
@@ -25,22 +27,6 @@ import {
     SwapChainResource,
     TextureKind,
 } from './resources';
-
-// 742 names the device by its handle on every call: the last one looked up.
-let lastHandle = 0n;
-let lastDevice: Direct3DDevice | null = null;
-
-/** The device behind a 647 jaclib peer or a 742 handle. */
-function device(self: object | bigint): Direct3DDevice {
-    if (self === lastHandle && lastDevice !== null && lastDevice.gone !== true) return lastDevice;
-    const value = peers.nativeOf<Direct3DDevice>(self);
-    if (value === null) throw new Error('IllegalStateException: jagdx device released');
-    if (typeof self === 'bigint') {
-        lastHandle = self;
-        lastDevice = value;
-    }
-    return value;
-}
 
 function attach(out: object | null, resource: peers.NativeObject | null): number {
     if (out === null || resource === null) return D3DERR_INVALIDCALL;
@@ -192,7 +178,7 @@ export const IDirect3DDevice: ScriptClass = {
         // 742 jagdx.IDirect3DDevice.EndScene(J)I
         'EndScene(J)I': () => D3D_OK,
         // 742 jagdx.IDirect3DDevice.TestCooperativeLevel(J)I
-        'TestCooperativeLevel(J)I': () => D3D_OK,
+        'TestCooperativeLevel(J)I': (_cls, h) => device(h).lost ? D3DERR_DEVICELOST : D3D_OK,
         // 742 jagdx.IDirect3DDevice.SetRenderState(JII)I
         'SetRenderState(JII)I': (_cls, h, state, value) => device(h).setRenderState(state, value),
         // 742 jagdx.IDirect3DDevice.SetRenderStateb(JIZ)I
@@ -221,9 +207,10 @@ export const IDirect3DDevice: ScriptClass = {
         // Scenes need no bracketing: GL draws whenever it is current.
         'BeginScene()I': () => D3D_OK,
         'EndScene()I': () => D3D_OK,
-        'TestCooperativeLevel()I': () => D3D_OK,
+        'TestCooperativeLevel()I': (self: object) => device(self).lost ? D3DERR_DEVICENOTRESET : D3D_OK,
         'Reset(Ljagdx/D3DPRESENT_PARAMETERS;)I': (self: object, params: object | null) => {
             const d = device(self);
+            if (d.lost) return D3DERR_DEVICELOST;
             d.reset();
             if (params !== null) fillBackBufferSize(d, params);
             return D3D_OK;

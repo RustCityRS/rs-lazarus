@@ -8,3 +8,4 @@ Thumbs.db
 *.stackdump
 .idea
 *.pkl
+/crates/lazarus-wasm/target/

@@ -1,7 +1,7 @@
 //! Recover integer fields stored as `logical * encoder` and read as `stored * decoder`.
 //! Match read and write factors at the field's JVM width, or cancel a common factor on a write-only field.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lazarus_classfile::{ClassFile, MemberRef};
 
@@ -548,8 +548,8 @@ pub(super) fn obfuscating_factor(n: i64) -> bool {
 fn recover_encodings(
     evidence: &mut [Evidence],
     widths: &[Width],
-    copies: &HashSet<(usize, usize, i64)>,
-    joint_products: &HashSet<(usize, usize, i64)>,
+    copies: &BTreeSet<(usize, usize, i64)>,
+    joint_products: &BTreeSet<(usize, usize, i64)>,
 ) -> Vec<Option<FieldEncoding>> {
     let mut codecs: Vec<_> = evidence
         .iter()
@@ -747,8 +747,8 @@ fn propagate_encodings(
     codecs: &mut [Option<FieldEncoding>],
     evidence: &mut [Evidence],
     widths: &[Width],
-    copies: &HashSet<(usize, usize, i64)>,
-    joint_products: &HashSet<(usize, usize, i64)>,
+    copies: &BTreeSet<(usize, usize, i64)>,
+    joint_products: &BTreeSet<(usize, usize, i64)>,
     with_copies: bool,
 ) {
     loop {
@@ -1031,8 +1031,10 @@ pub fn decode_field_multipliers_after(
         }
     }
     let mut evidence: Vec<_> = fields.widths.iter().map(|_| Evidence::default()).collect();
-    let mut copies = HashSet::new();
-    let mut joint_products: HashSet<(usize, usize, i64)> = HashSet::new();
+    // Ordered: a last resort builds on what the copies before it proved, so a hash order would
+    // decide differently from run to run (OSRS 226 decoded `field_717` in only some runs).
+    let mut copies = BTreeSet::new();
+    let mut joint_products: BTreeSet<(usize, usize, i64)> = BTreeSet::new();
     for method in methods.iter().flatten() {
         // Temps assigned once, for a counter update a JVM dup saved before its store.
         let mut temp_defs: HashMap<u32, Option<&IrExpr>> = HashMap::new();
@@ -2184,13 +2186,13 @@ mod tests {
         let (enc_a, dec_a) = (1478606133, 635858205);
         let (enc_b, dec_b) = (573955873, 700343521);
         let (enc_c, dec_c) = (-1528516159, -1087742399);
-        let copies = HashSet::from([
+        let copies = BTreeSet::from([
             (0, 1, width.multiply(dec_a, enc_b)),
             (2, 1, width.multiply(dec_c, enc_b)),
             (0, 3, width.multiply(dec_a, enc_b)),
         ]);
         let factors = |evidence: &mut [Evidence; 4]| -> Vec<_> {
-            recover_encodings(evidence, &[width; 4], &copies, &HashSet::new())
+            recover_encodings(evidence, &[width; 4], &copies, &BTreeSet::new())
                 .into_iter()
                 .map(|c| c.map(|c| (c.encoder, c.decoder)))
                 .collect()
