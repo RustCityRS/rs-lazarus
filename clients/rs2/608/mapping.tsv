@@ -15988,7 +15988,7 @@ jni	a	N	(IIII)V			sw3d:Toolkit.setClipping
 jni	a	NA	(Z)V			sw3d:Toolkit.dispose	
 jni	a	P	()F			sw3d:Toolkit.getDepthBiasRange583	
 jni	a	RA	(SBBZZZBBBIIZZ)V			sw3d:Toolkit.describeTexture583	
-jni	a	TA	(Lm;)V			sw3d:Toolkit.setCamera583	
+jni	a	TA	(Lm;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	a	U	()I			sw3d:Toolkit.getUsedMemory	
 jni	a	UA	(IIIII)V			sw3d:Toolkit.drawHorizontalLine	
 jni	a	Y	(Ln;II)V			sw3d:Toolkit.init	
@@ -16046,7 +16046,7 @@ jni	ma	BA	(I[IIIIZI[I)V			sw3d:Model.animatePieces
 jni	ma	D	(I)V			sw3d:Model.rotateX	
 jni	ma	EA	(Lk;)Lk;			sw3d:Model.getShadow	
 jni	ma	I	(I)V			sw3d:Model.setContrast	
-jni	ma	L	(SS)V			sw3d:Model.recolour	
+jni	ma	L	(SS)V			sw3d:Model.retexture	
 jni	ma	M	()I			sw3d:Model.getAmbient	
 jni	ma	MA	()V			sw3d:Model.endAnimate	
 jni	ma	NA	(Z)V			sw3d:Model.dispose	
@@ -16070,7 +16070,7 @@ jni	ma	i	(La;)V			sw3d:Model.create
 jni	ma	l	(IIII)V			sw3d:Model.animateAll	
 jni	ma	m	(I)V			sw3d:Model.narrowFunctions	
 jni	ma	n	()I			sw3d:Model.getMaxY	
-jni	ma	pa	(SS)V			sw3d:Model.retexture	
+jni	ma	pa	(SS)V			sw3d:Model.recolour	
 jni	ma	q	(I)V			sw3d:Model.rotateYWithNormals	
 jni	ma	sa	()Z			sw3d:Model.beginAnimate	
 jni	ma	va	()I			sw3d:Model.getMaxX	

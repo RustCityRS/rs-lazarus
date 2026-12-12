@@ -34103,7 +34103,7 @@ sync	qv	b	(B)V				Js5NetQueue.recordCRCFailure: closes the stream after a checks
 sync	hc	a	()V				World3D.waitForRenderWorkers: sleeps only while a render worker thread is busy; those exist only after the ::mc developer command (render cores default to 1), as with lockForSkin
 applet						additionalInfo	Extra text sent with the login; over 50 characters is dropped.
 applet						advert=1	`1`: adverts are suppressed.
-applet						affid=13	The affiliate id, used in the website's URLs. Missing or not a number: 0.
+applet						affid=0	The affiliate id, used in the website's URLs. Missing or not a number: 0.
 applet						colourid=0	Required. The loading bar's colour, by index; out of range counts as 0.
 applet						cookiehost	Read from the loader applet: the domain of the settings cookie.
 applet						cookieprefix	Read from the loader applet: the start of the settings cookie's name.
@@ -34120,13 +34120,13 @@ applet						lang=0	The language: 0 English, 1 German, 2 French, 3 Brazilian Port
 applet						lobbyaddress=127.0.0.1	The lobby's host.
 applet						lobbyid=1	Required. The lobby's number. Off live, the Java client connects to port 40000 + lobbyid, or 50000 + lobbyid. In the browser, a connection to the lobby goes to the page's host at `/lobby`.
 applet						modewhat=0	Required. Which build it is: 0 live, 1 release candidate, 2 work in progress. Anything else counts as 0.
-applet						modewhere=4	Required. Where the client runs: 0 live (the Java client connects to port 43594, or 443), 1 WTRC, 2 WTQA, 3 WTWIP, 4 local (counts as 3), 5 WTI, 6 internal beta. Anything else counts as 0.
+applet						modewhere=0	Required. Where the client runs: 0 live (the Java client connects to port 43594, or 443), 1 WTRC, 2 WTQA, 3 WTWIP, 4 local (counts as 3), 5 WTI, 6 internal beta. Anything else counts as 0.
 applet						objecttag=0	`1`: the page embeds the client with an `<object>` tag; passed on in the website's URLs.
 applet						quiturl=	The page to open when the player quits. Missing: the website.
 applet						settings=wwGlrZHF5gJcZl7tf7KSRh0MZLhiU0gI0xDX6DwZ-Qk	The settings string from the website, sent with the login. Missing: empty.
-applet						sitesettings_member=1	Required. `1`: the player is a member.
+applet						sitesettings_member=0	Required. `1`: the player is a member.
 applet						sskey=	The website's session key, to log in without a password. Shorter than 2 characters: none.
 applet						under=0	`1`: the account is under 13.
 applet						userFlow=0	A number from the website, sent with the login. Missing or not a number: 0.
-applet						worldflags=8	The world's flags, a bit field client scripts can read. Missing or not a number: 0.
+applet						worldflags=0	The world's flags, a bit field client scripts can read. Missing or not a number: 0.
 applet						worldid=1	Required. The world the client logs in to. Off live, the Java client connects to port 40000 + worldid, or 50000 + worldid.

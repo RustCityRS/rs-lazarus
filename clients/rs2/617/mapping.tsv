@@ -16931,7 +16931,7 @@ jni	da	ka	(FF)V			sw3d:Toolkit.setDepthOffset583
 jni	da	m	(IIII)V			sw3d:Toolkit.setProjection	
 jni	da	ma	(IIIIII[BII)V			sw3d:Toolkit.drawTileShape	
 jni	da	na	(III[I)V			sw3d:Toolkit.projectClipped	
-jni	da	o	(Lq;)V			sw3d:Toolkit.setCamera583	
+jni	da	o	(Lq;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	da	ra	(IIIIIILfa;II)V			sw3d:Toolkit.drawMaskedLine	
 jni	da	sa	(II)V			sw3d:Toolkit.setDepthRange	
 jni	da	v	()I			sw3d:Toolkit.getUsedMemory	
@@ -16954,7 +16954,7 @@ jni	j	M	()I			sw3d:Model.getMaxX
 jni	j	OA	(IILd;Ld;III)V			sw3d:Model.fitToGround	
 jni	j	P	()V			sw3d:Model.mirror	
 jni	j	Q	()Z			sw3d:Model.beginAnimate	
-jni	j	UA	(SS)V			sw3d:Model.retexture	
+jni	j	UA	(SS)V			sw3d:Model.recolour	
 jni	j	V	(I)V			sw3d:Model.rotateYWithNormals	
 jni	j	Y	()V			sw3d:Model.endAnimate	
 jni	j	Z	(Lw;)Lw;			sw3d:Model.getShadow	
@@ -16963,7 +16963,7 @@ jni	j	da	(I[IIIIZI[I)V			sw3d:Model.animatePieces
 jni	j	h	()I			sw3d:Model.getFunctions	
 jni	j	ha	()I			sw3d:Model.getMinX	
 jni	j	ia	(I)V			sw3d:Model.narrowFunctions	
-jni	j	ka	(SS)V			sw3d:Model.recolour	
+jni	j	ka	(SS)V			sw3d:Model.retexture	
 jni	j	l	(III)V			sw3d:Model.scale	
 jni	j	m	(III)V			sw3d:Model.translate	
 jni	j	u	()I			sw3d:Model.getAmbient	

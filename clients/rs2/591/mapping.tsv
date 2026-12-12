@@ -12878,13 +12878,13 @@ method	za	ca	()V			method_3125
 method	za	d	(IIII)V			method_1323	
 method	za	ka	()V			method_1321	
 method	za	r	(Lqa;Ljava/awt/Canvas;II)V			method_3126	
-jni	da	BA	(SS)V			sw3d:Model.retexture	
+jni	da	BA	(SS)V			sw3d:Model.recolour	
 jni	da	D	()I			sw3d:Model.getAmbient	
 jni	da	E	(I)V			sw3d:Model.setAmbient	
 jni	da	EA	()V			sw3d:Model.dispose0	
 jni	da	H	(III)V			sw3d:Model.scale	
 jni	da	HA	()I			sw3d:Model.getMinX	
-jni	da	I	(SS)V			sw3d:Model.recolour	
+jni	da	I	(SS)V			sw3d:Model.retexture	
 jni	da	IA	()V			sw3d:Model.mirror	
 jni	da	JA	(III)V			sw3d:Model.translate	
 jni	da	M	(I[IIIIZI[I)V			sw3d:Model.animatePieces	
@@ -13022,7 +13022,7 @@ jni	qa	b	(IIIII)V			sw3d:Toolkit.drawHorizontalLine
 jni	qa	ca	(ILma;II)V			sw3d:Toolkit.fillMask	
 jni	qa	da	([I)V			sw3d:Toolkit.getClipping	
 jni	qa	e	()V			sw3d:Toolkit.resetClipping	
-jni	qa	ea	(Lc;)V			sw3d:Toolkit.setCamera583	
+jni	qa	ea	(Lc;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	qa	fa	(IIII)V			sw3d:Toolkit.narrowClipping	
 jni	qa	g	(FF)V			sw3d:Toolkit.setDepthOffset583	
 jni	qa	ia	(II)V			sw3d:Toolkit.setDepthRange	

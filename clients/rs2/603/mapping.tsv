@@ -13108,7 +13108,7 @@ jni	c	s	()F			sw3d:Toolkit.getDepthBiasOffset583
 jni	c	sa	()I			sw3d:Toolkit.getFar	
 jni	c	ta	(Lw;)V			sw3d:Toolkit.setPool	
 jni	c	ua	(IIIIII[BII)V			sw3d:Toolkit.drawTileShape	
-jni	c	va	(Ln;)V			sw3d:Toolkit.setCamera583	
+jni	c	va	(Ln;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	c	w	(IIII)V			sw3d:Toolkit.setClipping	
 jni	c	xa	()I			sw3d:Toolkit.getUsedMemory	
 jni	ca	S	(IIII)V			sw3d:Surface.presentRegion	
@@ -13134,7 +13134,7 @@ jni	fa	B	(I)V			sw3d:Model.narrowFunctions
 jni	fa	D	()I			sw3d:Model.getContrast	
 jni	fa	E	(I)V			sw3d:Model.rotateX	
 jni	fa	F	()I			sw3d:Model.getMaxY	
-jni	fa	G	(SS)V			sw3d:Model.recolour	
+jni	fa	G	(SS)V			sw3d:Model.retexture	
 jni	fa	H	()I			sw3d:Model.getCylinderRadius	
 jni	fa	IA	(I)V			sw3d:Model.setContrast	
 jni	fa	J	()I			sw3d:Model.getMaxX	
@@ -13150,7 +13150,7 @@ jni	fa	da	()I			sw3d:Model.getMinX
 jni	fa	e	(I[IIIIIZ)V			sw3d:Model.animate583	
 jni	fa	g	(IILo;Lo;III)V			sw3d:Model.fitToGround	
 jni	fa	ha	()V			sw3d:Model.endAnimate	
-jni	fa	i	(SS)V			sw3d:Model.retexture	
+jni	fa	i	(SS)V			sw3d:Model.recolour	
 jni	fa	ia	()I			sw3d:Model.getMaxZ	
 jni	fa	ja	()I			sw3d:Model.getMinY	
 jni	fa	k	(Lfa;Lfa;IZZ)V			sw3d:Model.copy	

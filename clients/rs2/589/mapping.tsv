@@ -12920,7 +12920,7 @@ jni	h	j	(ILea;II)V			sw3d:Toolkit.fillMask
 jni	h	ja	(I)V			sw3d:Toolkit.service	
 jni	h	l	(SBBZZZBBBIIZZ)V			sw3d:Toolkit.describeTexture583	
 jni	h	la	()F			sw3d:Toolkit.getDepthBiasRange583	
-jni	h	m	(Lia;)V			sw3d:Toolkit.setCamera583	
+jni	h	m	(Lia;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	h	na	(I)V			sw3d:Toolkit.setShadowResolution	
 jni	h	o	(FF)V			sw3d:Toolkit.setDepthOffset583	
 jni	h	pa	(IIII)V			sw3d:Toolkit.setClipping	
@@ -12992,7 +12992,7 @@ jni	p	C	()I			sw3d:Model.getMaxZ
 jni	p	E	()I			sw3d:Model.getMaxY	
 jni	p	FA	()Z			sw3d:Model.beginAnimate	
 jni	p	K	(IIII)V			sw3d:Model.animateAll	
-jni	p	N	(SS)V			sw3d:Model.retexture	
+jni	p	N	(SS)V			sw3d:Model.recolour	
 jni	p	Q	()I			sw3d:Model.getContrast	
 jni	p	VA	()I			sw3d:Model.getMaxX	
 jni	p	W	()V			sw3d:Model.endAnimate	
@@ -13000,7 +13000,7 @@ jni	p	WA	(I)V			sw3d:Model.rotateX
 jni	p	X	()I			sw3d:Model.getMinZ	
 jni	p	XA	(III)V			sw3d:Model.scale	
 jni	p	Y	(Lh;Lba;II[I[I[I[I[SI[S[S[S[B[B[B[B[S[S[IB[SI[B[S[S[S[I[I[I[B[B[I[I[I[IIIIIII[I)V			sw3d:Model.build	
-jni	p	YA	(SS)V			sw3d:Model.recolour	
+jni	p	YA	(SS)V			sw3d:Model.retexture	
 jni	p	ZA	(I)V			sw3d:Model.setAmbient	
 jni	p	b	()I			sw3d:Model.getMinY	
 jni	p	ea	(IILna;Lna;III)V			sw3d:Model.fitToGround	

@@ -17071,7 +17071,7 @@ jni	ta	a	(IIII)V			sw3d:Surface.presentRegion
 jni	ta	da	(Ll;Ljava/awt/Canvas;II)V			sw3d:Surface.create	
 jni	v	A	(JIZ)V			sw3d:Model.transformPieces	
 jni	v	B	(I[IIIIZI[I)V			sw3d:Model.animatePieces	
-jni	v	DA	(SS)V			sw3d:Model.recolour	
+jni	v	DA	(SS)V			sw3d:Model.retexture	
 jni	v	F	()Z			sw3d:Model.beginAnimate	
 jni	v	FA	()V			sw3d:Model.mirror	
 jni	v	H	()I			sw3d:Model.getMaxY	
@@ -17097,7 +17097,7 @@ jni	v	W	(I)V			sw3d:Model.rotateZ
 jni	v	WA	(IIII)V			sw3d:Model.animateAll	
 jni	v	X	(Ll;)V			sw3d:Model.create	
 jni	v	ba	(IILi;Li;III)V			sw3d:Model.fitToGround	
-jni	v	d	(SS)V			sw3d:Model.retexture	
+jni	v	d	(SS)V			sw3d:Model.recolour	
 jni	v	fa	(I)V			sw3d:Model.rotateYWithNormals	
 jni	v	ga	(I)V			sw3d:Model.setContrast	
 jni	v	l	()I			sw3d:Model.getMaxX	

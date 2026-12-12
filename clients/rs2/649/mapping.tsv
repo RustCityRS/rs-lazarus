@@ -18829,7 +18829,7 @@ applet						objecttag
 applet						quiturl	
 applet						settings	
 applet						sitesettings_member=1	Set to `1` for a members' account.
-applet						sskey	
+applet						sskey=	Required: init URL-decodes it without a null check (650 checks); empty decodes to a key under 16 bytes, which the client drops.
 applet						under	
 applet						userFlow	
 applet						worldflags	

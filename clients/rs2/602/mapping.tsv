@@ -13172,7 +13172,7 @@ jni	w	OA	()I			sw3d:Toolkit.getDrawnPrimitives
 jni	w	P	(IIIIII)V			sw3d:Toolkit.fillRect	
 jni	w	Q	(III)V			sw3d:Toolkit.setFog	
 jni	w	QA	(Ln;)V			sw3d:Toolkit.setPool	
-jni	w	SA	(Lc;)V			sw3d:Toolkit.setCamera583	
+jni	w	SA	(Lc;)V			sw3d:Toolkit.setPaintingCamera583	
 jni	w	T	()F			sw3d:Toolkit.getDepthBiasRange583	
 jni	w	VA	(IIIIII)Z			sw3d:Toolkit.isSegmentVisible583	
 jni	w	W	(Ll;II)V			sw3d:Toolkit.init	
@@ -13228,9 +13228,9 @@ jni	xa	n	(III)V			sw3d:Model.scale
 jni	xa	oa	(Lw;)V			sw3d:Model.create	
 jni	xa	p	()V			sw3d:Model.dispose0	
 jni	xa	pa	()I			sw3d:Model.getContrast	
-jni	xa	q	(SS)V			sw3d:Model.retexture	
+jni	xa	q	(SS)V			sw3d:Model.recolour	
 jni	xa	ta	()I			sw3d:Model.getMinX	
-jni	xa	u	(SS)V			sw3d:Model.recolour	
+jni	xa	u	(SS)V			sw3d:Model.retexture	
 jni	xa	va	(I[IIIIIZ)V			sw3d:Model.animate583	
 jni	xa	za	(IIII)V			sw3d:Model.animateAll	
 jni	w	X	(S)Z			sw3d:askForMetrics(S)Z	
