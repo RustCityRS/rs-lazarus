@@ -1,8 +1,10 @@
 import { refreshCanvasCursor } from './canvas-cursor';
 import { pageLink } from './page-link';
+import { perfPresented } from './perf-overlay';
 import type { Dimension } from '../java/awt/Dimension';
 
 const canvasPresenters = new WeakMap<HTMLCanvasElement, (resized: boolean) => void>();
+const paintWaiters = new Map<HTMLCanvasElement, Set<() => void>>();
 
 export interface DrawnStringEntry {
     x: number;
@@ -53,11 +55,35 @@ export function unregisterCanvasPresenter(canvas: HTMLCanvasElement): void {
     canvasPresenters.delete(canvas);
 }
 
+/** Run once after the next paint, outside the client's draw call. */
+export function afterCanvasPaint(canvas: HTMLCanvasElement, callback: () => void): () => void {
+    let waiters = paintWaiters.get(canvas);
+    if (!waiters) {
+        waiters = new Set();
+        paintWaiters.set(canvas, waiters);
+    }
+    waiters.add(callback);
+    return () => {
+        waiters.delete(callback);
+        if (!waiters.size && paintWaiters.get(canvas) === waiters) paintWaiters.delete(canvas);
+    };
+}
+
 export function notifyCanvasPresented(ctx: CanvasRenderingContext2D | null, resized = false): void {
     const canvas = ctx?.canvas;
     if (!canvas) return;
+    if (canvas === primaryHostCanvas) perfPresented();
     notifyFirstCanvasPresent(canvas);
     canvasPresenters.get(canvas)?.(resized);
+    if (paintWaiters.size && !resized) {
+        const waiters = paintWaiters.get(canvas);
+        if (waiters) {
+            paintWaiters.delete(canvas);
+            queueMicrotask(() => {
+                for (const callback of waiters) callback();
+            });
+        }
+    }
 }
 
 export function notifyCanvasResized(canvas: HTMLCanvasElement): void {

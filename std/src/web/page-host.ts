@@ -4,7 +4,7 @@
 // for GL rendering, and a surface the 2D canvas is upscaled into on the GPU. The worker side is
 // `bootApplet` in `host.ts`; `page-link.ts` lists the messages between them.
 
-import { type FromPage, PageMessage, type PageInit, type PageState, type ToPage } from './page-link';
+import { type FromPage, PageMessage, type PageInit, type PageState, showClientBootError, type ToPage } from './page-link';
 import { Cursor } from '../java/awt/Cursor';
 import { setSuppressFocusLostUntil } from './awt-host';
 import { applyCanvasCursor, cursorImageUrl, refreshCanvasCursor, trackCanvasCursor } from './canvas-cursor';
@@ -28,6 +28,21 @@ export function workerHostSupported(): boolean {
         typeof OffscreenCanvas !== 'undefined' &&
         typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function'
     );
+}
+
+/** WebKit grants a worker more OPFS file capacity on the page's main thread. The page
+ * must be free to service that request while the game waits for its synchronous file I/O. */
+export function startWebKitClientWorker(scriptUrl: string): boolean {
+    if (typeof document === 'undefined' || !globalThis.crossOriginIsolated ||
+        typeof SharedArrayBuffer === 'undefined' || !workerHostSupported() ||
+        typeof WebAssembly === 'undefined' || !('Suspending' in WebAssembly) ||
+        !('promising' in WebAssembly) || !('JSTag' in WebAssembly)) return false;
+    const ua = navigator.userAgent;
+    if (!ua.includes('AppleWebKit/') || /(?:Chrome|Chromium)\//.test(ua)) return false;
+    // A page that imports the client itself owns its host. The standalone page loads this module directly.
+    if (!Array.from(document.scripts).some((script) => script.type === 'module' && script.src === scriptUrl)) return false;
+    startPageHost({ worker: scriptUrl });
+    return true;
 }
 
 function overlay(zIndex: number): HTMLCanvasElement {
@@ -102,8 +117,14 @@ export function startPageHost(config: PageHostConfig): Worker {
         scalerSurface: scalerSurface.transferControlToOffscreen(),
     };
     const worker = new Worker(config.worker, { type: 'module' });
-    const send = (message: FromPage, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
-    worker.postMessage(init, [init.canvas, init.glSurface, init.scalerSurface]);
+    // Compiling the WASM module can finish after the worker has begun receiving events.
+    // Hand over the canvases and any early audio or input only once its receiver is ready.
+    const pending: [FromPage, Transferable[]][] = [];
+    let ready = false;
+    const send = (message: FromPage, transfer: Transferable[] = []) => {
+        if (ready) worker.postMessage(message, transfer);
+        else pending.push([message, transfer]);
+    };
     worker.addEventListener('error', (e) => {
         splash.hide();
         console.error('[lazarus] client worker failed:', e.message || e);
@@ -144,6 +165,16 @@ export function startPageHost(config: PageHostConfig): Worker {
     worker.addEventListener('message', (e: MessageEvent<ToPage>) => {
         const m = e.data;
         switch (m.t) {
+            case PageMessage.Ready:
+                if (ready) return;
+                ready = true;
+                worker.postMessage(init, [init.canvas, init.glSurface, init.scalerSurface]);
+                for (const [message, transfer] of pending) worker.postMessage(message, transfer);
+                pending.length = 0;
+                return;
+            case PageMessage.BootError:
+                showClientBootError(m.message);
+                return;
             case PageMessage.Cursor: {
                 let cursor: Cursor | null = null;
                 if (m.cursor !== null) {

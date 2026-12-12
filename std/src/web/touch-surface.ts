@@ -23,8 +23,12 @@ export const enum MouseInputKind {
     Exited,
 }
 
+export type TouchAction = 'start' | 'tap' | 'drag';
+
 export interface PointerSurfaceCallbacks {
     onMouse(kind: MouseInputKind, x: number, y: number, button: number, modifiers: number): void;
+    /** Hosts drawing on another thread can handle touch targeting and tap timing there. */
+    onTouchAction?(action: TouchAction, x: number, y: number, button: number, modifiers: number): void;
     onCameraKey(key: CameraKey, down: boolean): void;
     onFocusGained(): void;
     onFocusLost(): void;
@@ -52,6 +56,15 @@ const SCENE_PAN_THRESHOLD_PX = 20;
 const INTERFACE_DRAG_THRESHOLD_PX = 5;
 const LONG_PRESS_RIGHT_CLICK_MS = 500;
 const TAP_HOLD_MS = 40;
+
+/** Hold a synthetic click across a 50 Hz game tick. Returns a way to release it early. */
+export function holdTap(release: () => void): () => void {
+    const timer = setTimeout(release, TAP_HOLD_MS);
+    return () => {
+        clearTimeout(timer);
+        release();
+    };
+}
 
 // DOM button indices are left, middle, right. The corresponding MouseEvent.buttons bits are 1, 4, 2.
 const DOM_BUTTON_BITS = [1, 4, 2];
@@ -316,6 +329,21 @@ export class BrowserPointerSurface {
         }
     }
 
+    private touchAction(action: TouchAction, x: number, y: number, button: number, modifiers: number): void {
+        if (this.callbacks.onTouchAction) {
+            this.callbacks.onTouchAction(action, x, y, button, modifiers);
+            return;
+        }
+        const kind = action === 'start' ? MouseInputKind.Moved : MouseInputKind.Pressed;
+        this.callbacks.onMouse(kind, x, y, button, modifiers);
+        if (action === 'tap') {
+            this.releaseTap = holdTap(() => {
+                this.releaseTap = null;
+                this.callbacks.onMouse(MouseInputKind.Released, x, y, button, modifiers);
+            });
+        }
+    }
+
     private handlePointerDown(ev: PointerEvent): void {
         if (ev.pointerType === 'mouse') {
             this.mouseEvent(MouseInputKind.Pressed, ev);
@@ -350,6 +378,9 @@ export class BrowserPointerSurface {
             horizontal: null,
             vertical: null,
         };
+        // Older clients build the action under the mouse during redraw. Give them the
+        // position as soon as the finger lands, before deciding between tap, drag and pan.
+        this.touchAction('start', x, y, 0, 0);
     }
 
     private setPanAxis(touch: TouchContact, isVertical: boolean, key: CameraKey): void {
@@ -402,8 +433,7 @@ export class BrowserPointerSurface {
             }
         } else if (touch.area === TouchArea.Interface && dist > INTERFACE_DRAG_THRESHOLD_PX) {
             touch.dragging = true;
-            this.callbacks.onMouse(MouseInputKind.Moved, touch.pressX, touch.pressY, 0, 0);
-            this.callbacks.onMouse(MouseInputKind.Pressed, touch.pressX, touch.pressY, 1, LEFT_MASK);
+            this.touchAction('drag', touch.pressX, touch.pressY, 1, LEFT_MASK);
             this.callbacks.onMouse(MouseInputKind.Dragged, x, y, 0, LEFT_MASK);
         }
         touch.lastScreenX = ev.screenX;
@@ -420,13 +450,11 @@ export class BrowserPointerSurface {
         if (touch === null || touch.id !== ev.pointerId) {
             return;
         }
-        const [x, y] = this.toCanvasPos(ev);
         this.contact = null;
 
-        const isLongPress = !touch.dragging && ev.timeStamp - touch.startedAt >= LONG_PRESS_RIGHT_CLICK_MS;
-        this.callbacks.onMouse(MouseInputKind.Moved, x, y, 0, 0);
-
         if (touch.dragging) {
+            const [x, y] = this.toCanvasPos(ev);
+            this.callbacks.onMouse(MouseInputKind.Moved, x, y, 0, 0);
             this.callbacks.onMouse(MouseInputKind.Released, x, y, 1, LEFT_MASK);
             return;
         }
@@ -440,19 +468,12 @@ export class BrowserPointerSurface {
             return;
         }
 
-        // Short tap (left click) or long press (right click), held across a 50 Hz game tick
+        // Ignore small movements on lift so the press hits the target we hovered.
+        const { pressX: x, pressY: y } = touch;
+        const isLongPress = ev.timeStamp - touch.startedAt >= LONG_PRESS_RIGHT_CLICK_MS;
         const button = isLongPress ? 3 : 1;
         const mask = isLongPress ? RIGHT_MASK : LEFT_MASK;
-        this.callbacks.onMouse(MouseInputKind.Pressed, x, y, button, mask);
-        const timer = setTimeout(() => {
-            this.releaseTap = null;
-            this.callbacks.onMouse(MouseInputKind.Released, x, y, button, mask);
-        }, TAP_HOLD_MS);
-        this.releaseTap = () => {
-            clearTimeout(timer);
-            this.releaseTap = null;
-            this.callbacks.onMouse(MouseInputKind.Released, x, y, button, mask);
-        };
+        this.touchAction('tap', x, y, button, mask);
         this.callbacks.onTap?.(x, y, ev.clientX, ev.clientY);
     }
 

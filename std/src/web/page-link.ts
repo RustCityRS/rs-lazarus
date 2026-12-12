@@ -25,6 +25,8 @@ export const enum PageMessage {
     ClipboardWrite,
     SignlinkAudio,
     Splash,
+    Ready,
+    BootError,
 }
 
 /** What the page knows that the worker cannot ask for itself, kept current by the page. */
@@ -80,6 +82,8 @@ export interface CursorData {
 }
 
 export type ToPage =
+    | { t: PageMessage.Ready }
+    | { t: PageMessage.BootError; message: string }
     | { t: PageMessage.Cursor; cursor: CursorData | null }
     | { t: PageMessage.Title; title: string }
     | { t: PageMessage.Fullscreen; on: boolean }
@@ -92,6 +96,18 @@ export type ToPage =
     | { t: PageMessage.ClipboardWrite; text: string }
     | { t: PageMessage.SignlinkAudio; cmd: SignlinkAudioCommand }
     | { t: PageMessage.Splash; url: string | null; center?: boolean; bgColor?: string };
+
+/** Show a startup error on the page, including one reported before the game worker is ready. */
+export function showClientBootError(message: string): void {
+    if (typeof document === 'undefined') {
+        globalThis.postMessage({ t: PageMessage.BootError, message } satisfies ToPage);
+        return;
+    }
+    const note = document.createElement('p');
+    note.textContent = message;
+    note.style.cssText = 'position:fixed;inset:0;margin:0;display:flex;align-items:center;justify-content:center;padding:1em;background:#000;color:#fff;font:16px sans-serif;text-align:center;z-index:100;';
+    document.body.appendChild(note);
+}
 
 export const enum AudioCommand {
     Init,

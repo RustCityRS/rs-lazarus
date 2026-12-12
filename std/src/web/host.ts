@@ -12,6 +12,7 @@ import { startWorkerDisplay } from './worker-display';
 import { trackCanvasCursor } from './canvas-cursor';
 import { exposeRenderWorkerStatus } from '../gpu/worker/status';
 import { onFirstCanvasPresent } from './awt-host';
+import { installPerfOverlay } from './perf-overlay';
 import { SplashOverlay, type SplashOptions } from './splash';
 
 export interface AppletBootConfig {
@@ -62,6 +63,7 @@ export async function bootApplet<T extends Applet>(
 ): Promise<T> {
     if (inWorker()) return bootInWorker(applet, initCtor, config);
 
+    installPerfOverlay();
     const canvasId = config.canvasId ?? 'canvas';
     const canvas = document.getElementById(canvasId);
     if (!(canvas instanceof HTMLCanvasElement)) {
@@ -121,6 +123,7 @@ async function bootInWorker<T extends Applet>(
             resolve(e.data as PageInit);
         };
         scope.addEventListener('message', first);
+        scope.postMessage({ t: PageMessage.Ready });
     });
     const link = connectPage(scope, init.state);
     scope.addEventListener('message', (e: MessageEvent) => deliverFromPage(e.data as FromPage));
@@ -144,7 +147,9 @@ async function bootInWorker<T extends Applet>(
         async () => {
             // files go to OPFS (copied once from this namespace's IndexedDB store); IndexedDB otherwise
             if (!(await initOpfs(namespace, `lazarus-fs-${namespace}`))) {
-                await initVirtualFs(namespace, config.maxCacheBytes);
+                const maxCacheBytes = config.maxCacheBytes ?? HOLD_ALL_BYTES;
+                await initVirtualFs(namespace, maxCacheBytes);
+                if (maxCacheBytes >= HOLD_ALL_BYTES) await loadAllPages();
             }
         },
         {

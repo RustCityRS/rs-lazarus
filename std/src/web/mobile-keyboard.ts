@@ -100,6 +100,30 @@ function readStoredMode(): MobileKeyboardMode {
     return MobileKeyboardMode.Auto;
 }
 
+const TOGGLE_SIZE = 52;
+const TOGGLE_INSET = 8;
+const TOGGLE_POSITION_KEY = 'mobileKeyboardPosition';
+
+function readTogglePosition(): { x: number; y: number } | undefined {
+    try {
+        const saved = JSON.parse(localStorage.getItem(TOGGLE_POSITION_KEY) ?? 'null');
+        if (Array.isArray(saved) && saved.length === 2 &&
+            saved.every(value => typeof value === 'number' && value >= 0 && value <= 1)) {
+            return { x: saved[0], y: saved[1] };
+        }
+    } catch {
+        // Storage can be unavailable in an embedded page.
+    }
+    return undefined;
+}
+
+/** The button's travel along one axis of the visible viewport, in CSS pixels. */
+function toggleRange(viewStart: number, viewSize: number, scale: number) {
+    const space = Math.max(0, viewSize - TOGGLE_SIZE / scale);
+    const inset = Math.min(TOGGLE_INSET / scale, space / 2);
+    return { start: viewStart + inset, travel: space - 2 * inset };
+}
+
 function keyStringToJvm(key: string): { keyCode: number; keyChar: number } | null {
     if (key.length === 1) {
         const ch = key.charCodeAt(0);
@@ -122,6 +146,7 @@ export class MobileKeyboard {
     private listeners: AbortController | null = null;
     private toggleBtn: HTMLButtonElement | null = null;
     private toggleListeners: AbortController | null = null;
+    private togglePosition?: { x: number; y: number };
     private modeOverride: MobileKeyboardMode = MobileKeyboardMode.Auto;
 
     constructor(
@@ -157,46 +182,126 @@ export class MobileKeyboard {
         this.toggleBtn = btn;
         btn.type = 'button';
         btn.textContent = '\u2328';
-        btn.title = 'Toggle mobile keyboard';
+        btn.title = 'Tap to toggle the keyboard or drag to move';
         btn.setAttribute('aria-label', 'Toggle mobile keyboard');
         btn.style.cssText =
-            'position:fixed;z-index:2147483646;width:40px;height:34px;border-radius:8px;' +
+            `position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483646;box-sizing:border-box;width:${TOGGLE_SIZE}px;height:${TOGGLE_SIZE}px;border-radius:10px;` +
             'border:1px solid rgba(255,255,255,0.28);background:rgba(16,16,20,0.72);color:#f1f5f9;' +
-            'font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;' +
-            'cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;' +
+            'font-size:24px;line-height:1;display:flex;align-items:center;justify-content:center;' +
+            'cursor:pointer;touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;' +
             'backdrop-filter:blur(4px);padding:0;';
 
         const ac = new AbortController();
         this.toggleListeners = ac;
 
-        const place = (): void => {
-            const bounds = canvasContentBounds(this.gameCanvas);
-            const right = Math.min(window.innerWidth, bounds.left + bounds.width);
-            const bottom = Math.min(window.innerHeight, bounds.top + bounds.height);
-            const x = Math.max(8, right - 48);
-            const y = Math.max(8, bottom - 42);
-            btn.style.left = `${x}px`;
-            btn.style.top = `${y}px`;
+        const { signal } = ac;
+        const view = window.visualViewport;
+        this.togglePosition ??= readTogglePosition();
+        let fixedLeft = 0;
+        let fixedTop = 0;
+        let scale = 1;
+        const place = (left?: number, top?: number): void => {
+            scale = view?.scale || 1;
+            const x = toggleRange(view?.offsetLeft ?? 0, view?.width ?? window.innerWidth, scale);
+            const y = toggleRange(view?.offsetTop ?? 0, view?.height ?? window.innerHeight, scale);
+            if (!this.togglePosition) {
+                // Both rectangles use client coordinates. Their difference places the default beside
+                // the canvas even in Safari, where a panned viewport shifts the client origin.
+                const bounds = canvasContentBounds(this.gameCanvas);
+                const origin = btn.getBoundingClientRect();
+                this.togglePosition = { x: 1, y: 1 };
+                if (bounds.width > 0 && bounds.height > 0) {
+                    left = bounds.left - origin.left + bounds.width - (TOGGLE_SIZE + TOGGLE_INSET) / scale;
+                    top = bounds.top - origin.top + bounds.height - (TOGGLE_SIZE + TOGGLE_INSET) / scale;
+                }
+            }
+            const pos = this.togglePosition;
+            if (left !== undefined && x.travel > 0) pos.x = Math.min(1, Math.max(0, (left - x.start) / x.travel));
+            if (top !== undefined && y.travel > 0) pos.y = Math.min(1, Math.max(0, (top - y.start) / y.travel));
+            fixedLeft = x.start + pos.x * x.travel;
+            fixedTop = y.start + pos.y * y.travel;
+            btn.style.transform = `translate(${fixedLeft}px, ${fixedTop}px) scale(${1 / scale})`;
+            if (typeof HTMLInputElement !== 'undefined' && this.element instanceof HTMLInputElement) {
+                this.element.style.left = `${fixedLeft + TOGGLE_SIZE / (2 * scale)}px`;
+                this.element.style.top = `${fixedTop + TOGGLE_SIZE / (2 * scale)}px`;
+            }
         };
 
-        btn.addEventListener(
-            'pointerdown',
-            (ev) => {
-                ev.stopPropagation();
-                ev.preventDefault();
-            },
-            { signal: ac.signal },
-        );
-        btn.addEventListener(
-            'pointerup',
-            (ev) => {
-                ev.stopPropagation();
-                ev.preventDefault();
-                this.toggle(ev.clientX, ev.clientY);
-            },
-            { signal: ac.signal },
-        );
-        window.addEventListener('resize', place, { passive: true, signal: ac.signal });
+        let contact: {
+            id: number; x: number; y: number; left: number; top: number;
+            originalPosition: { x: number; y: number };
+        } | null = null;
+        let dragged = false;
+        const interrupt = (): void => {
+            if (!contact) return;
+            this.togglePosition = contact.originalPosition;
+            contact = null;
+            dragged = true;
+        };
+        const move = (ev: PointerEvent): void => {
+            if (contact?.id !== ev.pointerId) return;
+            ev.stopPropagation();
+            const dx = ev.clientX - contact.x;
+            const dy = ev.clientY - contact.y;
+            if (!dragged && Math.hypot(dx, dy) * scale <= 8) return;
+            dragged = true;
+            place(contact.left + dx, contact.top + dy);
+        };
+        btn.addEventListener('pointerdown', ev => {
+            if (contact || !ev.isPrimary || ev.button !== 0 || !this.togglePosition) return;
+            ev.stopPropagation();
+            ev.preventDefault(); // Keep an open native text field focused while moving its button.
+            contact = {
+                id: ev.pointerId, x: ev.clientX, y: ev.clientY,
+                left: fixedLeft, top: fixedTop,
+                originalPosition: { ...this.togglePosition },
+            };
+            dragged = false;
+            btn.setPointerCapture(ev.pointerId);
+        }, { signal });
+        btn.addEventListener('pointermove', move, { signal });
+        btn.addEventListener('pointerup', ev => {
+            if (contact?.id !== ev.pointerId) return;
+            move(ev);
+            contact = null;
+            if (dragged && this.togglePosition) {
+                try {
+                    localStorage.setItem(TOGGLE_POSITION_KEY, JSON.stringify([this.togglePosition.x, this.togglePosition.y]));
+                } catch {
+                    // The position still lasts for this session.
+                }
+            }
+        }, { signal });
+        const cancel = (ev: PointerEvent): void => {
+            if (contact?.id !== ev.pointerId) return;
+            interrupt();
+            place();
+        };
+        btn.addEventListener('pointercancel', cancel, { signal });
+        btn.addEventListener('lostpointercapture', cancel, { signal });
+        window.addEventListener('pointerdown', ev => {
+            if (contact && ev.pointerType === 'touch' && !ev.isPrimary) {
+                interrupt();
+                place();
+            }
+        }, { capture: true, passive: true, signal });
+        btn.addEventListener('click', ev => {
+            ev.stopPropagation();
+            if (ev.detail === 0 || !dragged) {
+                const half = TOGGLE_SIZE / (2 * scale);
+                this.toggle(fixedLeft + half, fixedTop + half);
+            }
+        }, { signal });
+
+        const reposition = (): void => {
+            // A pinch or rotation interrupts the drag before the pointer's coordinate system changes.
+            interrupt();
+            place();
+        };
+        window.addEventListener('resize', reposition, { passive: true, signal });
+        window.screen?.orientation?.addEventListener('change', reposition, { signal });
+        view?.addEventListener('resize', reposition, { passive: true, signal });
+        view?.addEventListener('scroll', reposition, { passive: true, signal });
         document.body.append(btn);
         place();
     }
@@ -322,12 +427,16 @@ export class MobileKeyboard {
                 ) {
                     return;
                 }
-                if (ev.keyCode === 229 && ev.key !== 'Enter' && ev.key !== 'Backspace') {
+                // Both the iOS keyboard and a hardware keyboard can send a printable keydown
+                // followed by an input event. The text field delivers the committed character.
+                if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
                     return;
                 }
-                if (!ev.code && ev.key.length === 1) {
+                const editKey = ev.key === 'Enter' || ev.key === 'Backspace' || ev.key === 'Delete';
+                if (ev.keyCode === 229 && !editKey) {
                     return;
                 }
+                if (editKey) ev.preventDefault();
                 held.add(ev.code || ev.key);
                 this.callbacks.onKeyDown(ev);
             },

@@ -2,9 +2,12 @@
 // and the on-screen keyboard, turned into AWT-level events for a sink. On the main thread the
 // sink is the component itself; for a client in a worker it posts the events to the worker.
 
-import { isFocusLostSuppressed } from './awt-host';
+import { afterCanvasPaint, isFocusLostSuppressed } from './awt-host';
 import { MobileKeyboard } from './mobile-keyboard';
-import { BrowserPointerSurface, type CameraKey, type MouseInputKind } from './touch-surface';
+import { BrowserPointerSurface, type CameraKey, holdTap, MouseInputKind, type TouchAction } from './touch-surface';
+
+// Static screens and GL overlays may never paint the AWT canvas.
+const TOUCH_PAINT_TIMEOUT_MS = 80;
 
 export const enum AwtInputType {
     Mouse,
@@ -21,7 +24,7 @@ export const enum KeyInputKind {
 
 /** One AWT-level input event, as a component's listeners receive it. */
 export type AwtInput =
-    | { k: AwtInputType.Mouse; kind: MouseInputKind; x: number; y: number; button: number; modifiers: number }
+    | { k: AwtInputType.Mouse; kind: MouseInputKind; x: number; y: number; button: number; modifiers: number; touch?: TouchAction }
     | { k: AwtInputType.Key; kind: KeyInputKind; keyCode: number; keyChar: number; modifiers: number }
     | { k: AwtInputType.Wheel; x: number; y: number; rotation: number }
     | { k: AwtInputType.Focus; gained: boolean };
@@ -30,6 +33,58 @@ export interface AwtInputSink {
     input(event: AwtInput): void;
     /** Whether anything listens for the wheel (the page only takes wheel events over from the browser then). */
     wantsWheel(): boolean;
+}
+
+/**
+ * The older clients act on the menu from the last redraw. Wait on the drawing thread
+ * so even a down/up pair delivered together to a busy worker gets a redraw in between.
+ */
+export function canvasInput(canvas: HTMLCanvasElement, deliver: (event: AwtInput) => void) {
+    let cancelWait: (() => void) | null = null;
+    let releaseTap: (() => void) | null = null;
+    let pending: AwtInput[] | null = null;
+
+    function reset(): void {
+        cancelWait?.();
+        cancelWait = null;
+        pending = null;
+        releaseTap?.();
+    }
+
+    function flush(): void {
+        const events = pending;
+        reset();
+        if (events) for (const event of events) input(event);
+    }
+
+    function input(event: AwtInput): void {
+        if (event.k === AwtInputType.Focus && !event.gained) reset();
+        if (event.k === AwtInputType.Mouse) {
+            if (cancelWait && (pending || event.touch === 'tap' || event.touch === 'drag')) {
+                // Keep subsequent motion and releases behind a queued press.
+                (pending ??= []).push(event);
+                return;
+            }
+            if (cancelWait || event.touch === 'start' || event.kind === MouseInputKind.Pressed) reset();
+            if (event.touch === 'start') {
+                const unsubscribe = afterCanvasPaint(canvas, flush);
+                const timer = setTimeout(flush, TOUCH_PAINT_TIMEOUT_MS);
+                cancelWait = () => {
+                    unsubscribe();
+                    clearTimeout(timer);
+                };
+            } else if (event.touch === 'tap') {
+                // Start the hold here so a busy worker cannot receive press and release together.
+                releaseTap = holdTap(() => {
+                    releaseTap = null;
+                    deliver({ ...event, kind: MouseInputKind.Released, touch: undefined });
+                });
+            }
+        }
+        deliver(event);
+    }
+
+    return { input, reset };
 }
 
 function mapDomKey(e: KeyboardEvent): { keyCode: number; keyChar: number; modifiers: number } {
@@ -117,6 +172,10 @@ export function attachPageInput(
         canvas,
         {
             onMouse: (kind, x, y, button, modifiers) => sink.input({ k: AwtInputType.Mouse, kind, x, y, button, modifiers }),
+            onTouchAction: (touch, x, y, button, modifiers) => {
+                const kind = touch === 'start' ? MouseInputKind.Moved : MouseInputKind.Pressed;
+                sink.input({ k: AwtInputType.Mouse, kind, x, y, button, modifiers, touch });
+            },
             onCameraKey: (k, down) => {
                 if (touchArrows.has(k) === down) return;
                 if (down) touchArrows.add(k);
