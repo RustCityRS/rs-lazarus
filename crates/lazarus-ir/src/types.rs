@@ -752,6 +752,19 @@ pub enum IrCondition {
 }
 
 impl IrCondition {
+    pub(crate) fn constant(value: bool) -> Self {
+        Self::IntCmp {
+            op: if value { CmpOp::Ne } else { CmpOp::Eq },
+            lhs: IrExpr::IntConst(1),
+            rhs: IrExpr::IntConst(0),
+        }
+    }
+
+    /// Moves this condition out, leaving a constant false condition in its place.
+    pub fn take(&mut self) -> Self {
+        std::mem::replace(self, Self::constant(false))
+    }
+
     pub fn invert(self) -> Self {
         match self {
             IrCondition::IntCmp { op, lhs, rhs } => IrCondition::IntCmp {

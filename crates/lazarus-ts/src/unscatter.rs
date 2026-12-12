@@ -915,7 +915,7 @@ pub fn analyze_static_affinity(
         let host_zero = !locked_methods.contains(mk) && !initial_method_host_uses.contains(mk);
         if host_zero {
             report.foreign_host_methods += 1;
-            if &method_owner[mk] == &mk.0 {
+            if method_owner[mk] == mk.0 {
                 report.unresolved_foreign_methods += 1;
                 unresolved_methods.push(mk.clone());
             }
@@ -927,7 +927,7 @@ pub fn analyze_static_affinity(
             report.foreign_host_fields += 1;
             // Host-use statistics detect scattering across the jar. A singleton may have
             // only foreign readers while its initialization must still stay on its class.
-            if &field_owner[fk] == &fk.0 && !own_type_constants.contains(fk) {
+            if field_owner[fk] == fk.0 && !own_type_constants.contains(fk) {
                 report.unresolved_foreign_fields += 1;
                 unresolved_fields.push(fk.clone());
             }

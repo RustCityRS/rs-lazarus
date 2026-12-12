@@ -507,10 +507,10 @@ fn format_game_label(label: &str) -> String {
 fn game_from_path(path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
     for root in ["clients", "out"] {
-        if let Some(at) = parts.iter().rposition(|p| p.eq_ignore_ascii_case(root)) {
-            if let Some(name) = game_from_segments(&parts[at + 1..]) {
-                return Some(name);
-            }
+        if let Some(at) = parts.iter().rposition(|p| p.eq_ignore_ascii_case(root))
+            && let Some(name) = game_from_segments(&parts[at + 1..])
+        {
+            return Some(name);
         }
     }
     game_from_segments(&parts)

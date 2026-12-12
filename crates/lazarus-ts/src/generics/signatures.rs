@@ -227,7 +227,7 @@ fn single_formal(signature: &str) -> Option<(&str, &str)> {
     (!class.contains(['<', '.'])).then_some((name, class))
 }
 
-fn parent_arguments<'a>(signature: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+fn parent_arguments(signature: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut rest = skip_formals(signature).unwrap_or("");
     std::iter::from_fn(move || {
         while !rest.is_empty() {

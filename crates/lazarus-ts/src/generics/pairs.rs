@@ -1,6 +1,6 @@
 //! Infer the two erased fields of a pair independently for each set of aliases.
 
-use super::{Arg, Generics, OBJECT, analyse};
+use super::{Analysis, Arg, Generics, OBJECT, Program, analyse};
 use lazarus_classfile::ClassFile;
 use lazarus_ir::{IrExpr, IrMethod, IrStmt, IrTerminator};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -146,14 +146,8 @@ fn find_shapes(
         .collect()
 }
 
-pub(super) fn infer(
-    g: &mut Generics,
-    classes: &[ClassFile],
-    methods: &[Vec<IrMethod>],
-    internal: &BTreeSet<String>,
-    opaque: &BTreeSet<String>,
-) {
-    g.pairs = find_shapes(classes, methods, opaque);
+pub(super) fn infer(g: &mut Generics, program: &Program<'_>, opaque: &BTreeSet<String>) {
+    g.pairs = find_shapes(program.classes, program.lifted_by_class, opaque);
     g.pairs.retain(|c, _| !g.bound.contains_key(c));
     if g.pairs.is_empty() {
         return;
@@ -170,11 +164,8 @@ pub(super) fn infer(
             g,
             &containers,
             &HashSet::new(),
-            classes,
-            methods,
-            internal,
-            super::Analysis::Pair(slot),
-            &HashMap::new(),
+            program,
+            Analysis::Pair(slot),
         );
         for (loc, arg) in r.args {
             if let Arg::Pair { class, mut parts } = arg {

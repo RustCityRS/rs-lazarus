@@ -126,59 +126,43 @@ fn visit_exprs(method: &mut IrMethod, f: &mut impl FnMut(&mut IrExpr)) {
     }
 }
 
-/// A condition with what's known of it worked out.
-enum Folded {
-    Known(bool),
-    Cond(IrCondition),
-}
-
-impl Folded {
-    fn into_cond(self) -> IrCondition {
-        match self {
-            Folded::Cond(cond) => cond,
-            Folded::Known(value) => IrCondition::IntCmp {
-                op: if value { CmpOp::Ne } else { CmpOp::Eq },
-                lhs: IrExpr::IntConst(1),
-                rhs: IrExpr::IntConst(0),
-            },
-        }
-    }
-}
-
-/// Works out the constant parts of a condition. An operand is only dropped where the condition
-/// would never evaluate it (`true || b`, `false && b`) or where it is itself a constant.
-fn fold(cond: IrCondition) -> Folded {
-    match cond {
+/// Simplifies a condition in place and returns its value if known.
+fn fold(cond: &mut IrCondition) -> Option<bool> {
+    let (a, b, short_circuit) = match cond {
         IrCondition::IntCmp {
             op,
             lhs: IrExpr::IntConst(l),
             rhs: IrExpr::IntConst(r),
-        } => Folded::Known(match op {
-            CmpOp::Eq => l == r,
-            CmpOp::Ne => l != r,
-            CmpOp::Lt => l < r,
-            CmpOp::Ge => l >= r,
-            CmpOp::Gt => l > r,
-            CmpOp::Le => l <= r,
-        }),
-        IrCondition::Or(a, b) => match fold(*a) {
-            Folded::Known(true) => Folded::Known(true),
-            Folded::Known(false) => fold(*b),
-            Folded::Cond(a) => match fold(*b) {
-                Folded::Known(false) => Folded::Cond(a),
-                b => Folded::Cond(IrCondition::Or(Box::new(a), Box::new(b.into_cond()))),
-            },
-        },
-        IrCondition::And(a, b) => match fold(*a) {
-            Folded::Known(false) => Folded::Known(false),
-            Folded::Known(true) => fold(*b),
-            Folded::Cond(a) => match fold(*b) {
-                Folded::Known(true) => Folded::Cond(a),
-                b => Folded::Cond(IrCondition::And(Box::new(a), Box::new(b.into_cond()))),
-            },
-        },
-        other => Folded::Cond(other),
+        } => {
+            return Some(match op {
+                CmpOp::Eq => l == r,
+                CmpOp::Ne => l != r,
+                CmpOp::Lt => l < r,
+                CmpOp::Ge => l >= r,
+                CmpOp::Gt => l > r,
+                CmpOp::Le => l <= r,
+            });
+        }
+        IrCondition::Or(a, b) => (a, b, true),
+        IrCondition::And(a, b) => (a, b, false),
+        _ => return None,
+    };
+    if let Some(left) = fold(a) {
+        if left == short_circuit {
+            return Some(left);
+        }
+        *cond = b.take();
+        return fold(cond);
     }
+    if let Some(right) = fold(b) {
+        if right == short_circuit {
+            // The left operand still has to run, even for `a || true` and `a && false`.
+            **b = IrCondition::constant(right);
+        } else {
+            *cond = a.take();
+        }
+    }
+    None
 }
 
 /// Branches on a known condition become jumps, and what they no longer reach goes.
@@ -190,13 +174,7 @@ fn fold_constant_branches(method: &mut IrMethod) {
                 cond,
                 true_target,
                 false_target,
-            } => match fold(cond.clone()) {
-                Folded::Known(value) => Some(if value { *true_target } else { *false_target }),
-                Folded::Cond(simpler) => {
-                    *cond = simpler;
-                    None
-                }
-            },
+            } => fold(cond).map(|value| if value { *true_target } else { *false_target }),
             _ => None,
         };
         if let Some(target) = target {
@@ -283,6 +261,29 @@ mod tests {
 
     fn or(a: IrCondition, b: IrCondition) -> IrCondition {
         IrCondition::Or(Box::new(a), Box::new(b))
+    }
+
+    #[test]
+    fn folding_preserves_evaluated_calls() {
+        let call = compare("equals", host(), literal("localhost"));
+        let mut cond = or(
+            IrCondition::constant(false),
+            or(call.clone(), IrCondition::constant(false)),
+        );
+        assert_eq!(fold(&mut cond), None);
+        assert_eq!(cond, call);
+
+        for mut cond in [
+            or(call.clone(), IrCondition::constant(true)),
+            IrCondition::And(
+                Box::new(call.clone()),
+                Box::new(IrCondition::constant(false)),
+            ),
+        ] {
+            let original = cond.clone();
+            assert_eq!(fold(&mut cond), None);
+            assert_eq!(cond, original);
+        }
     }
 
     fn show_error() -> IrStmt {

@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use lazarus_ir::{
@@ -607,10 +608,10 @@ impl<'a> StructCtx<'a> {
             if b == cur || self.is_jump_target(b, loop_stack) || self.terminal_only.contains(&b) {
                 continue;
             }
-            if let Some(&df) = reach_f.get(&b) {
-                if self.ex_edges(b) == active_ex_edges {
-                    common.push((dt + df, b));
-                }
+            if let Some(&df) = reach_f.get(&b)
+                && self.ex_edges(b) == active_ex_edges
+            {
+                common.push((dt + df, b));
             }
         }
         common.sort_unstable();
@@ -674,8 +675,8 @@ impl<'a> StructCtx<'a> {
             }
             if let Some(succs) = self.norm_succs.get(&u) {
                 for &s in succs {
-                    if !dist.contains_key(&s) {
-                        dist.insert(s, d + 1);
+                    if let std::collections::hash_map::Entry::Vacant(e) = dist.entry(s) {
+                        e.insert(d + 1);
                         q.push_back((s, d + 1));
                     }
                 }
@@ -1512,7 +1513,7 @@ impl<'a> StructCtx<'a> {
                 })
                 .count()
         };
-        candidates.sort_by(|&a, &b| reach_count(b).cmp(&reach_count(a)));
+        candidates.sort_by_cached_key(|&candidate| Reverse(reach_count(candidate)));
 
         for cand in candidates {
             if exits.iter().all(|&e| {
@@ -2510,21 +2511,21 @@ fn propagate_known_int_locals(
     for s in stmts.drain(..) {
         match s {
             StructuredStmt::If {
-                cond,
+                mut cond,
                 mut then_body,
                 mut else_body,
-            } => match simplify_cond_with_known(cond, known) {
-                SimplifiedCond::AlwaysTrue => {
+            } => match simplify_cond_with_known(&mut cond, known) {
+                Some(true) => {
                     propagate_known_int_locals(&mut then_body, known);
                     out.extend(then_body);
                     continue;
                 }
-                SimplifiedCond::AlwaysFalse => {
+                Some(false) => {
                     propagate_known_int_locals(&mut else_body, known);
                     out.extend(else_body);
                     continue;
                 }
-                SimplifiedCond::Cond(cond) => {
+                None => {
                     if cond_may_mutate_heap(&cond) {
                         clear_field_facts(known);
                     }
@@ -2782,12 +2783,6 @@ fn expr_to_known_key(e: &IrExpr) -> Option<KnownKey> {
     }
 }
 
-enum SimplifiedCond {
-    AlwaysTrue,
-    AlwaysFalse,
-    Cond(IrCondition),
-}
-
 fn eval_known_range(e: &IrExpr, known: &HashMap<KnownKey, (i32, i32)>) -> Option<(i32, i32)> {
     match e {
         IrExpr::IntConst(v) => Some((*v, *v)),
@@ -2856,75 +2851,49 @@ fn eval_cmp_range(op: CmpOp, l: (i32, i32), r: (i32, i32)) -> Option<bool> {
     }
 }
 
+/// Fold a condition in place, returning its value when the whole expression is known.
 fn simplify_cond_with_known(
-    cond: IrCondition,
+    cond: &mut IrCondition,
     known: &HashMap<KnownKey, (i32, i32)>,
-) -> SimplifiedCond {
-    match cond {
+) -> Option<bool> {
+    let (a, b, short_circuit) = match cond {
         IrCondition::IntCmp { op, lhs, rhs } => {
-            if let (Some(l), Some(r)) =
-                (eval_known_range(&lhs, known), eval_known_range(&rhs, known))
-                && let Some(res) = eval_cmp_range(op, l, r)
-            {
-                if res {
-                    SimplifiedCond::AlwaysTrue
-                } else {
-                    SimplifiedCond::AlwaysFalse
-                }
-            } else {
-                SimplifiedCond::Cond(IrCondition::IntCmp { op, lhs, rhs })
-            }
+            return eval_cmp_range(
+                *op,
+                eval_known_range(lhs, known)?,
+                eval_known_range(rhs, known)?,
+            );
         }
-        IrCondition::And(a, b) => match simplify_cond_with_known(*a, known) {
-            SimplifiedCond::AlwaysFalse => SimplifiedCond::AlwaysFalse,
-            SimplifiedCond::AlwaysTrue => simplify_cond_with_known(*b, known),
-            SimplifiedCond::Cond(a2) => {
-                // `a2` is known to hold when evaluating `b`
-                let mut b_known = known.clone();
-                if cond_may_mutate_heap(&a2) {
-                    clear_field_facts(&mut b_known);
-                }
-                add_cond_facts(&a2, true, &mut b_known);
-                let a2_pure = cond_is_pure(&a2);
-                let b_backup = if a2_pure { None } else { Some(b.clone()) };
-                match simplify_cond_with_known(*b, &b_known) {
-                    SimplifiedCond::AlwaysTrue => SimplifiedCond::Cond(a2),
-                    SimplifiedCond::AlwaysFalse if a2_pure => SimplifiedCond::AlwaysFalse,
-                    SimplifiedCond::AlwaysFalse => {
-                        SimplifiedCond::Cond(IrCondition::And(Box::new(a2), b_backup.unwrap()))
-                    }
-                    SimplifiedCond::Cond(b2) => {
-                        SimplifiedCond::Cond(IrCondition::And(Box::new(a2), Box::new(b2)))
-                    }
-                }
-            }
-        },
-        IrCondition::Or(a, b) => match simplify_cond_with_known(*a, known) {
-            SimplifiedCond::AlwaysTrue => SimplifiedCond::AlwaysTrue,
-            SimplifiedCond::AlwaysFalse => simplify_cond_with_known(*b, known),
-            SimplifiedCond::Cond(a2) => {
-                // `!a2` is known to hold when evaluating `b`
-                let mut b_known = known.clone();
-                if cond_may_mutate_heap(&a2) {
-                    clear_field_facts(&mut b_known);
-                }
-                add_cond_facts(&a2, false, &mut b_known);
-                let a2_pure = cond_is_pure(&a2);
-                let b_backup = if a2_pure { None } else { Some(b.clone()) };
-                match simplify_cond_with_known(*b, &b_known) {
-                    SimplifiedCond::AlwaysFalse => SimplifiedCond::Cond(a2),
-                    SimplifiedCond::AlwaysTrue if a2_pure => SimplifiedCond::AlwaysTrue,
-                    SimplifiedCond::AlwaysTrue => {
-                        SimplifiedCond::Cond(IrCondition::Or(Box::new(a2), b_backup.unwrap()))
-                    }
-                    SimplifiedCond::Cond(b2) => {
-                        SimplifiedCond::Cond(IrCondition::Or(Box::new(a2), Box::new(b2)))
-                    }
-                }
-            }
-        },
-        other => SimplifiedCond::Cond(other),
+        IrCondition::And(a, b) => (a, b, false),
+        IrCondition::Or(a, b) => (a, b, true),
+        _ => return None,
+    };
+    if let Some(left) = simplify_cond_with_known(a, known) {
+        if left == short_circuit {
+            return Some(left);
+        }
+        *cond = b.take();
+        return simplify_cond_with_known(cond, known);
     }
+
+    // The right operand runs only when the left did not short-circuit.
+    let mut b_known = known.clone();
+    if cond_may_mutate_heap(a) {
+        clear_field_facts(&mut b_known);
+    }
+    add_cond_facts(a, !short_circuit, &mut b_known);
+    let backup = (!cond_is_pure(a)).then(|| b.clone());
+    if let Some(right) = simplify_cond_with_known(b, &b_known) {
+        if right != short_circuit {
+            *cond = a.take();
+        } else if let Some(original) = backup {
+            // Even if the result is known, the left operand still has to run.
+            *b = original;
+        } else {
+            return Some(right);
+        }
+    }
+    None
 }
 
 fn expr_is_pure_read(e: &IrExpr) -> bool {
@@ -3245,10 +3214,8 @@ fn collect_written_effects(
                     *heap_mut = true;
                 }
             }
-            StructuredStmt::ReturnBool(c) => {
-                if cond_may_mutate_heap(c) {
-                    *heap_mut = true;
-                }
+            StructuredStmt::ReturnBool(c) if cond_may_mutate_heap(c) => {
+                *heap_mut = true;
             }
             _ => {}
         }
@@ -3481,14 +3448,12 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                         ..
                     }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
                 );
-                if leading_break {
-                    if let StructuredStmt::If { cond, .. } = body.remove(0) {
-                        out.push(StructuredStmt::While {
-                            cond: cond.invert(),
-                            body,
-                        });
-                        continue;
-                    }
+                if leading_break && let StructuredStmt::If { cond, .. } = body.remove(0) {
+                    out.push(StructuredStmt::While {
+                        cond: cond.invert(),
+                        body,
+                    });
+                    continue;
                 }
 
                 // Pattern B2: `while (true) { if (c) { exit_tail... } rest... }` where `exit_tail`
@@ -3522,23 +3487,22 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                                 || !contains_break_at_depth0(then_body))
                     )
                     && !contains_break_at_depth0(&body[1..]);
-                if leading_exit_tail {
-                    if let StructuredStmt::If {
+                if leading_exit_tail
+                    && let StructuredStmt::If {
                         cond,
                         mut then_body,
                         ..
                     } = body.remove(0)
-                    {
-                        if matches!(then_body.last(), Some(StructuredStmt::Break)) {
-                            then_body.pop();
-                        }
-                        out.push(StructuredStmt::While {
-                            cond: cond.invert(),
-                            body,
-                        });
-                        out.extend(then_body);
-                        continue;
+                {
+                    if matches!(then_body.last(), Some(StructuredStmt::Break)) {
+                        then_body.pop();
                     }
+                    out.push(StructuredStmt::While {
+                        cond: cond.invert(),
+                        body,
+                    });
+                    out.extend(then_body);
+                    continue;
                 }
 
                 // Pattern C: `while (true) { body...; if (c) break; }` -> `do { body... } while (!c)`.
@@ -3552,14 +3516,16 @@ fn polish_pass(stmts: &mut Vec<StructuredStmt>) {
                         ..
                     }) if else_body.is_empty() && then_body.as_slice() == [StructuredStmt::Break]
                 );
-                if trailing_break && body.len() >= 2 && !contains_continue_at_depth0(&body) {
-                    if let Some(StructuredStmt::If { cond, .. }) = body.pop() {
-                        out.push(StructuredStmt::DoWhile {
-                            body,
-                            cond: cond.invert(),
-                        });
-                        continue;
-                    }
+                if trailing_break
+                    && body.len() >= 2
+                    && !contains_continue_at_depth0(&body)
+                    && let Some(StructuredStmt::If { cond, .. }) = body.pop()
+                {
+                    out.push(StructuredStmt::DoWhile {
+                        body,
+                        cond: cond.invert(),
+                    });
+                    continue;
                 }
                 out.push(StructuredStmt::Loop { body });
             }
@@ -3983,60 +3949,31 @@ fn if_nesting_depth(stmts: &[StructuredStmt]) -> usize {
 }
 
 fn cond_is_negative(cond: &IrCondition) -> bool {
-    match cond {
-        IrCondition::IntCmp { op: CmpOp::Ne, .. } => true,
-        IrCondition::RefCmp { eq: false, .. } => true,
-        IrCondition::IsNull { is_null: false, .. } => true,
-        IrCondition::Or(_, _) => true,
-        _ => false,
-    }
+    matches!(
+        cond,
+        IrCondition::IntCmp { op: CmpOp::Ne, .. }
+            | IrCondition::RefCmp { eq: false, .. }
+            | IrCondition::IsNull { is_null: false, .. }
+            | IrCondition::Or(_, _)
+    )
 }
 
 /// Converts trailing chains of `if (c1) { B1; continue; } if (c2) { B2; continue; } ... tail`
 /// at the end of loop bodies into idiomatic `if (c1) { B1 } else if (c2) { B2 } ... else { tail }`
 /// without `continue;` noise.
-fn fold_loop_else_if_chains(stmts: &mut Vec<StructuredStmt>) {
-    for s in stmts.iter_mut() {
-        match s {
-            StructuredStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                fold_loop_else_if_chains(then_body);
-                fold_loop_else_if_chains(else_body);
-            }
-            StructuredStmt::While { body, .. }
-            | StructuredStmt::For { body, .. }
-            | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body } => {
-                fold_loop_else_if_chains(body);
-                fold_trailing_continue_ifs(body);
-            }
-            StructuredStmt::Block(body) => fold_loop_else_if_chains(body),
-            StructuredStmt::Labeled { body, .. } => match body.as_mut() {
-                StructuredStmt::While { body, .. }
-                | StructuredStmt::For { body, .. }
-                | StructuredStmt::DoWhile { body, .. }
-                | StructuredStmt::Loop { body } => {
-                    fold_loop_else_if_chains(body);
-                    fold_trailing_continue_ifs(body);
-                }
-                inner => for_each_child_body(inner, &mut fold_loop_else_if_chains),
-            },
-            StructuredStmt::Switch { cases, default, .. } => {
-                for (_, b) in cases.iter_mut() {
-                    fold_loop_else_if_chains(b);
-                }
-                fold_loop_else_if_chains(default);
-            }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                fold_loop_else_if_chains(try_body);
-                for c in catches.iter_mut() {
-                    fold_loop_else_if_chains(&mut c.body);
-                }
-            }
-            _ => {}
+fn fold_loop_else_if_chains(stmts: &mut [StructuredStmt]) {
+    for stmt in stmts {
+        for_each_child_body(stmt, &mut |body| fold_loop_else_if_chains(body));
+        let inner = match stmt {
+            StructuredStmt::Labeled { body, .. } => body.as_mut(),
+            other => other,
+        };
+        if let StructuredStmt::While { body, .. }
+        | StructuredStmt::For { body, .. }
+        | StructuredStmt::DoWhile { body, .. }
+        | StructuredStmt::Loop { body } = inner
+        {
+            fold_trailing_continue_ifs(body);
         }
     }
 }
@@ -4276,7 +4213,7 @@ fn fold_trailing_continue_ifs(body: &mut Vec<StructuredStmt>) {
     let count = last_cif - first_cif + 1;
     let tail_len = body.len() - (last_cif + 1);
     // Only fold when there are at least 2 `continue`-if arms (or 1 arm + small else tail)
-    if count < 2 && !(count == 1 && tail_len >= 1 && tail_len <= 4) {
+    if count < 2 && !(count == 1 && (1..=4).contains(&tail_len)) {
         return;
     }
 
@@ -4383,40 +4320,9 @@ fn is_pure_atom_for_cfg(expr: &IrExpr) -> bool {
 ///   -> `if (x == K) { A } else if (x != C) { B }`
 /// - `if (A) { if (B) { S } }` (both empty `else`)
 ///   -> `if (A && B) { S }`
-fn flatten_disjoint_ne_guards_in_stmts(stmts: &mut Vec<StructuredStmt>) {
-    for s in stmts.iter_mut() {
-        match s {
-            StructuredStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                flatten_disjoint_ne_guards_in_stmts(then_body);
-                flatten_disjoint_ne_guards_in_stmts(else_body);
-            }
-            StructuredStmt::While { body, .. }
-            | StructuredStmt::For { body, .. }
-            | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body }
-            | StructuredStmt::Block(body) => flatten_disjoint_ne_guards_in_stmts(body),
-            StructuredStmt::Labeled { body, .. } => {
-                for_each_child_body(body, &mut flatten_disjoint_ne_guards_in_stmts)
-            }
-            StructuredStmt::Switch { cases, default, .. } => {
-                for (_, b) in cases.iter_mut() {
-                    flatten_disjoint_ne_guards_in_stmts(b);
-                }
-                flatten_disjoint_ne_guards_in_stmts(default);
-            }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                flatten_disjoint_ne_guards_in_stmts(try_body);
-                for c in catches.iter_mut() {
-                    flatten_disjoint_ne_guards_in_stmts(&mut c.body);
-                }
-            }
-            _ => {}
-        }
-
+fn flatten_disjoint_ne_guards_in_stmts(stmts: &mut [StructuredStmt]) {
+    for s in stmts {
+        for_each_child_body(s, &mut |body| flatten_disjoint_ne_guards_in_stmts(body));
         // Fixed-point local rewrite on `s` if it is an `If` with empty `else_body` wrapping a single `If`
         loop {
             let rewrite_kind = match s {
@@ -4497,39 +4403,9 @@ fn flatten_disjoint_ne_guards_in_stmts(stmts: &mut Vec<StructuredStmt>) {
 
 /// Normalizes `if / else if / else` chains to recover idiomatic range guards (`v >= 40 && v < 50`)
 /// when an earlier arm and the final `else` share the same fallback body (e.g. unrecognized opcode).
-fn normalize_else_if_ranges_in_stmts(stmts: &mut Vec<StructuredStmt>) {
-    for s in stmts.iter_mut() {
-        match s {
-            StructuredStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                normalize_else_if_ranges_in_stmts(then_body);
-                normalize_else_if_ranges_in_stmts(else_body);
-            }
-            StructuredStmt::While { body, .. }
-            | StructuredStmt::For { body, .. }
-            | StructuredStmt::DoWhile { body, .. }
-            | StructuredStmt::Loop { body }
-            | StructuredStmt::Block(body) => normalize_else_if_ranges_in_stmts(body),
-            StructuredStmt::Labeled { body, .. } => {
-                for_each_child_body(body, &mut normalize_else_if_ranges_in_stmts)
-            }
-            StructuredStmt::Switch { cases, default, .. } => {
-                for (_, b) in cases.iter_mut() {
-                    normalize_else_if_ranges_in_stmts(b);
-                }
-                normalize_else_if_ranges_in_stmts(default);
-            }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                normalize_else_if_ranges_in_stmts(try_body);
-                for c in catches.iter_mut() {
-                    normalize_else_if_ranges_in_stmts(&mut c.body);
-                }
-            }
-            _ => {}
-        }
+fn normalize_else_if_ranges_in_stmts(stmts: &mut [StructuredStmt]) {
+    for s in stmts {
+        for_each_child_body(s, &mut |body| normalize_else_if_ranges_in_stmts(body));
         if matches!(s, StructuredStmt::If { else_body, .. } if !else_body.is_empty()) {
             normalize_single_else_if_chain(s);
         }
@@ -4602,8 +4478,8 @@ fn normalize_single_else_if_chain(stmt: &mut StructuredStmt) {
                 continue;
             };
             let mut bounds: Vec<(bool, i32)> = vec![(inc0, bound0)];
-            for j in (i + 1)..arms.len() {
-                let Some((vj, incj, bj)) = extract_upper_bound(&arms[j].0) else {
+            for (cond, _) in &arms[i + 1..] {
+                let Some((vj, incj, bj)) = extract_upper_bound(cond) else {
                     continue 'outer;
                 };
                 if vj != var_expr || bj <= bounds.last().unwrap().1 {
@@ -4684,12 +4560,11 @@ fn contains_break_at_depth0(stmts: &[StructuredStmt]) -> bool {
                     return true;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                if contains_break_at_depth0(try_body)
-                    || catches.iter().any(|c| contains_break_at_depth0(&c.body))
-                {
-                    return true;
-                }
+            StructuredStmt::TryCatch { try_body, catches }
+                if (contains_break_at_depth0(try_body)
+                    || catches.iter().any(|c| contains_break_at_depth0(&c.body))) =>
+            {
+                return true;
             }
             // Don't recurse into inner loops or switches (their breaks target themselves)
             _ => {}
@@ -4719,12 +4594,11 @@ fn contains_continue_at_depth0(stmts: &[StructuredStmt]) -> bool {
                     return true;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                if contains_continue_at_depth0(try_body)
-                    || catches.iter().any(|c| contains_continue_at_depth0(&c.body))
-                {
-                    return true;
-                }
+            StructuredStmt::TryCatch { try_body, catches }
+                if (contains_continue_at_depth0(try_body)
+                    || catches.iter().any(|c| contains_continue_at_depth0(&c.body))) =>
+            {
+                return true;
             }
             // Don't recurse into inner loops
             _ => {}
@@ -4812,14 +4686,13 @@ fn contains_label_jump(stmts: &[StructuredStmt], target_label: u32) -> bool {
                     return true;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                if contains_label_jump(try_body, target_label)
+            StructuredStmt::TryCatch { try_body, catches }
+                if (contains_label_jump(try_body, target_label)
                     || catches
                         .iter()
-                        .any(|c| contains_label_jump(&c.body, target_label))
-                {
-                    return true;
-                }
+                        .any(|c| contains_label_jump(&c.body, target_label))) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -4865,14 +4738,13 @@ fn contains_continue_label(stmts: &[StructuredStmt], target_label: u32) -> bool 
                     return true;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                if contains_continue_label(try_body, target_label)
+            StructuredStmt::TryCatch { try_body, catches }
+                if (contains_continue_label(try_body, target_label)
                     || catches
                         .iter()
-                        .any(|c| contains_continue_label(&c.body, target_label))
-                {
-                    return true;
-                }
+                        .any(|c| contains_continue_label(&c.body, target_label))) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -4935,14 +4807,13 @@ fn all_continue_labels_preceded_by(
                     return false;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
-                if !all_continue_labels_preceded_by(try_body, target_label, step_stmt)
-                    || !catches
-                        .iter()
-                        .all(|c| all_continue_labels_preceded_by(&c.body, target_label, step_stmt))
-                {
-                    return false;
-                }
+            StructuredStmt::TryCatch { try_body, catches }
+                if (!all_continue_labels_preceded_by(try_body, target_label, step_stmt)
+                    || !catches.iter().all(|c| {
+                        all_continue_labels_preceded_by(&c.body, target_label, step_stmt)
+                    })) =>
+            {
+                return false;
             }
             _ => {}
         }
@@ -4984,7 +4855,7 @@ fn strip_step_before_continue_label(
                 let mut tmp = vec![*body.clone()];
                 strip_step_before_continue_label(&mut tmp, target_label, step_stmt);
                 if let Some(only) = tmp.into_iter().next() {
-                    *body = Box::new(only);
+                    **body = only;
                 }
             }
             StructuredStmt::Switch { cases, default, .. } => {
@@ -6163,7 +6034,7 @@ mod tests {
                 "SecondCleanup",
             ),
         ] {
-            let [StructuredStmt::TryCatch { try_body, catches }] = &arm[..] else {
+            let [StructuredStmt::TryCatch { try_body, catches }] = arm else {
                 panic!("{arm:?}")
             };
             assert_eq!(try_body, &[StructuredStmt::Throw(exception(slot))]);

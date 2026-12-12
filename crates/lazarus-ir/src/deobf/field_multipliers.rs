@@ -186,12 +186,12 @@ impl Width {
                 (self, op),
                 (Self::Int, BinOp::IAdd | BinOp::ISub) | (Self::Long, BinOp::LAdd | BinOp::LSub)
             )
+            && self.absorbs(lhs)
+            && self.absorbs(rhs)
         {
-            if self.absorbs(lhs) && self.absorbs(rhs) {
-                self.scale(lhs, factor);
-                self.scale(rhs, factor);
-                return;
-            }
+            self.scale(lhs, factor);
+            self.scale(rhs, factor);
+            return;
         }
         let (op, ty, constant) = match self {
             Self::Int => (BinOp::IMul, IrType::Int, IrExpr::IntConst(factor as i32)),
@@ -586,14 +586,14 @@ fn recover_encodings(
                         ambiguous_partner = true;
                         break;
                     }
-                } else if src == id && factor == c.decoder {
-                    if codecs[dst].is_none()
-                        && evidence[dst].bare_read_count == 0
-                        && evidence[dst].direct_plain_store_count == 0
-                    {
-                        ambiguous_partner = true;
-                        break;
-                    }
+                } else if src == id
+                    && factor == c.decoder
+                    && codecs[dst].is_none()
+                    && evidence[dst].bare_read_count == 0
+                    && evidence[dst].direct_plain_store_count == 0
+                {
+                    ambiguous_partner = true;
+                    break;
                 }
             }
             if ambiguous_partner {
@@ -1405,12 +1405,11 @@ fn rewrite_reads(e: &mut IrExpr, codec: &impl Fn(&MemberRef) -> Option<FieldEnco
         c.width.scale(e, c.encoder);
         return true;
     }
-    if changed {
-        if let Some(width) = Width::of_product(e)
-            && let Some(factor) = width.take_factor(e)
-        {
-            width.scale(e, factor);
-        }
+    if changed
+        && let Some(width) = Width::of_product(e)
+        && let Some(factor) = width.take_factor(e)
+    {
+        width.scale(e, factor);
     }
     changed
 }

@@ -1,8 +1,9 @@
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use lazarus_classfile::load_archive;
 use lazarus_hierarchy::{AuditReport, audit_archive, summarize_corpus};
 use lazarus_mapping::{MappingSet, NameResolver};
@@ -40,76 +41,7 @@ enum Commands {
     },
 
     /// Decompile an RS2 client JAR into a strict TypeScript project
-    Decompile {
-        /// Path to the input `.jar` or `.class` file
-        input: PathBuf,
-
-        /// Output directory for the generated TypeScript project
-        #[arg(short, long)]
-        out: PathBuf,
-
-        /// Optional parent/loader `.jar` whose binary-compatible shared classes (e.g. signed Signlink)
-        /// override stub versions in the main `.jar`
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-
-        /// Optional mapping file (.tsv)
-        #[arg(short, long)]
-        mapping: Option<PathBuf>,
-
-        /// Original launcher config (default: jav_config.ws beside the input JAR, if present)
-        #[arg(long)]
-        jav_config: Option<PathBuf>,
-
-        /// Optional game label for titles and notices (e.g. `osrs`, `rs2`, `rs2/beta`, `rs3`;
-        /// inferred from the path when omitted)
-        #[arg(long)]
-        game: Option<String>,
-
-        /// Optional revision label for provenance comments (e.g. `225`, `647`)
-        #[arg(long)]
-        rev: Option<String>,
-
-        /// Relative path from output directory to `std/` (default: `../../std`)
-        #[arg(long, alias = "runtime-path")]
-        std_path: Option<String>,
-
-        /// When the client was built (`YYYY-MM-DD`), for the generated files' notice (default: the
-        /// date of the jar's newest entry)
-        #[arg(long)]
-        built: Option<String>,
-
-        /// Optional URL where the client's associated cache can be downloaded, linked in the
-        /// generated README (default: `cache.txt` beside the input JAR, if present)
-        #[arg(long)]
-        cache_url: Option<String>,
-
-        /// Disable automatic static-member unscrambling/clustering on scattered JARs
-        #[arg(long)]
-        no_unscatter: bool,
-
-        /// Bundle `dist/client.js` from the TypeScript as it is, instead of compiling it to
-        /// WasmGC
-        #[arg(long)]
-        typescript: bool,
-
-        /// With `--typescript`: keep Java's primitive types (`int`, `long`, `float`, ...) in the
-        /// TypeScript in place of `number` and `bigint`, so it can be compiled to WasmGC later
-        #[arg(long, requires = "typescript")]
-        java_types: bool,
-
-        /// Path to the `zig` compiler used to build WASM kernels from `std/csrc/`
-        #[arg(long)]
-        zig: Option<String>,
-
-        /// Optional `.sf2` SoundFont to Opus-encode and bake directly into `tinymidipcm.wasm`
-        #[arg(long)]
-        soundfont: Option<String>,
-
-        /// Optional path to `ffmpeg` for Opus-encoding `--soundfont`
-        #[arg(long)]
-        ffmpeg: Option<String>,
-    },
+    Decompile(Box<DecompileArgs>),
 
     /// Generate a skeleton mapping file (.tsv) with Fernflower names and the applet parameters
     InitMapping {
@@ -148,6 +80,78 @@ enum Commands {
     },
 }
 
+#[derive(Args)]
+struct DecompileArgs {
+    /// Path to the input `.jar` or `.class` file
+    input: PathBuf,
+
+    /// Output directory for the generated TypeScript project
+    #[arg(short, long)]
+    out: PathBuf,
+
+    /// Optional parent/loader `.jar` whose binary-compatible shared classes (e.g. signed Signlink)
+    /// override stub versions in the main `.jar`
+    #[arg(long)]
+    overlay: Option<PathBuf>,
+
+    /// Optional mapping file (.tsv)
+    #[arg(short, long)]
+    mapping: Option<PathBuf>,
+
+    /// Original launcher config (default: jav_config.ws beside the input JAR, if present)
+    #[arg(long)]
+    jav_config: Option<PathBuf>,
+
+    /// Optional game label for titles and notices (e.g. `osrs`, `rs2`, `rs2/beta`, `rs3`;
+    /// inferred from the path when omitted)
+    #[arg(long)]
+    game: Option<String>,
+
+    /// Optional revision label for provenance comments (e.g. `225`, `647`)
+    #[arg(long)]
+    rev: Option<String>,
+
+    /// Relative path from output directory to `std/` (default: `../../std`)
+    #[arg(long, alias = "runtime-path")]
+    std_path: Option<String>,
+
+    /// When the client was built (`YYYY-MM-DD`), for the generated files' notice (default: the
+    /// date of the jar's newest entry)
+    #[arg(long)]
+    built: Option<String>,
+
+    /// Optional URL where the client's associated cache can be downloaded, linked in the
+    /// generated README (default: `cache.txt` beside the input JAR, if present)
+    #[arg(long)]
+    cache_url: Option<String>,
+
+    /// Disable automatic static-member unscrambling/clustering on scattered JARs
+    #[arg(long)]
+    no_unscatter: bool,
+
+    /// Bundle `dist/client.js` from the TypeScript as it is, instead of compiling it to
+    /// WasmGC
+    #[arg(long)]
+    typescript: bool,
+
+    /// With `--typescript`: keep Java's primitive types (`int`, `long`, `float`, ...) in the
+    /// TypeScript in place of `number` and `bigint`, so it can be compiled to WasmGC later
+    #[arg(long, requires = "typescript")]
+    java_types: bool,
+
+    /// Path to the `zig` compiler used to build WASM kernels from `std/csrc/`
+    #[arg(long)]
+    zig: Option<String>,
+
+    /// Optional `.sf2` SoundFont to Opus-encode and bake directly into `tinymidipcm.wasm`
+    #[arg(long)]
+    soundfont: Option<String>,
+
+    /// Optional path to `ffmpeg` for Opus-encoding `--soundfont`
+    #[arg(long)]
+    ffmpeg: Option<String>,
+}
+
 fn main() -> ExitCode {
     // Windows defaults to a tiny 1 MB main-thread stack; use a 16 MB stack so deep ASTs
     // (e.g. 500-block RS2 packet parsers) never overflow in unoptimized debug builds.
@@ -162,41 +166,7 @@ fn main() -> ExitCode {
                 json,
                 show_apis,
             } => run_audit(inputs, json, show_apis),
-            Commands::Decompile {
-                input,
-                out,
-                overlay,
-                mapping,
-                jav_config,
-                game,
-                rev,
-                std_path,
-                built,
-                cache_url,
-                no_unscatter,
-                typescript,
-                java_types,
-                zig,
-                soundfont,
-                ffmpeg,
-            } => run_decompile(
-                input,
-                out,
-                overlay,
-                mapping,
-                jav_config,
-                game,
-                rev,
-                std_path,
-                built,
-                cache_url,
-                no_unscatter,
-                java_types || !typescript,
-                !typescript,
-                zig,
-                soundfont,
-                ffmpeg,
-            ),
+            Commands::Decompile(args) => run_decompile(*args),
             Commands::InitMapping {
                 input,
                 out,
@@ -270,19 +240,19 @@ fn rewrite_descriptor(desc: &str, renames: &std::collections::HashMap<String, St
     let bytes = desc.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'L' {
-            if let Some(semi) = desc[i + 1..].find(';') {
-                let cls = &desc[i + 1..i + 1 + semi];
-                out.push('L');
-                if let Some(new_cls) = renames.get(cls) {
-                    out.push_str(new_cls);
-                } else {
-                    out.push_str(cls);
-                }
-                out.push(';');
-                i += semi + 2;
-                continue;
+        if bytes[i] == b'L'
+            && let Some(semi) = desc[i + 1..].find(';')
+        {
+            let cls = &desc[i + 1..i + 1 + semi];
+            out.push('L');
+            if let Some(new_cls) = renames.get(cls) {
+                out.push_str(new_cls);
+            } else {
+                out.push_str(cls);
             }
+            out.push(';');
+            i += semi + 2;
+            continue;
         }
         out.push(bytes[i] as char);
         i += 1;
@@ -678,25 +648,25 @@ fn game_label_from_path(path: &Path) -> Option<String> {
     None
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_decompile(
-    input: PathBuf,
-    out: PathBuf,
-    overlay_path: Option<PathBuf>,
-    mapping_path: Option<PathBuf>,
-    jav_config_path: Option<PathBuf>,
-    game: Option<String>,
-    rev: Option<String>,
-    std_path: Option<String>,
-    built: Option<String>,
-    cache_url: Option<String>,
-    no_unscatter: bool,
-    java_types: bool,
-    wasm: bool,
-    zig_path: Option<String>,
-    soundfont_path: Option<String>,
-    ffmpeg_path: Option<String>,
-) -> ExitCode {
+fn run_decompile(args: DecompileArgs) -> ExitCode {
+    let DecompileArgs {
+        input,
+        out,
+        overlay: overlay_path,
+        mapping: mapping_path,
+        jav_config: jav_config_path,
+        game,
+        rev,
+        std_path,
+        built,
+        cache_url,
+        no_unscatter,
+        typescript,
+        java_types,
+        zig: zig_path,
+        soundfont: soundfont_path,
+        ffmpeg: ffmpeg_path,
+    } = args;
     let started = Instant::now();
     let mut archive = match load_archive(&input) {
         Ok(a) => a,
@@ -783,11 +753,11 @@ fn run_decompile(
         }
     }
     let resource_dir = input.with_file_name("resource");
-    if resource_dir.is_dir() {
-        if let Err(err) = read_resource_directory(&resource_dir, "", &mut resources) {
-            eprintln!("error reading {}: {err}", resource_dir.display());
-            return ExitCode::FAILURE;
-        }
+    if resource_dir.is_dir()
+        && let Err(err) = read_resource_directory(&resource_dir, "", &mut resources)
+    {
+        eprintln!("error reading {}: {err}", resource_dir.display());
+        return ExitCode::FAILURE;
     }
     let options = EmitOptions {
         resources,
@@ -804,8 +774,8 @@ fn run_decompile(
         splash_image,
         client_built: built.or_else(|| archive.built.clone()),
         cache_url,
-        java_types,
-        wasm,
+        java_types: java_types || !typescript,
+        wasm: !typescript,
     };
 
     match emit_project(&archive.classes, &mappings, &out, &options) {
@@ -957,7 +927,7 @@ fn run_analyze_statics(
                 }
                 let mut top: Vec<(&str, usize, usize)> =
                     by_dst.into_iter().map(|(k, (m, f))| (k, m, f)).collect();
-                top.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+                top.sort_by_key(|&(_, methods, fields)| Reverse(methods + fields));
                 println!("  Top destination classes:");
                 for (dst, m, f) in top.iter().take(15) {
                     println!(
@@ -1020,11 +990,10 @@ fn run_init_mapping(input: PathBuf, out: PathBuf, jav_config_path: Option<PathBu
     let tsv = skeleton.to_tsv();
     if let Some(parent) = out.parent()
         && !parent.as_os_str().is_empty()
+        && let Err(err) = std::fs::create_dir_all(parent)
     {
-        if let Err(err) = std::fs::create_dir_all(parent) {
-            eprintln!("error creating parent directory: {err}");
-            return ExitCode::FAILURE;
-        }
+        eprintln!("error creating parent directory: {err}");
+        return ExitCode::FAILURE;
     }
     match std::fs::write(&out, tsv) {
         Ok(()) => {

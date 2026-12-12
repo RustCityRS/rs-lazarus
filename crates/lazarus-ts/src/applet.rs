@@ -115,7 +115,7 @@ fn strip_casts(mut expr: &IrExpr) -> &IrExpr {
     expr
 }
 
-fn unwrap_trim<'a>(mut expr: &'a IrExpr) -> &'a IrExpr {
+fn unwrap_trim(mut expr: &IrExpr) -> &IrExpr {
     loop {
         expr = strip_casts(expr);
         if let IrExpr::Invoke {
@@ -137,43 +137,65 @@ fn unwrap_trim<'a>(mut expr: &'a IrExpr) -> &'a IrExpr {
 }
 
 fn is_numeric_parse(method: &MemberRef) -> bool {
-    match (
-        method.owner.as_str(),
-        method.name.as_str(),
-        method.descriptor.as_str(),
-    ) {
-        ("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I" | "(Ljava/lang/String;I)I")
-        | (
+    matches!(
+        (
+            method.owner.as_str(),
+            method.name.as_str(),
+            method.descriptor.as_str(),
+        ),
+        (
+            "java/lang/Integer",
+            "parseInt",
+            "(Ljava/lang/String;)I" | "(Ljava/lang/String;I)I"
+        ) | (
             "java/lang/Integer",
             "valueOf",
             "(Ljava/lang/String;)Ljava/lang/Integer;" | "(Ljava/lang/String;I)Ljava/lang/Integer;",
-        )
-        | ("java/lang/Integer", "decode", "(Ljava/lang/String;)Ljava/lang/Integer;")
-        | ("java/lang/Long", "parseLong", "(Ljava/lang/String;)J" | "(Ljava/lang/String;I)J")
-        | (
+        ) | (
+            "java/lang/Integer",
+            "decode",
+            "(Ljava/lang/String;)Ljava/lang/Integer;"
+        ) | (
+            "java/lang/Long",
+            "parseLong",
+            "(Ljava/lang/String;)J" | "(Ljava/lang/String;I)J"
+        ) | (
             "java/lang/Long",
             "valueOf",
             "(Ljava/lang/String;)Ljava/lang/Long;" | "(Ljava/lang/String;I)Ljava/lang/Long;",
-        )
-        | ("java/lang/Long", "decode", "(Ljava/lang/String;)Ljava/lang/Long;")
-        | ("java/lang/Short", "parseShort", "(Ljava/lang/String;)S" | "(Ljava/lang/String;I)S")
-        | (
+        ) | (
+            "java/lang/Long",
+            "decode",
+            "(Ljava/lang/String;)Ljava/lang/Long;"
+        ) | (
+            "java/lang/Short",
+            "parseShort",
+            "(Ljava/lang/String;)S" | "(Ljava/lang/String;I)S"
+        ) | (
             "java/lang/Short",
             "valueOf",
             "(Ljava/lang/String;)Ljava/lang/Short;" | "(Ljava/lang/String;I)Ljava/lang/Short;",
-        )
-        | ("java/lang/Byte", "parseByte", "(Ljava/lang/String;)B" | "(Ljava/lang/String;I)B")
-        | (
+        ) | (
+            "java/lang/Byte",
+            "parseByte",
+            "(Ljava/lang/String;)B" | "(Ljava/lang/String;I)B"
+        ) | (
             "java/lang/Byte",
             "valueOf",
             "(Ljava/lang/String;)Ljava/lang/Byte;" | "(Ljava/lang/String;I)Ljava/lang/Byte;",
-        )
-        | ("java/lang/Float", "parseFloat", "(Ljava/lang/String;)F")
-        | ("java/lang/Float", "valueOf", "(Ljava/lang/String;)Ljava/lang/Float;")
-        | ("java/lang/Double", "parseDouble", "(Ljava/lang/String;)D")
-        | ("java/lang/Double", "valueOf", "(Ljava/lang/String;)Ljava/lang/Double;") => true,
-        _ => false,
-    }
+        ) | ("java/lang/Float", "parseFloat", "(Ljava/lang/String;)F")
+            | (
+                "java/lang/Float",
+                "valueOf",
+                "(Ljava/lang/String;)Ljava/lang/Float;"
+            )
+            | ("java/lang/Double", "parseDouble", "(Ljava/lang/String;)D")
+            | (
+                "java/lang/Double",
+                "valueOf",
+                "(Ljava/lang/String;)Ljava/lang/Double;"
+            )
+    )
 }
 
 fn is_int_parse_key(expr: &IrExpr) -> Option<&IrExpr> {
@@ -529,30 +551,25 @@ fn refine_param_state_from_cond(cond: &IrCondition, want_true: bool, state: &mut
             }
 
             // Empty-string guards (`val.length() > 0`, `!val.isEmpty()`, `!val.equals("")`).
-            if let Some(v) = match_string_length_var(inner) {
-                let guarantees_non_empty = match (eff_op, eff_k, want_true) {
-                    (CmpOp::Gt, 0, true)
-                    | (CmpOp::Ne, 0, true)
-                    | (CmpOp::Ge, 1, true)
-                    | (CmpOp::Eq, 0, false)
-                    | (CmpOp::Le, 0, false)
-                    | (CmpOp::Lt, 1, false) => true,
-                    _ => false,
-                };
-                if guarantees_non_empty {
-                    state.mark_non_empty(v);
-                }
+            if let Some(v) = match_string_length_var(inner)
+                && matches!(
+                    (eff_op, eff_k, want_true),
+                    (CmpOp::Gt | CmpOp::Ne, 0, true)
+                        | (CmpOp::Ge, 1, true)
+                        | (CmpOp::Eq | CmpOp::Le, 0, false)
+                        | (CmpOp::Lt, 1, false)
+                )
+            {
+                state.mark_non_empty(v);
             }
             if let Some(v) =
                 match_string_is_empty_var(inner).or_else(|| match_string_equals_empty_var(inner))
+                && matches!(
+                    (eff_op, eff_k, want_true),
+                    (CmpOp::Eq, 0, true) | (CmpOp::Ne, 0, false)
+                )
             {
-                let guarantees_non_empty = match (eff_op, eff_k, want_true) {
-                    (CmpOp::Eq, 0, true) | (CmpOp::Ne, 0, false) => true,
-                    _ => false,
-                };
-                if guarantees_non_empty {
-                    state.mark_non_empty(v);
-                }
+                state.mark_non_empty(v);
             }
         }
         IrCondition::And(a, b) if want_true => {

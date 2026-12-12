@@ -411,19 +411,16 @@ pub fn find_generics(
     g.owned_iterator_fields = iterators::owned_view_fields(&g.iterator_candidates, lifted_by_class);
     containers.extend(views.iter().map(|(c, b)| (c.clone(), b.clone())));
 
+    let program = Program {
+        classes,
+        lifted_by_class,
+        internal,
+        hoisted,
+    };
     let mut off: HashSet<String> = HashSet::new();
     let mut has_jdk_collections = false;
     for round in 0..10 {
-        let r = analyse(
-            &g,
-            &containers,
-            &off,
-            classes,
-            lifted_by_class,
-            internal,
-            Analysis::Containers,
-            &HashMap::new(),
-        );
+        let r = analyse(&g, &containers, &off, &program, Analysis::Containers);
         has_jdk_collections = r.has_jdk_collections;
         let last = round == 9;
         if !r.broken.is_subset(&off) && !last {
@@ -449,9 +446,9 @@ pub fn find_generics(
     g.parametric_returns = shape.returns;
     g.bound = containers;
     iterators::infer(&mut g, classes, lifted_by_class, &views, async_methods);
-    pairs::infer(&mut g, classes, lifted_by_class, internal, opaque);
+    pairs::infer(&mut g, &program, opaque);
     if has_jdk_collections || hoisted.values().any(collections::has_allocation) {
-        collections::infer(&mut g, classes, lifted_by_class, internal, hoisted);
+        collections::infer(&mut g, &program);
     }
     array_iterators::infer(&mut g, classes, lifted_by_class);
     iterators::infer_delegates(&mut g, classes, lifted_by_class, async_methods);
@@ -606,17 +603,27 @@ impl Analysis {
     }
 }
 
+struct Program<'a> {
+    classes: &'a [ClassFile],
+    lifted_by_class: &'a [Vec<IrMethod>],
+    internal: &'a BTreeSet<String>,
+    hoisted: &'a HashMap<MethodKey, IrExpr>,
+}
+
 /// One round over the program with `containers` (with `off` keeping their `T` containers plain).
 fn analyse(
     g: &Generics,
     containers: &HashMap<String, String>,
     off: &HashSet<String>,
-    classes: &[ClassFile],
-    lifted_by_class: &[Vec<IrMethod>],
-    internal: &BTreeSet<String>,
+    program: &Program<'_>,
     analysis: Analysis,
-    hoisted: &HashMap<MethodKey, IrExpr>,
 ) -> Outcome {
+    let Program {
+        classes,
+        lifted_by_class,
+        internal,
+        hoisted,
+    } = *program;
     let shape = if analysis != Analysis::Containers {
         Shape::default()
     } else {

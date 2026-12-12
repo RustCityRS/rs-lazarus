@@ -7,7 +7,7 @@
 /// - Lossy fallback (`U+FFFD`) on invalid bytes so obfuscated strings never panic
 pub fn decode_mutf8(bytes: &[u8]) -> String {
     // Fast path: pure ASCII without NUL
-    if bytes.iter().all(|&b| b >= 0x01 && b <= 0x7F) {
+    if bytes.iter().all(|b| (0x01..=0x7F).contains(b)) {
         // SAFETY: Every byte is valid ASCII.
         return String::from_utf8(bytes.to_vec()).unwrap();
     }

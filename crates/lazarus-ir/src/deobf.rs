@@ -2077,9 +2077,9 @@ fn build_closed_method_families(
             }
         }
         let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        for i in 0..n {
+        for (i, owner) in owners.into_iter().enumerate() {
             let r = find(&mut parent, i);
-            groups.entry(r).or_default().push(owners[i].clone());
+            groups.entry(r).or_default().push(owner);
         }
 
         for (_, group_owners) in groups {
@@ -4377,7 +4377,7 @@ fn dead_field_rhs_has_side_effect(
             args,
         } => {
             let key = (class.clone(), "<init>".to_string(), ctor_desc.clone());
-            if pure_string_factories.contains(&key)
+            !(pure_string_factories.contains(&key)
                 && args.iter().all(|a| match a {
                     IrExpr::Null
                     | IrExpr::IntConst(_)
@@ -4389,12 +4389,7 @@ fn dead_field_rhs_has_side_effect(
                         matches!(length.as_ref(), IrExpr::IntConst(n) if *n >= 0)
                     }
                     _ => false,
-                })
-            {
-                false
-            } else {
-                true
-            }
+                }))
         }
         IrExpr::Invoke {
             kind: InvokeKind::Static,
@@ -4417,15 +4412,10 @@ fn dead_field_rhs_has_side_effect(
                 method.name.clone(),
                 method.descriptor.clone(),
             );
-            if pure_string_factories.contains(&key)
+            !(pure_string_factories.contains(&key)
                 && args
                     .iter()
-                    .all(|a| matches!(a, IrExpr::StringConst(_) | IrExpr::IntConst(_)))
-            {
-                false
-            } else {
-                true
-            }
+                    .all(|a| matches!(a, IrExpr::StringConst(_) | IrExpr::IntConst(_))))
         }
         _ => expr_has_side_effect(value),
     }
@@ -4922,10 +4912,10 @@ fn is_self_counter_stmt(
                             return Some(k);
                         }
                     }
-                    BinOp::ISub => {
-                        if is_self_read(lhs) && matches!(rhs.as_ref(), IrExpr::IntConst(_)) {
-                            return Some(k);
-                        }
+                    BinOp::ISub
+                        if is_self_read(lhs) && matches!(rhs.as_ref(), IrExpr::IntConst(_)) =>
+                    {
+                        return Some(k);
                     }
                     _ => {}
                 }
@@ -4933,10 +4923,10 @@ fn is_self_counter_stmt(
             None
         }
         IrStmt::PutField {
-            receiver,
+            receiver: IrExpr::This(_),
             field,
             value,
-        } if matches!(receiver, IrExpr::This(_)) => {
+        } => {
             let k = resolve_field_key(
                 &field.owner,
                 &field.name,
@@ -4963,10 +4953,10 @@ fn is_self_counter_stmt(
                             return Some(k);
                         }
                     }
-                    BinOp::ISub => {
-                        if is_self_read(lhs) && matches!(rhs.as_ref(), IrExpr::IntConst(_)) {
-                            return Some(k);
-                        }
+                    BinOp::ISub
+                        if is_self_read(lhs) && matches!(rhs.as_ref(), IrExpr::IntConst(_)) =>
+                    {
+                        return Some(k);
                     }
                     _ => {}
                 }
@@ -6467,11 +6457,9 @@ fn strip_shadowed_exception_edges(method: &mut IrMethod, hierarchy: &ClassHierar
         }
         // Drop earlier narrower edges absorbed by a later broader edge to the same handler.
         let mut compacted: Vec<crate::types::BlockExceptionEdge> = Vec::with_capacity(kept.len());
-        for i in 0..kept.len() {
-            let e = &kept[i];
+        for (i, e) in kept.iter().enumerate() {
             let mut absorbed = false;
-            for j in (i + 1)..kept.len() {
-                let later = &kept[j];
+            for later in &kept[i + 1..] {
                 if later.handler_block == e.handler_block
                     && catch_type_covers(
                         later.catch_type.as_deref(),
@@ -6555,12 +6543,10 @@ fn pure_rethrow_terminal(start_id: u32, block_map: &HashMap<u32, &IrBlock>) -> O
                         return None;
                     }
                 }
-                IrStmt::AssignStackReg { reg, value, .. } => {
-                    if *reg == s0_ref && is_held(value, held_stack0, &held_locals, &held_temps) {
-                        held_stack0 = true;
-                    } else {
-                        return None;
-                    }
+                IrStmt::AssignStackReg { reg, value, .. }
+                    if *reg == s0_ref && is_held(value, held_stack0, &held_locals, &held_temps) =>
+                {
+                    held_stack0 = true;
                 }
                 _ => return None,
             }
@@ -6889,10 +6875,10 @@ fn is_synthetic_class_for_name_helper(ir: &IrMethod) -> bool {
                             clean = false;
                         }
                     }
-                    IrExpr::NewExternal { class, .. } => {
-                        if class != "java/lang/NoClassDefFoundError" {
-                            clean = false;
-                        }
+                    IrExpr::NewExternal { class, .. }
+                        if class != "java/lang/NoClassDefFoundError" =>
+                    {
+                        clean = false;
                     }
                     _ => {}
                 });
@@ -6930,10 +6916,10 @@ fn is_synthetic_class_for_name_helper(ir: &IrMethod) -> bool {
                             clean = false;
                         }
                     }
-                    IrExpr::NewExternal { class, .. } => {
-                        if class != "java/lang/NoClassDefFoundError" {
-                            clean = false;
-                        }
+                    IrExpr::NewExternal { class, .. }
+                        if class != "java/lang/NoClassDefFoundError" =>
+                    {
+                        clean = false;
                     }
                     _ => {}
                 });
@@ -6975,11 +6961,9 @@ pub fn strip_dead_class_literal_caches(
         return HashSet::new();
     }
 
-    // (ci, mi, cond_bi, null_block_id, non_null_block_id_opt, merge_block_id)
-    let mut guard_sites: HashMap<
-        StaticFieldKey,
-        Vec<(usize, usize, usize, u32, Option<u32>, u32)>,
-    > = HashMap::new();
+    // Class, method and condition block indices, then the merge block ID.
+    type GuardSite = (usize, usize, usize, u32);
+    let mut guard_sites: HashMap<StaticFieldKey, Vec<GuardSite>> = HashMap::new();
     let mut guard_cond_locs: HashSet<(usize, usize, usize)> = HashSet::new();
     let mut guard_put_locs: HashSet<(usize, usize, u32)> = HashSet::new();
     let mut guard_dead_read_locs: HashSet<(usize, usize, u32)> = HashSet::new();
@@ -7108,14 +7092,10 @@ pub fn strip_dead_class_literal_caches(
                 if !matches!(args.as_slice(), [IrExpr::StringConst(s)] if *s == self_binary_name) {
                     continue;
                 }
-                guard_sites.entry(fk_cond).or_default().push((
-                    ci,
-                    mi,
-                    bi,
-                    null_target,
-                    non_null_dead_block,
-                    merge,
-                ));
+                guard_sites
+                    .entry(fk_cond)
+                    .or_default()
+                    .push((ci, mi, bi, merge));
                 guard_cond_locs.insert((ci, mi, bi));
                 guard_put_locs.insert((ci, mi, null_target));
                 guard_dead_read_locs.insert((ci, mi, null_target));
@@ -7239,7 +7219,7 @@ pub fn strip_dead_class_literal_caches(
 
     let mut dirty_methods: HashSet<(usize, usize)> = HashSet::new();
     for fk in &stripped {
-        for &(ci, mi, bi, _, _, merge) in &guard_sites[fk] {
+        for &(ci, mi, bi, merge) in &guard_sites[fk] {
             lifted_by_class[ci][mi].blocks[bi].terminator = IrTerminator::Goto(merge);
             dirty_methods.insert((ci, mi));
         }
@@ -7408,8 +7388,8 @@ fn fold_internal_constructors(method: &mut IrMethod) -> bool {
                 _ => None,
             };
 
-            if let Some((tid, owner, desc)) = temp_ctor {
-                if let Some(pos) = b.stmts[..i].iter().rposition(|s| {
+            if let Some((tid, owner, desc)) = temp_ctor
+                && let Some(pos) = b.stmts[..i].iter().rposition(|s| {
                     matches!(
                         s,
                         IrStmt::AssignTemp {
@@ -7418,40 +7398,40 @@ fn fold_internal_constructors(method: &mut IrMethod) -> bool {
                             ..
                         } if *id == tid && cls == &owner
                     )
-                }) {
-                    let used_between = b.stmts[pos + 1..i].iter().any(|s| {
+                })
+            {
+                let used_between = b.stmts[pos + 1..i].iter().any(|s| {
+                    let mut reads = HashMap::new();
+                    count_temp_uses_stmt(s, &mut reads);
+                    reads.contains_key(&tid)
+                });
+                let used_in_args = match &b.stmts[i] {
+                    IrStmt::Expr(IrExpr::Invoke { args, .. }) => args.iter().any(|a| {
                         let mut reads = HashMap::new();
-                        count_temp_uses_stmt(s, &mut reads);
+                        count_temp_uses_expr(a, &mut reads);
                         reads.contains_key(&tid)
-                    });
-                    let used_in_args = match &b.stmts[i] {
-                        IrStmt::Expr(IrExpr::Invoke { args, .. }) => args.iter().any(|a| {
-                            let mut reads = HashMap::new();
-                            count_temp_uses_expr(a, &mut reads);
-                            reads.contains_key(&tid)
-                        }),
-                        _ => true,
+                    }),
+                    _ => true,
+                };
+                if !used_between && !used_in_args {
+                    let args = match std::mem::replace(&mut b.stmts[i], IrStmt::Expr(IrExpr::Null))
+                    {
+                        IrStmt::Expr(IrExpr::Invoke { args, .. }) => args,
+                        _ => unreachable!(),
                     };
-                    if !used_between && !used_in_args {
-                        let args =
-                            match std::mem::replace(&mut b.stmts[i], IrStmt::Expr(IrExpr::Null)) {
-                                IrStmt::Expr(IrExpr::Invoke { args, .. }) => args,
-                                _ => unreachable!(),
-                            };
-                        b.stmts[i] = IrStmt::AssignTemp {
-                            id: tid,
-                            ty: IrType::Ref(owner.clone()),
-                            value: IrExpr::NewObject {
-                                class: owner,
-                                ctor_desc: desc,
-                                args,
-                            },
-                        };
-                        b.stmts.remove(pos);
-                        changed = true;
-                        // `i` now points to the statement after the moved `AssignTemp`
-                        continue;
-                    }
+                    b.stmts[i] = IrStmt::AssignTemp {
+                        id: tid,
+                        ty: IrType::Ref(owner.clone()),
+                        value: IrExpr::NewObject {
+                            class: owner,
+                            ctor_desc: desc,
+                            args,
+                        },
+                    };
+                    b.stmts.remove(pos);
+                    changed = true;
+                    // `i` now points to the statement after the moved `AssignTemp`
+                    continue;
                 }
             }
 
@@ -7516,11 +7496,10 @@ fn try_collapse_nested_sb(e: &mut IrExpr) -> bool {
         && is_string_buffer_class(&mref.owner)
         && mref.name == "toString"
         && args.is_empty()
+        && let Some(parts) = extract_sb_chain(recv)
     {
-        if let Some(parts) = extract_sb_chain(recv) {
-            *e = IrExpr::StringConcat(parts);
-            return true;
-        }
+        *e = IrExpr::StringConcat(parts);
+        return true;
     }
     false
 }
@@ -7653,9 +7632,9 @@ fn inline_single_use_temps(method: &mut IrMethod) -> bool {
             // Find the single consumer statement (or terminator) after index `i`
             let mut consumer_idx: Option<usize> = None;
             let mut safe = true;
-            for j in (i + 1)..b.stmts.len() {
+            for (j, stmt) in b.stmts.iter().enumerate().skip(i + 1) {
                 let mut c = HashMap::new();
-                count_temp_uses_stmt(&b.stmts[j], &mut c);
+                count_temp_uses_stmt(stmt, &mut c);
                 if c.get(&tid).copied().unwrap_or(0) > 0 {
                     // Safe to inline into `b.stmts[j]` if it's the first-evaluated part OR `val`
                     // does not conflict with the consumer statement's RHS evaluation (note: the LHS
@@ -7664,9 +7643,9 @@ fn inline_single_use_temps(method: &mut IrMethod) -> bool {
                     let consumer_ok = if j == i + 1 {
                         true
                     } else if !expr_has_side_effect(&val) && !expr_reads_heap(&val) {
-                        !stmt_postinc_mutates_local_in(&b.stmts[j], &val)
+                        !stmt_postinc_mutates_local_in(stmt, &val)
                     } else {
-                        !expr_conflicts_with_stmt(&val, &b.stmts[j])
+                        !expr_conflicts_with_stmt(&val, stmt)
                     };
                     if consumer_ok {
                         consumer_idx = Some(j);
@@ -7675,7 +7654,7 @@ fn inline_single_use_temps(method: &mut IrMethod) -> bool {
                     }
                     break;
                 }
-                if stmt_blocks_motion(&val, &b.stmts[j]) {
+                if stmt_blocks_motion(&val, stmt) {
                     safe = false;
                     break;
                 }
@@ -9484,9 +9463,9 @@ fn inline_single_use_locals_and_stacks(method: &mut IrMethod) -> bool {
             let mut consumer_stmt: Option<usize> = None;
             let mut killed_in_block = false;
             let mut multi_use = false;
-            for j in (i + 1)..b.stmts.len() {
+            for (j, stmt) in b.stmts.iter().enumerate().skip(i + 1) {
                 let mut reads = HashMap::new();
-                count_stack_reads_stmt(&b.stmts[j], &mut reads);
+                count_stack_reads_stmt(stmt, &mut reads);
                 let rc = reads.get(&reg).copied().unwrap_or(0);
                 if rc > 0 {
                     if consumer_stmt.is_some() || rc > 1 {
@@ -9495,7 +9474,7 @@ fn inline_single_use_locals_and_stacks(method: &mut IrMethod) -> bool {
                     }
                     consumer_stmt = Some(j);
                 }
-                if matches!(&b.stmts[j], IrStmt::AssignStackReg { reg: r2, .. } if *r2 == reg) {
+                if matches!(stmt, IrStmt::AssignStackReg { reg: r2, .. } if *r2 == reg) {
                     killed_in_block = true;
                     break;
                 }
@@ -9889,23 +9868,23 @@ fn split_reused_ref_locals(method: &mut IrMethod, hierarchy: &ClassHierarchy) {
                     Some(cur) => merge_ref_ir_types(&cur, ty, hierarchy),
                 });
             }
-            if let Some(concrete_ty) = merged {
-                if is_strictly_narrower_ref(&concrete_ty, &orig_ty, hierarchy) {
-                    let fresh = LocalVar {
-                        slot: next_slot,
-                        bucket: crate::types::TypeBucket::Ref,
-                    };
-                    next_slot = next_slot.saturating_add(1);
-                    // the new slot still holds the source variable, so it keeps that name
-                    let origin = method
-                        .slot_origins
-                        .get(&lv.slot)
-                        .copied()
-                        .unwrap_or(lv.slot);
-                    method.slot_origins.insert(fresh.slot, origin);
-                    method.locals.insert(fresh, concrete_ty.clone());
-                    root_to_var.insert(*root, (fresh, concrete_ty));
-                }
+            if let Some(concrete_ty) = merged
+                && is_strictly_narrower_ref(&concrete_ty, &orig_ty, hierarchy)
+            {
+                let fresh = LocalVar {
+                    slot: next_slot,
+                    bucket: crate::types::TypeBucket::Ref,
+                };
+                next_slot = next_slot.saturating_add(1);
+                // the new slot still holds the source variable, so it keeps that name
+                let origin = method
+                    .slot_origins
+                    .get(&lv.slot)
+                    .copied()
+                    .unwrap_or(lv.slot);
+                method.slot_origins.insert(fresh.slot, origin);
+                method.locals.insert(fresh, concrete_ty.clone());
+                root_to_var.insert(*root, (fresh, concrete_ty));
             }
         }
 
@@ -12849,13 +12828,12 @@ fn decode_encoded_locals(method: &mut IrMethod) -> bool {
         for s in &b.stmts {
             if let IrStmt::AssignLocal { dst, value } = s {
                 *writes.entry(*dst).or_insert(0) += 1;
-                if !param_slots.contains(&dst.slot) {
-                    if let Some(width) = Width::of_product(value)
-                        && let Some((enc, _)) = width.product(value)
-                        && random_factor(width, enc)
-                    {
-                        cand_def.insert(*dst, (width, enc, width.inverse(enc)));
-                    }
+                if !param_slots.contains(&dst.slot)
+                    && let Some(width) = Width::of_product(value)
+                    && let Some((enc, _)) = width.product(value)
+                    && random_factor(width, enc)
+                {
+                    cand_def.insert(*dst, (width, enc, width.inverse(enc)));
                 }
             }
             for e in stmt_exprs(s) {
@@ -13797,7 +13775,7 @@ fn flatten_mul_consts_i32(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrE
     let simplifies = consts >= 2
         || negs >= 2
         || (negs >= 1 && consts >= 1)
-        || (consts == 1 && matches!(acc, 0 | 1 | -1));
+        || (consts == 1 && matches!(acc, -1..=1));
     if !simplifies {
         return None;
     }
@@ -13883,7 +13861,7 @@ fn flatten_mul_consts_i64(lhs: &IrExpr, rhs: &IrExpr, ty: &IrType) -> Option<IrE
     let simplifies = consts >= 2
         || negs >= 2
         || (negs >= 1 && consts >= 1)
-        || (consts == 1 && matches!(acc, 0 | 1 | -1));
+        || (consts == 1 && matches!(acc, -1..=1));
     if !simplifies {
         return None;
     }
@@ -14892,7 +14870,7 @@ fn detect_jagstring_decoder(
                         formula = Some(f);
                     }
                 }
-                IrStmt::PutField { field, value, .. } => {
+                IrStmt::PutField { field, value, .. }
                     if field.owner == ret_cls
                         && field.descriptor == "I"
                         && matches!(
@@ -14904,10 +14882,9 @@ fn detect_jagstring_decoder(
                                 ..
                             } if matches!(lhs.as_ref(), IrExpr::IntConst(1))
                                 || matches!(rhs.as_ref(), IrExpr::IntConst(1))
-                        )
-                    {
-                        len_field = Some(field.clone());
-                    }
+                        ) =>
+                {
+                    len_field = Some(field.clone());
                 }
                 _ => {}
             }

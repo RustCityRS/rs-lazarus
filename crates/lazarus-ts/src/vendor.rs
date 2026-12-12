@@ -924,7 +924,7 @@ pub(crate) fn jni_short_name(owner: &str, name: &str) -> String {
 fn jni_exports(sources: &[PathBuf]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for path in sources {
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
         let mut rest = text.as_str();

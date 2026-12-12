@@ -206,8 +206,7 @@ pub fn lift_method_named(
             }
         }
 
-        for idx in start_i..end_i {
-            let ins = &code.instructions[idx];
+        for ins in &code.instructions[start_i..end_i] {
             simulate_type_step(cf, ins.pc, &ins.op, &mut stack, &mut locals, hierarchy);
 
             // Also propagate mid-block local updates into exception handlers
@@ -964,19 +963,19 @@ fn simulate_type_step(
 }
 
 fn parse_class_entry_as_elem(raw: &str) -> ArrayElemType {
-    if raw.starts_with('[') {
-        if let Ok(ft) = parse_field_descriptor(raw) {
-            return ArrayElemType::from_field_type(&ft);
-        }
+    if raw.starts_with('[')
+        && let Ok(ft) = parse_field_descriptor(raw)
+    {
+        return ArrayElemType::from_field_type(&ft);
     }
     ArrayElemType::Ref(raw.to_string())
 }
 
 fn parse_class_entry_as_ir_type(raw: &str) -> IrType {
-    if raw.starts_with('[') {
-        if let Ok(ft) = parse_field_descriptor(raw) {
-            return IrType::from_field_type(&ft);
-        }
+    if raw.starts_with('[')
+        && let Ok(ft) = parse_field_descriptor(raw)
+    {
+        return IrType::from_field_type(&ft);
     }
     IrType::Ref(raw.to_string())
 }
@@ -1307,13 +1306,8 @@ fn lift_instruction(
             }
         }
         Instruction::Dup => {
-            let v = pop_expr(stack);
-            // Keep Alloc unduplicated-in-place via temp? No, Alloc MUST be materialized to a single temp so both copies share the SAME object!
-            let t = if matches!(v, IrExpr::Alloc(_)) {
-                materialize_temp(v, next_temp_id, stmts)
-            } else {
-                materialize_temp(v, next_temp_id, stmts)
-            };
+            // Both copies must refer to the same object when duplicating an allocation.
+            let t = materialize_temp(pop_expr(stack), next_temp_id, stmts);
             stack.push(t.clone());
             stack.push(t);
         }

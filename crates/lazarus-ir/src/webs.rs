@@ -283,8 +283,8 @@ fn analyze(code: &CodeAttribute, entry_slots: &[u16]) -> Analysis {
             continue;
         };
         let mut first: Option<usize> = None;
-        for d in 0..def_slot.len() {
-            if def_slot[d] != slot || !bit_get(state, d) {
+        for (d, &defined_slot) in def_slot.iter().enumerate() {
+            if defined_slot != slot || !bit_get(state, d) {
                 continue;
             }
             match first {

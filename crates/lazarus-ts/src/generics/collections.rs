@@ -1,11 +1,11 @@
 //! Element, key and value types recovered from writes to modeled JDK containers.
 
 use super::{
-    Analysis, Arg, Fix, Generics, ITERATOR, Loc, MethodKey, OBJECT, Put, Ty, Walk, analyse,
+    Analysis, Arg, Fix, Generics, ITERATOR, Loc, MethodKey, OBJECT, Program, Put, Ty, Walk, analyse,
 };
 use lazarus_classfile::{ClassFile, MemberRef};
 use lazarus_ir::{IrExpr, IrMethod, IrType};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 mod nested;
 pub(super) use nested::Nested;
 
@@ -346,13 +346,7 @@ impl Generics {
     }
 }
 
-pub(super) fn infer(
-    g: &mut Generics,
-    classes: &[ClassFile],
-    methods: &[Vec<IrMethod>],
-    internal: &BTreeSet<String>,
-    hoisted: &HashMap<MethodKey, IrExpr>,
-) {
+pub(super) fn infer(g: &mut Generics, program: &Program<'_>) {
     let containers = HashMap::from([
         (COLLECTION.into(), OBJECT.into()),
         (MAP.into(), OBJECT.into()),
@@ -361,11 +355,8 @@ pub(super) fn infer(
         g,
         &containers,
         &HashSet::new(),
-        classes,
-        methods,
-        internal,
+        program,
         Analysis::JdkCollections,
-        hoisted,
     );
     g.jdk_collections = result.args;
     let nested =
@@ -380,11 +371,8 @@ pub(super) fn infer(
             g,
             &containers,
             &HashSet::new(),
-            classes,
-            methods,
-            internal,
+            program,
             Analysis::NestedCollections,
-            hoisted,
         );
         g.nested_arguments = result
             .args

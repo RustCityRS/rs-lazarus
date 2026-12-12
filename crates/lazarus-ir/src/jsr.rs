@@ -59,10 +59,10 @@ pub fn inline_jsr_ret(code: &CodeAttribute) -> CodeAttribute {
         while let Some(pc) = queue.pop_front() {
             let idx = pc_to_idx[&pc];
             let ins = &insns[idx];
-            if let Instruction::Ret(slot) = ins.op {
-                if ret_slot.is_none() || ret_slot == Some(slot) {
-                    continue;
-                }
+            if let Instruction::Ret(slot) = ins.op
+                && (ret_slot.is_none() || ret_slot == Some(slot))
+            {
+                continue;
             }
             for target in ins.op.branch_targets() {
                 if pc_to_idx.contains_key(&target) && sub_pcs.insert(target) {
@@ -123,22 +123,24 @@ pub fn inline_jsr_ret(code: &CodeAttribute) -> CodeAttribute {
         for ex in &ex_table {
             let s = ex.start_pc as u32;
             let e = ex.end_pc as u32;
-            if s >= sub_min && s <= sub_max && e <= sub_max + 4 {
-                if let (Some(&ns), Some(&ne)) = (pc_map.get(&s), pc_map.get(&sub_max)) {
-                    let nh = pc_map
-                        .get(&(ex.handler_pc as u32))
-                        .copied()
-                        .unwrap_or(ex.handler_pc as u32);
-                    if let (Ok(ns16), Ok(ne16), Ok(nh16)) =
-                        (u16::try_from(ns), u16::try_from(ne + 1), u16::try_from(nh))
-                    {
-                        new_ex.push(ExceptionEntry {
-                            start_pc: ns16,
-                            end_pc: ne16,
-                            handler_pc: nh16,
-                            catch_type: ex.catch_type.clone(),
-                        });
-                    }
+            if s >= sub_min
+                && s <= sub_max
+                && e <= sub_max + 4
+                && let (Some(&ns), Some(&ne)) = (pc_map.get(&s), pc_map.get(&sub_max))
+            {
+                let nh = pc_map
+                    .get(&(ex.handler_pc as u32))
+                    .copied()
+                    .unwrap_or(ex.handler_pc as u32);
+                if let (Ok(ns16), Ok(ne16), Ok(nh16)) =
+                    (u16::try_from(ns), u16::try_from(ne + 1), u16::try_from(nh))
+                {
+                    new_ex.push(ExceptionEntry {
+                        start_pc: ns16,
+                        end_pc: ne16,
+                        handler_pc: nh16,
+                        catch_type: ex.catch_type.clone(),
+                    });
                 }
             }
         }

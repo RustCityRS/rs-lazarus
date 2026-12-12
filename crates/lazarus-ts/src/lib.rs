@@ -512,7 +512,7 @@ pub fn emit_project(
         ));
         decode_jagstring_literals(classes, &mut lifted_by_class);
     }
-    let (mut async_methods, mut monitor_methods, mut maybe_async, _forced_sync) =
+    let (mut async_methods, mut monitor_methods, mut maybe_async) =
         compute_async_methods_from_ir(classes, &lifted_by_class, mappings, &resolver);
 
     // Strip monitors from synchronous methods (JS single-threaded execution already guarantees
@@ -4438,7 +4438,7 @@ fn hoist_promoted_static_field_inits(
                     }
                 }
                 ordered_fields.sort_by_key(|(rank, _)| *rank);
-                for (slot, (_, finfo)) in slots.into_iter().zip(ordered_fields.into_iter()) {
+                for (slot, (_, finfo)) in slots.into_iter().zip(ordered_fields) {
                     cf.fields[slot] = finfo;
                 }
             }
@@ -4713,17 +4713,15 @@ fn topological_class_order<'a>(
             && internal_classes.contains(sup)
             && sup != &cf.this_class
             && let Some(sup_cf) = by_name.get(sup.as_str())
-        {
-            if deps
+            && deps
                 .entry(cf.this_class.as_str())
                 .or_default()
                 .insert(sup_cf.this_class.as_str())
-            {
-                rdeps
-                    .entry(sup_cf.this_class.as_str())
-                    .or_default()
-                    .push(cf.this_class.as_str());
-            }
+        {
+            rdeps
+                .entry(sup_cf.this_class.as_str())
+                .or_default()
+                .push(cf.this_class.as_str());
         }
     }
     // Also ensure any class instantiated or statically read in a hoisted static field initializer
@@ -5015,17 +5013,17 @@ fn write_boot_files(
     onBoot: () => {{
         new AppletTuneBridge(
             {{
-                getTune: () => {game}.{tune},
-                getJingle: () => {game}.{jingle},
-                getJingleLength: () => {game}.{jingle_length},
+                getTune: () => {game}.{tune}(),
+                getJingle: () => {game}.{jingle}(),
+                getJingleLength: () => {game}.{jingle_length}(),
                 getCodeBase: () => {game}.getCodeBase()?.href ?? null,
             }},
             ['/{storage_ns}/SCC1_Florestan.sf2', '/SCC1_Florestan.sf2', '/wasm/SCC1_Florestan.sf2'],
         ).start();
     }}"#,
-            tune = format!("{}()", tunes.tune),
-            jingle = format!("{}()", tunes.jingle),
-            jingle_length = format!("{}()", tunes.jingle_length),
+            tune = tunes.tune,
+            jingle = tunes.jingle,
+            jingle_length = tunes.jingle_length,
         );
     }
 
@@ -5331,9 +5329,6 @@ fn ctor_factory_name(init_ts_name: &str) -> String {
     format!("$new_{}", sanitize_member_ident(init_ts_name))
 }
 
-/// Computes the exact fixed-point set of internal `(class, method, descriptor)` tuples that must
-/// be `async` using the **post-deobfuscated IR** (so stripped Jagex `catch (RuntimeException)`
-/// error-reporting wrappers never falsely infect pure methods with `async`/`Promise`).
 /// Override families: the virtual methods one call site may reach. A method joins the family of
 /// every ancestor's method of the same signature, and an interface method also joins whatever
 /// implements it in each implementing class, even when that is inherited from a superclass that
@@ -5341,8 +5336,8 @@ fn ctor_factory_name(init_ts_name: &str) -> String {
 /// one connected hierarchy without a common declaration are not reachable from one call site, so
 /// they need not agree (on being async, for one), unlike what a walk of the whole hierarchy assumes.
 struct OverrideFamilies {
-    family_of: BTreeMap<(String, String, String), usize>,
-    members: Vec<Vec<(String, String, String)>>,
+    family_of: BTreeMap<MethodKey, usize>,
+    members: Vec<Vec<MethodKey>>,
 }
 
 impl OverrideFamilies {
@@ -5352,7 +5347,6 @@ impl OverrideFamilies {
         interfaces: &BTreeSet<String>,
         defined_virtual: &BTreeMap<String, BTreeSet<(String, String)>>,
     ) -> Self {
-        type MethodKey = (String, String, String);
         let mut keys: Vec<MethodKey> = Vec::new();
         let mut ids: BTreeMap<MethodKey, usize> = BTreeMap::new();
         for (cls, sigs) in defined_virtual {
@@ -5447,7 +5441,7 @@ impl OverrideFamilies {
     }
 
     /// The methods that must agree with `key` (including `key`), or none for a non-virtual method.
-    fn family(&self, key: &(String, String, String)) -> &[(String, String, String)] {
+    fn family(&self, key: &MethodKey) -> &[MethodKey] {
         self.family_of
             .get(key)
             .map_or(&[], |&f| self.members[f].as_slice())
@@ -5459,8 +5453,8 @@ impl OverrideFamilies {
 /// implementing class (inherited or not). `callers_of` is the reverse: the declarations whose
 /// calls may land on a method.
 struct DispatchSets {
-    targets: BTreeMap<(String, String, String), Vec<(String, String, String)>>,
-    callers_of: BTreeMap<(String, String, String), Vec<(String, String, String)>>,
+    targets: BTreeMap<MethodKey, Vec<MethodKey>>,
+    callers_of: BTreeMap<MethodKey, Vec<MethodKey>>,
 }
 
 impl DispatchSets {
@@ -5471,7 +5465,6 @@ impl DispatchSets {
         interfaces: &BTreeSet<String>,
         defined_virtual: &BTreeMap<String, BTreeSet<(String, String)>>,
     ) -> Self {
-        type MethodKey = (String, String, String);
         let descendants = |cls: &str| -> BTreeSet<String> {
             let mut set = BTreeSet::new();
             let mut stack: Vec<String> = children.get(cls).cloned().unwrap_or_default();
@@ -5527,20 +5520,14 @@ impl DispatchSets {
     }
 
     /// What a call resolved to `key` may reach; just `key` for a non-virtual method.
-    fn targets_of<'a>(
-        &'a self,
-        key: &'a (String, String, String),
-    ) -> Vec<&'a (String, String, String)> {
+    fn targets_of<'a>(&'a self, key: &'a MethodKey) -> Vec<&'a MethodKey> {
         self.targets
             .get(key)
             .map_or_else(|| vec![key], |t| t.iter().collect())
     }
 
     /// The declarations whose calls may reach `key`; just `key` for a non-virtual method.
-    fn declarations_reaching<'a>(
-        &'a self,
-        key: &'a (String, String, String),
-    ) -> Vec<&'a (String, String, String)> {
+    fn declarations_reaching<'a>(&'a self, key: &'a MethodKey) -> Vec<&'a MethodKey> {
         self.callers_of
             .get(key)
             .map_or_else(|| vec![key], |t| t.iter().collect())
@@ -5554,17 +5541,13 @@ impl DispatchSets {
 /// The methods that must be `async`: `seeds` and everything that can call or override one, except
 /// the `sync` methods (which also stop it spreading through them to their callers).
 fn async_closure(
-    seeds: &BTreeSet<(String, String, String)>,
-    reverse_calls: &BTreeMap<(String, String, String), BTreeSet<(String, String, String)>>,
+    seeds: &BTreeSet<MethodKey>,
+    reverse_calls: &BTreeMap<MethodKey, BTreeSet<MethodKey>>,
     dispatch: &DispatchSets,
-    concrete: &BTreeSet<(String, String, String)>,
-    sync: &BTreeSet<(String, String, String)>,
+    concrete: &BTreeSet<MethodKey>,
+    sync: &BTreeSet<MethodKey>,
     want_reasons: bool,
-) -> (
-    BTreeSet<(String, String, String)>,
-    BTreeMap<(String, String, String), String>,
-) {
-    type MethodKey = (String, String, String);
+) -> (BTreeSet<MethodKey>, BTreeMap<MethodKey, String>) {
     let mut set: BTreeSet<MethodKey> = BTreeSet::new();
     let mut reason: BTreeMap<MethodKey, String> = BTreeMap::new();
     let mut work: Vec<MethodKey> = seeds.iter().cloned().collect();
@@ -5836,22 +5819,15 @@ fn sync_methods(mappings: &MappingSet) -> BTreeSet<(String, String, String)> {
         .collect()
 }
 
-/// Returns the async methods, the async methods that hold monitors, how virtual calls await, and
-/// which mapped `sync` methods are emitted synchronously (excluding those that use the
-/// result of an `async` or blocking call and so must stay `async`).
+/// Computes the async methods from the post-deobfuscated IR, which omits stripped error
+/// reporting wrappers. Also returns the async methods that hold monitors and how virtual
+/// calls await. `MaybeAsync::sync` records which mapped `sync` methods stayed synchronous.
 fn compute_async_methods_from_ir(
     classes: &[ClassFile],
     lifted_by_class: &[Vec<IrMethod>],
     mappings: &MappingSet,
     resolver: &NameResolver,
-) -> (
-    BTreeSet<(String, String, String)>,
-    BTreeSet<(String, String, String)>,
-    MaybeAsync,
-    BTreeSet<(String, String, String)>,
-) {
-    type MethodKey = (String, String, String);
-
+) -> (BTreeSet<MethodKey>, BTreeSet<MethodKey>, MaybeAsync) {
     let internal_classes: BTreeSet<&str> = classes.iter().map(|c| c.this_class.as_str()).collect();
     let mut reverse_calls: BTreeMap<MethodKey, BTreeSet<MethodKey>> = BTreeMap::new();
     let mut async_seeds: BTreeSet<MethodKey> = BTreeSet::new();
@@ -5937,9 +5913,7 @@ fn compute_async_methods_from_ir(
     }
 
     fn record_call(
-        owner: &str,
-        name: &str,
-        desc: &str,
+        (owner, name, desc): (&str, &str, &str),
         caller: &MethodKey,
         internal_classes: &BTreeSet<&str>,
         parents: &BTreeMap<String, Vec<String>>,
@@ -6030,9 +6004,7 @@ fn compute_async_methods_from_ir(
                     );
                 }
                 record_call(
-                    &method.owner,
-                    &method.name,
-                    &method.descriptor,
+                    (&method.owner, &method.name, &method.descriptor),
                     caller,
                     internal_classes,
                     parents,
@@ -6058,9 +6030,7 @@ fn compute_async_methods_from_ir(
                     );
                 }
                 record_call(
-                    class,
-                    "<init>",
-                    ctor_desc,
+                    (class, "<init>", ctor_desc),
                     caller,
                     internal_classes,
                     parents,
@@ -6086,9 +6056,7 @@ fn compute_async_methods_from_ir(
                     );
                 }
                 record_call(
-                    class,
-                    "<init>",
-                    ctor_desc,
+                    (class, "<init>", ctor_desc),
                     caller,
                     internal_classes,
                     parents,
@@ -6618,8 +6586,8 @@ fn compute_async_methods_from_ir(
 
     let mut maybe = maybe;
     maybe.mark_conditional_bodies(mappings, resolver, &dispatch, &async_set);
-    maybe.sync = sync.clone();
-    (async_set, monitor_set, maybe, sync)
+    maybe.sync = sync;
+    (async_set, monitor_set, maybe)
 }
 
 /// Diagnostic for `LAZARUS_ASYNC_REPORT=<file>`: why each method is async, which blocking JDK
@@ -6629,16 +6597,15 @@ fn compute_async_methods_from_ir(
 fn write_async_report(
     path: &Path,
     lifted_by_class: &[Vec<IrMethod>],
-    seeds: &BTreeSet<(String, String, String)>,
-    async_set: &BTreeSet<(String, String, String)>,
-    reason: &BTreeMap<(String, String, String), String>,
-    reverse_calls: &BTreeMap<(String, String, String), BTreeSet<(String, String, String)>>,
+    seeds: &BTreeSet<MethodKey>,
+    async_set: &BTreeSet<MethodKey>,
+    reason: &BTreeMap<MethodKey, String>,
+    reverse_calls: &BTreeMap<MethodKey, BTreeSet<MethodKey>>,
     dispatch: &DispatchSets,
-    concrete: &BTreeSet<(String, String, String)>,
+    concrete: &BTreeSet<MethodKey>,
     maybe: &MaybeAsync,
-    sync: &BTreeSet<(String, String, String)>,
+    sync: &BTreeSet<MethodKey>,
 ) {
-    type MethodKey = (String, String, String);
     let mut out = String::new();
     let total: usize = lifted_by_class.iter().map(Vec::len).sum();
 
@@ -7024,15 +6991,19 @@ fn compute_ctor_plans(
             })
     }
 
+    struct FoldedCtors {
+        main: usize,
+        folded: Vec<String>,
+        defaults: Vec<Option<CtorDefault>>,
+        optional: bool,
+    }
+
     /// Folds a class's constructors into the one with the most parameters, when each of the
     /// others is that one called with its own parameters first and fixed values for the rest:
     /// either it says so (`this(a, 0)`), or it does nothing the longer one would not also do
     /// given each parameter's default value (it only copies them into fields holding theirs).
     /// Returns that constructor, the folded ones and the defaults of its parameters.
-    fn fold_ctors(
-        cf: &ClassFile,
-        cands: &[CtorCand],
-    ) -> Option<(usize, Vec<String>, Vec<Option<CtorDefault>>, bool)> {
+    fn fold_ctors(cf: &ClassFile, cands: &[CtorCand]) -> Option<FoldedCtors> {
         let n = cands.iter().map(|c| c.params.len()).max()?;
         let mut longest = cands
             .iter()
@@ -7178,7 +7149,12 @@ fn compute_ctor_plans(
             folded.push(q.desc.clone());
         }
         if all_fold {
-            return Some((main, folded, defaults, false));
+            return Some(FoldedCtors {
+                main,
+                folded,
+                defaults,
+                optional: false,
+            });
         }
         // a constructor doing nothing beside one taking a single argument: that one, with its
         // body run only when the argument is passed
@@ -7187,8 +7163,14 @@ fn compute_ctor_plans(
         }
         let q = &cands[1 - main];
         let (qb, pb) = (body_of(q), body_of(p));
-        (q.params.is_empty() && !q.is_async && pb.len() > qb.len() && pb[..qb.len()] == *qb)
-            .then(|| (main, vec![q.desc.clone()], vec![None], true))
+        (q.params.is_empty() && !q.is_async && pb.len() > qb.len() && pb[..qb.len()] == *qb).then(
+            || FoldedCtors {
+                main,
+                folded: vec![q.desc.clone()],
+                defaults: vec![None],
+                optional: true,
+            },
+        )
     }
 
     let mut class_cands: HashMap<String, Vec<CtorCand>> = HashMap::new();
@@ -7405,7 +7387,12 @@ fn compute_ctor_plans(
             } else {
                 ClassCtorPlan::FactoryOnly
             }
-        } else if let Some((main, folded, mut defaults, optional)) = fold_ctors(cf, cands)
+        } else if let Some(FoldedCtors {
+            main,
+            folded,
+            mut defaults,
+            optional,
+        }) = fold_ctors(cf, cands)
             && !has_unfolded_alloc
             && sup_allows_zero
             && (!has_subclasses.contains(&cf.this_class)
@@ -8331,7 +8318,7 @@ fn lay_out_members(members: Vec<Member>, out: &mut String) {
             }
         }
     }
-    let mut ready: BinaryHeap<Reverse<(Section, (u8, u8), usize)>> = (0..n)
+    let mut ready: BinaryHeap<_> = (0..n)
         .filter(|&k| indeg[k] == 0)
         .map(|k| Reverse((members[k].section, members[k].rank, k)))
         .collect();
@@ -10819,14 +10806,13 @@ impl NonNullState {
                 if is_eq {
                     match (lhs, rhs) {
                         (IrExpr::Local(lv, _), IrExpr::IntConst(v))
-                        | (IrExpr::IntConst(v), IrExpr::Local(lv, _)) => {
+                        | (IrExpr::IntConst(v), IrExpr::Local(lv, _))
                             if self
                                 .narrowed_int_locals
                                 .get(lv)
-                                .is_none_or(|known| known.contains(v))
-                            {
-                                self.narrowed_int_locals.insert(*lv, BTreeSet::from([*v]));
-                            }
+                                .is_none_or(|known| known.contains(v)) =>
+                        {
+                            self.narrowed_int_locals.insert(*lv, BTreeSet::from([*v]));
                         }
                         _ => {}
                     }
@@ -11751,7 +11737,7 @@ impl<'a> MethodEmitCtx<'a> {
             let other = self.imports.jdk_symbol(guard.other_param_class);
             // the override's own parameters are ints (Java's `createImage(int, int)`): typed so,
             // the WasmGC compiler gives the override its Java descriptor
-            let int = primitive_ts("int", &mut self.imports);
+            let int = primitive_ts("int", self.imports);
             param_decls[0] = format!("{}: {other} | {int} | null", kept_param_arg_names[0]);
             param_decls[1] = format!("{}: {int} = 0", kept_param_arg_names[1]);
         }
@@ -17330,10 +17316,7 @@ fn relative_import_path(from_path: &str, to_path: &str) -> String {
         common += 1;
     }
 
-    let mut segs = Vec::new();
-    for _ in common..from_dir.len() {
-        segs.push("..");
-    }
+    let mut segs = vec![".."; from_dir.len() - common];
     if segs.is_empty() {
         segs.push(".");
     }
@@ -17547,14 +17530,13 @@ fn has_break_label(stmts: &[StructuredStmt], target_label: u32) -> bool {
                     return true;
                 }
             }
-            StructuredStmt::TryCatch { try_body, catches } => {
+            StructuredStmt::TryCatch { try_body, catches }
                 if has_break_label(try_body, target_label)
                     || catches
                         .iter()
-                        .any(|c| has_break_label(&c.body, target_label))
-                {
-                    return true;
-                }
+                        .any(|c| has_break_label(&c.body, target_label)) =>
+            {
+                return true;
             }
             _ => {}
         }
@@ -17595,11 +17577,9 @@ fn has_break_at_depth0(stmts: &[StructuredStmt]) -> bool {
                         | StructuredStmt::DoWhile { .. }
                         | StructuredStmt::Loop { .. }
                         | StructuredStmt::Switch { .. }
-                ) =>
+                ) && has_break_at_depth0(std::slice::from_ref(body.as_ref())) =>
             {
-                if has_break_at_depth0(std::slice::from_ref(body.as_ref())) {
-                    return true;
-                }
+                return true;
             }
             _ => {}
         }
@@ -17647,12 +17627,6 @@ fn has_top_level_comma(s: &str) -> bool {
     false
 }
 
-/// Analyzes a structured method body to determine:
-/// 1. `for_locals`: non-param locals only used inside `for (let x = ...; ...)` loops they initialize.
-/// 2. `inline_locals`: non-param locals whose entire lifetime lives in a single block starting with
-///    an `AssignLocal` (`true` -> `const`, `false` -> `let`).
-/// 3. `inline_temps`: single-def `$tN` temps whose entire lifetime lives in a single block starting
-///    with `AssignTemp` (`const $tN = ...;`).
 /// Finds single-def local object arrays (`arr = new Array<T>(len)`) that are immediately and
 /// unconditionally populated for every index `0..len-1` with a non-null `T` in a `for` loop,
 /// and never receive a potentially-null `ArrayStore` anywhere in the method.

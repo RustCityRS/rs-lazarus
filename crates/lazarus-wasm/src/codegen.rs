@@ -1906,7 +1906,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
         if self.lmap.contains_key(&s0) && !keys.iter().any(|(k, _)| *k == s0) {
             keys.push((s0, IrType::Ref("java/lang/Object".to_owned())));
         }
-        let captured: Vec<(LKey, u32, ValType)> = keys
+        type CapturedLocal = (LKey, u32, ValType);
+        let captured: Vec<CapturedLocal> = keys
             .iter()
             .map(|(k, t)| {
                 let i = self.local(*k, Some(t));
@@ -1914,14 +1915,18 @@ impl<'g, 'p> FnGen<'g, 'p> {
             })
             .collect();
         let written = written_keys(try_body, self.lmap.contains_key(&s0).then_some(s0));
-        let outs: Vec<(LKey, u32, ValType)> = captured.iter().filter(|c| written.contains(&c.0)).cloned().collect();
+        let outs: Vec<CapturedLocal> = captured
+            .iter()
+            .filter(|c| written.contains(&c.0))
+            .copied()
+            .collect();
         // A body that throws (a trap always does) returns none of the locals it set, yet a Java
         // catch, and the code after it, sees what the try assigned before the throw. So each local
         // the body writes that the method also uses outside the body goes, on every assignment,
         // into a box made here from the values on entry, which the catch path restores from.
         let in_body = key_uses(try_body);
         let in_method = self.m.body.as_deref().map(key_uses).unwrap_or_default();
-        let mut boxes: Vec<(ArrKind, Vec<(LKey, u32, ValType)>)> = Vec::new();
+        let mut boxes: Vec<(ArrKind, Vec<CapturedLocal>)> = Vec::new();
         for c in &outs {
             if in_method.get(&c.0).copied().unwrap_or(0) <= in_body.get(&c.0).copied().unwrap_or(0) {
                 continue;

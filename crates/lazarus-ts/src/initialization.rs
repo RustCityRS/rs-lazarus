@@ -264,17 +264,13 @@ fn independent_value_extended(
             class,
             ctor_desc,
             args,
-        } => {
-            if static_free_ctors.contains(&(class.clone(), ctor_desc.clone()))
-                && args.iter().all(independent_value)
-            {
-                if class != owner {
-                    new_deps.insert(class.clone());
-                }
-                true
-            } else {
-                false
+        } if static_free_ctors.contains(&(class.clone(), ctor_desc.clone()))
+            && args.iter().all(independent_value) =>
+        {
+            if class != owner {
+                new_deps.insert(class.clone());
             }
+            true
         }
         _ => false,
     }

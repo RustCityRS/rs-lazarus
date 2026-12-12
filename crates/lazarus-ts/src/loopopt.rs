@@ -478,7 +478,7 @@ fn transform(s: &StructuredStmt, next_temp: &mut u32) -> Option<StructuredStmt> 
         return Some(fast_loop);
     }
     let mut then_body: Vec<StructuredStmt> = Vec::new();
-    let mut reads: Vec<(&(Var, Index), &(u32, ArrayElemType))> = hoists.iter().collect();
+    let mut reads: Vec<_> = hoists.iter().collect();
     reads.sort_by_key(|(_, (id, _))| *id);
     for ((r, ix), (id, elem)) in reads {
         then_body.push(StructuredStmt::Ir(IrStmt::AssignTemp {

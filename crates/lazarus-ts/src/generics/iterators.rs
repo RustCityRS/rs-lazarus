@@ -287,7 +287,7 @@ impl Cursor<'_> {
                 .is_some_and(|defs| defs.iter().all(|(key, v)| held(key, v)))
     }
 
-    fn from_view(&self, k: &MethodKey, e: &IrExpr, valid: &HashSet<Loc>) -> bool {
+    fn is_from_view(&self, k: &MethodKey, e: &IrExpr, valid: &HashSet<Loc>) -> bool {
         let temps = HashMap::new();
         if self.g.is_var_expr(k, e, &temps) || self.is_head(k, e) {
             return true;
@@ -301,13 +301,13 @@ impl Cursor<'_> {
                 receiver,
                 ty: IrType::Ref(n),
             } if n == self.bound && self.layout.links.contains(field) => {
-                self.from_view(k, receiver, valid)
+                self.is_from_view(k, receiver, valid)
             }
             IrExpr::Ternary {
                 then_expr,
                 else_expr,
                 ..
-            } => self.from_view(k, then_expr, valid) && self.from_view(k, else_expr, valid),
+            } => self.is_from_view(k, then_expr, valid) && self.is_from_view(k, else_expr, valid),
             _ => false,
         }
     }
@@ -374,7 +374,7 @@ impl Cursor<'_> {
                     None
                 };
                 if let Some(v) = candidate
-                    && self.from_view(&k, v, valid)
+                    && self.is_from_view(&k, v, valid)
                     && let Some(l) = location(&k, v)
                 {
                     checked = Some((if *eq { *false_target } else { *true_target }, l));
@@ -474,7 +474,7 @@ fn typed_next(
         valid.retain(|loc| {
             cursor.defs[loc]
                 .iter()
-                .all(|(k, v)| cursor.from_view(k, v, &old))
+                .all(|(k, v)| cursor.is_from_view(k, v, &old))
         });
         if valid.len() == before {
             break;

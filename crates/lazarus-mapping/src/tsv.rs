@@ -23,6 +23,7 @@
 //! equivalent ways:
 //! - Qualifying `name` with a target class/package path: `pkg/TargetClass.newName` or `TargetClass.newName`
 //! - Using the optional 9th `target` column (`TSV_HEADER_WITH_TARGET`): `target = pkg/TargetClass`
+//!
 //! If the target class path does not match an existing class in the JAR, a new class is created at
 //! that package path automatically.
 //!
