@@ -3,12 +3,13 @@ name: Publish clients
 on:
   push:
     tags: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: publish-clients
+  group: publish-clients-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -32,13 +33,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build lazarus
-        run: cargo build --release
+      - name: Build the decompiler and native Wasm compiler
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked --manifest-path crates/lazarus-wasm/Cargo.toml --target-dir target
+
+      # The npm build of wasm-opt intermittently crashes inside Bun on large clients.
+      # Use the same Binaryen release and passes, with native binaries shared by all batches.
+      - name: Install native Binaryen
+        run: |
+          archive=binaryen-version_132-x86_64-linux.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/WebAssembly/binaryen/releases/download/version_132/$archive"
+          echo "195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C target/release --strip-components=2 binaryen-version_132/bin/wasm-opt
+          target/release/wasm-opt --version
 
       - uses: actions/upload-artifact@v7
         with:
           name: lazarus-linux
-          path: target/release/lazarus
+          path: |
+            target/release/lazarus
+            target/release/lazarus-wasm
+            target/release/wasm-opt
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -59,7 +75,7 @@ jobs:
           name: lazarus-linux
           path: target/release
 
-      - run: chmod +x target/release/lazarus
+      - run: chmod +x target/release/{lazarus,lazarus-wasm,wasm-opt}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -79,6 +95,8 @@ jobs:
       - name: Decompile and type-check clients
         env:
           SHARD: ${{ matrix.shard }}
+          LAZARUS_WASM: ${{ github.workspace }}/target/release/lazarus-wasm
+          LAZARUS_WASM_OPT: ${{ github.workspace }}/target/release/wasm-opt
         run: python3 .github/scripts/clients.py decompile --shard "$SHARD" --archive "$RUNNER_TEMP/clients.tar.gz"
 
       - uses: actions/upload-artifact@v7
@@ -92,6 +110,7 @@ jobs:
 
   publish:
     name: Publish batch ${{ matrix.shard }}
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:

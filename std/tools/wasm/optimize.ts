@@ -3,7 +3,7 @@
 //   bun std/tools/wasm/optimize.ts <in.wasm> [out.wasm] [--names]   (out defaults to in, replaced)
 //
 // --names keeps the function names (profiles and stack traces read them; they are a sixth of the
-// module), for dev builds.
+// module), for dev builds. LAZARUS_WASM_OPT selects a native wasm-opt instead of the npm build.
 //
 // Closed world: the glue only hands back references the module gave it, so wasm-opt may refine,
 // merge and finalize the client's types and devirtualize calls (GUFA). Never
@@ -22,8 +22,9 @@ if (!input) {
     console.error('usage: bun optimize.ts <in.wasm> [out.wasm] [--names]');
     process.exit(2);
 }
-const require = createRequire(import.meta.url);
-const wasmOpt = join(dirname(require.resolve('binaryen/package.json')), 'bin', 'wasm-opt');
+const native = process.env.LAZARUS_WASM_OPT;
+const command = native || process.execPath;
+const prefix = native ? [] : [join(dirname(createRequire(import.meta.url).resolve('binaryen/package.json')), 'bin', 'wasm-opt')];
 
 // only what the module uses and browsers ship (-all would turn on proposals such as custom
 // descriptors, whose exact types Chrome rejects)
@@ -58,7 +59,7 @@ const tmp = `${output}.${process.pid}.tmp`;
 const fd = openSync(tmp, 'wx');
 try {
     try {
-        const r = spawnSync(process.execPath, [wasmOpt, input, ...passes, '-o', '-'], { stdio: ['ignore', fd, 'inherit'] });
+        const r = spawnSync(command, [...prefix, input, ...passes, '-o', '-'], { stdio: ['ignore', fd, 'inherit'] });
         if (r.error) throw r.error;
         if (r.status !== 0) throw new Error(`wasm-opt failed (${r.status ?? r.signal})`);
     } finally {
