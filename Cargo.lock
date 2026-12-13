@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-cfg"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lazarus-classfile",
  "lazarus-ir",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-classfile"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "lazarus-classfile",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-hierarchy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lazarus-classfile",
  "serde",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-ir"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lazarus-classfile",
  "serde",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-mapping"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lazarus-classfile",
  "lazarus-hierarchy",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-ts"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "lazarus-cfg",
