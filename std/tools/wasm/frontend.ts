@@ -613,8 +613,11 @@ interface Lowered {
  * the TypeScript holds. As an Object, a primitive would be boxed by a glue call at every call, a
  * boolean would arrive as 1 or 0 and an unsigned int as a negative number.
  */
-function runtimeParam(p: JT | undefined, a: JT): JT {
+function runtimeParam(p: JT | undefined, a: JT, instanceOwner?: string): JT {
     if (p && p.k !== 'O') return p;
+    // Collections and atomic references retain Object arguments by identity. A JS array
+    // copy (or a temporary typed view) cannot be read back as the original Wasm array.
+    if (a.k === 'A' && instanceOwner?.startsWith('java/util/')) return T.O;
     // a primitive array (the glue copies it) or an object array (a JS array of its elements, copied
     // back after the call: Arrays.sort sorts it)
     if (a.k === 'A') return a;
@@ -1953,7 +1956,7 @@ class MethodLowering {
             for (let i = restAt; i < e.arguments.length; i++) params.push(elem);
         }
         const loweredArgs = e.arguments.map((a, i) => this.expr(a, params[i]));
-        if (!isClientType(owner.id)) loweredArgs.forEach((a, i) => (params[i] = runtimeParam(params[i], a.jt)));
+        if (!isClientType(owner.id)) loweredArgs.forEach((a, i) => (params[i] = runtimeParam(params[i], a.jt, isStaticDecl ? undefined : owner.id)));
         const args = loweredArgs.map((a, i) => conv(a, params[i] ?? T.O));
         // missing optional arguments take their default (or zero/null)
         const declParams = (decl as ts.SignatureDeclaration).parameters;
@@ -2273,7 +2276,7 @@ class MethodLowering {
         // a runtime class's constructor sees only the arguments given (it may dispatch on how many)
         const params = clientClasses.has(id) ? allParams : allParams.slice(0, args.length);
         const argsJt = args.map((a, i) => this.expr(a, params[i]));
-        if (!clientClasses.has(id)) argsJt.forEach((a, i) => (params[i] = runtimeParam(params[i], a.jt)));
+        if (!clientClasses.has(id)) argsJt.forEach((a, i) => (params[i] = runtimeParam(params[i], a.jt, id)));
         const lowered = argsJt.map((a, i) => conv(a, params[i] ?? T.O));
         if (sdecl && ts.isConstructorDeclaration(sdecl) && clientClasses.has(id)) {
             if (args.length < params.length) this.fillDefaults(sdecl, lowered, params);

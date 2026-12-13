@@ -49,6 +49,7 @@ test('optimized WasmGC client preserves Java exceptions, NIO copies and legacy j
             catchReturn: 8,
             nonNull: 17,
             overlap: 4,
+            retainedArrays: 42,
             heapView: 5678,
             directView: 5678,
             readOnlyPosition: 0,
@@ -91,6 +92,7 @@ const results = {
     catchReturn: Probe.testCatch(e),
     nonNull: Probe.require({}),
     overlap: Probe.copy(),
+    retainedArrays: Probe.retainedArrays(),
     heapView: Probe.aliased(false),
     directView: Probe.aliased(true),
     readOnlyPosition: Probe.readOnly(),
@@ -116,12 +118,29 @@ import { ByteOrder } from './std/java/nio/ByteOrder';
 import { IntBuffer } from './std/java/nio/IntBuffer';
 import { FloatBuffer } from './std/java/nio/FloatBuffer';
 import { ReadOnlyBufferException } from './std/java/nio/ReadOnlyBufferException';
+import { HashMap } from './std/java/util/HashMap';
+import { AtomicReference } from './std/java/util/concurrent/atomic/AtomicReference';
 
 const get = new JniMethod('jaggl/opengl', 'glGetIntegerv1', '(ILjava/lang/Object;I)V');
 const direct = new JniMethod('jaggl/opengl', 'glGetFloatv0', '(ILjava/lang/Object;I)V');
 
 export class Probe {
     static count: int = 0;
+
+    static retainedArrays(): int {
+        const key = new Int32Array(1);
+        const values = new Array<Int32Array | null>(1).fill(null);
+        const map = new HashMap<Int32Array, Array<Int32Array | null>>();
+        map.put(key, values);
+        const ref = new AtomicReference<Int32Array>(key);
+        values[0] = ref.get();
+        const saved = new AtomicReference<Array<Int32Array | null>>();
+        saved.set(map.get(key));
+        const stored: Array<Int32Array | null> | null = saved.get();
+        const item: Int32Array | null = stored![0];
+        item![0] = 42;
+        return key[0];
+    }
 
     static require(x: unknown): int {
         requireNonNull(x);

@@ -53,17 +53,19 @@ const passes = [
 ];
 const before = statSync(input).size;
 const t0 = performance.now();
-// Binaryen's virtual filesystem cannot open output files under Bun on Windows. Use stdout
-// and replace the input only once optimization succeeds, including for in-place builds.
+// Only native Windows wasm-opt needs a file because its stdout translates LF to CRLF.
+// Keep stdout for the npm build, whose virtual filesystem cannot open files under Bun on Windows.
 const tmp = `${output}.${process.pid}.tmp`;
-const fd = openSync(tmp, 'wx');
+const fd = native && process.platform === 'win32' ? undefined : openSync(tmp, 'wx');
 try {
     try {
-        const r = spawnSync(command, [...prefix, input, ...passes, '-o', '-'], { stdio: ['ignore', fd, 'inherit'] });
+        const r = fd === undefined
+            ? spawnSync(command, [input, ...passes, '-o', tmp], { stdio: 'inherit' })
+            : spawnSync(command, [...prefix, input, ...passes, '-o', '-'], { stdio: ['ignore', fd, 'inherit'] });
         if (r.error) throw r.error;
         if (r.status !== 0) throw new Error(`wasm-opt failed (${r.status ?? r.signal})`);
     } finally {
-        closeSync(fd);
+        if (fd !== undefined) closeSync(fd);
     }
     renameSync(tmp, output);
 } catch (error) {
