@@ -34,9 +34,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build the decompiler and native Wasm compiler
-        run: |
-          cargo build --release --locked
-          cargo build --release --locked --manifest-path crates/lazarus-wasm/Cargo.toml --target-dir target
+        run: cargo build --release --locked
 
       # The npm build of wasm-opt intermittently crashes inside Bun on large clients.
       # Use the same Binaryen release and passes, with native binaries shared by all batches.

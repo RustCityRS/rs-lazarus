@@ -7,18 +7,21 @@
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const crate = join(here, '../../../crates/lazarus-wasm');
-const target = process.env.CARGO_TARGET_DIR ?? join(crate, 'target');
+const workspace = join(here, '../../..');
+const target = resolve(workspace, process.env.CARGO_TARGET_DIR ?? 'target');
 // deep IR (long expression chains) recurses deeply: a 64 MiB stack in linear memory
 const rustflags = ['-C', 'link-arg=-zstack-size=67108864', '-C', 'strip=debuginfo'].join(' ');
 const r = spawnSync(
     'cargo',
-    ['rustc', '--release', '--lib', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib', '--target-dir', target],
-    { cwd: crate, stdio: 'inherit', env: { ...process.env, RUSTFLAGS: rustflags } },
+    [
+        'rustc', '-p', 'lazarus-wasm', '--locked', '--release', '--lib',
+        '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib', '--target-dir', target,
+    ],
+    { cwd: workspace, stdio: 'inherit', env: { ...process.env, RUSTFLAGS: rustflags } },
 );
 if (r.status !== 0) {
     console.error(`cargo failed (${r.status ?? r.signal})`);

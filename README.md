@@ -68,7 +68,14 @@ For either build, OpenGL and DirectX modes require a WebGPU adapter and a secure
 cargo build --release
 ```
 
-The binary is `target/release/lazarus`.
+This builds the decompiler (`target/release/lazarus`) and the native WasmGC compiler (`target/release/lazarus-wasm`). When using `cargo run` from the workspace root, select the binary with `--bin lazarus` or `--bin lazarus-wasm`.
+
+To rebuild the compiler bundled with clients, run the following commands from the workspace root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+bun std/tools/wasm/build-compiler.ts
+```
 
 ### Decompile a client
 

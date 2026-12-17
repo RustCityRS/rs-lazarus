@@ -4,18 +4,24 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lazarus_cfg::{FINALLY_CATCH, StructuredCatch, StructuredStmt};
-use lazarus_classfile::{BaseType, ConstantValue, FieldType as JFieldType, MemberRef, ReturnType, parse_method_descriptor};
+use lazarus_classfile::{
+    BaseType, ConstantValue, FieldType as JFieldType, MemberRef, ReturnType,
+    parse_method_descriptor,
+};
 use lazarus_ir::{
-    ArrayElemType, BinOp, CmpOp, InvokeKind, IrCondition, IrExpr, IrStmt, IrType, LocalVar, StackReg,
-    TypeBucket, UnOp,
+    ArrayElemType, BinOp, CmpOp, InvokeKind, IrCondition, IrExpr, IrStmt, IrType, LocalVar,
+    StackReg, TypeBucket, UnOp,
 };
 use wasm_encoder::{
-    AbstractHeapType, BlockType, Catch, ConstExpr, Function, HeapType, Instruction as I, MemArg, MemArgTarget, RefType, ValType,
+    AbstractHeapType, BlockType, Catch, ConstExpr, Function, HeapType, Instruction as I, MemArg,
+    MemArgTarget, RefType, ValType,
 };
 
 use crate::dump::{External, Method};
 use crate::prog::{MKey, Node, Prog, Reach, key, walk};
-use crate::types::{ArrKind, ARR_KINDS, Types, abs_heap, anyref, arr_kind, nullref, ref_nn, ref_null};
+use crate::types::{
+    ARR_KINDS, ArrKind, Types, abs_heap, anyref, arr_kind, nullref, ref_nn, ref_null,
+};
 
 pub struct Options {
     /// Null, bounds and divide-by-zero checks that throw catchable Java exceptions. Without
@@ -131,7 +137,11 @@ fn vt_name(v: ValType) -> String {
                 HeapType::Concrete(i) => i.to_string(),
                 other => format!("{other:?}"),
             };
-            if r.nullable { format!("(ref null {h})") } else { format!("(ref {h})") }
+            if r.nullable {
+                format!("(ref null {h})")
+            } else {
+                format!("(ref {h})")
+            }
         }
     }
 }
@@ -139,21 +149,34 @@ fn vt_name(v: ValType) -> String {
 /// What an expression is, for a warning: the call or field it reads, or its kind.
 fn describe(e: &IrExpr) -> String {
     match e {
-        IrExpr::Invoke { method, .. } => format!("result of {}.{}{}", method.owner, method.name, method.descriptor),
-        IrExpr::NewExternal { class, ctor_desc, .. } => format!("new {class}{ctor_desc}"),
+        IrExpr::Invoke { method, .. } => format!(
+            "result of {}.{}{}",
+            method.owner, method.name, method.descriptor
+        ),
+        IrExpr::NewExternal {
+            class, ctor_desc, ..
+        } => format!("new {class}{ctor_desc}"),
         IrExpr::GetField { field, .. } => format!("field {}.{}", field.owner, field.name),
         IrExpr::GetStatic { field, .. } => format!("static {}.{}", field.owner, field.name),
         IrExpr::ArrayLoad { elem, .. } => format!("{elem:?} array element"),
-        IrExpr::Local(..) | IrExpr::Temp(..) | IrExpr::StackReg(..) => format!("local {:?}", e.ty()),
+        IrExpr::Local(..) | IrExpr::Temp(..) | IrExpr::StackReg(..) => {
+            format!("local {:?}", e.ty())
+        }
         IrExpr::CheckCast { expr, target } => format!("({target:?}) {}", describe(expr)),
         IrExpr::Ternary { ty, .. } => format!("ternary {ty:?}"),
         IrExpr::BinOp { op, ty, .. } => format!("{op:?} {ty:?}"),
         IrExpr::UnOp { op, ty, .. } => format!("{op:?} {ty:?}"),
-        IrExpr::IntConst(_) | IrExpr::LongConst(_) | IrExpr::FloatConst(_) | IrExpr::DoubleConst(_) => "constant".into(),
+        IrExpr::IntConst(_)
+        | IrExpr::LongConst(_)
+        | IrExpr::FloatConst(_)
+        | IrExpr::DoubleConst(_) => "constant".into(),
         IrExpr::StringConcat(_) => "string concat".into(),
         other => {
             let d = format!("{other:?}");
-            d.split([' ', '(', '{']).next().unwrap_or("expr").to_string()
+            d.split([' ', '(', '{'])
+                .next()
+                .unwrap_or("expr")
+                .to_string()
         }
     }
 }
@@ -214,10 +237,20 @@ pub struct Gen<'p> {
 }
 
 impl<'p> Gen<'p> {
-    pub fn new(prog: &'p Prog<'p>, reach: &'p Reach, opts: Options, clinit_order: Vec<String>, externals: &[External]) -> Self {
+    pub fn new(
+        prog: &'p Prog<'p>,
+        reach: &'p Reach,
+        opts: Options,
+        clinit_order: Vec<String>,
+        externals: &[External],
+    ) -> Self {
         let mut types = Types::build(prog, reach);
         let jstag_type = types.func(&[ValType::Ref(RefType::EXTERNREF)], &[]);
-        let ext_awaits: HashSet<String> = externals.iter().filter(|e| e.awaits).map(|e| e.key.clone()).collect();
+        let ext_awaits: HashSet<String> = externals
+            .iter()
+            .filter(|e| e.awaits)
+            .map(|e| e.key.clone())
+            .collect();
         let suspending = compute_suspending(prog, reach, &ext_awaits);
         let methods: Vec<MKey> = reach.methods.iter().cloned().collect();
         let method_index = methods
@@ -233,7 +266,10 @@ impl<'p> Gen<'p> {
             import_map: HashMap::new(),
             literals: Vec::new(),
             literal_map: HashMap::new(),
-            externals: externals.iter().map(|e| (e.key.clone(), e.clone())).collect(),
+            externals: externals
+                .iter()
+                .map(|e| (e.key.clone(), e.clone()))
+                .collect(),
             methods,
             method_index,
             method_types: Vec::new(),
@@ -298,11 +334,18 @@ impl<'p> Gen<'p> {
                             .map(|(c, _)| key(c, &method.name, &method.descriptor))
                             .into_iter()
                             .collect(),
-                        _ => self.prog.implementations(*kind, &method.owner, &method.name, &method.descriptor),
+                        _ => self.prog.implementations(
+                            *kind,
+                            &method.owner,
+                            &method.name,
+                            &method.descriptor,
+                        ),
                     };
                     found = targets.iter().any(|t| self.suspending.contains(t));
                 }
-                Node::Expr(IrExpr::NewObject { class, ctor_desc, .. }) => {
+                Node::Expr(IrExpr::NewObject {
+                    class, ctor_desc, ..
+                }) => {
                     found = self.suspending.contains(&key(class, "<init>", ctor_desc));
                 }
                 _ => {}
@@ -330,7 +373,13 @@ impl<'p> Gen<'p> {
     }
 
     /// An imported function, typed by its first use.
-    pub fn import_fn(&mut self, module: &str, name: &str, params: &[ValType], results: &[ValType]) -> u32 {
+    pub fn import_fn(
+        &mut self,
+        module: &str,
+        name: &str,
+        params: &[ValType],
+        results: &[ValType],
+    ) -> u32 {
         let k = (module.to_owned(), name.to_owned());
         if let Some(&i) = self.import_map.get(&k) {
             return i;
@@ -348,7 +397,13 @@ impl<'p> Gen<'p> {
     }
 
     /// An import whose type stands on its own (outside the rec group), for engine builtins.
-    pub fn import_builtin(&mut self, module: &str, name: &str, params: &[ValType], results: &[ValType]) -> u32 {
+    pub fn import_builtin(
+        &mut self,
+        module: &str,
+        name: &str,
+        params: &[ValType],
+        results: &[ValType],
+    ) -> u32 {
         let i = self.import_fn(module, name, params, results);
         let n = (i & !F_IMPORT) as usize;
         self.imports[n].standalone = Some((params.to_vec(), results.to_vec()));
@@ -419,10 +474,14 @@ impl<'p> Gen<'p> {
     }
 
     fn static_global(&mut self, field: &MemberRef) -> (u32, ValType) {
-        let (k, constant) = match self.prog.resolve_field(&field.owner, &field.name, &field.descriptor) {
-            Some((dc, f)) => (key(dc, &f.name, &f.descriptor), f.constant.clone()),
-            None => (key(&field.owner, &field.name, &field.descriptor), None),
-        };
+        let (k, constant) =
+            match self
+                .prog
+                .resolve_field(&field.owner, &field.name, &field.descriptor)
+            {
+                Some((dc, f)) => (key(dc, &f.name, &f.descriptor), f.constant.clone()),
+                None => (key(&field.owner, &field.name, &field.descriptor), None),
+            };
         let vt = self.types.val_of_desc(&field.descriptor);
         if let Some(&g) = self.static_globals.get(&k) {
             return (g, vt);
@@ -446,7 +505,8 @@ impl<'p> Gen<'p> {
         }
         let g = G_DEFINED | self.globals.len() as u32;
         let vt = ref_nn(self.types.vtables[class]);
-        self.globals.push((vt, false, GlobalInit::Vtable(class.to_owned())));
+        self.globals
+            .push((vt, false, GlobalInit::Vtable(class.to_owned())));
         self.vtable_globals.insert(class.to_owned(), g);
         g
     }
@@ -459,7 +519,12 @@ impl<'p> Gen<'p> {
                 .prog
                 .resolve_method(class, &root_key.1, &root_key.2)
                 .and_then(|(dc, _)| self.func_index(&key(dc, &root_key.1, &root_key.2)))
-                .unwrap_or_else(|| panic!("no implementation of {}.{}{} for {class}", root_key.0, root_key.1, root_key.2));
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no implementation of {}.{}{} for {class}",
+                        root_key.0, root_key.1, root_key.2
+                    )
+                });
             insns.push(I::RefFunc(self.remap_fn(f)));
         }
         insns.push(I::StructNew(self.types.vtables[class]));
@@ -483,9 +548,16 @@ impl<'p> Gen<'p> {
         let methods = self.methods.clone();
         for k in methods {
             let m = self.prog.method(&k.0, &k.1, &k.2).unwrap();
-            let class = self.prog.classes.get_key_value(k.0.as_str()).map(|(c, _)| *c).unwrap();
+            let class = self
+                .prog
+                .classes
+                .get_key_value(k.0.as_str())
+                .map(|(c, _)| *c)
+                .unwrap();
             let (params, ret) = self.sig(class, m);
-            let fty = self.types.func(&params, &ret.into_iter().collect::<Vec<_>>());
+            let fty = self
+                .types
+                .func(&params, &ret.into_iter().collect::<Vec<_>>());
             self.method_types.push(fty);
             let body = FnGen::new(self, class, m, params, ret).compile();
             self.method_bodies.push(body);
@@ -533,7 +605,9 @@ impl<'p> Gen<'p> {
             heap_type: abs_heap(AbstractHeapType::Array),
         });
         if let Helper::Outlined(n) = h {
-            let (params, results, body) = self.outlined[*n as usize].take().expect("outlined body compiled");
+            let (params, results, body) = self.outlined[*n as usize]
+                .take()
+                .expect("outlined body compiled");
             return (params, results, body);
         }
         let (params, results): (Vec<ValType>, Vec<ValType>) = match h {
@@ -541,7 +615,13 @@ impl<'p> Gen<'p> {
             Helper::IDiv | Helper::IRem => {
                 if explicit {
                     let t = self.throw_call(THROW_ARITH);
-                    code.extend([I::LocalGet(1), I::I32Eqz, I::If(BlockType::Empty), I::Call(t), I::End]);
+                    code.extend([
+                        I::LocalGet(1),
+                        I::I32Eqz,
+                        I::If(BlockType::Empty),
+                        I::Call(t),
+                        I::End,
+                    ]);
                 }
                 if *h == Helper::IDiv {
                     code.extend([
@@ -566,7 +646,13 @@ impl<'p> Gen<'p> {
             Helper::LDiv | Helper::LRem => {
                 if explicit {
                     let t = self.throw_call(THROW_ARITH);
-                    code.extend([I::LocalGet(1), I::I64Eqz, I::If(BlockType::Empty), I::Call(t), I::End]);
+                    code.extend([
+                        I::LocalGet(1),
+                        I::I64Eqz,
+                        I::If(BlockType::Empty),
+                        I::Call(t),
+                        I::End,
+                    ]);
                 }
                 if *h == Helper::LDiv {
                     code.extend([
@@ -657,7 +743,10 @@ impl<'p> Gen<'p> {
                     I::Call(npe),
                     I::Unreachable,
                 ]);
-                (vec![ref_null(at), ValType::I32], vec![self.types.storage_val(*k)])
+                (
+                    vec![ref_null(at), ValType::I32],
+                    vec![self.types.storage_val(*k)],
+                )
             }
             Helper::ArrSet(k) => {
                 let at = self.types.arr(*k);
@@ -682,7 +771,10 @@ impl<'p> Gen<'p> {
                     I::Call(npe),
                     I::Unreachable,
                 ]);
-                (vec![ref_null(at), ValType::I32, self.types.storage_val(*k)], vec![])
+                (
+                    vec![ref_null(at), ValType::I32, self.types.storage_val(*k)],
+                    vec![],
+                )
             }
             Helper::ArrLen => {
                 if explicit {
@@ -707,7 +799,14 @@ impl<'p> Gen<'p> {
                 for l in [0, 2] {
                     if explicit {
                         let npe = self.throw_call(THROW_NPE);
-                        code.extend([I::LocalGet(l), I::RefIsNull, I::If(BlockType::Empty), I::Call(npe), I::Unreachable, I::End]);
+                        code.extend([
+                            I::LocalGet(l),
+                            I::RefIsNull,
+                            I::If(BlockType::Empty),
+                            I::Call(npe),
+                            I::Unreachable,
+                            I::End,
+                        ]);
                     } else {
                         code.extend([I::LocalGet(l), I::RefAsNonNull, I::Drop]);
                     }
@@ -775,14 +874,24 @@ impl<'p> Gen<'p> {
                 }
                 // the source is no array of the module's
                 code.extend([I::Call(ase), I::Unreachable]);
-                (vec![anyref(), ValType::I32, anyref(), ValType::I32, ValType::I32], vec![])
+                (
+                    vec![anyref(), ValType::I32, anyref(), ValType::I32, ValType::I32],
+                    vec![],
+                )
             }
             Helper::ArrayClone => {
                 // local 1: the copy, while it is filled
                 locals.push(anyref());
                 if explicit {
                     let npe = self.throw_call(THROW_NPE);
-                    code.extend([I::LocalGet(0), I::RefIsNull, I::If(BlockType::Empty), I::Call(npe), I::Unreachable, I::End]);
+                    code.extend([
+                        I::LocalGet(0),
+                        I::RefIsNull,
+                        I::If(BlockType::Empty),
+                        I::Call(npe),
+                        I::Unreachable,
+                        I::End,
+                    ]);
                 } else {
                     code.extend([I::LocalGet(0), I::RefAsNonNull, I::Drop]);
                 }
@@ -930,12 +1039,23 @@ impl<'p> Gen<'p> {
             }
             Helper::ArrGetAny => {
                 let at = self.types.arr(ArrKind::Any);
-                code.extend([I::LocalGet(0), I::RefCastNullable(HeapType::Concrete(at)), I::LocalGet(1), I::ArrayGet(at)]);
+                code.extend([
+                    I::LocalGet(0),
+                    I::RefCastNullable(HeapType::Concrete(at)),
+                    I::LocalGet(1),
+                    I::ArrayGet(at),
+                ]);
                 (vec![anyref(), ValType::I32], vec![anyref()])
             }
             Helper::ArrSetAny => {
                 let at = self.types.arr(ArrKind::Any);
-                code.extend([I::LocalGet(0), I::RefCastNullable(HeapType::Concrete(at)), I::LocalGet(1), I::LocalGet(2), I::ArraySet(at)]);
+                code.extend([
+                    I::LocalGet(0),
+                    I::RefCastNullable(HeapType::Concrete(at)),
+                    I::LocalGet(1),
+                    I::LocalGet(2),
+                    I::ArraySet(at),
+                ]);
                 (vec![anyref(), ValType::I32, anyref()], vec![])
             }
             Helper::ArrNew(k) => {
@@ -977,7 +1097,11 @@ impl<'p> Gen<'p> {
                 let i = 4;
                 let arr = 5;
                 locals.extend([ValType::I32, ref_null(at)]);
-                code.extend([I::LocalGet(0), I::RefCastNullable(HeapType::Concrete(at)), I::LocalSet(arr)]);
+                code.extend([
+                    I::LocalGet(0),
+                    I::RefCastNullable(HeapType::Concrete(at)),
+                    I::LocalSet(arr),
+                ]);
                 code.extend([
                     I::Block(BlockType::Empty),
                     I::Loop(BlockType::Empty),
@@ -1037,7 +1161,10 @@ impl<'p> Gen<'p> {
                     I::End,
                     I::End,
                 ]);
-                (vec![anyref(), ValType::I32, ValType::I32, ValType::I32], vec![])
+                (
+                    vec![anyref(), ValType::I32, ValType::I32, ValType::I32],
+                    vec![],
+                )
             }
         };
         code.push(I::End);
@@ -1180,15 +1307,26 @@ fn key_uses(body: &[StructuredStmt]) -> HashMap<LKey, usize> {
 }
 
 fn is_trivially_nonnull(e: &IrExpr) -> bool {
-    matches!(e, IrExpr::This(_) | IrExpr::NewObject { .. } | IrExpr::Alloc(_))
+    matches!(
+        e,
+        IrExpr::This(_) | IrExpr::NewObject { .. } | IrExpr::Alloc(_)
+    )
 }
 
 fn is_require_non_null(m: &MemberRef) -> bool {
-    m.owner == "java/util/Objects" && m.name == "requireNonNull" && m.descriptor == "(Ljava/lang/Object;)Ljava/lang/Object;"
+    m.owner == "java/util/Objects"
+        && m.name == "requireNonNull"
+        && m.descriptor == "(Ljava/lang/Object;)Ljava/lang/Object;"
 }
 
 impl<'g, 'p> FnGen<'g, 'p> {
-    fn new(g: &'g mut Gen<'p>, class: &'p str, m: &'p Method, params: Vec<ValType>, ret: Option<ValType>) -> Self {
+    fn new(
+        g: &'g mut Gen<'p>,
+        class: &'p str,
+        m: &'p Method,
+        params: Vec<ValType>,
+        ret: Option<ValType>,
+    ) -> Self {
         FnGen {
             g,
             class,
@@ -1267,7 +1405,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     && let Some(&(b, j, kind)) = outline.through.get(&i)
                 {
                     let at = self.g.types.arr(kind);
-                    self.code.extend([I::LocalGet(b), I::I32Const(j), I::LocalGet(i)]);
+                    self.code
+                        .extend([I::LocalGet(b), I::I32Const(j), I::LocalGet(i)]);
                     if is_extern_ref(self.local_ty(i)) {
                         self.code.push(I::AnyConvertExtern);
                     }
@@ -1311,9 +1450,16 @@ impl<'g, 'p> FnGen<'g, 'p> {
         }
         let name = self.name();
         let Some(o) = self.outline.as_mut() else {
-            panic!("{name}: no target for {} {label:?}", if cont { "continue" } else { "break" });
+            panic!(
+                "{name}: no target for {} {label:?}",
+                if cont { "continue" } else { "break" }
+            );
         };
-        let e = if cont { Exit::Continue(label) } else { Exit::Break(label) };
+        let e = if cont {
+            Exit::Continue(label)
+        } else {
+            Exit::Break(label)
+        };
         let i = match o.exits.iter().position(|x| *x == e) {
             Some(i) => i,
             None => {
@@ -1362,7 +1508,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     fn local_ty(&self, idx: u32) -> ValType {
         let i = idx as usize;
-        if i < self.params.len() { self.params[i] } else { self.locals[i - self.params.len()] }
+        if i < self.params.len() {
+            self.params[i]
+        } else {
+            self.locals[i - self.params.len()]
+        }
     }
 
     fn local(&mut self, k: LKey, hint: Option<&IrType>) -> u32 {
@@ -1461,7 +1611,9 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     fn common_ref(&self, tys: &[IrType]) -> ValType {
         let tys: Vec<&IrType> = tys.iter().filter(|t| !matches!(t, IrType::Null)).collect();
-        let Some(first) = tys.first() else { return anyref() };
+        let Some(first) = tys.first() else {
+            return anyref();
+        };
         if tys.iter().all(|t| t == first) {
             return self.g.types.val_of_ir(first);
         }
@@ -1485,7 +1637,14 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     // ---- control frames ----
 
-    fn open(&mut self, ins: I<'static>, brk: bool, cont: bool, brk_labels: Vec<u32>, cont_labels: Vec<u32>) -> u32 {
+    fn open(
+        &mut self,
+        ins: I<'static>,
+        brk: bool,
+        cont: bool,
+        brk_labels: Vec<u32>,
+        cont_labels: Vec<u32>,
+    ) -> u32 {
         self.code.push(ins);
         let id = self.next_id;
         self.next_id += 1;
@@ -1505,7 +1664,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
     }
 
     fn depth(&self, id: u32) -> u32 {
-        let pos = self.frames.iter().rposition(|f| f.id == id).expect("frame is open");
+        let pos = self
+            .frames
+            .iter()
+            .rposition(|f| f.id == id)
+            .expect("frame is open");
         (self.frames.len() - 1 - pos) as u32
     }
 
@@ -1537,7 +1700,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     return;
                 }
                 let is_extern = |h: HeapType| {
-                    matches!(h, HeapType::Abstract { ty: AbstractHeapType::Extern | AbstractHeapType::NoExtern, .. })
+                    matches!(
+                        h,
+                        HeapType::Abstract {
+                            ty: AbstractHeapType::Extern | AbstractHeapType::NoExtern,
+                            ..
+                        }
+                    )
                 };
                 if is_extern(fr.heap_type) && !is_extern(tr.heap_type) {
                     self.code.push(I::AnyConvertExtern);
@@ -1546,7 +1715,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     }
                 } else if !is_extern(fr.heap_type) && is_extern(tr.heap_type) {
                     self.code.push(I::ExternConvertAny);
-                } else if fr.nullable && !tr.nullable && types.is_sub_heap(fr.heap_type, tr.heap_type) {
+                } else if fr.nullable
+                    && !tr.nullable
+                    && types.is_sub_heap(fr.heap_type, tr.heap_type)
+                {
                     self.code.push(I::RefAsNonNull);
                 } else {
                     self.cast(tr);
@@ -1581,8 +1753,17 @@ impl<'g, 'p> FnGen<'g, 'p> {
                         self.code.push(I::F32DemoteF64);
                     }
                 }
-                let site = self.site.take().map(|s| format!(": {s}")).unwrap_or_default();
-                let w = format!("boxing {} -> {} in {}{site}", vt_name(f), vt_name(to), self.name());
+                let site = self
+                    .site
+                    .take()
+                    .map(|s| format!(": {s}"))
+                    .unwrap_or_default();
+                let w = format!(
+                    "boxing {} -> {} in {}{site}",
+                    vt_name(f),
+                    vt_name(to),
+                    self.name()
+                );
                 self.g.warn(w);
             }
             (from, to) => {
@@ -1668,7 +1849,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 else_body,
             } => {
                 self.cond(cond);
-                self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::If(BlockType::Empty),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.stmts(then_body);
                 if !else_body.is_empty() {
                     self.code.push(I::Else);
@@ -1677,7 +1864,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.close();
             }
             StructuredStmt::While { cond, body } => {
-                let b = self.open(I::Block(BlockType::Empty), true, false, labels.clone(), Vec::new());
+                let b = self.open(
+                    I::Block(BlockType::Empty),
+                    true,
+                    false,
+                    labels.clone(),
+                    Vec::new(),
+                );
                 let l = self.open(I::Loop(BlockType::Empty), false, true, Vec::new(), labels);
                 self.cond(cond);
                 self.code.push(I::I32Eqz);
@@ -1696,8 +1889,20 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 if let Some(i) = init {
                     self.ir_stmt(i);
                 }
-                let b = self.open(I::Block(BlockType::Empty), true, false, labels.clone(), Vec::new());
-                let top = self.open(I::Loop(BlockType::Empty), false, false, Vec::new(), Vec::new());
+                let b = self.open(
+                    I::Block(BlockType::Empty),
+                    true,
+                    false,
+                    labels.clone(),
+                    Vec::new(),
+                );
+                let top = self.open(
+                    I::Loop(BlockType::Empty),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.cond(cond);
                 self.code.push(I::I32Eqz);
                 self.code.push(I::BrIf(self.depth(b)));
@@ -1712,8 +1917,20 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.close();
             }
             StructuredStmt::DoWhile { body, cond } => {
-                self.open(I::Block(BlockType::Empty), true, false, labels.clone(), Vec::new());
-                let top = self.open(I::Loop(BlockType::Empty), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::Block(BlockType::Empty),
+                    true,
+                    false,
+                    labels.clone(),
+                    Vec::new(),
+                );
+                let top = self.open(
+                    I::Loop(BlockType::Empty),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.open(I::Block(BlockType::Empty), false, true, Vec::new(), labels);
                 self.stmts(body);
                 self.close();
@@ -1723,7 +1940,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.close();
             }
             StructuredStmt::Loop { body } => {
-                self.open(I::Block(BlockType::Empty), true, false, labels.clone(), Vec::new());
+                self.open(
+                    I::Block(BlockType::Empty),
+                    true,
+                    false,
+                    labels.clone(),
+                    Vec::new(),
+                );
                 let top = self.open(I::Loop(BlockType::Empty), false, true, Vec::new(), labels);
                 self.stmts(body);
                 self.code.push(I::Br(self.depth(top)));
@@ -1778,18 +2001,39 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.code.push(I::Throw(0));
             }
             StructuredStmt::Dispatch { .. } => {
-                panic!("{}: $pc dispatch is not supported by the speed test", self.name())
+                panic!(
+                    "{}: $pc dispatch is not supported by the speed test",
+                    self.name()
+                )
             }
         }
     }
 
-    fn switch(&mut self, expr: &IrExpr, cases: &[(Vec<i32>, Vec<StructuredStmt>)], default: &[StructuredStmt], labels: Vec<u32>) {
+    fn switch(
+        &mut self,
+        expr: &IrExpr,
+        cases: &[(Vec<i32>, Vec<StructuredStmt>)],
+        default: &[StructuredStmt],
+        labels: Vec<u32>,
+    ) {
         let b = self.open(I::Block(BlockType::Empty), true, false, labels, Vec::new());
-        let d = self.open(I::Block(BlockType::Empty), false, false, Vec::new(), Vec::new());
+        let d = self.open(
+            I::Block(BlockType::Empty),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let n = cases.len();
         let mut ids = vec![0u32; n];
         for i in (0..n).rev() {
-            ids[i] = self.open(I::Block(BlockType::Empty), false, false, Vec::new(), Vec::new());
+            ids[i] = self.open(
+                I::Block(BlockType::Empty),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
         }
         self.value(expr, ValType::I32);
         let keys: Vec<(i32, usize)> = cases
@@ -1797,7 +2041,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
             .enumerate()
             .flat_map(|(i, (ks, _))| ks.iter().map(move |k| (*k, i)))
             .collect();
-        let dense = match (keys.iter().map(|k| k.0).min(), keys.iter().map(|k| k.0).max()) {
+        let dense = match (
+            keys.iter().map(|k| k.0).min(),
+            keys.iter().map(|k| k.0).max(),
+        ) {
             (Some(lo), Some(hi)) => {
                 let span = hi as i64 - lo as i64 + 1;
                 (span <= 64 || span <= 4 * keys.len() as i64).then_some((lo, hi))
@@ -1848,7 +2095,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 .iter()
                 .all(|s| matches!(s, StructuredStmt::Ir(IrStmt::MonitorExit(_))));
             if !only_monitors {
-                let w = format!("finally body treated as normal-path only in {}", self.name());
+                let w = format!(
+                    "finally body treated as normal-path only in {}",
+                    self.name()
+                );
                 self.g.warn(w);
             }
             self.stmts(try_body);
@@ -1859,7 +2109,9 @@ impl<'g, 'p> FnGen<'g, 'p> {
         }
         // `$checked`: the catch (a catch-all here, the TypeScript tests what it takes) takes only
         // checked exceptions, which no trap becomes
-        let checked_only = catches.iter().all(|c| c.catch_type.as_deref() == Some(CHECKED_CATCH));
+        let checked_only = catches
+            .iter()
+            .all(|c| c.catch_type.as_deref() == Some(CHECKED_CATCH));
         if self.g.opts.explicit_checks || checked_only || !may_trap(self.g.prog, try_body) {
             // explicit checks throw catchable exceptions; a body that cannot trap, or whose catch
             // takes no trap's exception, needs no trampoline
@@ -1895,14 +2147,21 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 Node::Expr(IrExpr::Temp(id, t)) => add(LKey::Temp(*id), t.clone()),
                 Node::Expr(IrExpr::StackReg(r, t)) => add(LKey::Stack(*r), t.clone()),
                 Node::Expr(IrExpr::PostIncLocal { var, .. }) => add(LKey::Local(*var), IrType::Int),
-                Node::Stmt(IrStmt::AssignLocal { dst, value }) => add(LKey::Local(*dst), value.ty()),
+                Node::Stmt(IrStmt::AssignLocal { dst, value }) => {
+                    add(LKey::Local(*dst), value.ty())
+                }
                 Node::Stmt(IrStmt::AssignTemp { id, ty, .. }) => add(LKey::Temp(*id), ty.clone()),
-                Node::Stmt(IrStmt::AssignStackReg { reg, ty, .. }) => add(LKey::Stack(*reg), ty.clone()),
+                Node::Stmt(IrStmt::AssignStackReg { reg, ty, .. }) => {
+                    add(LKey::Stack(*reg), ty.clone())
+                }
                 _ => {}
             });
         }
         // a nested try sets the exception register
-        let s0 = LKey::Stack(StackReg { slot: 0, bucket: TypeBucket::Ref });
+        let s0 = LKey::Stack(StackReg {
+            slot: 0,
+            bucket: TypeBucket::Ref,
+        });
         if self.lmap.contains_key(&s0) && !keys.iter().any(|(k, _)| *k == s0) {
             keys.push((s0, IrType::Ref("java/lang/Object".to_owned())));
         }
@@ -1928,7 +2187,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
         let in_method = self.m.body.as_deref().map(key_uses).unwrap_or_default();
         let mut boxes: Vec<(ArrKind, Vec<CapturedLocal>)> = Vec::new();
         for c in &outs {
-            if in_method.get(&c.0).copied().unwrap_or(0) <= in_body.get(&c.0).copied().unwrap_or(0) {
+            if in_method.get(&c.0).copied().unwrap_or(0) <= in_body.get(&c.0).copied().unwrap_or(0)
+            {
                 continue;
             }
             let kind = box_kind(c.2);
@@ -1951,14 +2211,20 @@ impl<'g, 'p> FnGen<'g, 'p> {
         self.g.helper(Helper::Outlined(n));
         let cap_keys: Vec<LKey> = captured.iter().map(|c| c.0).collect();
         let out_keys: Vec<LKey> = outs.iter().map(|c| c.0).collect();
-        let box_keys: Vec<(ArrKind, Vec<LKey>)> = boxes.iter().map(|(k, cs)| (*k, cs.iter().map(|c| c.0).collect())).collect();
+        let box_keys: Vec<(ArrKind, Vec<LKey>)> = boxes
+            .iter()
+            .map(|(k, cs)| (*k, cs.iter().map(|c| c.0).collect()))
+            .collect();
         let sub = FnGen::new(&mut *self.g, self.class, self.m, params.clone(), self.ret);
-        let (body, exits) = sub.compile_outlined(try_body, this_ty.is_some(), &cap_keys, &out_keys, &box_keys);
+        let (body, exits) =
+            sub.compile_outlined(try_body, this_ty.is_some(), &cap_keys, &out_keys, &box_keys);
         self.g.outlined[n as usize] = Some((params.clone(), results.clone(), body));
         let suspends = self.g.stmts_may_suspend(try_body);
         let owner = self.name();
         self.g.tries.push((n, suspends, owner));
-        let tramp = self.g.import_fn("glue", &format!("try:{n}"), &params, &results);
+        let tramp = self
+            .g
+            .import_fn("glue", &format!("try:{n}"), &params, &results);
 
         let t_exit = self.new_local(ValType::I32);
         self.code.extend([I::I32Const(0), I::LocalSet(t_exit)]);
@@ -2027,14 +2293,28 @@ impl<'g, 'p> FnGen<'g, 'p> {
             r
         };
         if returns {
-            self.code.extend([I::LocalGet(t_exit), I::I32Const(1), I::I32Eq]);
-            self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+            self.code
+                .extend([I::LocalGet(t_exit), I::I32Const(1), I::I32Eq]);
+            self.open(
+                I::If(BlockType::Empty),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
             self.return_from(t_ret);
             self.close();
         }
         for (i, e) in exits.iter().enumerate() {
-            self.code.extend([I::LocalGet(t_exit), I::I32Const(2 + i as i32), I::I32Eq]);
-            self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+            self.code
+                .extend([I::LocalGet(t_exit), I::I32Const(2 + i as i32), I::I32Eq]);
+            self.open(
+                I::If(BlockType::Empty),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
             match e {
                 Exit::Break(l) => self.jump(false, *l),
                 Exit::Continue(l) => self.jump(true, *l),
@@ -2051,13 +2331,33 @@ impl<'g, 'p> FnGen<'g, 'p> {
     /// A try region around `body`, with the catches. When it throws, each `(local, box, index,
     /// kind, type)` of `restore` first takes its value back from its box (an outlined body's
     /// locals, as the body left them).
-    fn try_catch_restoring(&mut self, catches: &[StructuredCatch], restore: &[(u32, u32, i32, ArrKind, ValType)], body: impl FnOnce(&mut Self)) {
-        let done = self.open(I::Block(BlockType::Empty), false, false, Vec::new(), Vec::new());
+    fn try_catch_restoring(
+        &mut self,
+        catches: &[StructuredCatch],
+        restore: &[(u32, u32, i32, ArrKind, ValType)],
+        body: impl FnOnce(&mut Self),
+    ) {
+        let done = self.open(
+            I::Block(BlockType::Empty),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let externref = ValType::Ref(RefType::EXTERNREF);
-        let h = self.open(I::Block(BlockType::Result(externref)), false, false, Vec::new(), Vec::new());
+        let h = self.open(
+            I::Block(BlockType::Result(externref)),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let label = self.depth(h);
         self.open(
-            I::TryTable(BlockType::Empty, Cow::Owned(vec![Catch::One { tag: 0, label }])),
+            I::TryTable(
+                BlockType::Empty,
+                Cow::Owned(vec![Catch::One { tag: 0, label }]),
+            ),
             false,
             false,
             Vec::new(),
@@ -2073,7 +2373,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
         self.code.push(I::LocalSet(ex));
         for &(l, b, j, kind, t) in restore {
             let at = self.g.types.arr(kind);
-            self.code.extend([I::LocalGet(b), I::I32Const(j), I::ArrayGet(at)]);
+            self.code
+                .extend([I::LocalGet(b), I::I32Const(j), I::ArrayGet(at)]);
             if kind == ArrKind::Any {
                 self.coerce(Ty::Val(anyref()), t);
             }
@@ -2083,16 +2384,30 @@ impl<'g, 'p> FnGen<'g, 'p> {
         let caught = self.g.import_fn("glue", "caught", &[anyref()], &[]);
         self.code.push(I::LocalGet(ex));
         self.code.push(I::Call(caught));
-        let s0 = self.lmap.get(&LKey::Stack(StackReg { slot: 0, bucket: TypeBucket::Ref })).copied();
+        let s0 = self
+            .lmap
+            .get(&LKey::Stack(StackReg {
+                slot: 0,
+                bucket: TypeBucket::Ref,
+            }))
+            .copied();
         let mut caught_all = false;
         for c in catches {
             let all = matches!(
                 c.catch_type.as_deref(),
-                None | Some("java/lang/Throwable") | Some("java/lang/Exception") | Some(CHECKED_CATCH)
+                None | Some("java/lang/Throwable")
+                    | Some("java/lang/Exception")
+                    | Some(CHECKED_CATCH)
             );
             if !all {
                 self.catch_test(ex, c.catch_type.as_deref().unwrap());
-                self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::If(BlockType::Empty),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
             }
             if let Some(s0) = s0 {
                 self.code.push(I::LocalGet(ex));
@@ -2124,7 +2439,12 @@ impl<'g, 'p> FnGen<'g, 'p> {
             return;
         }
         // a runtime class: the glue answers
-        let f = self.g.import_fn("glue", &format!("isInstance:{ty}"), &[anyref()], &[ValType::I32]);
+        let f = self.g.import_fn(
+            "glue",
+            &format!("isInstance:{ty}"),
+            &[anyref()],
+            &[ValType::I32],
+        );
         self.code.extend([I::LocalGet(ex), I::Call(f)]);
     }
 
@@ -2173,16 +2493,24 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     let ta = self.scratch(ref_null(at), 0);
                     let ti = self.scratch(ValType::I32, 0);
                     let tv = self.scratch(sv, 1);
-                    self.code.extend([I::LocalSet(tv), I::LocalSet(ti), I::LocalSet(ta)]);
+                    self.code
+                        .extend([I::LocalSet(tv), I::LocalSet(ti), I::LocalSet(ta)]);
                     self.check_index(ta, ti);
-                    self.code.extend([I::LocalGet(ta), I::LocalGet(ti), I::LocalGet(tv), I::ArraySet(at)]);
+                    self.code.extend([
+                        I::LocalGet(ta),
+                        I::LocalGet(ti),
+                        I::LocalGet(tv),
+                        I::ArraySet(at),
+                    ]);
                 } else {
                     self.code.push(I::ArraySet(at));
                 }
             }
             IrStmt::PutStatic { field, value } => {
                 let (g, vt) = self.g.static_global(field);
-                self.value_to(value, vt, &|| format!("static {}.{}", field.owner, field.name));
+                self.value_to(value, vt, &|| {
+                    format!("static {}.{}", field.owner, field.name)
+                });
                 self.code.push(I::GlobalSet(g));
             }
             IrStmt::PutField {
@@ -2191,11 +2519,16 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 value,
             } => {
                 let Some((decl, idx, vt)) = self.instance_field(field) else {
-                    self.unsupported(format!("field {}.{}", field.owner, field.name), &[receiver, value]);
+                    self.unsupported(
+                        format!("field {}.{}", field.owner, field.name),
+                        &[receiver, value],
+                    );
                     return;
                 };
                 self.receiver(receiver, &decl);
-                self.value_to(value, vt, &|| format!("field {}.{}", field.owner, field.name));
+                self.value_to(value, vt, &|| {
+                    format!("field {}.{}", field.owner, field.name)
+                });
                 let s = self.g.types.structs[&decl];
                 self.code.push(I::StructSet {
                     struct_type_index: s,
@@ -2246,7 +2579,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
     }
 
     fn instance_field(&self, field: &MemberRef) -> Option<(String, u32, ValType)> {
-        let (dc, _) = self.g.prog.resolve_field(&field.owner, &field.name, &field.descriptor)?;
+        let (dc, _) = self
+            .g
+            .prog
+            .resolve_field(&field.owner, &field.name, &field.descriptor)?;
         let fields = self.g.types.fields.get(dc)?;
         let pos = fields
             .iter()
@@ -2259,7 +2595,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
         let target = ref_null(self.g.types.structs[class]);
         if self.explicit() && !is_trivially_nonnull(e) {
             let nn = ref_nn(self.g.types.structs[class]);
-            self.open(I::Block(BlockType::Result(nn)), false, false, Vec::new(), Vec::new());
+            self.open(
+                I::Block(BlockType::Result(nn)),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
             self.value(e, target);
             self.code.push(I::BrOnNonNull(0));
             let npe = self.g.throw_call(THROW_NPE);
@@ -2276,7 +2618,16 @@ impl<'g, 'p> FnGen<'g, 'p> {
     fn cond(&mut self, c: &IrCondition) {
         match c {
             IrCondition::IntCmp { op, lhs, rhs } => {
-                if let (IrExpr::BinOp { op: bop, lhs: a, rhs: b, .. }, IrExpr::IntConst(0)) = (lhs, rhs) {
+                if let (
+                    IrExpr::BinOp {
+                        op: bop,
+                        lhs: a,
+                        rhs: b,
+                        ..
+                    },
+                    IrExpr::IntConst(0),
+                ) = (lhs, rhs)
+                {
                     match bop {
                         BinOp::LCmp => {
                             self.value(a, ValType::I64);
@@ -2360,7 +2711,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     heap_type: abs_heap(AbstractHeapType::Eq),
                 });
                 if matches!(rhs, IrExpr::Null) || matches!(lhs, IrExpr::Null) {
-                    let e = if matches!(rhs, IrExpr::Null) { lhs } else { rhs };
+                    let e = if matches!(rhs, IrExpr::Null) {
+                        lhs
+                    } else {
+                        rhs
+                    };
                     let t = self.expr(e);
                     if let Ty::Val(ValType::Ref(_)) = t {
                         self.code.push(I::RefIsNull);
@@ -2374,7 +2729,14 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     let is_eq = |t: &Ty| match t {
                         Ty::Val(ValType::Ref(r)) => match r.heap_type {
                             HeapType::Concrete(_) => true,
-                            HeapType::Abstract { ty, .. } => matches!(ty, AbstractHeapType::Eq | AbstractHeapType::Struct | AbstractHeapType::Array | AbstractHeapType::I31 | AbstractHeapType::None),
+                            HeapType::Abstract { ty, .. } => matches!(
+                                ty,
+                                AbstractHeapType::Eq
+                                    | AbstractHeapType::Struct
+                                    | AbstractHeapType::Array
+                                    | AbstractHeapType::I31
+                                    | AbstractHeapType::None
+                            ),
                             _ => false,
                         },
                         _ => false,
@@ -2412,7 +2774,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
             }
             IrCondition::And(a, b) => {
                 self.cond(a);
-                self.open(I::If(BlockType::Result(ValType::I32)), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::If(BlockType::Result(ValType::I32)),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.cond(b);
                 self.code.push(I::Else);
                 self.code.push(I::I32Const(0));
@@ -2420,7 +2788,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
             }
             IrCondition::Or(a, b) => {
                 self.cond(a);
-                self.open(I::If(BlockType::Result(ValType::I32)), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::If(BlockType::Result(ValType::I32)),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.code.push(I::I32Const(1));
                 self.code.push(I::Else);
                 self.cond(b);
@@ -2526,9 +2900,12 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.code.push(I::GlobalGet(g));
                 Ty::Val(vt)
             }
-            IrExpr::GetField { field, receiver, .. } => {
+            IrExpr::GetField {
+                field, receiver, ..
+            } => {
                 let Some((decl, idx, vt)) = self.instance_field(field) else {
-                    return self.unsupported(format!("field {}.{}", field.owner, field.name), &[receiver]);
+                    return self
+                        .unsupported(format!("field {}.{}", field.owner, field.name), &[receiver]);
                 };
                 self.receiver(receiver, &decl);
                 let s = self.g.types.structs[&decl];
@@ -2553,7 +2930,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.code.push(I::Call(f));
                 Ty::Val(ref_nn(self.g.types.structs[class]))
             }
-            IrExpr::NewExternal { class, ctor_desc, args } => self.new_external(class, ctor_desc, args),
+            IrExpr::NewExternal {
+                class,
+                ctor_desc,
+                args,
+            } => self.new_external(class, ctor_desc, args),
             IrExpr::NewObject {
                 class,
                 ctor_desc,
@@ -2564,7 +2945,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 }
                 let Some(ctor) = self.g.func_index(&key(class, "<init>", ctor_desc)) else {
                     let refs: Vec<&IrExpr> = args.iter().collect();
-                    return self.unsupported(format!("constructor {class}.<init>{ctor_desc}"), &refs);
+                    return self
+                        .unsupported(format!("constructor {class}.<init>{ctor_desc}"), &refs);
                 };
                 let new = self.g.helper(Helper::New(class.clone()));
                 let vt = ref_null(self.g.types.structs[class]);
@@ -2604,7 +2986,9 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 for d in dims {
                     self.value(d, ValType::I32);
                 }
-                let f = self.g.helper(Helper::Multi(elem.clone(), dims.len() as u32));
+                let f = self
+                    .g
+                    .helper(Helper::Multi(elem.clone(), dims.len() as u32));
                 self.code.push(I::Call(f));
                 Ty::Val(ref_null(self.g.types.arr(arr_kind(elem))))
             }
@@ -2625,12 +3009,19 @@ impl<'g, 'p> FnGen<'g, 'p> {
                             self.iface_test(l, c);
                         } else {
                             let ext = ValType::Ref(RefType::EXTERNREF);
-                            let test = self.g.import_builtin("wasm:js-string", "test", &[ext], &[ValType::I32]);
-                            self.code.extend([I::LocalGet(l), I::ExternConvertAny, I::Call(test)]);
+                            let test = self.g.import_builtin(
+                                "wasm:js-string",
+                                "test",
+                                &[ext],
+                                &[ValType::I32],
+                            );
+                            self.code
+                                .extend([I::LocalGet(l), I::ExternConvertAny, I::Call(test)]);
                         }
                         self.code.push(I::BrIf(0));
                         let cce = self.g.throw_call(THROW_CCE);
-                        self.code.extend([I::Call(cce), I::Unreachable, I::End, I::LocalGet(l)]);
+                        self.code
+                            .extend([I::Call(cce), I::Unreachable, I::End, I::LocalGet(l)]);
                         return Ty::Val(anyref());
                     }
                 }
@@ -2645,8 +3036,12 @@ impl<'g, 'p> FnGen<'g, 'p> {
             IrExpr::InstanceOf { expr, target } => {
                 let t = self.expr(expr);
                 let heap = match target {
-                    IrType::Ref(c) if self.g.prog.is_object_class(c) => Some(HeapType::Concrete(self.g.types.structs[c])),
-                    IrType::Array(elem) => Some(HeapType::Concrete(self.g.types.arr(arr_kind(elem)))),
+                    IrType::Ref(c) if self.g.prog.is_object_class(c) => {
+                        Some(HeapType::Concrete(self.g.types.structs[c]))
+                    }
+                    IrType::Array(elem) => {
+                        Some(HeapType::Concrete(self.g.types.arr(arr_kind(elem))))
+                    }
                     IrType::Ref(c) if c == "java/lang/Object" => None,
                     IrType::Ref(c) if self.g.prog.class(c).is_some_and(|k| k.is_interface()) => {
                         let l = self.new_local(anyref());
@@ -2658,7 +3053,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     _ => {
                         self.drop_value(t);
                         self.code.push(I::I32Const(0));
-                        self.g.warn(format!("instanceof {target:?} is always false"));
+                        self.g
+                            .warn(format!("instanceof {target:?} is always false"));
                         return Ty::Val(ValType::I32);
                     }
                 };
@@ -2698,7 +3094,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 delta,
             } => {
                 let Some((decl, idx, _)) = self.instance_field(field) else {
-                    return self.unsupported(format!("field {}.{}", field.owner, field.name), &[receiver]);
+                    return self
+                        .unsupported(format!("field {}.{}", field.owner, field.name), &[receiver]);
                 };
                 let s = self.g.types.structs[&decl];
                 self.receiver(receiver, &decl);
@@ -2763,7 +3160,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
                     t => self.g.types.val_of_ir(t),
                 };
                 self.cond(cond);
-                self.open(I::If(BlockType::Result(vt)), false, false, Vec::new(), Vec::new());
+                self.open(
+                    I::If(BlockType::Result(vt)),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.value(then_expr, vt);
                 self.code.push(I::Else);
                 self.value(else_expr, vt);
@@ -2857,7 +3260,12 @@ impl<'g, 'p> FnGen<'g, 'p> {
             FRem => {
                 self.value(lhs, ValType::F64);
                 self.value(rhs, ValType::F64);
-                let f = self.g.import_fn("glue", "fmod", &[ValType::F64, ValType::F64], &[ValType::F64]);
+                let f = self.g.import_fn(
+                    "glue",
+                    "fmod",
+                    &[ValType::F64, ValType::F64],
+                    &[ValType::F64],
+                );
                 self.code.push(I::Call(f));
                 self.code.push(I::F32DemoteF64);
                 Ty::Val(ValType::F32)
@@ -2865,7 +3273,12 @@ impl<'g, 'p> FnGen<'g, 'p> {
             DRem => {
                 self.value(lhs, ValType::F64);
                 self.value(rhs, ValType::F64);
-                let f = self.g.import_fn("glue", "fmod", &[ValType::F64, ValType::F64], &[ValType::F64]);
+                let f = self.g.import_fn(
+                    "glue",
+                    "fmod",
+                    &[ValType::F64, ValType::F64],
+                    &[ValType::F64],
+                );
                 self.code.push(I::Call(f));
                 Ty::Val(ValType::F64)
             }
@@ -2903,7 +3316,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
             D2L => (ValType::F64, vec![I::I64TruncSatF64S], ValType::I64),
             D2F => (ValType::F64, vec![I::F32DemoteF64], ValType::F32),
             I2B => (ValType::I32, vec![I::I32Extend8S], ValType::I32),
-            I2C => (ValType::I32, vec![I::I32Const(0xffff), I::I32And], ValType::I32),
+            I2C => (
+                ValType::I32,
+                vec![I::I32Const(0xffff), I::I32And],
+                ValType::I32,
+            ),
             I2S => (ValType::I32, vec![I::I32Extend16S], ValType::I32),
         };
         self.value(x, from);
@@ -2914,7 +3331,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
     /// Throws a NullPointerException if the local is null (inline, no call on the fast path).
     fn check_null(&mut self, ta: u32) {
         self.code.extend([I::LocalGet(ta), I::RefIsNull]);
-        self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+        self.open(
+            I::If(BlockType::Empty),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let npe = self.g.throw_call(THROW_NPE);
         self.code.push(I::Call(npe));
         self.close();
@@ -2923,8 +3346,15 @@ impl<'g, 'p> FnGen<'g, 'p> {
     /// Null and bounds checks before an array access, inline.
     fn check_index(&mut self, ta: u32, ti: u32) {
         self.check_null(ta);
-        self.code.extend([I::LocalGet(ti), I::LocalGet(ta), I::ArrayLen, I::I32GeU]);
-        self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+        self.code
+            .extend([I::LocalGet(ti), I::LocalGet(ta), I::ArrayLen, I::I32GeU]);
+        self.open(
+            I::If(BlockType::Empty),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let oob = self.g.throw_call(THROW_AIOOBE);
         self.code.push(I::Call(oob));
         self.close();
@@ -2940,22 +3370,55 @@ impl<'g, 'p> FnGen<'g, 'p> {
         self.code.push(I::LocalSet(tb));
         self.code.push(I::LocalSet(ta));
         if self.explicit() {
-            self.code.extend([I::LocalGet(tb), if long { I::I64Eqz } else { I::I32Eqz }]);
-            self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+            self.code
+                .extend([I::LocalGet(tb), if long { I::I64Eqz } else { I::I32Eqz }]);
+            self.open(
+                I::If(BlockType::Empty),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
             let t = self.g.throw_call(THROW_ARITH);
             self.code.push(I::Call(t));
             self.close();
         }
         if rem {
             // rem_s of MIN by -1 is 0 in wasm, as in Java
-            self.code.extend([I::LocalGet(ta), I::LocalGet(tb), if long { I::I64RemS } else { I::I32RemS }]);
+            self.code.extend([
+                I::LocalGet(ta),
+                I::LocalGet(tb),
+                if long { I::I64RemS } else { I::I32RemS },
+            ]);
             return Ty::Val(vt);
         }
-        self.code.extend([I::LocalGet(tb), if long { I::I64Const(-1) } else { I::I32Const(-1) }, if long { I::I64Eq } else { I::I32Eq }]);
-        self.open(I::If(BlockType::Result(vt)), false, false, Vec::new(), Vec::new());
-        self.code.extend([if long { I::I64Const(0) } else { I::I32Const(0) }, I::LocalGet(ta), if long { I::I64Sub } else { I::I32Sub }]);
+        self.code.extend([
+            I::LocalGet(tb),
+            if long {
+                I::I64Const(-1)
+            } else {
+                I::I32Const(-1)
+            },
+            if long { I::I64Eq } else { I::I32Eq },
+        ]);
+        self.open(
+            I::If(BlockType::Result(vt)),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
+        self.code.extend([
+            if long { I::I64Const(0) } else { I::I32Const(0) },
+            I::LocalGet(ta),
+            if long { I::I64Sub } else { I::I32Sub },
+        ]);
         self.code.push(I::Else);
-        self.code.extend([I::LocalGet(ta), I::LocalGet(tb), if long { I::I64DivS } else { I::I32DivS }]);
+        self.code.extend([
+            I::LocalGet(ta),
+            I::LocalGet(tb),
+            if long { I::I64DivS } else { I::I32DivS },
+        ]);
         self.close();
         Ty::Val(vt)
     }
@@ -2965,8 +3428,19 @@ impl<'g, 'p> FnGen<'g, 'p> {
     fn current_fiber(&mut self) -> Ty {
         let t = self.new_local(ValType::F64);
         let alloc = self.g.import_fn("std", FIBER_KEY, &[], &[ValType::F64]);
-        self.code.extend([I::GlobalGet(G_FIBER), I::LocalTee(t), I::F64Const(0f64.into()), I::F64Eq]);
-        self.open(I::If(BlockType::Result(ValType::F64)), false, false, Vec::new(), Vec::new());
+        self.code.extend([
+            I::GlobalGet(G_FIBER),
+            I::LocalTee(t),
+            I::F64Const(0f64.into()),
+            I::F64Eq,
+        ]);
+        self.open(
+            I::If(BlockType::Result(ValType::F64)),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         self.code.extend([I::Call(alloc), I::Else, I::LocalGet(t)]);
         self.close();
         Ty::Val(ValType::F64)
@@ -3089,7 +3563,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
             self.value(&args[2], ref_null(at));
             self.value(&args[3], ValType::I32);
             self.value(&args[4], ValType::I32);
-            self.code.push(I::ArrayCopy { array_type_index_dst: at, array_type_index_src: at });
+            self.code.push(I::ArrayCopy {
+                array_type_index_dst: at,
+                array_type_index_src: at,
+            });
             return Ty::Void;
         }
         if name == "set" {
@@ -3108,11 +3585,22 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     fn args_for(&mut self, args: &[IrExpr], params: &[ValType], callee: &MemberRef) {
         for (i, (a, p)) in args.iter().zip(params).enumerate() {
-            self.value_to(a, *p, &|| format!("arg {i} of {}.{}{}", callee.owner, callee.name, callee.descriptor));
+            self.value_to(a, *p, &|| {
+                format!(
+                    "arg {i} of {}.{}{}",
+                    callee.owner, callee.name, callee.descriptor
+                )
+            });
         }
     }
 
-    fn invoke(&mut self, kind: InvokeKind, mr: &MemberRef, receiver: Option<&IrExpr>, args: &[IrExpr]) -> Ty {
+    fn invoke(
+        &mut self,
+        kind: InvokeKind,
+        mr: &MemberRef,
+        receiver: Option<&IrExpr>,
+        args: &[IrExpr],
+    ) -> Ty {
         if self.g.prog.class(&mr.owner).is_none() {
             return self.external_call(kind, mr, receiver, args);
         }
@@ -3130,7 +3618,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 .resolve_method(&mr.owner, &mr.name, &mr.descriptor)
                 .map(|(dc, _)| key(dc, &mr.name, &mr.descriptor)),
             InvokeKind::Virtual | InvokeKind::Interface => {
-                let impls = self.g.prog.implementations(kind, &mr.owner, &mr.name, &mr.descriptor);
+                let impls = self
+                    .g
+                    .prog
+                    .implementations(kind, &mr.owner, &mr.name, &mr.descriptor);
                 if impls.len() == 1 {
                     Some(impls[0].clone())
                 } else if impls.is_empty() {
@@ -3151,15 +3642,27 @@ impl<'g, 'p> FnGen<'g, 'p> {
             }
             let mut ops: Vec<&IrExpr> = receiver.into_iter().collect();
             ops.extend(args.iter());
-            return self.unsupported(format!("call {}.{}{}", mr.owner, mr.name, mr.descriptor), &ops);
+            return self.unsupported(
+                format!("call {}.{}{}", mr.owner, mr.name, mr.descriptor),
+                &ops,
+            );
         };
         let Some(f) = self.g.func_index(&target) else {
             let mut ops: Vec<&IrExpr> = receiver.into_iter().collect();
             ops.extend(args.iter());
-            return self.unsupported(format!("unreached {}.{}{}", target.0, target.1, target.2), &ops);
+            return self.unsupported(
+                format!("unreached {}.{}{}", target.0, target.1, target.2),
+                &ops,
+            );
         };
         let m = self.g.prog.method(&target.0, &target.1, &target.2).unwrap();
-        let tclass = self.g.prog.classes.get_key_value(target.0.as_str()).map(|(c, _)| *c).unwrap();
+        let tclass = self
+            .g
+            .prog
+            .classes
+            .get_key_value(target.0.as_str())
+            .map(|(c, _)| *c)
+            .unwrap();
         let (params, ret) = self.g.sig(tclass, m);
         let mut rest = params.as_slice();
         if let Some(r) = receiver.filter(|_| !m.is_static()) {
@@ -3184,14 +3687,19 @@ impl<'g, 'p> FnGen<'g, 'p> {
     /// direct for one implementation, through its vtable for more. No match: a null receiver
     /// (trapping as a null dereference, the glue's NullPointerException) or a broken program.
     fn icall(&mut self, mr: &MemberRef, receiver: &IrExpr, args: &[IrExpr]) -> Ty {
-        let targets = self.g.prog.iface_targets(&mr.owner, &mr.name, &mr.descriptor);
+        let targets = self
+            .g
+            .prog
+            .iface_targets(&mr.owner, &mr.name, &mr.descriptor);
         let (params, ret) = self.g.types.method_sig(None, &mr.descriptor);
         let r = self.new_local(anyref());
         self.value(receiver, anyref());
         self.code.push(I::LocalSet(r));
         let mut arg_locals = Vec::new();
         for (i, (a, p)) in args.iter().zip(&params).enumerate() {
-            self.value_to(a, *p, &|| format!("arg {i} of {}.{}{}", mr.owner, mr.name, mr.descriptor));
+            self.value_to(a, *p, &|| {
+                format!("arg {i} of {}.{}{}", mr.owner, mr.name, mr.descriptor)
+            });
             let l = self.new_local(*p);
             self.code.push(I::LocalSet(l));
             arg_locals.push(l);
@@ -3203,18 +3711,32 @@ impl<'g, 'p> FnGen<'g, 'p> {
         let done = self.open(I::Block(bt), false, false, Vec::new(), Vec::new());
         for (c, impls) in targets {
             let s = self.g.types.structs[c];
-            self.code.extend([I::LocalGet(r), I::RefTestNonNull(HeapType::Concrete(s))]);
-            self.open(I::If(BlockType::Empty), false, false, Vec::new(), Vec::new());
+            self.code
+                .extend([I::LocalGet(r), I::RefTestNonNull(HeapType::Concrete(s))]);
+            self.open(
+                I::If(BlockType::Empty),
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+            );
             if impls.len() == 1 {
                 let target = &impls[0];
                 let Some(f) = self.g.func_index(target) else {
                     panic!("{}: unreached implementation {target:?}", self.name());
                 };
                 let m = self.g.prog.method(&target.0, &target.1, &target.2).unwrap();
-                let tclass = self.g.prog.classes.get_key_value(target.0.as_str()).map(|(k, _)| *k).unwrap();
+                let tclass = self
+                    .g
+                    .prog
+                    .classes
+                    .get_key_value(target.0.as_str())
+                    .map(|(k, _)| *k)
+                    .unwrap();
                 let tc = self.g.this_class(tclass, m);
                 let ts = self.g.types.structs[tc];
-                self.code.extend([I::LocalGet(r), I::RefCastNonNull(HeapType::Concrete(ts))]);
+                self.code
+                    .extend([I::LocalGet(r), I::RefCastNonNull(HeapType::Concrete(ts))]);
                 for l in &arg_locals {
                     self.code.push(I::LocalGet(*l));
                 }
@@ -3230,7 +3752,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 let fty = slots[pos].1;
                 let v = self.g.types.vtables[c];
                 let rc = self.new_local(ref_nn(s));
-                self.code.extend([I::LocalGet(r), I::RefCastNonNull(HeapType::Concrete(s)), I::LocalTee(rc)]);
+                self.code.extend([
+                    I::LocalGet(r),
+                    I::RefCastNonNull(HeapType::Concrete(s)),
+                    I::LocalTee(rc),
+                ]);
                 for l in &arg_locals {
                     self.code.push(I::LocalGet(*l));
                 }
@@ -3251,7 +3777,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
             self.code.push(I::Br(d));
             self.close();
         }
-        self.code.extend([I::LocalGet(r), I::RefAsNonNull, I::Drop, I::Unreachable]);
+        self.code
+            .extend([I::LocalGet(r), I::RefAsNonNull, I::Drop, I::Unreachable]);
         self.close();
         match ret {
             Some(v) => Ty::Val(v),
@@ -3268,7 +3795,8 @@ impl<'g, 'p> FnGen<'g, 'p> {
         }
         for (i, c) in roots.iter().enumerate() {
             let s = self.g.types.structs[*c];
-            self.code.extend([I::LocalGet(local), I::RefTestNonNull(HeapType::Concrete(s))]);
+            self.code
+                .extend([I::LocalGet(local), I::RefTestNonNull(HeapType::Concrete(s))]);
             if i > 0 {
                 self.code.push(I::I32Or);
             }
@@ -3277,7 +3805,9 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     /// Whether the method being compiled may suspend (an awaited call here or below).
     fn method_may_suspend(&self) -> bool {
-        self.g.suspending.contains(&key(self.class, &self.m.name, &self.m.descriptor))
+        self.g
+            .suspending
+            .contains(&key(self.class, &self.m.name, &self.m.descriptor))
     }
 
     fn vcall(&mut self, mr: &MemberRef, receiver: &IrExpr, args: &[IrExpr]) -> Ty {
@@ -3319,12 +3849,22 @@ impl<'g, 'p> FnGen<'g, 'p> {
     /// discards the result, and is catchable directly by a Wasm try in either check mode.
     fn require_non_null(&mut self, arg: &IrExpr) -> Ty {
         let block = self.code.len();
-        self.open(I::Block(BlockType::Empty), false, false, Vec::new(), Vec::new());
+        self.open(
+            I::Block(BlockType::Empty),
+            false,
+            false,
+            Vec::new(),
+            Vec::new(),
+        );
         let result = match self.expr(arg) {
             Ty::Val(ValType::Ref(r)) if r.nullable => {
                 let npe = self.g.throw_call(THROW_NPE);
-                self.code.extend([I::BrOnNonNull(0), I::Call(npe), I::Unreachable]);
-                ValType::Ref(RefType { nullable: false, ..r })
+                self.code
+                    .extend([I::BrOnNonNull(0), I::Call(npe), I::Unreachable]);
+                ValType::Ref(RefType {
+                    nullable: false,
+                    ..r
+                })
             }
             Ty::Val(t) => t,
             Ty::Never => anyref(),
@@ -3335,7 +3875,13 @@ impl<'g, 'p> FnGen<'g, 'p> {
         Ty::Val(result)
     }
 
-    fn external_call(&mut self, kind: InvokeKind, mr: &MemberRef, receiver: Option<&IrExpr>, args: &[IrExpr]) -> Ty {
+    fn external_call(
+        &mut self,
+        kind: InvokeKind,
+        mr: &MemberRef,
+        receiver: Option<&IrExpr>,
+        args: &[IrExpr],
+    ) -> Ty {
         if kind == InvokeKind::Static && is_require_non_null(mr) {
             return self.require_non_null(&args[0]);
         }
@@ -3370,7 +3916,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 }
                 // ObjectOps.useFiber(fiber, value) after a call that may have suspended: the value,
                 // then the fiber set again (other threads ran meanwhile)
-                if mr.name.starts_with("static:jvm/object#ObjectOps.useFiber(") && args.len() == 2 && self.g.expr_may_suspend(&args[1]) {
+                if mr.name.starts_with("static:jvm/object#ObjectOps.useFiber(")
+                    && args.len() == 2
+                    && self.g.expr_may_suspend(&args[1])
+                {
                     let t = self.expr(&args[1]);
                     let keep = match t {
                         Ty::Val(v) => {
@@ -3398,7 +3947,10 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 }
                 // ObjectOps.useFiber(fiber, value): the fiber needs setting again only if computing
                 // the value may have suspended (other threads ran meanwhile)
-                if mr.name.starts_with("static:jvm/object#ObjectOps.useFiber(") && args.len() == 2 && !self.g.expr_may_suspend(&args[1]) {
+                if mr.name.starts_with("static:jvm/object#ObjectOps.useFiber(")
+                    && args.len() == 2
+                    && !self.g.expr_may_suspend(&args[1])
+                {
                     let (_, ret) = self.g.types.method_sig(None, &mr.descriptor);
                     return match ret {
                         Some(rt) => {
@@ -3448,7 +4000,9 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 self.value(&args[0], any);
                 self.value(&args[1], any);
                 self.value(&args[2], ValType::I32);
-                let f = self.g.import_fn("glue", "fin_track", &[any, any, ValType::I32], &[]);
+                let f = self
+                    .g
+                    .import_fn("glue", "fin_track", &[any, any, ValType::I32], &[]);
                 self.code.push(I::Call(f));
                 return Ty::Void;
             }
@@ -3459,7 +4013,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
             "$weak" => {
                 let any = anyref();
                 self.value(&args[0], any);
-                let name = if mr.name == "new" { "weak_new" } else { "weak_deref" };
+                let name = if mr.name == "new" {
+                    "weak_new"
+                } else {
+                    "weak_deref"
+                };
                 let f = self.g.import_fn("glue", name, &[any], &[any]);
                 self.code.push(I::Call(f));
                 return Ty::Val(any);
@@ -3477,12 +4035,22 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 return match mr.name.as_str() {
                     "charCodeAt" => {
                         self.value(&args[1], ValType::I32);
-                        let f = self.g.import_builtin("wasm:js-string", "charCodeAt", &[ext, ValType::I32], &[ValType::I32]);
+                        let f = self.g.import_builtin(
+                            "wasm:js-string",
+                            "charCodeAt",
+                            &[ext, ValType::I32],
+                            &[ValType::I32],
+                        );
                         self.code.push(I::Call(f));
                         Ty::Val(ValType::I32)
                     }
                     "length" => {
-                        let f = self.g.import_builtin("wasm:js-string", "length", &[ext], &[ValType::I32]);
+                        let f = self.g.import_builtin(
+                            "wasm:js-string",
+                            "length",
+                            &[ext],
+                            &[ValType::I32],
+                        );
                         self.code.push(I::Call(f));
                         Ty::Val(ValType::I32)
                     }
@@ -3495,16 +4063,27 @@ impl<'g, 'p> FnGen<'g, 'p> {
             "java/lang/System" => {
                 // System.arraycopy (the front end sends every one here): one array.copy of the
                 // arrays' kind (memmove, throws Java's exceptions), no copy across to JS
-                if mr.name == "arraycopy" && mr.descriptor == "(Ljava/lang/Object;ILjava/lang/Object;II)V" {
+                if mr.name == "arraycopy"
+                    && mr.descriptor == "(Ljava/lang/Object;ILjava/lang/Object;II)V"
+                {
                     let f = self.g.helper(Helper::ArrayCopy);
-                    self.args_for(args, &[anyref(), ValType::I32, anyref(), ValType::I32, ValType::I32], mr);
+                    self.args_for(
+                        args,
+                        &[anyref(), ValType::I32, anyref(), ValType::I32, ValType::I32],
+                        mr,
+                    );
                     self.code.push(I::Call(f));
                     return Ty::Void;
                 }
                 let name = match (mr.name.as_str(), mr.descriptor.as_str()) {
                     ("currentTimeMillis", "()J") => "millis",
                     ("nanoTime", "()J") => "nanos",
-                    _ => return self.unsupported(format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor), &ops),
+                    _ => {
+                        return self.unsupported(
+                            format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor),
+                            &ops,
+                        );
+                    }
                 };
                 let f = self.g.import_fn("glue", name, &[], &[ValType::F64]);
                 self.code.push(I::Call(f));
@@ -3515,17 +4094,35 @@ impl<'g, 'p> FnGen<'g, 'p> {
             // Stream.floatToRawIntBits here): one instruction, no call out
             "java/lang/Float" | "java/lang/Double" => {
                 let (arg, ins, ret) = match (mr.name.as_str(), mr.descriptor.as_str()) {
-                    ("floatToRawIntBits", "(F)I") => (ValType::F32, I::I32ReinterpretF32, ValType::I32),
-                    ("intBitsToFloat", "(I)F") => (ValType::I32, I::F32ReinterpretI32, ValType::F32),
-                    ("doubleToRawLongBits", "(D)J") => (ValType::F64, I::I64ReinterpretF64, ValType::I64),
-                    ("longBitsToDouble", "(J)D") => (ValType::I64, I::F64ReinterpretI64, ValType::F64),
-                    _ => return self.unsupported(format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor), &ops),
+                    ("floatToRawIntBits", "(F)I") => {
+                        (ValType::F32, I::I32ReinterpretF32, ValType::I32)
+                    }
+                    ("intBitsToFloat", "(I)F") => {
+                        (ValType::I32, I::F32ReinterpretI32, ValType::F32)
+                    }
+                    ("doubleToRawLongBits", "(D)J") => {
+                        (ValType::F64, I::I64ReinterpretF64, ValType::I64)
+                    }
+                    ("longBitsToDouble", "(J)D") => {
+                        (ValType::I64, I::F64ReinterpretI64, ValType::F64)
+                    }
+                    _ => {
+                        return self.unsupported(
+                            format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor),
+                            &ops,
+                        );
+                    }
                 };
                 self.value(&args[0], arg);
                 self.code.push(ins);
                 return Ty::Val(ret);
             }
-            _ => return self.unsupported(format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor), &ops),
+            _ => {
+                return self.unsupported(
+                    format!("JDK call {}.{}{}", mr.owner, mr.name, mr.descriptor),
+                    &ops,
+                );
+            }
         }
         let f64v = ValType::F64;
         let one = |s: &mut Self, ins: &[I<'static>]| {
@@ -3542,7 +4139,11 @@ impl<'g, 'p> FnGen<'g, 'p> {
                 // JS Math.min/max: NaN if either is NaN, -0 < +0 (as f64.min/max)
                 self.value(&args[0], f64v);
                 self.value(&args[1], f64v);
-                self.code.push(if mr.name == "min" { I::F64Min } else { I::F64Max });
+                self.code.push(if mr.name == "min" {
+                    I::F64Min
+                } else {
+                    I::F64Max
+                });
                 Ty::Val(f64v)
             }
             (name, "(D)D") => {
@@ -3569,7 +4170,14 @@ impl<'g, 'p> FnGen<'g, 'p> {
 
     /// A call to a runtime member: references cross as anyref (the glue converts them), numbers
     /// and booleans as themselves.
-    fn ext_import(&mut self, kind: InvokeKind, key: &str, descriptor: &str, receiver: Option<&IrExpr>, args: &[IrExpr]) -> Ty {
+    fn ext_import(
+        &mut self,
+        kind: InvokeKind,
+        key: &str,
+        descriptor: &str,
+        receiver: Option<&IrExpr>,
+        args: &[IrExpr],
+    ) -> Ty {
         let Ok(md) = parse_method_descriptor(descriptor) else {
             let mut ops: Vec<&IrExpr> = receiver.into_iter().collect();
             ops.extend(args.iter());
@@ -3593,8 +4201,17 @@ impl<'g, 'p> FnGen<'g, 'p> {
             // call as one.
             let spawned = self.g.external(key).is_some_and(|e| e.kind == "spawn");
             if spawned && !is_trivially_nonnull(r) {
-                let nn = ValType::Ref(RefType { nullable: false, heap_type: abs_heap(AbstractHeapType::Any) });
-                self.open(I::Block(BlockType::Result(nn)), false, false, Vec::new(), Vec::new());
+                let nn = ValType::Ref(RefType {
+                    nullable: false,
+                    heap_type: abs_heap(AbstractHeapType::Any),
+                });
+                self.open(
+                    I::Block(BlockType::Result(nn)),
+                    false,
+                    false,
+                    Vec::new(),
+                    Vec::new(),
+                );
                 self.value_to(r, anyref(), &|| format!("receiver of {key}"));
                 self.code.push(I::BrOnNonNull(0));
                 let npe = self.g.throw_call(THROW_NPE);
@@ -3645,13 +4262,19 @@ fn written_keys(body: &[StructuredStmt], s0: Option<LKey>) -> HashSet<LKey> {
     fn has_try(body: &[StructuredStmt]) -> bool {
         body.iter().any(|s| match s {
             StructuredStmt::TryCatch { .. } => true,
-            StructuredStmt::If { then_body, else_body, .. } => has_try(then_body) || has_try(else_body),
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => has_try(then_body) || has_try(else_body),
             StructuredStmt::While { body, .. }
             | StructuredStmt::DoWhile { body, .. }
             | StructuredStmt::For { body, .. }
             | StructuredStmt::Loop { body }
             | StructuredStmt::Block(body) => has_try(body),
-            StructuredStmt::Switch { cases, default, .. } => cases.iter().any(|(_, b)| has_try(b)) || has_try(default),
+            StructuredStmt::Switch { cases, default, .. } => {
+                cases.iter().any(|(_, b)| has_try(b)) || has_try(default)
+            }
             StructuredStmt::Labeled { body, .. } => has_try(std::slice::from_ref(body.as_ref())),
             _ => false,
         })
@@ -3676,11 +4299,22 @@ fn may_trap(prog: &Prog, body: &[StructuredStmt]) -> bool {
         }
         found = match n {
             Node::Expr(e) => match e {
-                IrExpr::ArrayLoad { .. } | IrExpr::ArrayLength(_) | IrExpr::MultiANewArray { .. } | IrExpr::NewArray { .. } => true,
-                IrExpr::GetField { receiver, .. } | IrExpr::PostIncField { receiver, .. } => !matches!(**receiver, IrExpr::This(_)),
-                IrExpr::BinOp { op, .. } => matches!(op, BinOp::IDiv | BinOp::IRem | BinOp::LDiv | BinOp::LRem),
-                IrExpr::CheckCast { target, .. } => !matches!(target, IrType::Ref(c) if !prog.is_object_class(c)),
-                IrExpr::Invoke { method, .. } => method.owner != "$ext" && !is_require_non_null(method),
+                IrExpr::ArrayLoad { .. }
+                | IrExpr::ArrayLength(_)
+                | IrExpr::MultiANewArray { .. }
+                | IrExpr::NewArray { .. } => true,
+                IrExpr::GetField { receiver, .. } | IrExpr::PostIncField { receiver, .. } => {
+                    !matches!(**receiver, IrExpr::This(_))
+                }
+                IrExpr::BinOp { op, .. } => {
+                    matches!(op, BinOp::IDiv | BinOp::IRem | BinOp::LDiv | BinOp::LRem)
+                }
+                IrExpr::CheckCast { target, .. } => {
+                    !matches!(target, IrType::Ref(c) if !prog.is_object_class(c))
+                }
+                IrExpr::Invoke { method, .. } => {
+                    method.owner != "$ext" && !is_require_non_null(method)
+                }
                 IrExpr::NewObject { class, .. } => prog.is_object_class(class),
                 IrExpr::Alloc(_) => true,
                 _ => false,
@@ -3707,7 +4341,9 @@ fn traps_only_locally(body: &[StructuredStmt]) -> bool {
         local = match n {
             Node::Expr(e) => match e {
                 IrExpr::Invoke { method, .. } => {
-                    method.owner == "$ext" || is_require_non_null(method) || (method.owner == "$arr" && matches!(method.name.as_str(), "get" | "set"))
+                    method.owner == "$ext"
+                        || is_require_non_null(method)
+                        || (method.owner == "$arr" && matches!(method.name.as_str(), "get" | "set"))
                 }
                 IrExpr::NewObject { .. }
                 | IrExpr::Alloc(_)
@@ -3727,7 +4363,11 @@ fn walk_returns(body: &[StructuredStmt], found: &mut bool) {
     for s in body {
         match s {
             StructuredStmt::Return(_) | StructuredStmt::ReturnBool(_) => *found = true,
-            StructuredStmt::If { then_body, else_body, .. } => {
+            StructuredStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
                 walk_returns(then_body, found);
                 walk_returns(else_body, found);
             }
@@ -3748,7 +4388,9 @@ fn walk_returns(body: &[StructuredStmt], found: &mut bool) {
                     walk_returns(&c.body, found);
                 }
             }
-            StructuredStmt::Labeled { body, .. } => walk_returns(std::slice::from_ref(body.as_ref()), found),
+            StructuredStmt::Labeled { body, .. } => {
+                walk_returns(std::slice::from_ref(body.as_ref()), found)
+            }
             StructuredStmt::Dispatch { .. } => *found = true,
             _ => {}
         }
@@ -3757,18 +4399,25 @@ fn walk_returns(body: &[StructuredStmt], found: &mut bool) {
 
 /// The module's own monitors' waits (tools/wasm/runtime/$native.ts): imports that may suspend.
 fn native_suspends(method: &MemberRef) -> bool {
-    method.owner == "$native" && matches!(method.name.as_str(), "monitor_checkpoint" | "monitor_block" | "monitor_wait")
+    method.owner == "$native"
+        && matches!(
+            method.name.as_str(),
+            "monitor_checkpoint" | "monitor_block" | "monitor_wait"
+        )
 }
 
 /// Methods that may suspend: they make an awaited runtime call, or call one that does.
 fn compute_suspending(prog: &Prog, reach: &Reach, ext_awaits: &HashSet<String>) -> HashSet<MKey> {
     let mut s: HashSet<MKey> = HashSet::new();
     for k in &reach.methods {
-        let Some(body) = prog.method(&k.0, &k.1, &k.2).and_then(|m| m.body.as_ref()) else { continue };
+        let Some(body) = prog.method(&k.0, &k.1, &k.2).and_then(|m| m.body.as_ref()) else {
+            continue;
+        };
         let mut direct = false;
         walk(body, &mut |n| {
             if let Node::Expr(IrExpr::Invoke { method, .. }) = n
-                && ((method.owner == "$ext" && ext_awaits.contains(&method.name)) || native_suspends(method))
+                && ((method.owner == "$ext" && ext_awaits.contains(&method.name))
+                    || native_suspends(method))
             {
                 direct = true;
             }
@@ -3804,7 +4453,9 @@ fn bucket_default(b: TypeBucket) -> ValType {
 /// The function names for the name section.
 pub fn method_name(prog: &Prog, k: &MKey) -> String {
     let cls = prog.class(&k.0);
-    let cname = cls.and_then(|c| c.mapped.clone()).unwrap_or_else(|| k.0.clone());
+    let cname = cls
+        .and_then(|c| c.mapped.clone())
+        .unwrap_or_else(|| k.0.clone());
     let mname = prog
         .method(&k.0, &k.1, &k.2)
         .and_then(|m| m.mapped.clone())
@@ -3831,7 +4482,15 @@ mod tests {
             body: None,
             optimized: false,
         };
-        let mut g = Gen::new(&prog, &reach, Options { explicit_checks: false }, vec![], &[]);
+        let mut g = Gen::new(
+            &prog,
+            &reach,
+            Options {
+                explicit_checks: false,
+            },
+            vec![],
+            &[],
+        );
         test(&mut FnGen::new(&mut g, "Test", &method, vec![], None));
     }
 
@@ -3839,9 +4498,14 @@ mod tests {
     fn packed_array_loads_keep_distinct_types_without_extra_checks() {
         with_codegen(|f| {
             let mut types = HashSet::new();
-            for (id, elem) in [ArrayElemType::Byte, ArrayElemType::Boolean, ArrayElemType::Short, ArrayElemType::Char]
-                .into_iter()
-                .enumerate()
+            for (id, elem) in [
+                ArrayElemType::Byte,
+                ArrayElemType::Boolean,
+                ArrayElemType::Short,
+                ArrayElemType::Char,
+            ]
+            .into_iter()
+            .enumerate()
             {
                 let unsigned = matches!(elem, ArrayElemType::Boolean | ArrayElemType::Char);
                 let array = IrExpr::Temp(id as u32, IrType::Array(Box::new(elem.clone())));
@@ -3865,7 +4529,13 @@ mod tests {
     fn typed_copy_emits_one_overlapping_array_copy() {
         with_codegen(|f| {
             let arr = IrExpr::Temp(0, IrType::Array(Box::new(ArrayElemType::Int)));
-            let args = [arr.clone(), IrExpr::IntConst(1), arr, IrExpr::IntConst(0), IrExpr::IntConst(3)];
+            let args = [
+                arr.clone(),
+                IrExpr::IntConst(1),
+                arr,
+                IrExpr::IntConst(0),
+                IrExpr::IntConst(3),
+            ];
             f.arr_intrinsic("copy", "([II[III)V", &args);
             assert!(matches!(f.code.as_slice(), [
                 I::LocalGet(0), I::I32Const(1), I::LocalGet(0), I::I32Const(0), I::I32Const(3),

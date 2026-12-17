@@ -58,8 +58,14 @@ impl Dump {
                 statics.push((ci, StructuredStmt::Ir(IrStmt::PutStatic { field, value })));
                 continue;
             }
-            for m in self.classes[ci].methods.iter_mut().filter(|m| m.name == "<init>") {
-                let Some(body) = m.body.as_mut() else { continue };
+            for m in self.classes[ci]
+                .methods
+                .iter_mut()
+                .filter(|m| m.name == "<init>")
+            {
+                let Some(body) = m.body.as_mut() else {
+                    continue;
+                };
                 let super_call = body.iter().position(|s| {
                     matches!(s, StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke {
                         kind: InvokeKind::Special,
@@ -70,7 +76,9 @@ impl Dump {
                 });
                 let at = match super_call {
                     Some(i) => {
-                        let StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke { method, .. })) = &body[i] else {
+                        let StructuredStmt::Ir(IrStmt::Expr(IrExpr::Invoke { method, .. })) =
+                            &body[i]
+                        else {
                             unreachable!()
                         };
                         if method.owner == owner {
@@ -91,7 +99,8 @@ impl Dump {
             }
         }
         // static initializers go first, in the order given
-        let mut by_class: std::collections::BTreeMap<usize, Vec<StructuredStmt>> = Default::default();
+        let mut by_class: std::collections::BTreeMap<usize, Vec<StructuredStmt>> =
+            Default::default();
         for (ci, s) in statics {
             by_class.entry(ci).or_default().push(s);
         }
@@ -166,7 +175,9 @@ impl Method {
     }
     /// Can be overridden: an instance method that is not private and not a constructor.
     pub fn is_virtual(&self) -> bool {
-        self.access & (ACC_STATIC | ACC_PRIVATE) == 0 && self.name != "<init>" && self.name != "<clinit>"
+        self.access & (ACC_STATIC | ACC_PRIVATE) == 0
+            && self.name != "<init>"
+            && self.name != "<clinit>"
     }
 }
 

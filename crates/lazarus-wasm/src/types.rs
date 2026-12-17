@@ -8,7 +8,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lazarus_classfile::{BaseType, FieldType as JType, ReturnType, parse_field_descriptor, parse_method_descriptor};
+use lazarus_classfile::{
+    BaseType, FieldType as JType, ReturnType, parse_field_descriptor, parse_method_descriptor,
+};
 use lazarus_ir::{ArrayElemType, IrType};
 use wasm_encoder::{
     AbstractHeapType, ArrayType, CompositeInnerType, CompositeType, FieldType, FuncType, HeapType,
@@ -148,7 +150,10 @@ impl Types {
         self.set(
             i,
             true,
-            CompositeInnerType::Func(FuncType::new(params.iter().copied(), results.iter().copied())),
+            CompositeInnerType::Func(FuncType::new(
+                params.iter().copied(),
+                results.iter().copied(),
+            )),
         );
         self.funcs.insert(k, i);
         i
@@ -217,7 +222,11 @@ impl Types {
     }
 
     /// Parameters (with `this` of `this_class` for an instance method) and result of a method.
-    pub fn method_sig(&self, this_class: Option<&str>, desc: &str) -> (Vec<ValType>, Option<ValType>) {
+    pub fn method_sig(
+        &self,
+        this_class: Option<&str>,
+        desc: &str,
+    ) -> (Vec<ValType>, Option<ValType>) {
         let md = parse_method_descriptor(desc).expect("method descriptor");
         let mut params: Vec<ValType> = this_class.map(|c| self.class_ref(c)).into_iter().collect();
         params.extend(md.params.iter().map(|p| self.val_of_jtype(p)));
@@ -234,19 +243,32 @@ impl Types {
             return true;
         }
         let any_side = |h: HeapType| match h {
-            HeapType::Abstract { ty, .. } => matches!(ty, A::Any | A::Eq | A::Struct | A::Array | A::I31 | A::None),
+            HeapType::Abstract { ty, .. } => {
+                matches!(ty, A::Any | A::Eq | A::Struct | A::Array | A::I31 | A::None)
+            }
             HeapType::Concrete(i) | HeapType::Exact(i) => self.kind[i as usize] != Kind::Func,
         };
         match (a, b) {
             (_, HeapType::Abstract { ty: A::Any, .. }) => any_side(a),
             (HeapType::Abstract { ty: A::None, .. }, _) => any_side(b),
-            (HeapType::Abstract { ty: A::NoExtern, .. }, HeapType::Abstract { ty: A::Extern, .. }) => true,
-            (HeapType::Abstract { ty: A::Struct | A::Array | A::I31, .. }, HeapType::Abstract { ty: A::Eq, .. }) => {
-                true
-            }
+            (
+                HeapType::Abstract {
+                    ty: A::NoExtern, ..
+                },
+                HeapType::Abstract { ty: A::Extern, .. },
+            ) => true,
+            (
+                HeapType::Abstract {
+                    ty: A::Struct | A::Array | A::I31,
+                    ..
+                },
+                HeapType::Abstract { ty: A::Eq, .. },
+            ) => true,
             (HeapType::Concrete(i), HeapType::Abstract { ty, .. }) => matches!(
                 (self.kind[i as usize], ty),
-                (Kind::Struct, A::Eq | A::Struct) | (Kind::Array, A::Eq | A::Array) | (Kind::Func, A::Func)
+                (Kind::Struct, A::Eq | A::Struct)
+                    | (Kind::Array, A::Eq | A::Array)
+                    | (Kind::Func, A::Func)
             ),
             (HeapType::Concrete(i), HeapType::Concrete(j)) => {
                 let mut cur = Some(i);
@@ -299,13 +321,19 @@ impl Types {
             .collect();
         classes.sort_by_key(|c| (prog.ancestors(c).len(), c.to_string()));
         for (id, c) in classes.iter().enumerate() {
-            let sup = prog.super_of(c).and_then(|s| t.structs.get(s).copied()).or(Some(t.object));
+            let sup = prog
+                .super_of(c)
+                .and_then(|s| t.structs.get(s).copied())
+                .or(Some(t.object));
             let s = t.reserve(Kind::Struct, sup);
             t.structs.insert(c.to_string(), s);
             t.class_ids.insert(c.to_string(), id as i32);
         }
         for c in &classes {
-            let sup = prog.super_of(c).and_then(|s| t.vtables.get(s).copied()).or(Some(t.vt_object));
+            let sup = prog
+                .super_of(c)
+                .and_then(|s| t.vtables.get(s).copied())
+                .or(Some(t.vt_object));
             let v = t.reserve(Kind::Struct, sup);
             t.vtables.insert(c.to_string(), v);
         }
@@ -398,7 +426,11 @@ impl Types {
                 element_type: StorageType::Val(*vt),
                 mutable: true,
             }));
-            t.set(s, is_final, CompositeInnerType::Struct(StructType { fields: fs.into() }));
+            t.set(
+                s,
+                is_final,
+                CompositeInnerType::Struct(StructType { fields: fs.into() }),
+            );
             let mut vf = vec![FieldType {
                 element_type: StorageType::Val(ValType::I32),
                 mutable: false,
@@ -407,7 +439,11 @@ impl Types {
                 element_type: StorageType::Val(ref_nn(*fty)),
                 mutable: false,
             }));
-            t.set(v, is_final, CompositeInnerType::Struct(StructType { fields: vf.into() }));
+            t.set(
+                v,
+                is_final,
+                CompositeInnerType::Struct(StructType { fields: vf.into() }),
+            );
         }
         t
     }
@@ -436,7 +472,10 @@ impl Types {
             .defs
             .iter()
             .enumerate()
-            .map(|(i, d)| d.clone().unwrap_or_else(|| panic!("type {i} was reserved but never defined")))
+            .map(|(i, d)| {
+                d.clone()
+                    .unwrap_or_else(|| panic!("type {i} was reserved but never defined"))
+            })
             .collect();
         section.ty().rec(defs);
     }

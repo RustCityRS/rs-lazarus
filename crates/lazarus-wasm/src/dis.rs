@@ -43,18 +43,27 @@ pub fn run(path: &str, offset: usize, around: usize) {
             continue;
         }
         let idx = imported + i as u32;
-        println!("function {idx} {}", names.get(&idx).map(String::as_str).unwrap_or("?"));
+        println!(
+            "function {idx} {}",
+            names.get(&idx).map(String::as_str).unwrap_or("?")
+        );
         let ops: Vec<(Operator, u64)> = body
             .get_operators_reader()
             .expect("operators")
             .into_iter_with_offsets()
             .map(|r| r.expect("operator"))
             .collect();
-        let at = ops.iter().position(|(_, o)| *o >= offset).unwrap_or(ops.len() - 1);
+        let at = ops
+            .iter()
+            .position(|(_, o)| *o >= offset)
+            .unwrap_or(ops.len() - 1);
         for (op, o) in &ops[at.saturating_sub(around)..(at + around / 2).min(ops.len())] {
             let mark = if *o == ops[at].1 { ">>" } else { "  " };
             let extra = match op {
-                Operator::Call { function_index } => format!("  ; {}", names.get(function_index).map(String::as_str).unwrap_or("?")),
+                Operator::Call { function_index } => format!(
+                    "  ; {}",
+                    names.get(function_index).map(String::as_str).unwrap_or("?")
+                ),
                 _ => String::new(),
             };
             println!("{mark} 0x{o:x} {op:?}{extra}");

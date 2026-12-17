@@ -16,7 +16,12 @@ use lazarus_wasm::{CompileOptions, compile};
 
 fn main() {
     // deep IR (long expression chains): parse and compile on a big stack
-    std::thread::Builder::new().stack_size(1 << 30).spawn(run).expect("spawn").join().expect("compile");
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .expect("spawn")
+        .join()
+        .expect("compile");
 }
 
 fn run() {
@@ -31,7 +36,11 @@ fn run() {
             "--dis" => {
                 let path = args.next().expect("--dis <module> <offset>");
                 let off = args.next().expect("offset");
-                let off = usize::from_str_radix(off.trim_start_matches("0x"), if off.starts_with("0x") { 16 } else { 10 }).expect("offset");
+                let off = usize::from_str_radix(
+                    off.trim_start_matches("0x"),
+                    if off.starts_with("0x") { 16 } else { 10 },
+                )
+                .expect("offset");
                 let around = args.next().map(|n| n.parse().expect("count")).unwrap_or(40);
                 dis::run(&path, off, around);
                 return;
@@ -53,7 +62,14 @@ fn run() {
     let output = output.expect("-o <out.wasm>");
 
     let text = std::fs::read_to_string(&input).expect("read IR");
-    let out = compile(&text, &CompileOptions { all, roots, explicit_checks: explicit });
+    let out = compile(
+        &text,
+        &CompileOptions {
+            all,
+            roots,
+            explicit_checks: explicit,
+        },
+    );
     for line in &out.log {
         eprintln!("{line}");
     }
@@ -62,7 +78,10 @@ fn run() {
     std::fs::write(&meta_path, &out.meta).expect("write meta");
     std::fs::write(&output, &out.wasm).expect("write module");
     if let Some(e) = out.error {
-        eprintln!("invalid module (written anyway to {}): {e}", output.display());
+        eprintln!(
+            "invalid module (written anyway to {}): {e}",
+            output.display()
+        );
         std::process::exit(1);
     }
     eprintln!("wrote {}", output.display());

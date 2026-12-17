@@ -164,6 +164,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -181,6 +187,11 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash",
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "heck"
@@ -196,6 +207,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -222,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-cfg"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lazarus-classfile",
  "lazarus-ir",
@@ -231,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-classfile"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "thiserror",
@@ -240,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "clap",
  "lazarus-classfile",
@@ -253,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-hierarchy"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lazarus-classfile",
  "serde",
@@ -261,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-ir"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lazarus-classfile",
  "serde",
@@ -270,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-mapping"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lazarus-classfile",
  "lazarus-hierarchy",
@@ -280,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-ts"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "flate2",
  "lazarus-cfg",
@@ -291,6 +304,25 @@ dependencies = [
  "serde_json",
  "thiserror",
 ]
+
+[[package]]
+name = "lazarus-wasm"
+version = "0.2.2"
+dependencies = [
+ "lazarus-cfg",
+ "lazarus-classfile",
+ "lazarus-ir",
+ "serde",
+ "serde_json",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
+name = "leb128fmt"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "libc"
@@ -367,6 +399,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
@@ -525,6 +563,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-encoder"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+dependencies = [
+ "leb128fmt",
+ "wasmparser",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags",
+ "hashbrown",
+ "indexmap",
+ "semver",
+ "serde",
 ]
 
 [[package]]

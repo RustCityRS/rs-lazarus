@@ -76,7 +76,12 @@ impl<'a> Prog<'a> {
     }
 
     /// JVM method resolution: the class, then its superclasses.
-    pub fn resolve_method(&self, class: &str, name: &str, desc: &str) -> Option<(&'a str, &'a Method)> {
+    pub fn resolve_method(
+        &self,
+        class: &str,
+        name: &str,
+        desc: &str,
+    ) -> Option<(&'a str, &'a Method)> {
         for c in self.ancestors(class) {
             if let Some(m) = self.method(c, name, desc) {
                 return Some((c, m));
@@ -86,10 +91,19 @@ impl<'a> Prog<'a> {
     }
 
     /// JVM field resolution: the class, its interfaces (constants), then its superclasses.
-    pub fn resolve_field(&self, class: &str, name: &str, desc: &str) -> Option<(&'a str, &'a Field)> {
+    pub fn resolve_field(
+        &self,
+        class: &str,
+        name: &str,
+        desc: &str,
+    ) -> Option<(&'a str, &'a Field)> {
         for c in self.ancestors(class) {
             let cls = self.class(c)?;
-            if let Some(f) = cls.fields.iter().find(|f| f.name == name && f.descriptor == desc) {
+            if let Some(f) = cls
+                .fields
+                .iter()
+                .find(|f| f.name == name && f.descriptor == desc)
+            {
                 return Some((c, f));
             }
             for i in &cls.interfaces {
@@ -161,7 +175,10 @@ impl<'a> Prog<'a> {
         let mut out = Vec::new();
         let mut stack: Vec<&'a str> = self.iface_roots(iface);
         while let Some(c) = stack.pop() {
-            if self.resolve_method(c, name, desc).is_some_and(|(_, m)| m.is_virtual()) {
+            if self
+                .resolve_method(c, name, desc)
+                .is_some_and(|(_, m)| m.is_virtual())
+            {
                 let impls = self.implementations(InvokeKind::Virtual, c, name, desc);
                 if !impls.is_empty() {
                     out.push((c, impls));
@@ -180,7 +197,13 @@ impl<'a> Prog<'a> {
     }
 
     /// The methods a call can run: one per concrete class it can dispatch to.
-    pub fn implementations(&self, kind: InvokeKind, owner: &str, name: &str, desc: &str) -> Vec<MKey> {
+    pub fn implementations(
+        &self,
+        kind: InvokeKind,
+        owner: &str,
+        name: &str,
+        desc: &str,
+    ) -> Vec<MKey> {
         let mut out: Vec<MKey> = Vec::new();
         for c in self.candidates(kind, owner) {
             let Some(cls) = self.class(c) else { continue };
@@ -295,7 +318,9 @@ fn walk_structured<'b>(s: &'b StructuredStmt, f: &mut dyn FnMut(Node<'b>)) {
                 }
                 match &c.terminator {
                     IrTerminator::CondBranch { cond, .. } => walk_cond(cond, f),
-                    IrTerminator::Switch { expr, .. } | IrTerminator::Throw(expr) => walk_expr(expr, f),
+                    IrTerminator::Switch { expr, .. } | IrTerminator::Throw(expr) => {
+                        walk_expr(expr, f)
+                    }
                     IrTerminator::Return(Some(e)) => walk_expr(e, f),
                     _ => {}
                 }
@@ -471,7 +496,9 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
     fn init(prog: &Prog, r: &mut Reach, q: &mut VecDeque<MKey>, class: &str) {
         for c in prog.ancestors(class) {
             if r.initialized.insert(c.to_owned())
-                && prog.method(c, "<clinit>", "()V").is_some_and(|m| m.body.is_some())
+                && prog
+                    .method(c, "<clinit>", "()V")
+                    .is_some_and(|m| m.body.is_some())
             {
                 add(r, q, key(c, "<clinit>", "()V"));
             }
@@ -487,7 +514,9 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
     }
 
     while let Some(k) = queue.pop_front() {
-        let m = prog.method(&k.0, &k.1, &k.2).expect("reached method exists");
+        let m = prog
+            .method(&k.0, &k.1, &k.2)
+            .expect("reached method exists");
         let Some(body) = &m.body else { continue };
         let mut touched: BTreeSet<String> = BTreeSet::new();
         let mut calls: BTreeSet<MKey> = BTreeSet::new();
@@ -542,7 +571,8 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
                         if impls.len() > 1 && *kind == InvokeKind::Virtual {
                             // every class under the slot's root gets a vtable entry, so all of
                             // their implementations are compiled, not only those under `owner`
-                            let root = prog.slot_root(&method.owner, &method.name, &method.descriptor);
+                            let root =
+                                prog.slot_root(&method.owner, &method.name, &method.descriptor);
                             r.vslots.insert(key(root, &method.name, &method.descriptor));
                             for i in prog.implementations(
                                 InvokeKind::Virtual,
@@ -561,7 +591,9 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
                     }
                 }
             }
-            Node::Expr(IrExpr::NewObject { class, ctor_desc, .. }) => {
+            Node::Expr(IrExpr::NewObject {
+                class, ctor_desc, ..
+            }) => {
                 if prog.class(class).is_some() {
                     let mk = key(class, "<init>", ctor_desc);
                     calls.insert(mk.clone());
@@ -579,7 +611,9 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
             Node::Expr(IrExpr::GetStatic { field, .. })
             | Node::Expr(IrExpr::PostIncStatic { field, .. })
             | Node::Stmt(IrStmt::PutStatic { field, .. }) => {
-                if let Some((dc, _)) = prog.resolve_field(&field.owner, &field.name, &field.descriptor) {
+                if let Some((dc, _)) =
+                    prog.resolve_field(&field.owner, &field.name, &field.descriptor)
+                {
                     touched.insert(dc.to_owned());
                     new_inits.push(dc.to_owned());
                 }
@@ -587,7 +621,10 @@ fn reach_methods(prog: &Prog, start: Vec<MKey>) -> Reach {
             _ => {}
         });
         for mk in new_methods {
-            if prog.method(&mk.0, &mk.1, &mk.2).is_some_and(|m| m.body.is_some()) {
+            if prog
+                .method(&mk.0, &mk.1, &mk.2)
+                .is_some_and(|m| m.body.is_some())
+            {
                 add(&mut r, &mut queue, mk);
             }
         }
@@ -630,7 +667,12 @@ pub fn clinit_order(prog: &Prog, r: &Reach) -> Vec<String> {
     }
     let mut order = Vec::new();
     let mut state: BTreeMap<String, u8> = BTreeMap::new();
-    fn visit(c: &str, deps: &BTreeMap<String, BTreeSet<String>>, state: &mut BTreeMap<String, u8>, order: &mut Vec<String>) {
+    fn visit(
+        c: &str,
+        deps: &BTreeMap<String, BTreeSet<String>>,
+        state: &mut BTreeMap<String, u8>,
+        order: &mut Vec<String>,
+    ) {
         if state.get(c).is_some() {
             return;
         }

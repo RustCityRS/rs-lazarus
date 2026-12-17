@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-classfile"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "thiserror",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "lazarus-ir"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "lazarus-classfile",
  "serde",

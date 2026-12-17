@@ -17,8 +17,8 @@ pub mod types;
 
 use wasm_encoder::{
     CodeSection, EntityType, ExportKind, ExportSection, FuncType, FunctionSection, GlobalSection,
-    GlobalType, ImportSection, MemoryType, Module, NameMap, NameSection, RefType,
-    TagKind, TagType, TypeSection, ValType,
+    GlobalType, ImportSection, MemoryType, Module, NameMap, NameSection, RefType, TagKind, TagType,
+    TypeSection, ValType,
 };
 
 use codegen::{Gen, GlobalInit, Helper, NATIVE_MEMORY, Options, kind_name, method_name};
@@ -75,7 +75,10 @@ impl Names {
 /// the wasm build hands its message to the caller).
 pub fn compile(text: &str, opts: &CompileOptions) -> Output {
     let mut log: Vec<String> = Vec::new();
-    assert!(opts.all || !opts.roots.is_empty(), "all or at least one root class");
+    assert!(
+        opts.all || !opts.roots.is_empty(),
+        "all or at least one root class"
+    );
 
     let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
@@ -88,7 +91,11 @@ pub fn compile(text: &str, opts: &CompileOptions) -> Output {
         log.push(format!("field initializers put back: {n_inits}"));
     }
     let prog = prog::Prog::new(&dump.classes);
-    let reach = if opts.all { prog::reach_all(&prog) } else { prog::reach(&prog, &opts.roots) };
+    let reach = if opts.all {
+        prog::reach_all(&prog)
+    } else {
+        prog::reach(&prog, &opts.roots)
+    };
     let order = prog::clinit_order(&prog, &reach);
     log.push(format!(
         "reach: {} methods, {} initialized classes, {} vtable slots",
@@ -97,7 +104,15 @@ pub fn compile(text: &str, opts: &CompileOptions) -> Output {
         reach.vslots.len()
     ));
 
-    let mut g = Gen::new(&prog, &reach, Options { explicit_checks: opts.explicit_checks }, order, &dump.externals);
+    let mut g = Gen::new(
+        &prog,
+        &reach,
+        Options {
+            explicit_checks: opts.explicit_checks,
+        },
+        order,
+        &dump.externals,
+    );
     g.compile_methods();
 
     let mut module = Module::new();
@@ -210,7 +225,9 @@ pub fn compile(text: &str, opts: &CompileOptions) -> Output {
     if opts.all {
         for want in &dump.exports {
             let Some(p) = want.find('(') else { continue };
-            let Some((class, name)) = want[..p].rsplit_once('.') else { continue };
+            let Some((class, name)) = want[..p].rsplit_once('.') else {
+                continue;
+            };
             let k = (class.to_owned(), name.to_owned(), want[p..].to_owned());
             if let Some(i) = g.methods.iter().position(|m| *m == k) {
                 let short = export_names.take();
@@ -236,8 +253,16 @@ pub fn compile(text: &str, opts: &CompileOptions) -> Output {
             exports.export(&name, ExportKind::Func, index);
             // The JNI copy names address the same linear memory as the glue's array transfers.
             match h {
-                Helper::ArrToMem(k) => exports.export(&format!("$arrToNative_{}", kind_name(*k)), ExportKind::Func, index),
-                Helper::ArrFromMem(k) => exports.export(&format!("$arrFromNative_{}", kind_name(*k)), ExportKind::Func, index),
+                Helper::ArrToMem(k) => exports.export(
+                    &format!("$arrToNative_{}", kind_name(*k)),
+                    ExportKind::Func,
+                    index,
+                ),
+                Helper::ArrFromMem(k) => exports.export(
+                    &format!("$arrFromNative_{}", kind_name(*k)),
+                    ExportKind::Func,
+                    index,
+                ),
                 _ => continue,
             };
         }
@@ -301,7 +326,11 @@ pub fn compile(text: &str, opts: &CompileOptions) -> Output {
         g.imports.len(),
         exported.len(),
         g.literals.len(),
-        if opts.explicit_checks { "explicit" } else { "trap" }
+        if opts.explicit_checks {
+            "explicit"
+        } else {
+            "trap"
+        }
     ));
     Output {
         wasm,
@@ -363,7 +392,11 @@ mod wasm_api {
         }));
         let bytes = unsafe { Vec::from_raw_parts(ptr, len, len) };
         let text = String::from_utf8(bytes).expect("IR is UTF-8");
-        let opts = super::CompileOptions { all: true, roots: Vec::new(), explicit_checks: flags & 1 != 0 };
+        let opts = super::CompileOptions {
+            all: true,
+            roots: Vec::new(),
+            explicit_checks: flags & 1 != 0,
+        };
         let out = super::compile(&text, &opts);
         drop(text);
         let failed = out.error.is_some();
