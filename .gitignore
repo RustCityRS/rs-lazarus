@@ -8,4 +8,5 @@ Thumbs.db
 *.stackdump
 .idea
 *.pkl
+__pycache__/
 /crates/lazarus-wasm/target/
