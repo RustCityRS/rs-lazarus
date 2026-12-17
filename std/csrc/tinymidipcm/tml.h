@@ -35,6 +35,7 @@
 
 */
 
+/* Modified for RIFF-wrapped MIDI and a void* memory stream callback. */
 #ifndef TML_INCLUDE_TML_INL
 #define TML_INCLUDE_TML_INL
 

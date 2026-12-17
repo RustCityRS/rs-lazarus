@@ -42,6 +42,7 @@
 
 */
 
+/* Modified file callbacks, including SDL file access on Android. */
 #ifndef TSF_INCLUDE_TSF_INL
 #define TSF_INCLUDE_TSF_INL
 

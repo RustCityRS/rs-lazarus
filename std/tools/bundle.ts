@@ -187,7 +187,13 @@ for (const line of fs.readFileSync(bootPath, 'utf8').split(/\r?\n/)) {
     if (!line.startsWith('//')) break;
     notice.push(line.replace(/^\/\/ ?/, '').replaceAll('*/', '* /'));
 }
-const banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
+let banner = notice.length > 0 ? `/* ${notice.join('\n   ')} */\n` : '';
+// Keep the project's license notices in standalone bundles after minification.
+const licensePath = resolve(clientDir, 'LICENSE.md');
+if (fs.existsSync(licensePath)) {
+    const license = fs.readFileSync(licensePath, 'utf8').trimEnd().replaceAll('*/', '* /');
+    banner += `/*!\n${license}\n*/\n`;
+}
 fs.writeFileSync(resolve(distDir, outName), banner + source);
 if (outName !== 'client.js') {
     console.log(`[lazarus-bundle] Built ${resolve(distDir, outName)} (${(source.length / 1024).toFixed(1)} KB, ${production ? 'minified' : 'dev'})`);

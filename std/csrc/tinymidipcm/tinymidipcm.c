@@ -1,4 +1,6 @@
 /* TinySoundFont + TinyMidiLoader WASM bridge compiled with `zig cc`.
+ * midi_render is adapted from Zorian Medwid's tinymidipcm (MIT).
+ * https://github.com/misterhat/tinymidipcm (see LICENSE.md)
  *
  * Exposes a clean C ABI (no stdio, no Emscripten runtime) for synthesizing
  * MIDI tracks to interleaved stereo float32 PCM chunks in the browser.

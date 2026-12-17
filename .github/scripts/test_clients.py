@@ -44,7 +44,7 @@ class ClientWorkflowTests(unittest.TestCase):
             def decompile(client, output_root):
                 project = output_root / client.relative_to(root)
                 files = [
-                    "README.md", "src/main.ts", "dist/client.js", "tools/bundle.ts", "client.html",
+                    "README.md", "LICENSE.md", "src/main.ts", "dist/client.js", "tools/bundle.ts", "client.html",
                     "jav_config.ws", "tsconfig.json", "package.json", "bun.lock",
                 ]
                 if client == paths[0]:

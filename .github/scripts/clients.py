@@ -22,7 +22,7 @@ STD = ROOT / "std"
 OUT = ROOT / os.environ.get("OUT", "out")
 MAX_SHARDS = 16
 PUBLISHED = (
-    "README.md", "src", "dist", "tools", "client.html", "jav_config.ws",
+    "README.md", "LICENSE.md", "src", "dist", "tools", "client.html", "jav_config.ws",
     "tsconfig.json", "package.json", "bun.lock",
 )
 

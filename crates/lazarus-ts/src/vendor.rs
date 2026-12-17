@@ -206,6 +206,8 @@ pub fn vendor_runtime_std(
         }
     }
 
+    crate::notice::write_license(out_dir, &runtime_dir)?;
+
     // Remove any stale `dev-server.ts` left behind by older decompiler builds.
     let stale_dev_server = out_dir.join("dev-server.ts");
     if stale_dev_server.is_file() {
