@@ -13,11 +13,13 @@
 //! | `jni`    | `class`, `member`, `desc`, `name` (`library:...`, see below)     |
 //! | `sync`   | `class`, `member`, `desc` (a method that must not block, see below) |
 //! | `maybe_async` | `class`, `member`, `desc` (a static or independent instance method that suspends only on a blocking path) |
+//! | `cs2`    | `class`, `member`, `desc`, `slot` (original opcode), `name` (cache opcode) |
 //! | `applet` | `name` (an applet parameter, `name` or `name=value`, see below)   |
 //!
-//! `class`, `member` and `desc` are the obfuscated class, member and JVM descriptor; `name` is the
-//! readable name. Other cells are empty, except that `class`, `field` and `method` rows may have a
-//! `comment`, in which `\\`, `\t`, `\n` and `\r` are escaped. Quotes have no special meaning.
+//! `class`, `member` and `desc` identify the original JVM class, member and descriptor.
+//! For renames, `name` is the readable name. Leave unused cells empty. All rows except
+//! `param` and `local` may have a `comment`, in which `\\`, `\t`, `\n` and `\r` are escaped.
+//! Quotes have no special meaning.
 //!
 //! Static fields and static methods may be relocated to another class or package in either of two
 //! equivalent ways:
@@ -52,17 +54,23 @@
 //! synchronously, or a Promise if it suspends. This is useful for per-component and per-opcode calls.
 //! Instance methods must have a single declaration and implementation across the hierarchy.
 //!
+//! A `cs2` row selects the method that builds the clientscript opcode lookup table. Its
+//! `slot` is the original client opcode and `name` is the opcode used by the cache.
+//! Both are unsigned 16-bit decimal numbers, each unique within that method. For example,
+//! `cs2\twc\tn\t(I)[Lrc;\t809\t\t66` maps the client's 809 to cache opcode 66.
+//! Leave `start` and `target` empty. An optional `comment` can name the instruction.
+//!
 //! An `applet` row documents an applet parameter the client reads (`Applet.getParameter`): `name`
 //! is the parameter, or `parameter=value` for one the client's `jav_config.ws` sets, and `comment`
 //! says what it does. The decompiler detects named lookups automatically. A row overrides the
 //! starter setting in `dist/jav_config.ws`, including leaving that name unset, and documents it
 //! in the client's README.
 //!
-//! A `sync` or `maybe_async` row can annotate an unnamed class by its original JVM name.
+//! A `sync`, `maybe_async` or `cs2` row can annotate an unnamed class by its original JVM name.
 //! A `field`, `method` or `jni` row needs a `class` row for its class, and a `param` or
 //! `local` row needs the `method` row for its method.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -174,9 +182,19 @@ pub struct ClassMapping {
 pub struct MappingSet {
     /// `obf_class_name -> ClassMapping`
     pub classes: BTreeMap<String, ClassMapping>,
+    /// Original lookup method, then original clientscript opcode, to cache opcode.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cs2: BTreeMap<crate::MemberKey, BTreeMap<u16, Cs2Opcode>>,
     /// The client's applet parameters (`applet` rows), by name
     #[serde(default)]
     pub applet: BTreeMap<String, AppletParam>,
+}
+
+/// A clientscript instruction's opcode in the target cache.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cs2Opcode {
+    pub opcode: u16,
+    pub comment: Option<String>,
 }
 
 /// An applet parameter of the client (an `applet` row).
@@ -362,13 +380,18 @@ impl MappingSet {
         rows.sort_by_key(rank);
 
         let mut set = MappingSet::default();
+        let mut cs2_targets = BTreeSet::new();
         for row in &rows {
-            set.add_row(row)?;
+            set.add_row(row, &mut cs2_targets)?;
         }
         Ok(set)
     }
 
-    fn add_row(&mut self, row: &Row) -> Result<()> {
+    fn add_row(
+        &mut self,
+        row: &Row,
+        cs2_targets: &mut BTreeSet<(crate::MemberKey, u16)>,
+    ) -> Result<()> {
         let name = row.cells[NAME].to_string();
         match row.cells[0] {
             "class" => {
@@ -495,6 +518,39 @@ impl MappingSet {
                     );
                 }
             }
+            "cs2" => {
+                row.expect(&[CLASS, MEMBER, DESC, SLOT, NAME], true, false)?;
+                if lazarus_classfile::parse_method_descriptor(row.cells[DESC]).is_err() {
+                    return Err(row.error(format!(
+                        "cs2 row {} needs a valid method descriptor",
+                        row.describe_member()
+                    )));
+                }
+                let source: u16 = row.number(SLOT)?;
+                let opcode: u16 = row.number(NAME)?;
+                let (member, desc) = row.member_key();
+                let key = (row.cells[CLASS].to_owned(), member, desc);
+                let opcodes = self.cs2.entry(key.clone()).or_default();
+                if opcodes.contains_key(&source) {
+                    return Err(row.error(format!(
+                        "cs2 source opcode {source} is given twice for {}",
+                        row.describe_member()
+                    )));
+                }
+                if !cs2_targets.insert((key, opcode)) {
+                    return Err(row.error(format!(
+                        "cs2 target opcode {opcode} is given twice for {}",
+                        row.describe_member()
+                    )));
+                }
+                opcodes.insert(
+                    source,
+                    Cs2Opcode {
+                        opcode,
+                        comment: row.comment(),
+                    },
+                );
+            }
             "applet" => {
                 row.expect(&[NAME], true, false)?;
                 let (name, value) = match name.split_once('=') {
@@ -615,6 +671,21 @@ impl MappingSet {
                 push(["maybe_async", class, member, desc, "", "", "", &comment]);
             }
         }
+        for ((class, member, desc), opcodes) in &self.cs2 {
+            for (source, target) in opcodes {
+                let comment = escaped(&target.comment);
+                push([
+                    "cs2",
+                    class,
+                    member,
+                    desc,
+                    &source.to_string(),
+                    "",
+                    &target.opcode.to_string(),
+                    &comment,
+                ]);
+            }
+        }
         for (name, param) in &self.applet {
             let comment = escaped(&param.comment);
             let cell = match &param.value {
@@ -661,6 +732,68 @@ fn unescape_cell(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cs2_rows_round_trip_in_method_and_source_order() {
+        let rows = "cs2\twc\tn\t(I)[Lrc;\t809\t\t66\tconstant\\tvalue\\nline\\\\end\n\
+                    cs2\twc\tn\t(I)[Lrc;\t66\t\t809\t\n\
+                    cs2\twc\tn\t()[Lrc;\t809\t\t66\t\n\
+                    cs2\twc\tm\t(I)[Lrc;\t0\t\t65535\t\n\
+                    cs2\twc\tm\t(I)[Lrc;\t65535\t\t0\t\n";
+        let expected = format!(
+            "{TSV_HEADER}\n\
+             cs2\twc\tm\t(I)[Lrc;\t0\t\t65535\t\n\
+             cs2\twc\tm\t(I)[Lrc;\t65535\t\t0\t\n\
+             cs2\twc\tn\t()[Lrc;\t809\t\t66\t\n\
+             cs2\twc\tn\t(I)[Lrc;\t66\t\t809\t\n\
+             cs2\twc\tn\t(I)[Lrc;\t809\t\t66\tconstant\\tvalue\\nline\\\\end\n"
+        );
+        for header in [TSV_HEADER, TSV_HEADER_WITH_TARGET] {
+            let set = MappingSet::parse_tsv(&format!("{header}\n{rows}")).unwrap();
+            assert!(set.classes.is_empty());
+            let table = &set.cs2[&("wc".into(), "n".into(), "(I)[Lrc;".into())];
+            assert_eq!(table[&809].opcode, 66);
+            assert_eq!(
+                table[&809].comment.as_deref(),
+                Some("constant\tvalue\nline\\end")
+            );
+            assert_eq!(table[&66].comment, None);
+            assert_eq!(set.to_tsv(), expected);
+            assert_eq!(MappingSet::parse_tsv(&set.to_tsv()).unwrap().cs2, set.cs2);
+        }
+    }
+
+    #[test]
+    fn cs2_rows_reject_malformed_cells_and_duplicate_opcodes() {
+        let first = "cs2\twc\tn\t(I)[Lrc;\t809\t\t66\t";
+        for bad in [
+            "cs2\t\tn\t(I)[Lrc;\t1\t\t2",
+            "cs2\twc\t\t(I)[Lrc;\t1\t\t2",
+            "cs2\twc\tn\t\t1\t\t2",
+            "cs2\twc\tn\tI\t1\t\t2",
+            "cs2\twc\tn\t(I)\t1\t\t2",
+            "cs2\twc\tn\t(I)[Lrc;\t\t\t2",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t\t",
+            "cs2\twc\tn\t(I)[Lrc;\t-1\t\t2",
+            "cs2\twc\tn\t(I)[Lrc;\t65536\t\t2",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t\tbad",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t\t65536",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t0\t2",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t\t2\t\tother",
+            "cs2\twc\tn\t(I)[Lrc;\t809\t\t1",
+            "cs2\twc\tn\t(I)[Lrc;\t1\t\t66",
+            first,
+        ] {
+            let text = format!("{TSV_HEADER_WITH_TARGET}\n{first}\n{bad}\n");
+            assert!(
+                matches!(
+                    MappingSet::parse_tsv(&text),
+                    Err(MappingError::MalformedLine { line: 3, .. })
+                ),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn jni_rows_round_trip() {

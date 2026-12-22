@@ -8,6 +8,7 @@ mod classpath;
 mod cleanup;
 #[cfg(test)]
 mod clinit_tests;
+mod cs2;
 mod deadcode;
 mod fields;
 mod generics;
@@ -79,6 +80,9 @@ pub enum EmitError {
 
     #[error("classfile error: {0}")]
     ClassFile(#[from] lazarus_classfile::ClassFileError),
+
+    #[error("CS2 mapping for {method}: {reason}")]
+    Cs2 { method: String, reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, EmitError>;
@@ -199,6 +203,7 @@ pub fn analyze_project_statics(
         lifted_by_class.push(class_irs);
     }
 
+    cs2::remap(&mut lifted_by_class, mappings)?;
     let _ = inline_bitwise_op_wrappers(classes, &mut lifted_by_class);
     for class_irs in &mut lifted_by_class {
         for ir in class_irs {
@@ -302,6 +307,8 @@ pub fn emit_project(
         }
         lifted_by_class.push(class_irs);
     }
+
+    cs2::remap(&mut lifted_by_class, mappings)?;
 
     // Inline pure static bitwise wrapper methods (`a & b`, `a | b`, `a ^ b`) and normalize
     // obfuscated shifts / `^ -1` comparisons / signed add-sub BEFORE whole-program range analysis.

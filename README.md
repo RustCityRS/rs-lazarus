@@ -92,7 +92,7 @@ For a client included in this repository, run the command in its revision README
 | Option                   | Meaning                                                                                      |
 |--------------------------|----------------------------------------------------------------------------------------------|
 | `-o, --out <dir>`        | where to write the TypeScript project (required)                                             |
-| `-m, --mapping <file>`   | mapping file (`.tsv`) with names for classes, members, parameters and locals                 |
+| `-m, --mapping <file>`   | mapping file (`.tsv`) with JVM names, build settings and optional CS2 opcode mappings        |
 | `--jav-config <file>`    | original launcher config to copy (default: `jav_config.ws` beside the input JAR, if present) |
 | `--rev <label>`          | revision label used in provenance comments, e.g. `647`                                       |
 | `--overlay <jar>`        | loader JAR whose matching classes replace stub versions in the main JAR                      |
@@ -114,6 +114,18 @@ node std/node_modules/typescript/bin/tsc --noEmit -p out/rs2/647
 ```
 
 In the browser console, `window.lazarusRenderWorker` shows the active OpenGL or DirectX worker and its completed frame count. It reads `off` when the client draws without a dedicated render worker.
+
+### Relink clientscript opcodes
+
+If a compatible cache numbers its CS2 commands differently, add `cs2` rows to the client's `mapping.tsv`. Lazarus applies them when it decompiles the JAR, before generating TypeScript or WebAssembly. A mapping without these rows keeps the original lookup.
+
+| kind | class | member | desc | slot | start | name | comment |
+| --- | --- | --- | --- | ---: | --- | ---: | --- |
+| cs2 | wc | n | `(I)[Lrc;` | 316 | | 255 | return |
+
+This row comes from the [858 mapping for OpenRS2 #1240](clients/rs3/858/). The original JVM class, method and descriptor identify the method that returns the opcode array. The original array index goes in `slot`, the target cache ID goes in `name` and `start` stays empty. The optional comment labels the instruction. In this example the decoder looks up cache ID 255 and the interpreter still executes command 316.
+
+Supply all rows needed to avoid collisions. Unlisted commands retain their original indices. Lazarus checks for duplicate IDs, missing source entries and out-of-bounds destinations. It supports methods that directly return an array initialized with static command fields at constant indices. The cache must have compatible command semantics and operand formats.
 
 ### Add a revision
 
