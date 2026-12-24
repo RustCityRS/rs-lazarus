@@ -10,4 +10,3 @@ Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript project
 - [Usage](https://github.com/RustCityRS/rs-lazarus/wiki/Usage)
 - [Client sources](https://github.com/RustCityRS/rs-lazarus/wiki/Client-sources)
 - [Login RSA key](https://github.com/RustCityRS/rs-lazarus/wiki/Login-RSA-key)
-- 
