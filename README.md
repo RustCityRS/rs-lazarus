@@ -2,6 +2,8 @@
 
 Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript projects that run in the browser, compiled to WebAssembly (WasmGC).
 
+<img width="1393" height="977" alt="image" src="https://github.com/user-attachments/assets/86d09ab8-51e6-4c41-ada2-b60bd1990b9a" />
+
 ## What it does
 
 - Reads the client JAR, plus an optional loader JAR whose shared classes replace stub versions in the main one, and parses every class file.
