@@ -1,3 +1,14 @@
+<div align="center">
+<pre>
+██████╗ ██╗   ██╗███████╗████████╗ ██████╗██╗████████╗██╗   ██╗
+██╔══██╗██║   ██║██╔════╝╚══██╔══╝██╔════╝██║╚══██╔══╝╚██╗ ██╔╝
+██████╔╝██║   ██║███████╗   ██║   ██║     ██║   ██║    ╚████╔╝ 
+██╔══██╗██║   ██║╚════██║   ██║   ██║     ██║   ██║     ╚██╔╝  
+██║  ██║╚██████╔╝███████║   ██║   ╚██████╗██║   ██║      ██║   
+╚═╝  ╚═╝ ╚═════╝ ╚══════╝   ╚═╝    ╚═════╝╚═╝   ╚═╝      ╚═╝   
+</pre>
+</div>
+
 # rs-lazarus
 
 Decompiles and Deobfuscates RuneScape client JARs into strict TypeScript projects that run in the browser, compiled to WebAssembly (WasmGC).
