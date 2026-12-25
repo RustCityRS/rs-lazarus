@@ -9,6 +9,5 @@ export class ServerSocket {
     }
 
     // java.net.ServerSocket.close()V
-    close(): void {
-    }
+    close(): void {}
 }

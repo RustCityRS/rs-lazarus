@@ -6,8 +6,7 @@ export class TimeZone {
     private formatter?: Intl.DateTimeFormat;
 
     // Constructs the host-backed equivalent of java.util.TimeZone.
-    constructor(readonly id: string, readonly utc: boolean, readonly fixedOffset?: number) {
-    }
+    constructor(readonly id: string, readonly utc: boolean, readonly fixedOffset?: number) {}
 
     // java.util.TimeZone.getID()Ljava/lang/String;
     getID(): string {

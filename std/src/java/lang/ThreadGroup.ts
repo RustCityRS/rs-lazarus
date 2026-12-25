@@ -2,16 +2,8 @@ import type { Thread } from './Thread';
 
 // java.lang.ThreadGroup
 export class ThreadGroup {
-    // java.lang.ThreadGroup.name:Ljava/lang/String;
-    private readonly name: string;
-    // java.lang.ThreadGroup.parent:Ljava/lang/ThreadGroup;
-    private readonly parent: ThreadGroup | null;
-
     // java.lang.ThreadGroup.<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V
-    constructor(name: string = 'main', parent: ThreadGroup | null = null) {
-        this.name = name;
-        this.parent = parent;
-    }
+    constructor(private readonly name: string = 'main', private readonly parent: ThreadGroup | null = null) {}
 
     // java.lang.ThreadGroup.getName()Ljava/lang/String;
     getName(): string {

@@ -34,17 +34,13 @@ export class Applet extends Container {
     }
 
     // java.applet.Applet.init()V
-    init(): void | Promise<void> {
-    }
+    init(): void | Promise<void> {}
     // java.applet.Applet.start()V
-    start(): void | Promise<void> {
-    }
+    start(): void | Promise<void> {}
     // java.applet.Applet.stop()V
-    stop(): void | Promise<void> {
-    }
+    stop(): void | Promise<void> {}
     // java.applet.Applet.destroy()V
-    destroy(): void | Promise<void> {
-    }
+    destroy(): void | Promise<void> {}
 
     // java.applet.Applet.getParameter(Ljava/lang/String;)Ljava/lang/String;
     getParameter(name: string | null): string | null {

@@ -7,14 +7,8 @@ export class Proxy_Type {
     // java.net.Proxy$Type.SOCKS:Ljava/net/Proxy$Type;
     static readonly SOCKS: Proxy_Type = new Proxy_Type('SOCKS', 2);
 
-    private readonly enumName: string;
-    private readonly enumOrdinal: number;
-
     // java.net.Proxy$Type.<init>(Ljava/lang/String;I)V
-    private constructor(name: string, ordinal: number) {
-        this.enumName = name;
-        this.enumOrdinal = ordinal;
-    }
+    private constructor(private readonly enumName: string, private readonly enumOrdinal: number) {}
 
     // java.lang.Enum.name()Ljava/lang/String;
     name(): string {

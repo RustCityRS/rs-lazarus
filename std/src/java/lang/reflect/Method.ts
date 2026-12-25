@@ -6,18 +6,15 @@ export type MethodHook = (target: unknown, args: Array<unknown> | null) => unkno
 
 // java.lang.reflect.Method
 export class Method extends AccessibleObject {
-    // java.lang.reflect.Method.clazz:Ljava/lang/Class;
-    public readonly declaringClass: string;
-    // java.lang.reflect.Method.name:Ljava/lang/String;
-    public readonly name: string;
-    private readonly impl?: MethodHook;
-
     // Builds the browser reflection handle for a method supplied by java.lang.Class.
-    constructor(declaringClass: string, name: string, impl?: MethodHook, private readonly descriptor = '()V', private readonly modifiers = 0) {
+    constructor(
+        public readonly declaringClass: string,
+        public readonly name: string,
+        private readonly impl?: MethodHook,
+        private readonly descriptor = '()V',
+        private readonly modifiers = 0
+    ) {
         super();
-        this.declaringClass = declaringClass;
-        this.name = name;
-        this.impl = impl;
     }
 
     // java.lang.reflect.Method.getName()Ljava/lang/String;

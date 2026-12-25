@@ -2,15 +2,8 @@ import type { Font } from './Font';
 
 // java.awt.FontMetrics
 export class FontMetrics {
-    // java.awt.FontMetrics.font:Ljava/awt/Font;
-    public readonly font: Font | null;
-    private readonly ctx: CanvasRenderingContext2D | null;
-
     // java.awt.FontMetrics.<init>(Ljava/awt/Font;)V
-    constructor(font: Font | null, ctx: CanvasRenderingContext2D | null = null) {
-        this.font = font;
-        this.ctx = ctx;
-    }
+    constructor(public readonly font: Font | null, private readonly ctx: CanvasRenderingContext2D | null = null) {}
 
     // java.awt.FontMetrics.stringWidth(Ljava/lang/String;)I
     stringWidth(str: string | null): number {

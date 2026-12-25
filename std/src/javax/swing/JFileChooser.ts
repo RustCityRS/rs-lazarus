@@ -11,8 +11,7 @@ export class JFileChooser {
     private acceptAll = true;
 
     // javax.swing.JFileChooser.<init>(Ljava/lang/String;)V
-    constructor(private readonly directory: string | null) {
-    }
+    constructor(private readonly directory: string | null) {}
 
     // javax.swing.JFileChooser.setAcceptAllFileFilterUsed(Z)V
     setAcceptAllFileFilterUsed(allowed: boolean): void {

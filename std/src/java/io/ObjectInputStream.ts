@@ -3,12 +3,9 @@ import { StreamCorruptedException } from './StreamCorruptedException';
 
 // java.io.ObjectInputStream
 export class ObjectInputStream extends InputStream {
-    private readonly input: InputStream | null;
-
     // java.io.ObjectInputStream.<init>(Ljava/io/InputStream;)V
-    constructor(input: InputStream | null) {
+    constructor(private readonly input: InputStream | null) {
         super();
-        this.input = input;
     }
 
     // java.io.ObjectInputStream.readObject()Ljava/lang/Object;

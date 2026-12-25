@@ -1,8 +1,4 @@
-import {
-    canvasDrawnStrings,
-    invalidateDrawnStrings,
-    notifyCanvasPresented,
-} from '../../web/awt-host';
+import {canvasDrawnStrings, invalidateDrawnStrings, notifyCanvasPresented } from '../../web/awt-host';
 import type { Color } from './Color';
 import type { Font } from './Font';
 import type { AffineTransform } from './geom/AffineTransform';
@@ -19,12 +15,9 @@ export class Graphics {
     protected ty = 0;
     protected clip: Shape = null;
     protected transform: AffineTransform | null = null;
-    protected readonly ctx: CanvasRenderingContext2D | null;
 
     // java.awt.Graphics.<init>()V
-    constructor(ctx: CanvasRenderingContext2D | null = null) {
-        this.ctx = ctx;
-    }
+    constructor(protected readonly ctx: CanvasRenderingContext2D | null = null) {}
 
     /** Applies the current Graphics2D transform for this drawing operation. */
     private beginDraw(ctx: CanvasRenderingContext2D): void {

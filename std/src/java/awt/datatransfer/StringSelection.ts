@@ -4,12 +4,8 @@ import type { Transferable } from './Transferable';
 
 // java.awt.datatransfer.StringSelection
 export class StringSelection implements Transferable {
-    private readonly data: string | null;
-
     // java.awt.datatransfer.StringSelection.<init>(Ljava/lang/String;)V
-    constructor(data: string | null) {
-        this.data = data;
-    }
+    constructor(private readonly data: string | null) {}
 
     // java.awt.datatransfer.StringSelection.isDataFlavorSupported(Ljava/awt/datatransfer/DataFlavor;)Z
     isDataFlavorSupported(flavor: DataFlavor | null): boolean {

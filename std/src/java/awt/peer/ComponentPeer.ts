@@ -1,3 +1,2 @@
 // java.awt.peer.ComponentPeer
-export interface ComponentPeer {
-}
+export interface ComponentPeer {}

@@ -8,11 +8,9 @@ import type { Sequencer } from './Sequencer';
 import type { Transmitter } from './Transmitter';
 
 class DefaultReceiver implements Receiver {
-    send(_message: MidiMessage | null, _timeStamp: bigint): void {
-    }
+    send(_message: MidiMessage | null, _timeStamp: bigint): void {}
 
-    close(): void {
-    }
+    close(): void {}
 }
 
 class DefaultTransmitter implements Transmitter {
@@ -37,8 +35,7 @@ class DefaultSequencer implements Sequencer {
     private loopCount = 0;
     private running = false;
 
-    open(): void {
-    }
+    open(): void {}
 
     close(): void {
         this.running = false;

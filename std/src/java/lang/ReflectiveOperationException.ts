@@ -1,5 +1,4 @@
 import { Exception } from './Exception';
 
 // java.lang.ReflectiveOperationException
-export class ReflectiveOperationException extends Exception {
-}
+export class ReflectiveOperationException extends Exception {}

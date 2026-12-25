@@ -6,10 +6,7 @@ export class AudioPlayer {
     static readonly player: AudioPlayer = new AudioPlayer();
 
     // sun.audio.AudioPlayer.start(Ljava/io/InputStream;)V
-    start(_stream: InputStream | null): void {
-    }
-
+    start(_stream: InputStream | null): void {}
     // sun.audio.AudioPlayer.stop(Ljava/io/InputStream;)V
-    stop(_stream: InputStream | null): void {
-    }
+    stop(_stream: InputStream | null): void {}
 }

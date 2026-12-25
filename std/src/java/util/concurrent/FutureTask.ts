@@ -25,8 +25,7 @@ export class FutureTask<T = unknown> implements Runnable, Future<T | null> {
     private waiters: (() => void)[] = [];
 
     // java.util.concurrent.FutureTask.<init>(Ljava/util/concurrent/Callable;)V
-    constructor(private readonly task: Callable<T> | Runnable) {
-    }
+    constructor(private readonly task: Callable<T> | Runnable) {}
 
     // java.util.concurrent.FutureTask.isCancelled()Z
     isCancelled(): boolean {

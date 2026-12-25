@@ -25,31 +25,17 @@ const PRIMITIVE_TYPES: Record<string, string> = {
 
 // java.lang.reflect.Field
 export class Field extends AccessibleObject {
-    // java.lang.reflect.Field.clazz:Ljava/lang/Class;
-    public readonly declaringClass: string;
-    // java.lang.reflect.Field.name:Ljava/lang/String;
-    public readonly name: string;
-    private readonly getter?: FieldGetter;
-    /** The TypeScript property and JVM descriptor, for fields of described classes. */
-    private readonly prop?: string;
-    private readonly descriptor?: string;
-
     // Creates a java.lang.reflect.Field from generated reflection metadata.
     constructor(
-        declaringClass: string,
-        name: string,
-        getter?: FieldGetter,
-        prop?: string,
-        descriptor?: string,
+        public readonly declaringClass: string,
+        public readonly name: string,
+        private readonly getter?: FieldGetter,
+        private readonly prop?: string,
+        private readonly descriptor?: string,
         private readonly encoding?: FieldEncoding,
         private readonly modifiers = 0,
     ) {
         super();
-        this.declaringClass = declaringClass;
-        this.name = name;
-        this.getter = getter;
-        this.prop = prop;
-        this.descriptor = descriptor;
     }
 
     // java.lang.reflect.Field.getName()Ljava/lang/String;

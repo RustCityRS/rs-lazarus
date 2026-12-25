@@ -17,8 +17,7 @@ export class URLConnection {
     protected useCaches = true;
 
     // java.net.URLConnection.<init>(Ljava/net/URL;)V
-    constructor(protected readonly url: URL) {
-    }
+    constructor(protected readonly url: URL) {}
 
     // java.net.URLConnection.setDoInput(Z)V
     setDoInput(enabled: boolean): void {

@@ -2,13 +2,9 @@ import { UnknownHostException } from './UnknownHostException';
 
 // java.net.InetAddress
 export class InetAddress {
-    private readonly host: string;
-
     // Holds the hostname or address bytes returned by InetAddress.getByName and getByAddress.
     // Constructs a java.net.InetAddress from its host name and optional address bytes.
-    constructor(host: string, private readonly address?: Int8Array) {
-        this.host = host;
-    }
+    constructor(private readonly host: string, private readonly address?: Int8Array) {}
 
     // java.net.InetAddress.getByAddress([B)Ljava/net/InetAddress;
     static getByAddress(address: Int8Array | null): InetAddress {

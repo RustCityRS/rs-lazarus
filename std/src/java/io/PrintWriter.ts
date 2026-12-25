@@ -2,13 +2,9 @@ import { Writer } from './Writer';
 
 // java.io.PrintWriter
 export class PrintWriter extends Writer {
-    // java.io.PrintWriter.out:Ljava/io/Writer;
-    private readonly out: Writer | null;
-
     // java.io.PrintWriter.<init>(Ljava/io/Writer;)V
-    constructor(out: Writer | null) {
+    constructor(private readonly out: Writer | null) {
         super();
-        this.out = out;
     }
 
     // java.io.PrintWriter.write(Ljava/lang/String;)V

@@ -1,5 +1,4 @@
 import { RuntimeException } from './RuntimeException';
 
 // java.lang.UnsupportedOperationException
-export class UnsupportedOperationException extends RuntimeException {
-}
+export class UnsupportedOperationException extends RuntimeException {}

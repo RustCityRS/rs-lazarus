@@ -6,17 +6,9 @@ import type { SampleModel } from './SampleModel';
 
 // java.awt.image.Raster
 export class Raster {
-    // java.awt.image.Raster.sampleModel:Ljava/awt/image/SampleModel;
-    public readonly sampleModel: SampleModel | null;
-    // java.awt.image.Raster.dataBuffer:Ljava/awt/image/DataBuffer;
-    public readonly dataBuffer: DataBuffer | null;
-
     // Retains sample storage for Raster.createWritableRaster and BufferedImage.getRaster.
     // Constructs a java.awt.image.Raster view over its sample model and data buffer.
-    constructor(sampleModel: SampleModel | null, dataBuffer: DataBuffer | null, private readonly bands = 3) {
-        this.sampleModel = sampleModel;
-        this.dataBuffer = dataBuffer;
-    }
+    constructor(public readonly sampleModel: SampleModel | null, public readonly dataBuffer: DataBuffer | null, private readonly bands = 3) {}
 
     // Copies raster samples for java.awt.image.BufferedImage.getData()Ljava/awt/image/Raster;.
     copy(): Raster {

@@ -7,18 +7,9 @@ export class DirectColorModel extends ColorModel {
     private readonly greenShift: number;
     private readonly blueShift: number;
 
-    public readonly bits: number;
-    public readonly rmask: number;
-    public readonly gmask: number;
-    public readonly bmask: number;
-
     // java.awt.image.DirectColorModel.<init>(IIII)V
-    constructor(bits: number, rmask: number, gmask: number, bmask: number) {
+    constructor(public readonly bits: number, public readonly rmask: number, public readonly gmask: number, public readonly bmask: number) {
         super();
-        this.bits = bits;
-        this.rmask = rmask;
-        this.gmask = gmask;
-        this.bmask = bmask;
         this.redShift = 31 - Math.clz32(rmask & -rmask);
         this.greenShift = 31 - Math.clz32(gmask & -gmask);
         this.blueShift = 31 - Math.clz32(bmask & -bmask);

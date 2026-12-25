@@ -2,13 +2,9 @@ import { OutputStream } from './OutputStream';
 
 // java.io.FilterOutputStream
 export class FilterOutputStream extends OutputStream {
-    // java.io.FilterOutputStream.out:Ljava/io/OutputStream;
-    protected out: OutputStream | null;
-
     // java.io.FilterOutputStream.<init>(Ljava/io/OutputStream;)V
-    constructor(out: OutputStream | null) {
+    constructor(protected out: OutputStream | null) {
         super();
-        this.out = out;
     }
 
     // java.io.FilterOutputStream.write(I)V

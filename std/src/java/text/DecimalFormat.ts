@@ -3,7 +3,7 @@ import { NullPointerException } from '../lang/NullPointerException';
 
 // java.text.DecimalFormat
 export class DecimalFormat {
-    private minInteger: number;
+    private readonly minInteger: number;
     private minFraction: number;
     private maxFraction: number;
     private readonly grouping: number;

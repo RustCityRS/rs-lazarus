@@ -7,11 +7,7 @@ import { NoSuchElementException } from './NoSuchElementException';
 
 // java.util.ResourceBundle
 export abstract class ResourceBundle {
-    private readonly entries: Map<string, unknown>;
-
-    protected constructor(entries: Map<string, unknown> = new Map()) {
-        this.entries = entries;
-    }
+    protected constructor(private readonly entries: Map<string, unknown> = new Map()) {}
 
     // java.util.ResourceBundle.getBundle(Ljava/lang/String;)Ljava/util/ResourceBundle;
     // java.util.ResourceBundle.getBundle(Ljava/lang/String;Ljava/util/Locale;)Ljava/util/ResourceBundle;

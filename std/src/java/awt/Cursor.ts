@@ -10,16 +10,13 @@ export interface CursorImage {
 
 // java.awt.Cursor
 export class Cursor {
-    // java.awt.Cursor.name:Ljava/lang/String;
-    public readonly name: string | null;
     /** The CSS `cursor` value this stands for; null for the platform's default cursor. */
     readonly $css: string | null;
     /** Pixels and hotspot for the browser's native custom cursor. */
     readonly $image: CursorImage | null;
 
     // Constructs a java.awt.Cursor from its name and browser cursor image.
-    constructor(name: string | null = null, css: string | null = null, image: CursorImage | null = null) {
-        this.name = name;
+    constructor(public readonly name: string | null = null, css: string | null = null, image: CursorImage | null = null) {
         this.$css = css;
         this.$image = image;
     }

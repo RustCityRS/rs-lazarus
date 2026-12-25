@@ -46,6 +46,5 @@ export abstract class Reader {
     }
 
     // java.io.Reader.close()V
-    close(): void {
-    }
+    close(): void {}
 }

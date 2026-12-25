@@ -1,18 +1,7 @@
 // java.awt.Font
 export class Font {
-    // java.awt.Font.name:Ljava/lang/String;
-    public readonly name: string | null;
-    // java.awt.Font.style:I
-    public readonly style: number;
-    // java.awt.Font.size:I
-    public readonly size: number;
-
     // java.awt.Font.<init>(Ljava/lang/String;II)V
-    constructor(name: string | null, style: number, size: number) {
-        this.name = name;
-        this.style = style;
-        this.size = size;
-    }
+    constructor(public readonly name: string | null, public readonly style: number, public readonly size: number) {}
 
     // Builds the canvas font string for java.awt.Font.
     toCss(): string {

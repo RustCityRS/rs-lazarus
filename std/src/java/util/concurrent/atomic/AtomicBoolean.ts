@@ -2,8 +2,7 @@
 export class AtomicBoolean {
     // java.util.concurrent.atomic.AtomicBoolean.<init>()V
     // java.util.concurrent.atomic.AtomicBoolean.<init>(Z)V
-    constructor(private value = false) {
-    }
+    constructor(private value = false) {}
 
     // java.util.concurrent.atomic.AtomicBoolean.get()Z
     get(): boolean {

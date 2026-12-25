@@ -2,16 +2,9 @@ import { InputEvent } from './InputEvent';
 
 // java.awt.event.KeyEvent
 export class KeyEvent extends InputEvent {
-    // java.awt.event.KeyEvent.keyCode:I
-    public readonly keyCode: number;
-    // java.awt.event.KeyEvent.keyChar:C
-    public readonly keyChar: number;
-
     // Adapts browser key input to java.awt.event.KeyEvent.
-    constructor(keyCode: number = 0, keyChar: number = 0, modifiers: number = 0) {
+    constructor(public readonly keyCode: number = 0, public readonly keyChar: number = 0, modifiers: number = 0) {
         super();
-        this.keyCode = keyCode;
-        this.keyChar = keyChar;
         this.modifiers = modifiers | 0;
     }
 
@@ -26,6 +19,5 @@ export class KeyEvent extends InputEvent {
     }
 
     // java.awt.event.InputEvent.consume()V
-    consume(): void {
-    }
+    consume(): void {}
 }

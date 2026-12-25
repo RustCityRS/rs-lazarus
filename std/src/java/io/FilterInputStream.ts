@@ -2,13 +2,9 @@ import { InputStream } from './InputStream';
 
 // java.io.FilterInputStream
 export class FilterInputStream extends InputStream {
-    // java.io.FilterInputStream.in:Ljava/io/InputStream;
-    protected input: InputStream | null;
-
     // java.io.FilterInputStream.<init>(Ljava/io/InputStream;)V
-    constructor(input: InputStream | null = null) {
+    constructor(protected input: InputStream | null = null) {
         super();
-        this.input = input;
     }
 
     /** The wrapped stream, for synchronous readers that need to reach the in-memory source. */

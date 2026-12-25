@@ -11,13 +11,8 @@ export class Boolean implements Comparable<Boolean> {
     // java.lang.Boolean.FALSE:Ljava/lang/Boolean;
     static readonly FALSE: Boolean = new Boolean(false);
 
-    // java.lang.Boolean.value:Z
-    private readonly value: boolean;
-
     // java.lang.Boolean.<init>(Z)V
-    constructor(value: boolean = false) {
-        this.value = value;
-    }
+    constructor(private readonly value: boolean = false) {}
 
     // java.lang.Boolean.compareTo(Ljava/lang/Boolean;)I
     // java.lang.Boolean.compareTo(Ljava/lang/Object;)I

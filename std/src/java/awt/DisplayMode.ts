@@ -1,17 +1,12 @@
 // java.awt.DisplayMode
 export class DisplayMode {
-    private readonly width: number;
-    private readonly height: number;
-    private readonly bitDepth: number;
-    private readonly refreshRate: number;
-
     // java.awt.DisplayMode.<init>(IIII)V
-    constructor(width: number = 1024, height: number = 768, bitDepth: number = 32, refreshRate: number = 60) {
-        this.width = width;
-        this.height = height;
-        this.bitDepth = bitDepth;
-        this.refreshRate = refreshRate;
-    }
+    constructor(
+        private readonly width: number = 1024,
+        private readonly height: number = 768,
+        private readonly bitDepth: number = 32,
+        private readonly refreshRate: number = 60
+    ) {}
 
     // java.awt.DisplayMode.getWidth()I
     getWidth(): number {

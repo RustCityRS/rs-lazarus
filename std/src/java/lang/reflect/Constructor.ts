@@ -8,12 +8,9 @@ export type ConstructorFactory = (args: unknown[]) => unknown;
 // Backed by a factory the decompiler emitted: a class's registered zero-argument factory, or a
 // constructor published with its class description (Class.describe).
 export class Constructor extends AccessibleObject {
-    private readonly factory: ConstructorFactory;
-
     // Creates a java.lang.reflect.Constructor from generated reflection metadata.
-    constructor(factory: ConstructorFactory) {
+    constructor(private readonly factory: ConstructorFactory) {
         super();
-        this.factory = factory;
     }
 
     // java.lang.reflect.Constructor.newInstance([Ljava/lang/Object;)Ljava/lang/Object;

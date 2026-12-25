@@ -6,8 +6,7 @@ export class Matcher {
     private match: RegExpExecArray | null = null;
 
     // java.util.regex.Matcher.<init>(Ljava/util/regex/Pattern;Ljava/lang/CharSequence;)V
-    constructor(private readonly regex: RegExp, private readonly input: string) {
-    }
+    constructor(private readonly regex: RegExp, private readonly input: string) {}
 
     // java.util.regex.Matcher.matches()Z
     matches(): boolean {

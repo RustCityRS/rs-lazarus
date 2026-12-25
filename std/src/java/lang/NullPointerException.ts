@@ -1,5 +1,4 @@
 import { RuntimeException } from './RuntimeException';
 
 // java.lang.NullPointerException
-export class NullPointerException extends RuntimeException {
-}
+export class NullPointerException extends RuntimeException {}

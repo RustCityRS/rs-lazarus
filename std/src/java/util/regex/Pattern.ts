@@ -4,8 +4,7 @@ import { Matcher } from './Matcher';
 // java.util.regex.Pattern
 export class Pattern {
     // Compiles the host expression backing java.util.regex.Pattern.
-    private constructor(private readonly regex: RegExp) {
-    }
+    private constructor(private readonly regex: RegExp) {}
 
     // java.util.regex.Pattern.compile(Ljava/lang/String;)Ljava/util/regex/Pattern;
     static compile(pattern: string | null): Pattern {
