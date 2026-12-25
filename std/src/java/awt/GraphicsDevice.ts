@@ -59,7 +59,7 @@ export class GraphicsDevice {
         if (page !== null) {
             return page.state.fullscreenEnabled;
         }
-        return typeof document !== 'undefined' && document.fullscreenEnabled !== false;
+        return typeof document !== 'undefined' && document.fullscreenEnabled;
     }
 
     /** In a worker: the page's fullscreen changes, as the page reports them (see the constructor). */

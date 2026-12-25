@@ -20,7 +20,7 @@ export interface List<T = unknown> extends Collection<T> {
     removeValue(value: unknown): boolean;
 
     // java.util.List.retainAll(Ljava/util/Collection;)Z
-    retainAll(collection: Collection<unknown> | null): boolean;
+    retainAll(collection: Collection | null): boolean;
 
     // java.util.List.isEmpty()Z
     isEmpty(): boolean;

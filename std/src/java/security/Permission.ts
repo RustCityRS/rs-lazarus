@@ -1,7 +1,7 @@
 // java.security.Permission
 export abstract class Permission {
     // java.security.Permission.<init>(Ljava/lang/String;)V
-    constructor(protected permissionName: string | null = null) {
+    protected constructor(protected permissionName: string | null = null) {
     }
 
     // java.security.Permission.getName()Ljava/lang/String;

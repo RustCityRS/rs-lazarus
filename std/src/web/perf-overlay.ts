@@ -237,7 +237,7 @@ function hide(): void {
 /** Installs the overlay's toggle on the page (main thread only). */
 export function installPerfOverlay(): void {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    let wanted = false;
+    let wanted: boolean;
     try {
         wanted = new URLSearchParams(location.search).has('stats') || localStorage.getItem(STORAGE_KEY) === '1';
     } catch {

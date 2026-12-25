@@ -6,7 +6,7 @@ import { NullPointerException } from '../lang/NullPointerException';
 export abstract class BasicPermission extends Permission {
     // java.security.BasicPermission.<init>(Ljava/lang/String;)V
     // java.security.BasicPermission.<init>(Ljava/lang/String;Ljava/lang/String;)V
-    constructor(name?: string | null, actions?: string | null) {
+    protected constructor(name?: string | null, actions?: string | null) {
         super();
         if (name !== undefined) {
             this.$jdkInit(name, actions);

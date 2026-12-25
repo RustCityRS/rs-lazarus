@@ -1,4 +1,3 @@
-
 // netscape.javascript.JSObject
 export class JSObject {
     // netscape.javascript.JSObject.getWindow(Ljava/applet/Applet;)Lnetscape/javascript/JSObject;

@@ -43,13 +43,10 @@ export function listenForRenderer(backends: Partial<Record<RenderBackend, (start
 
 /** A dedicated WebGPU renderer requires a transferable canvas and a shared command FIFO. */
 export function renderWorkerAvailable(backend: RenderBackend): boolean {
-    if (typeof LAZARUS_RENDER_APIS !== 'number' || !(LAZARUS_RENDER_APIS & backend) ||
+    return !(typeof LAZARUS_RENDER_APIS !== 'number' || !(LAZARUS_RENDER_APIS & backend) ||
         typeof LAZARUS_RENDER_WORKER !== 'string' || typeof window === 'undefined' || !globalThis.crossOriginIsolated ||
         typeof SharedArrayBuffer === 'undefined' || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof HTMLCanvasElement === 'undefined' ||
-        typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function' || typeof Atomics.waitAsync !== 'function') {
-        return false;
-    }
-    return true;
+        typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function' || typeof Atomics.waitAsync !== 'function');
 }
 
 /** Acquires worker WebGPU asynchronously at library load, before Java needs synchronous device creation. */

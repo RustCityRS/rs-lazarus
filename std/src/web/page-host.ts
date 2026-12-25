@@ -88,7 +88,7 @@ export function startPageHost(config: PageHostConfig): Worker {
             screenHeight: window.screen?.height || window.innerHeight,
             devicePixelRatio: window.devicePixelRatio || 1,
             coarsePointer: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
-            fullscreenEnabled: document.fullscreenEnabled !== false,
+            fullscreenEnabled: document.fullscreenEnabled,
             fullscreen: document.fullscreenElement !== null,
             hidden: document.hidden,
             vendor: navigator.vendor ?? '',

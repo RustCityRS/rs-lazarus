@@ -81,7 +81,7 @@ export abstract class AbstractList<T = unknown> extends AbstractCollection<T> im
     }
 
     // java.util.AbstractList.retainAll(Ljava/util/Collection;)Z
-    retainAll(collection: Collection<unknown> | null): boolean {
+    retainAll(collection: Collection | null): boolean {
         const values = requireNonNull(collection);
         const it = this.iterator();
         let changed = false;

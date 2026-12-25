@@ -36,10 +36,11 @@ const TYPE_INT_ARGB_PRE = 3;
 
 // java.awt.image.BufferedImage
 export class BufferedImage extends Image {
-    private rasterData: Int32Array | null = null;
-    private cmodel: ColorModel | null = null;
+    private readonly rasterData: Int32Array | null;
+    private readonly cmodel: ColorModel | null;
     /** The BufferedImage.TYPE_* it was made with, or 0 (TYPE_CUSTOM) for one built on a raster. */
-    private imageType = 0;
+    private readonly imageType: number;
+
     private raster: Raster | null = null;
 
     // java.awt.image.BufferedImage.<init>(III)V
@@ -73,6 +74,7 @@ export class BufferedImage extends Image {
             this.height = raster?.sampleModel?.height ?? 0;
             this.rasterData =
                 raster?.dataBuffer instanceof DataBufferInt ? raster.dataBuffer.data : null;
+            this.imageType = 0;
         }
     }
 

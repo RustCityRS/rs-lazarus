@@ -137,7 +137,7 @@ export default class Mipmap {
 
     // com.sun.opengl.impl.mipmap.Mipmap.GLU_SWAP_2_BYTES(S)S
     static GLU_SWAP_2_BYTES(s: number): number {
-        let b = 0;
+        let b: number;
         b = ((s >>> 8) << 24) >> 24;
         s = ((s << 8) << 16) >> 16;
         s = ((s | (255 & b)) << 16) >> 16;
@@ -157,9 +157,10 @@ export default class Mipmap {
     // (sic) JOGL never swaps the float: floatToRawIntBits then intBitsToFloat of the same bits returns the input.
     // The bit round trip runs through a Float32Array, as the JVM moves raw bits.
     static GLU_SWAP_4_BYTES_F(f: number): number {
-        const i = arrayAtI32(new Int32Array(new Float32Array([f]).buffer), 0); // Float.floatToRawIntBits(F)I
-        const t = arrayAtF32(new Float32Array(new Int32Array([i]).buffer), 0); // Float.intBitsToFloat(I)F
-        return t;
+        // Float.floatToRawIntBits(F)I
+        const i = arrayAtI32(new Int32Array(new Float32Array([f]).buffer), 0);
+         // Float.intBitsToFloat(I)F
+        return arrayAtF32(new Float32Array(new Int32Array([i]).buffer), 0);
     }
 
     // com.sun.opengl.impl.mipmap.Mipmap.checkMipmapArgs(III)I
@@ -233,8 +234,7 @@ export default class Mipmap {
             throw new JavaError('AssertionError');
         }
 
-        if (
-            type === GL.GL_UNSIGNED_BYTE_3_3_2 ||
+        return type === GL.GL_UNSIGNED_BYTE_3_3_2 ||
             type === GL.GL_UNSIGNED_BYTE_2_3_3_REV ||
             type === GL.GL_UNSIGNED_SHORT_5_6_5 ||
             type === GL.GL_UNSIGNED_SHORT_5_6_5_REV ||
@@ -245,11 +245,7 @@ export default class Mipmap {
             type === GL.GL_UNSIGNED_INT_8_8_8_8 ||
             type === GL.GL_UNSIGNED_INT_8_8_8_8_REV ||
             type === GL.GL_UNSIGNED_INT_10_10_10_2 ||
-            type === GL.GL_UNSIGNED_INT_2_10_10_10_REV
-        ) {
-            return true;
-        }
-        return false;
+            type === GL.GL_UNSIGNED_INT_2_10_10_10_REV;
     }
 
     // com.sun.opengl.impl.mipmap.Mipmap.isLegalFormatForPackedPixelType(II)Z
@@ -269,8 +265,7 @@ export default class Mipmap {
 
         // 4_4_4_4/4_4_4_4_REV & 5_5_5_1/1_5_5_5_REV & 8_8_8_8/8_8_8_8_REV &
         // 10_10_10_2/2_10_10_10_REV are only compatible with RGBA, BGRA & ARGB_EXT
-        if (
-            (type === GL.GL_UNSIGNED_SHORT_4_4_4_4 ||
+        return !((type === GL.GL_UNSIGNED_SHORT_4_4_4_4 ||
                 type === GL.GL_UNSIGNED_SHORT_4_4_4_4_REV ||
                 type === GL.GL_UNSIGNED_SHORT_5_5_5_1 ||
                 type === GL.GL_UNSIGNED_SHORT_1_5_5_5_REV ||
@@ -279,11 +274,7 @@ export default class Mipmap {
                 type === GL.GL_UNSIGNED_INT_10_10_10_2 ||
                 type === GL.GL_UNSIGNED_INT_2_10_10_10_REV) &&
             format !== GL.GL_RGBA &&
-            format !== GL.GL_BGRA
-        ) {
-            return false;
-        }
-        return true;
+            format !== GL.GL_BGRA);
     }
 
     // com.sun.opengl.impl.mipmap.Mipmap.closestFit(Ljavax/media/opengl/GL;IIIIII[I[I)V

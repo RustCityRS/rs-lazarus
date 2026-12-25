@@ -13,11 +13,13 @@ const MAIN_THREAD_GROUP = new ThreadGroup('main', null);
 export class Thread implements Runnable {
     private static readonly mainThread = new Thread(null, 'main');
     private static readonly running = new Map<number, Thread>();
-    private group = MAIN_THREAD_GROUP;
+
+    private readonly group: ThreadGroup;
+    // java.lang.Thread.name:Ljava/lang/String;
+    private readonly name: string;
+
     // java.lang.Thread.target:Ljava/lang/Runnable;
     private target: Runnable | null;
-    // java.lang.Thread.name:Ljava/lang/String;
-    private name: string;
     // java.lang.Thread.daemon:Z
     private daemon = false;
     // java.lang.Thread.priority:I
@@ -32,15 +34,14 @@ export class Thread implements Runnable {
     // java.lang.Thread.<init>(Ljava/lang/Runnable;Ljava/lang/String;)V
     // java.lang.Thread.<init>(Ljava/lang/ThreadGroup;Ljava/lang/Runnable;Ljava/lang/String;J)V
     constructor(target?: Runnable | null, name?: string);
-
     constructor(group: ThreadGroup | null, target: Runnable | null, name: string | null, stackSize: bigint);
-
     constructor(first?: ThreadGroup | Runnable | null, second?: Runnable | string | null, name?: string | null, _stackSize?: bigint) {
         if (name !== undefined) {
             this.group = first instanceof ThreadGroup ? first : MAIN_THREAD_GROUP;
             this.target = typeof second === 'object' ? second : null;
             this.name = name ?? 'Thread';
         } else {
+            this.group = MAIN_THREAD_GROUP;
             this.target = first && 'run' in first ? first : null;
             this.name = typeof second === 'string' ? second : 'Thread';
         }

@@ -19,7 +19,7 @@ export default class Extract565rev implements Extract {
     // com.sun.opengl.impl.mipmap.Extract565rev.extract(ZLjava/nio/ByteBuffer;[F)V
     extract(isSwap: boolean, packedPixel: ByteBuffer | null, extractComponents: Float32Array | null): void {
         const f = Math.fround;
-        let ushort = 0;
+        let ushort: number;
         if (isSwap) {
             ushort = 0x0000ffff & Mipmap.GLU_SWAP_2_BYTES(requireNonNull(packedPixel).getShort());
         } else {

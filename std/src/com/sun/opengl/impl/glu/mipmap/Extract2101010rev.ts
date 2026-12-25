@@ -20,7 +20,7 @@ export default class Extract2101010rev implements Extract {
     // com.sun.opengl.impl.mipmap.Extract2101010rev.extract(ZLjava/nio/ByteBuffer;[F)V
     extract(isSwap: boolean, packedPixel: ByteBuffer | null, extractComponents: Float32Array | null): void {
         const f = Math.fround;
-        let uint = 0n;
+        let uint: bigint;
         if (isSwap) {
             uint = BigInt(-1 & Mipmap.GLU_SWAP_4_BYTES(requireNonNull(packedPixel).getInt()));
         } else {
