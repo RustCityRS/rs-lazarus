@@ -909,6 +909,8 @@ export default class IndexedRenderer {
                     // cached slice cannot change an earlier range from another view of the same bytes.
                     const source = bytes.subarray(range.start, range.end);
                     const snapshot = priorUpload?.snapshot ?? new ClientVertexSnapshot();
+                    // A failed upload must not pair the new snapshot with the previous GPU slice.
+                    if (priorUpload) priorUpload.epoch = -1;
                     snapshot.capture(source);
                     const slice = this.upload(gpu, source, 4, priorUpload?.slice);
                     range.gpu = slice.buffer;

@@ -71,6 +71,59 @@ test('each indexed draw resolves its target once and restores framebuffer windin
     expect(targets).toHaveBeenCalledTimes(2);
 });
 
+test('a failed client vertex upload retries the changed bytes in the same submission', () => {
+    const vertices = new Float32Array([0, 0, 1, 0, 0, 1]);
+    const uploaded: number[] = [];
+    let fail = false;
+    const create = () => ({});
+    const gpu = {
+        epoch: 1, uniformOffsetAlignment: 256,
+        device: {
+            createBuffer: create, createShaderModule: create, createRenderPipeline: create,
+            createBindGroupLayout: create, createPipelineLayout: create, createBindGroup: create
+        },
+        stageDrawBytes(_buffer: GPUBuffer, _offset: number, bytes: Uint8Array) {
+            if (bytes.buffer !== vertices.buffer) return;
+            if (fail) throw new Error('vertex upload failed');
+            uploaded.push(new Float32Array(bytes.buffer, bytes.byteOffset, 1)[0]);
+        }
+    } as unknown as GpuDevice;
+    const pass = {
+        setPipeline() {}, setBindGroup() {}, setBindGroupOffsets() {}, setVertexBuffer() {}, setViewport() {}, setScissorRect() {}, draw() {}
+    };
+    const target = {
+        width: 32, height: 32, logicalWidth: 32, logicalHeight: 32, scaleX: 1, scaleY: 1,
+        format: 'rgba8unorm', hasDepth: true, bottomUp: false, sampleCount: 1, alphaBits: 8, currentPass: () => pass
+    } as unknown as SurfaceTargets;
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, {
+        gpu, alphaBits: 8, targets: () => target,
+        front() { throw new Error('unexpected front buffer'); }
+    });
+    const constants = {
+        GPUBufferUsage: { VERTEX: 1, INDEX: 2, UNIFORM: 4, COPY_DST: 8 },
+        GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+        GPUColorWrite: { ALL: 15 }
+    };
+    const missing = Object.entries(constants).filter(([key]) => !(key in globalThis));
+    try {
+        for (const [key, value] of missing) Object.defineProperty(globalThis, key, { configurable: true, value });
+        gl.glViewport(0, 0, 32, 32);
+        gl.glEnableClientState(GL.GL_VERTEX_ARRAY);
+        gl.glVertexPointer(2, GL.GL_FLOAT, 0, ByteBuffer.wrap(new Uint8Array(vertices.buffer)));
+        const draw = () => gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3);
+        draw();
+        vertices[0] = 0.5;
+        fail = true;
+        expect(draw).toThrow('vertex upload failed');
+        fail = false;
+        draw();
+        draw(); // Unchanged bytes can reuse the successful retry.
+        expect(uploaded).toEqual([0, 0.5]);
+    } finally {
+        for (const [key] of missing) Reflect.deleteProperty(globalThis, key);
+    }
+});
+
 test('GL bloom can exchange color-only and depth-attached FBOs without allocating scratch textures', () => {
     const passes: GPURenderPassDescriptor[] = [];
     const gpu = {
