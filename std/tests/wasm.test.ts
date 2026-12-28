@@ -44,6 +44,7 @@ test('optimized WasmGC client preserves Java exceptions, NIO copies and legacy j
         run(tool('optimize'), 'probe.wasm');
         run(tool('glue'), project, 'ir.json', 'probe.wasm.json');
         expect(JSON.parse(run('run.ts'))).toEqual({
+            contentArea: 760 * 500,
             innerBreak: 0,
             throwingCleanup: 1,
             catchReturn: 8,
@@ -87,6 +88,7 @@ registerScriptLibrary('jaggl', {
 jniLoadFile('jaggl.dll');
 const e = new Error('test');
 const results = {
+    contentArea: Probe.contentArea(),
     innerBreak: Probe.label(),
     throwingCleanup: Probe.cleanup(e),
     catchReturn: Probe.testCatch(e),
@@ -111,6 +113,7 @@ process.exit(0);
 const probe = `
 import { type int, requireNonNull } from './std/jvm';
 import { JniMethod } from './std/jvm/jni';
+import { Container } from './std/java/awt/Container';
 import { ByteArrayInputStream } from './std/java/io/ByteArrayInputStream';
 import { System } from './std/java/lang/System';
 import { ByteBuffer } from './std/java/nio/ByteBuffer';
@@ -126,6 +129,19 @@ const direct = new JniMethod('jaggl/opengl', 'glGetFloatv0', '(ILjava/lang/Objec
 
 export class Probe {
     static count: int = 0;
+
+    static contentArea(): int {
+        const container = new Container();
+        container.setSize(765, 503);
+        const insets = container.getInsets();
+        insets.left = 2;
+        insets.right = 3;
+        insets.top = 1;
+        insets.bottom = 2;
+        const width = container.getSize().width - insets.left - insets.right;
+        const height = container.getSize().height - insets.top - insets.bottom;
+        return (width * height) | 0;
+    }
 
     static retainedArrays(): int {
         const key = new Int32Array(1);

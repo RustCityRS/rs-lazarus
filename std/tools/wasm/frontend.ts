@@ -1607,6 +1607,10 @@ class MethodLowering {
         const sym = resolveSymbol(e.name);
         const decl = sym?.declarations?.[0];
         if (decl && ts.isPropertyDeclaration(decl)) return fieldInfo(decl);
+        // Runtime classes can declare instance fields directly on constructor parameters.
+        if (decl && ts.isParameterPropertyDeclaration(decl, decl.parent)) {
+            return { owner: classIdOf(decl.parent.parent), name: decl.name.text, jt: paramJT(decl), isStatic: false };
+        }
         if (decl && (ts.isPropertySignature(decl) || ts.isGetAccessorDeclaration(decl) || ts.isSetAccessorDeclaration(decl))) {
             const parent = decl.parent;
             const owner = ts.isClassDeclaration(parent) || ts.isInterfaceDeclaration(parent) ? classIdOf(parent) : '$lib#?';
