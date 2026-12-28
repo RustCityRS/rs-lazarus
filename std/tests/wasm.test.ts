@@ -58,6 +58,9 @@ test('optimized WasmGC client preserves Java exceptions, NIO copies and legacy j
             charIsShort: false,
             heapGL: 123,
             directGL: 456,
+            nativeRanges: [[4, 0, 3, 0, 0, 9], [3, 2, 0], [3, 7, 42], [3, 6, 42]],
+            heapReadback: [84, 11],
+            matrices: [[1, 1], [2, 2], [3, 3]],
             reads: [42, -42, -42, -42],
             nullCheck: 'NullPointerException',
             arrayCopy: 'ArrayStoreException',
@@ -79,13 +82,34 @@ await import('./src/wasm-boot');
 const boot = `
 import { Probe } from '.';
 import { jniLoadFile, registerScriptLibrary } from './std/jvm/jni';
+const ranges = [];
+const matrices = [];
 registerScriptLibrary('jaggl', {
+    'jaggl/OpenGL': { natives: {
+        'glLoadMatrixf([FI)V': (_, data, off) => {
+            const value = data[off];
+            if (value === 2) globalThis.lazarusWasm.memory.grow(1);
+            matrices.push([value, data[off]]);
+        },
+        'glProgramLocalParameter4fvARB(II[FI)V': (_, target, index, data, off) => {
+            ranges.push([data.length, off, ...data.subarray(off, off + 4)]);
+        },
+    } },
+    'jaggl/memory/NativeHeap': { natives: {
+        'put(I[BII)V': (_, handle, data, off, len) => ranges.push([data.length, off, data[0]]),
+        'get(I[BII)V': (_, handle, data, off, len) => {
+            ranges.push([data.length, off, data[0]]);
+            data[0] = 84;
+        },
+    } },
     'jaggl/opengl': { natives: {
         'glGetIntegerv1(ILjava/lang/Object;I)V': (_, name, data, off) => { data[off >>> 2] = 123; },
         'glGetFloatv0(ILjava/lang/Object;I)V': (_, name, data, off) => { data.putInt(off, 456); },
     } },
 });
 jniLoadFile('jaggl.dll');
+const readback = Probe.nativeRanges();
+Probe.matrices();
 const e = new Error('test');
 const results = {
     contentArea: Probe.contentArea(),
@@ -102,6 +126,9 @@ const results = {
     charIsShort: Probe.types(),
     heapGL: Probe.query(),
     directGL: Probe.queryDirect(),
+    nativeRanges: ranges,
+    heapReadback: [readback[0], readback[3]],
+    matrices,
     reads: [Probe.read(1, 1), Probe.read(2, 1), Probe.read(-1, 1), Probe.read(0, -1)],
 };
 try { Probe.require(null); } catch (err) { results.nullCheck = err.constructor.name; }
@@ -126,6 +153,10 @@ import { AtomicReference } from './std/java/util/concurrent/atomic/AtomicReferen
 
 const get = new JniMethod('jaggl/opengl', 'glGetIntegerv1', '(ILjava/lang/Object;I)V');
 const direct = new JniMethod('jaggl/opengl', 'glGetFloatv0', '(ILjava/lang/Object;I)V');
+const programLocal = new JniMethod('jaggl/OpenGL', 'glProgramLocalParameter4fvARB', '(II[FI)V');
+const heapPut = new JniMethod('jaggl/memory/NativeHeap', 'put', '(I[BII)V');
+const heapGet = new JniMethod('jaggl/memory/NativeHeap', 'get', '(I[BII)V');
+const loadMatrix = new JniMethod('jaggl/OpenGL', 'glLoadMatrixf', '([FI)V');
 
 export class Probe {
     static count: int = 0;
@@ -277,6 +308,29 @@ export class Probe {
         const b = ByteBuffer.allocateDirect(8);
         direct.call(Probe, 1, b, 4);
         return b.getInt(4) | 0;
+    }
+
+    static matrices(): void {
+        const matrix = new Float32Array(16);
+        for (let i = 1; i <= 3; i++) {
+            matrix[0] = i;
+            loadMatrix.call(Probe, matrix, 0);
+        }
+    }
+
+    static nativeRanges(): Int8Array {
+        const params = new Float32Array(32768);
+        params[100] = 3;
+        params[103] = 9;
+        programLocal.call(Probe, 34336, 1, params, 100);
+        // Out-of-bounds requests reach the native with the original arguments.
+        programLocal.call(Probe, 34336, 1, new Float32Array(3), 2);
+        const bytes = new Int8Array(8192);
+        bytes[0] = 42;
+        bytes[3] = 11;
+        heapPut.call(Probe, 0, bytes, 7, 3);
+        heapGet.call(Probe, 0, bytes, 6, 3);
+        return bytes;
     }
 }
 `;

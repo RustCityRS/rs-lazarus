@@ -1,7 +1,26 @@
 import { expect, test } from 'bun:test';
 import type { GpuDevice } from '../src/gpu';
 import { BufferObject, StaticBufferStores } from '../src/gpu/BufferObject';
+import { ClientVertexSnapshot } from '../src/gpu/ClientVertexRange';
 import { GLX as GL } from '../src/gpu/GlEnums';
+
+test('client vertex snapshots reuse only aligned, unchanged bytes across views of a mutable buffer', () => {
+    const source = Uint8Array.from({ length: 64 }, (_, i) => i);
+    const snapshot = new ClientVertexSnapshot();
+    snapshot.capture(source.subarray(8, 48));
+    const alias = source.subarray(12);
+    const range = { start: 4, end: 36 };
+    expect(snapshot.offsetOf(alias, range)).toBe(8);
+    expect(snapshot.offsetOf(alias, { start: 3, end: 36 })).toBe(-1);
+    expect(snapshot.offsetOf(source, { start: 4, end: 12 })).toBe(-1);
+    source[15]++;
+    expect(snapshot.offsetOf(alias, range)).toBe(8);
+    source[47]++;
+    expect(snapshot.offsetOf(alias, range)).toBe(-1);
+    snapshot.capture(source.subarray(8, 20));
+    expect(snapshot.offsetOf(alias, { start: 0, end: 8 })).toBe(4);
+    expect(snapshot.offsetOf(alias, { start: 0, end: 9 })).toBe(-1);
+});
 
 function recordingGpu() {
     const writes: Array<[number, number]> = [];

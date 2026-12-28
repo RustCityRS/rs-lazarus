@@ -28,6 +28,14 @@ const FIRST_STATE_REGISTER = PROGRAM_LOCAL_PARAMETERS;
 
 type Pack = (s: GlState, out: Float32Array, at: number) => void;
 
+/** Write a computed register without constructing a temporary array per draw. */
+function write4(out: Float32Array, at: number, x: number, y: number, z: number, w: number): void {
+    out[at] = x;
+    out[at + 1] = y;
+    out[at + 2] = z;
+    out[at + 3] = w;
+}
+
 /** One element of a PARAM: a vec4f expression, and the register it reads directly, if any. */
 interface ParamElement {
     readonly expr: string;
@@ -68,8 +76,7 @@ function splitOperands(text: string): string[] {
 }
 
 /** A 4x4 column-major inverse (identity when singular). */
-function invert(m: Float32Array): Float32Array {
-    const inv = new Float64Array(16);
+function invert(m: Float32Array, inv: Float64Array): void {
     inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
     inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
     inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
@@ -87,26 +94,12 @@ function invert(m: Float32Array): Float32Array {
     inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
     inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
     const det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-    const out = new Float32Array(16);
     if (det === 0) {
-        out[0] = out[5] = out[10] = out[15] = 1;
-        return out;
+        inv.fill(0);
+        inv[0] = inv[5] = inv[10] = inv[15] = 1;
+        return;
     }
-    for (let i = 0; i < 16; i++) out[i] = inv[i] / det;
-    return out;
-}
-
-function transpose(m: Float32Array): Float32Array {
-    const out = new Float32Array(16);
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) out[c * 4 + r] = m[r * 4 + c];
-    return out;
-}
-
-function modify(m: Float32Array, modifier: string): Float32Array {
-    if (modifier === 'inverse') return invert(m);
-    if (modifier === 'transpose') return transpose(m);
-    if (modifier === 'invtrans') return transpose(invert(m));
-    return m;
+    for (let i = 0; i < 16; i++) inv[i] /= det;
 }
 
 /**
@@ -127,9 +120,9 @@ class ArbTranslator {
     private readonly outputs = new Map<string, string>();
     private readonly aliases = new Map<string, string>();
     private readonly matrices = new Map<string, string>();
-    private readonly packs: { register: number; pack: Pack }[] = [];
+    private readonly inverses = new Map<string, { read: (s: GlState) => Float32Array; values: Float64Array }>();
+    private readonly packs: Pack[] = [];
     private readonly stateRegisters = new Map<string, number>();
-    private nextRegister = FIRST_STATE_REGISTER;
     private prologue = '';
     private code = '';
     private serial = 0;
@@ -178,21 +171,27 @@ class ArbTranslator {
         if (this.positionInvariant) {
             tail = 'oPos = u.projection * (t.modelview * ' + this.input(0, 'vec4f(0.0, 0.0, 0.0, 1.0)') + ');\n';
         }
+        const inverses = [...this.inverses.values()];
         const packs = this.packs;
+        const registers = this.registers;
         return {
             key: 'arb' + nextId++,
             globals: HELPERS,
             vertex: { inputs: [...this.inputs.values()], body: this.prologue + this.code + tail, direct3D: false },
             fragment: null,
             varyings: [],
-            registers: this.registers,
+            registers,
             normalMatrix: this.normalMatrix,
             pack:
                 packs.length === 0
                     ? undefined
                     : (s: GlState) => {
-                        for (const { register, pack } of packs) {
-                            pack(s, this.registers, register * 4);
+                        for (let i = 0; i < inverses.length; i++) {
+                            const { read, values } = inverses[i];
+                            invert(read(s), values);
+                        }
+                        for (let i = 0; i < packs.length; i++) {
+                            packs[i](s, registers, (FIRST_STATE_REGISTER + i) * 4);
                         }
                     },
         };
@@ -400,12 +399,12 @@ class ArbTranslator {
     private stateRegister(key: string, pack: Pack): ParamElement {
         let register = this.stateRegisters.get(key);
         if (register === undefined) {
-            if (this.nextRegister >= PROGRAM_REGISTERS) {
+            register = FIRST_STATE_REGISTER + this.packs.length;
+            if (register >= PROGRAM_REGISTERS) {
                 this.error('too much GL state bound');
             }
-            register = this.nextRegister++;
             this.stateRegisters.set(key, register);
-            this.packs.push({ register, pack });
+            this.packs.push(pack);
         }
         return { expr: 'u.regs[' + register + ']', register };
     }
@@ -442,12 +441,12 @@ class ArbTranslator {
     }
 
     private stateVector(binding: string): ParamElement {
-        const v4 = (get: (s: GlState) => ArrayLike<number>): Pack => (s, out, at) => out.set(Array.from(get(s)).slice(0, 4), at);
+        const v4 = (get: (s: GlState) => Float32Array): Pack => (s, out, at) => out.set(get(s), at);
         let m = /^state\.material(?:\.front|\.back)?\.(ambient|diffuse|specular|emission|shininess)$/.exec(binding);
         if (m !== null) {
             const what = m[1] as 'ambient' | 'diffuse' | 'specular' | 'emission' | 'shininess';
             if (what === 'shininess') {
-                return this.stateRegister(binding, (s, out, at) => out.set([s.materialFront.shininess, 0, 0, 1], at));
+                return this.stateRegister(binding, (s, out, at) => write4(out, at, s.materialFront.shininess, 0, 0, 1));
             }
             return this.stateRegister(binding, v4(s => s.materialFront[what]));
         }
@@ -461,13 +460,13 @@ class ArbTranslator {
             if (what === 'attenuation') {
                 return this.stateRegister(binding, (s, out, at) => {
                     const l = s.lights[n];
-                    out.set([l.constantAttenuation, l.linearAttenuation, l.quadraticAttenuation, l.spotExponent], at);
+                    write4(out, at, l.constantAttenuation, l.linearAttenuation, l.quadraticAttenuation, l.spotExponent);
                 });
             }
             if (what === 'spot.direction') {
                 return this.stateRegister(binding, (s, out, at) => {
                     const l = s.lights[n];
-                    out.set([l.spotDirection[0], l.spotDirection[1], l.spotDirection[2], Math.cos((l.spotCutoff * Math.PI) / 180)], at);
+                    write4(out, at, l.spotDirection[0], l.spotDirection[1], l.spotDirection[2], Math.cos((l.spotCutoff * Math.PI) / 180));
                 });
             }
             if (what === 'half') {
@@ -475,9 +474,9 @@ class ArbTranslator {
                     // Infinite viewer: normalize(light direction + (0, 0, 1)).
                     const p = s.lights[n].position;
                     const len = Math.hypot(p[0], p[1], p[2]) || 1;
-                    const h = [p[0] / len, p[1] / len, p[2] / len + 1];
-                    const hl = Math.hypot(h[0], h[1], h[2]) || 1;
-                    out.set([h[0] / hl, h[1] / hl, h[2] / hl, 1], at);
+                    const x = p[0] / len, y = p[1] / len, z = p[2] / len + 1;
+                    const hl = Math.hypot(x, y, z) || 1;
+                    write4(out, at, x / hl, y / hl, z / hl, 1);
                 });
             }
             const key = what as 'ambient' | 'diffuse' | 'specular' | 'position';
@@ -490,7 +489,7 @@ class ArbTranslator {
             return this.stateRegister(binding, (s, out, at) => {
                 const m0 = s.materialFront;
                 const a = s.lightModelAmbient;
-                out.set([m0.emission[0] + a[0] * m0.ambient[0], m0.emission[1] + a[1] * m0.ambient[1], m0.emission[2] + a[2] * m0.ambient[2], m0.diffuse[3]], at);
+                write4(out, at, m0.emission[0] + a[0] * m0.ambient[0], m0.emission[1] + a[1] * m0.ambient[1], m0.emission[2] + a[2] * m0.ambient[2], m0.diffuse[3]);
             });
         }
         m = /^state\.lightprod\[(\d+)\](?:\.front|\.back)?\.(ambient|diffuse|specular)$/.exec(binding);
@@ -503,12 +502,12 @@ class ArbTranslator {
             return this.stateRegister(binding, (s, out, at) => {
                 const l = s.lights[n][what];
                 const mat = s.materialFront[what];
-                out.set([l[0] * mat[0], l[1] * mat[1], l[2] * mat[2], what === 'diffuse' ? mat[3] : l[3] * mat[3]], at);
+                write4(out, at, l[0] * mat[0], l[1] * mat[1], l[2] * mat[2], what === 'diffuse' ? mat[3] : l[3] * mat[3]);
             });
         }
-        m = /^state\.texgen\[(\d+)\]\.(eye|object)\.([strq])$/.exec(binding);
+        m = /^state\.texgen(?:\[(\d+)\])?\.(eye|object)\.([strq])$/.exec(binding);
         if (m !== null) {
-            const unit = Number(m[1]);
+            const unit = Number(m[1] ?? 0);
             const coord = 'strq'.indexOf(m[3]);
             const eye = m[2] === 'eye';
             return this.stateRegister(binding, (s, out, at) => {
@@ -520,13 +519,13 @@ class ArbTranslator {
             return this.stateRegister(binding, v4(s => s.fog.color));
         }
         if (binding === 'state.fog.params') {
-            return this.stateRegister(binding, (s, out, at) => out.set([s.fog.density, s.fog.start, s.fog.end, 1 / (s.fog.end - s.fog.start)], at));
+            return this.stateRegister(binding, (s, out, at) => write4(out, at, s.fog.density, s.fog.start, s.fog.end, 1 / (s.fog.end - s.fog.start)));
         }
         if (binding === 'state.point.size') {
-            return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 8192, 0], at));
+            return this.stateRegister(binding, (_s, out, at) => write4(out, at, 1, 0, 8192, 0));
         }
         if (binding === 'state.point.attenuation') {
-            return this.stateRegister(binding, (_s, out, at) => out.set([1, 0, 0, 1], at));
+            return this.stateRegister(binding, (_s, out, at) => write4(out, at, 1, 0, 0, 1));
         }
         return this.error('unsupported state ' + binding);
     }
@@ -568,11 +567,26 @@ class ArbTranslator {
             const rowsOf = rowsName;
             rows = r => ({ expr: rowsOf + '[' + r + ']' });
         } else if (name === 'projection' || name === 'texture') {
-            // Packed: the rows of the (modified) matrix, from GL state.
-            const get = (s: GlState) => modify(name === 'projection' ? s.projection : s.textureMatrix(Math.min(index, s.units.length - 1)), modifier);
+            // All rows of an inverse and its transpose share one inversion per pack.
+            const read = (s: GlState) => name === 'projection' ? s.projection : s.textureMatrix(Math.min(index, s.units.length - 1));
+            let inverse: Float64Array | undefined;
+            if (modifier === 'inverse' || modifier === 'invtrans') {
+                const key = name + index;
+                inverse = this.inverses.get(key)?.values;
+                if (inverse === undefined) {
+                    inverse = new Float64Array(16);
+                    this.inverses.set(key, { read, values: inverse });
+                }
+            }
+            const transposed = modifier === 'transpose' || modifier === 'invtrans';
             rows = r => this.stateRegister(binding.replace(/\.row\[.*$/, '') + '#' + r, (s, out, at) => {
-                const mat = get(s);
-                out.set([mat[r], mat[4 + r], mat[8 + r], mat[12 + r]], at);
+                const mat = inverse ?? read(s);
+                if (transposed) {
+                    const col = 4 * r;
+                    write4(out, at, mat[col], mat[col + 1], mat[col + 2], mat[col + 3]);
+                } else {
+                    write4(out, at, mat[r], mat[4 + r], mat[8 + r], mat[12 + r]);
+                }
             });
         } else {
             return this.error('unsupported matrix ' + binding);

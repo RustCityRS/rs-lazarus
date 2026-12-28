@@ -524,22 +524,6 @@ export default class GpuDevice {
         }
     }
 
-    // Client-side JOGL buffers are mutable between draws. Staged bytes are the
-    // exact snapshot the earlier draw will consume, even on a mapped upload page.
-    matchesDrawBytes(buffer: GPUBuffer, offset: number, source: Uint8Array, start: number, end: number): boolean {
-        const upload = buffer === this.lastStreamBuffer && this.lastStreamUpload !== null ? this.lastStreamUpload : this.pendingStreams.get(buffer);
-        if (!upload || offset + end - start > upload.length) {
-            return false;
-        }
-        const bytes = upload.bytes;
-        for (let i = start; i < end; i++) {
-            if (source[i] !== bytes[offset++]) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     // A fresh uniform slot holding `bytes` (one slot per encoded use, so no slot is rewritten before its draw runs).
     uniform(bytes: Uint8Array<ArrayBuffer>, out?: BufferSlice): BufferSlice {
         const size = (bytes.length + UNIFORM_ALIGN - 1) & ~(UNIFORM_ALIGN - 1);

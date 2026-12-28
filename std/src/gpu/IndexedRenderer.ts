@@ -6,14 +6,14 @@ import { GLX as E, GlUnsupported } from './GlEnums';
 import GlState, { ServerFlag, type ArrayPointer } from './GlState';
 import GpuDevice, { COLOR_FORMAT, DEPTH_FORMAT } from './GpuDevice';
 import { blendFactors, depthComparisons } from './ImmediateRenderer';
-import { glBoxToRect, glLogicalBoxToRect } from './SurfaceTargets';
+import { type default as SurfaceTargets, glBoxToRect, glLogicalBoxToRect } from './SurfaceTargets';
 import type DrawPass from './DrawPass';
 import type { default as WebGpuGL, WebGpuGLHost } from './WebGpuGL';
 import type { BufferObject } from './BufferObject';
 import { indexedShader, type IndexedStage, MODEL_TRANSFORMS_PER_PAGE } from './shaders/indexedShader';
 import TextureBindingCache from './TextureBindingCache';
 import { loginMaterial, loginPipelinePairs, loginVertexLayouts } from './LoginPipelines';
-import { ClientVertexRanges, includeClientPointer } from './ClientVertexRange';
+import { ClientVertexRanges, ClientVertexSnapshot, includeClientPointer } from './ClientVertexRange';
 
 
 interface Slice {
@@ -317,12 +317,12 @@ class DrawUniforms {
         return h;
     }
 
-    matchesSlot(slot: number, length: number): boolean {
+    matchesSlot(slot: number, start: number, end: number): boolean {
         // Every layout consists of complete vec4s. Compare their raw words so signed zero
         // and distinct NaN payloads keep their shader-visible bit patterns.
         const words = this.words,
             uploaded = this.slotWords[slot];
-        for (let i = 0; i < length; i += 4) {
+        for (let i = start; i < end; i += 4) {
             if (words[i] !== uploaded[i] || words[i + 1] !== uploaded[i + 1] || words[i + 2] !== uploaded[i + 2] || words[i + 3] !== uploaded[i + 3]) {
                 return false;
             }
@@ -614,7 +614,7 @@ export default class IndexedRenderer {
     private readonly vertexInputs: (VertexInput | undefined)[] = [];
     private readonly indexRange = new DrawIndexRange();
     private readonly clientBuffers = new ClientVertexRanges();
-    private clientUploads = new WeakMap<ArrayBufferLike, { slice: Slice; start: number; end: number; epoch: number }>();
+    private clientUploads = new WeakMap<ArrayBufferLike, { slice: Slice; snapshot: ClientVertexSnapshot; epoch: number }>();
     private readonly slotLists: number[][] = [];
     private pointers?: ArrayPointer[];
     private readonly programPointers = new WeakMap<ReadonlyMap<number, number>, ArrayPointer[]>();
@@ -899,31 +899,24 @@ export default class IndexedRenderer {
             const range = requireNonNull(this.clientBuffers.get(buffer));
             if (range.gpu === undefined) {
                 const bytes = bufferByteView(buffer, 0, buffer.capacity());
-                const start = bytes.byteOffset + range.start,
-                    end = bytes.byteOffset + range.end;
                 const priorUpload = this.clientUploads.get(bytes.buffer);
-                if (
-                    priorUpload &&
-                    priorUpload.epoch === gpu.epoch &&
-                    start >= priorUpload.start &&
-                    end <= priorUpload.end &&
-                    ((start - priorUpload.start) & 3) === 0 &&
-                    gpu.matchesDrawBytes(priorUpload.slice.buffer, priorUpload.slice.offset + start - priorUpload.start, bytes, range.start, range.end)
-                ) {
+                const delta = priorUpload?.epoch === gpu.epoch ? priorUpload.snapshot.offsetOf(bytes, range) : -1;
+                if (priorUpload && delta >= 0) {
                     range.gpu = priorUpload.slice.buffer;
-                    range.offset = priorUpload.slice.offset + start - priorUpload.start;
+                    range.offset = priorUpload.slice.offset + delta;
                 } else {
                     // Each draw range holds its own buffer/offset pair. Reusing the backing's
                     // cached slice cannot change an earlier range from another view of the same bytes.
-                    const slice = this.upload(gpu, bytes.subarray(range.start, range.end), 4, priorUpload?.slice);
+                    const source = bytes.subarray(range.start, range.end);
+                    const snapshot = priorUpload?.snapshot ?? new ClientVertexSnapshot();
+                    snapshot.capture(source);
+                    const slice = this.upload(gpu, source, 4, priorUpload?.slice);
                     range.gpu = slice.buffer;
                     range.offset = slice.offset;
                     if (priorUpload) {
-                        priorUpload.start = start;
-                        priorUpload.end = end;
                         priorUpload.epoch = gpu.epoch;
                     } else {
-                        this.clientUploads.set(bytes.buffer, { slice, start, end, epoch: gpu.epoch });
+                        this.clientUploads.set(bytes.buffer, { slice, snapshot, epoch: gpu.epoch });
                     }
                 }
             }
@@ -963,35 +956,15 @@ export default class IndexedRenderer {
         baseVertex: number,
         overrideElement?: BufferObject
     ): void {
+        // Resolve the drawable once per draw. This checks the canvas size or updates the bound framebuffer.
+        const target = host.targets();
         // A framebuffer object's texture keeps GL rows bottom-up, which flips the winding of what is drawn into it.
         const s = gl.state;
-        if (!host.targets().bottomUp) {
-            this.runDrawInto(gl, host, count, firstVertex, elemByteOffset, clientIndices, indexBytes, topology, baseVertex, overrideElement);
-            return;
-        }
+        const flip = target.bottomUp;
         const frontFace = s.frontFace;
-        s.frontFace = frontFace === E.GL_CCW ? E.GL_CW : E.GL_CCW;
+        if (flip) s.frontFace = frontFace === E.GL_CCW ? E.GL_CW : E.GL_CCW;
         try {
-            this.runDrawInto(gl, host, count, firstVertex, elemByteOffset, clientIndices, indexBytes, topology, baseVertex, overrideElement);
-        } finally {
-            s.frontFace = frontFace;
-        }
-    }
-
-    private runDrawInto(
-        gl: WebGpuGL,
-        host: WebGpuGLHost,
-        count: number,
-        firstVertex: number,
-        elemByteOffset: number,
-        clientIndices: Buffer | Uint8Array | null | undefined,
-        indexBytes: number,
-        topology: GPUPrimitiveTopology,
-        baseVertex: number,
-        overrideElement?: BufferObject
-    ): void {
-        try {
-            this.drawElements(gl, host, count, firstVertex, elemByteOffset, clientIndices, indexBytes, topology, baseVertex, overrideElement);
+            this.drawElements(gl, host.gpu, target, count, firstVertex, elemByteOffset, clientIndices, indexBytes, topology, baseVertex, overrideElement);
         } catch (error) {
             clearVertexHandles(this.workInput);
             if (this.lastInput) {
@@ -1000,6 +973,7 @@ export default class IndexedRenderer {
             this.lastInput = undefined;
             throw error;
         } finally {
+            if (flip) s.frontFace = frontFace;
             if (this.clientBuffers.size !== 0) {
                 this.clientBuffers.clear();
             }
@@ -1132,7 +1106,8 @@ export default class IndexedRenderer {
 
     private drawElements(
         gl: WebGpuGL,
-        host: WebGpuGLHost,
+        gpu: GpuDevice,
+        target: SurfaceTargets,
         count: number,
         firstVertex: number,
         elemByteOffset: number,
@@ -1142,9 +1117,7 @@ export default class IndexedRenderer {
         baseVertex: number,
         overrideElement?: BufferObject
     ): void {
-        const { state: s } = gl,
-            gpu = host.gpu,
-            target = host.targets();
+        const s = gl.state;
         const flags = s.enabled.mask;
         if (flags & ServerFlag.FragmentProgram) {
             throw new GlUnsupported('indexed ARB fragment program');
@@ -1355,6 +1328,7 @@ export default class IndexedRenderer {
         const registers = program?.registers;
         const lightMask = cached.inputs.lit ? flags & (255 * ServerFlag.Light0) : 0;
         // A program's packed GL state can include the projection, which has a version of its own.
+        const projectionChanged = block.projectionVersion !== s.projectionVersion;
         const stateChanged =
             block.revision !== s.uniformRevision ||
             block.inputs !== cached.inputs ||
@@ -1363,8 +1337,11 @@ export default class IndexedRenderer {
             block.bottomUp !== target.bottomUp ||
             block.registers !== registers ||
             block.lightMask !== lightMask ||
-            (program?.pack !== undefined && block.projectionVersion !== s.projectionVersion);
-        const changed = stateChanged || block.projectionVersion !== s.projectionVersion;
+            (program?.pack !== undefined && projectionChanged);
+        const changed = stateChanged || projectionChanged;
+        // Projection occupies words 16..31. Material data begins at 48, since the modelview
+        // and normal matrices live in the transform buffer. A failed upload invalidates both ranges.
+        const compareStart = projectionChanged || block.revision === -1 ? 16 : 48;
         if (changed) {
             // A failed upload can leave the staging block partially refreshed. Force a complete
             // refresh on retry before publishing a revision and reusing its immutable GPU slot.
@@ -1380,14 +1357,14 @@ export default class IndexedRenderer {
             if (!changed) {
                 uniform = block.slotSlices[block.activeSlot];
             } else {
-                const compareLen = stateChanged ? block.words.length : 48;
-                if (block.matchesSlot(block.activeSlot, compareLen)) {
+                const compareEnd = stateChanged ? block.words.length : 32;
+                if (block.matchesSlot(block.activeSlot, compareStart, compareEnd)) {
                     uniform = block.slotSlices[block.activeSlot];
                 } else if (block.fullInitialized && block.slotCount > 1) {
                     const hash = block.computeHash();
                     const fullLen = block.words.length;
                     for (let k = 0; k < block.slotCount; k++) {
-                        if (k !== block.activeSlot && block.slotHash[k] === hash && block.matchesSlot(k, fullLen)) {
+                        if (k !== block.activeSlot && block.slotHash[k] === hash && block.matchesSlot(k, 16, fullLen)) {
                             block.activeSlot = k;
                             uniform = block.slotSlices[k];
                             break;

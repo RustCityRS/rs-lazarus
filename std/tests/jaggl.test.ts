@@ -49,6 +49,28 @@ test('GL draws forward the model matrix index independently of their vertex and 
     expect(drawIndexed).toHaveBeenLastCalledWith(3, 1, 0, 0, 0);
 });
 
+test('each indexed draw resolves its target once and restores framebuffer winding on error', () => {
+    let bottomUp = false;
+    const targets = mock(() => ({ bottomUp } as SurfaceTargets));
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true, {
+        gpu: {} as GpuDevice, alphaBits: 0, targets,
+        front() { throw new Error('unexpected front buffer'); }
+    });
+    gl.glEnableClientState(GL.GL_VERTEX_ARRAY);
+    const winding: number[] = [];
+    gl.translatedProgram = () => {
+        winding.push(gl.state.frontFace);
+        if (bottomUp) throw new Error('draw failed');
+        return undefined;
+    };
+    gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3);
+    bottomUp = true;
+    expect(() => gl.glDrawArrays(GL.GL_TRIANGLES, 0, 3)).toThrow('draw failed');
+    expect(gl.state.frontFace).toBe(GL.GL_CCW);
+    expect(winding).toEqual([GL.GL_CCW, GL.GL_CW]);
+    expect(targets).toHaveBeenCalledTimes(2);
+});
+
 test('GL bloom can exchange color-only and depth-attached FBOs without allocating scratch textures', () => {
     const passes: GPURenderPassDescriptor[] = [];
     const gpu = {
@@ -200,6 +222,89 @@ test('interleaved jaggl pointers share only the live native allocation', () => {
     } finally {
         memory.free(reused);
     }
+});
+
+test('ARB water programs read an unindexed texgen plane from unit zero even when another unit is active', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    const source = `!!ARBvp1.0
+        OPTION ARB_position_invariant;
+        PARAM waterPlane = state.texgen.eye.s;
+        PARAM otherPlane = state.texgen[1].object.t;
+        DP4 result.texcoord[0].x, waterPlane, vertex.position;
+        DP4 result.texcoord[1].y, otherPlane, vertex.position;
+        END`;
+    gl.glBindProgramARB(GL.GL_VERTEX_PROGRAM_ARB, 1);
+    gl.glProgramStringARB(GL.GL_VERTEX_PROGRAM_ARB, GL.GL_PROGRAM_FORMAT_ASCII_ARB, source.length, source);
+    const position = new Int32Array(1);
+    gl.glGetIntegerv(GL.GL_PROGRAM_ERROR_POSITION_ARB, position, 0);
+    expect(position[0]).toBe(-1);
+
+    gl.glTexGenfv(GL.GL_S, GL.GL_EYE_PLANE, Float32Array.of(0, 1, 0, -60), 0);
+    gl.glActiveTexture(GL.GL_TEXTURE1);
+    gl.glTexGenfv(GL.GL_T, GL.GL_OBJECT_PLANE, Float32Array.of(0, 0, 1, 7), 0);
+    const program = gl.programs.get(1)!;
+    program.translated!.pack!(gl.state);
+    expect([...program.registers.subarray(program.local.length, program.local.length + 8)]).toEqual([0, 1, 0, -60, 0, 0, 1, 7]);
+});
+
+test('ARB state registers refresh live vectors and computed components without overwriting locals', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    const source = `!!ARBvp1.0
+        OPTION ARB_position_invariant;
+        PARAM material = state.material.diffuse;
+        PARAM duplicate = state.material.diffuse;
+        PARAM light = state.light[1].diffuse;
+        PARAM product = state.lightprod[1].diffuse;
+        PARAM halfVector = state.light[1].half;
+        PARAM fog = state.fog.params;
+        MUL result.color, material, light;
+        END`;
+    gl.glBindProgramARB(GL.GL_VERTEX_PROGRAM_ARB, 1);
+    gl.glProgramStringARB(GL.GL_VERTEX_PROGRAM_ARB, GL.GL_PROGRAM_FORMAT_ASCII_ARB, source.length, source);
+    const program = gl.programs.get(1)!;
+    const at = program.local.length;
+    program.local[at - 1] = 37;
+    program.registers[at + 20] = 19;
+    program.translated!.pack!(gl.state);
+    gl.state.materialFront.diffuse.set([1, 0.5, 0.25, 0.75]);
+    gl.state.lights[1].diffuse.set([0.5, 0.5, 0.5, 0]);
+    gl.state.lights[1].position.set([0, 0, -2, 1]);
+    gl.state.fog.start = 3;
+    gl.state.fog.end = 7;
+    program.translated!.pack!(gl.state);
+    expect([...program.registers.subarray(at - 1, at + 21)]).toEqual([
+        37, 1, 0.5, 0.25, 0.75, 0.5, 0.5, 0.5, 0,
+        0.5, 0.25, 0.125, 0.75, 0, 0, 0, 1, 1, 3, 7, 0.25, 19,
+    ]);
+});
+
+test('ARB matrix registers select rows and columns and refresh inverses after a singular transform', () => {
+    const gl = new WebGpuGL(FALLBACK_CAPS_PROFILE, true);
+    const source = `!!ARBvp1.0
+        OPTION ARB_position_invariant;
+        PARAM row = state.matrix.texture[1].row[0];
+        PARAM column = state.matrix.texture[1].transpose.row[3];
+        PARAM inverseRow = state.matrix.texture[1].inverse.row[0];
+        PARAM inverseColumn = state.matrix.texture[1].invtrans.row[3];
+        PARAM projection = state.matrix.projection.inverse.row[0];
+        MOV result.color, row;
+        END`;
+    gl.glBindProgramARB(GL.GL_VERTEX_PROGRAM_ARB, 1);
+    gl.glProgramStringARB(GL.GL_VERTEX_PROGRAM_ARB, GL.GL_PROGRAM_FORMAT_ASCII_ARB, source.length, source);
+    const program = gl.programs.get(1)!;
+    const registers = program.registers.subarray(program.local.length, program.local.length + 20);
+    const matrix = gl.state.textureMatrix(1);
+    matrix[0] = 2;
+    matrix[12] = 6;
+    gl.state.projection[0] = 4;
+    program.translated!.pack!(gl.state);
+    expect([...registers]).toEqual([2, 0, 0, 6, 6, 0, 0, 1, 0.5, 0, 0, -3, -3, 0, 0, 1, 0.25, 0, 0, 0]);
+    matrix[0] = 0;
+    program.translated!.pack!(gl.state);
+    expect([...registers.subarray(8, 16)]).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
+    matrix[0] = 4;
+    program.translated!.pack!(gl.state);
+    expect([...registers.subarray(8, 16)]).toEqual([0.25, 0, 0, -1.5, -1.5, 0, 0, 1]);
 });
 
 test('indexed WGSL declares the texture dimension of each linked GLSL sampler', () => {

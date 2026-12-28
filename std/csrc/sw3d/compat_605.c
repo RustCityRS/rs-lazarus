@@ -176,6 +176,26 @@ JNIEXPORT void JNICALL Java_sw3d_Worker_dispose0(JNIEnv *env, jobject self) {
 static float depthBiasRange = 3000.0f;
 static float depthBiasOffset = 0.0f;
 
+float depthOffset583(void) {
+    return depthBiasOffset;
+}
+
+/* The client sets different projection offsets for terrain and scenery. Keep scenery
+ * in the ordinary depth buffer and apply the relative transform to the ground only.
+ * For a bias b the GL client scales the reciprocal depth term by (r/(r+b))^2 and
+ * adds b/(r+b)^2 times that term's original coefficient to the constant term. */
+void biasGround583(float groundOffset, float *constant, float *reciprocal) {
+    if (groundOffset <= 0.0f || groundOffset <= depthBiasOffset || depthBiasRange <= 0.0f) {
+        return;
+    }
+    float terrain = depthBiasRange + groundOffset;
+    float scenery = depthBiasRange + depthBiasOffset;
+    float ratio = scenery / terrain;
+    float scale = ratio * ratio;
+    *constant += *reciprocal * (groundOffset * scale - depthBiasOffset) / (depthBiasRange * depthBiasRange);
+    *reciprocal *= scale;
+}
+
 JNIEXPORT void JNICALL Java_sw3d_Toolkit_setCamera583(JNIEnv *env, jobject self, jobject matrix) {
     Java_sw3d_Toolkit_setCamera(env, self, nativeIdOf(env, matrix));
 }

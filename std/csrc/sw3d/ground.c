@@ -120,6 +120,7 @@ typedef struct {
     int tileShift;
     int groundFlags;
     int featureFlags;
+    float depthOffset;
 
     /** The height of every corner of the grid, one more each way than there are tiles. */
     int *heights;
@@ -514,6 +515,8 @@ JNIEXPORT void JNICALL Java_sw3d_Ground_setLightStrengths(JNIEnv *env, jobject s
         return;
     }
 
+    /* Before 618 this is the ground pass. The tiles themselves follow with the scenery. */
+    ground->depthOffset = depthOffset583();
     int given = (int) (*env)->GetArrayLength(env, strengths);
     if (given > ground->lightCount) {
         given = ground->lightCount;
@@ -1934,6 +1937,10 @@ void groundTileLocalUV(const void *at, int corner, float *across, float *along) 
     const Tile *tile = (const Tile *) at;
     *across = tile->fAcross != NULL ? tile->fAcross[corner] : (float) tile->across[corner];
     *along = tile->fAlong != NULL ? tile->fAlong[corner] : (float) tile->along[corner];
+}
+
+float groundDepthOffset(const void *held) {
+    return ((const Ground *) held)->depthOffset;
 }
 
 int groundTileSize(const void *held) {

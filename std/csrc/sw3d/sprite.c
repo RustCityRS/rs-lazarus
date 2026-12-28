@@ -425,6 +425,62 @@ static int lostBefore(int at, int edge) {
     return at < edge ? edge - at : 0;
 }
 
+#ifdef __wasm_simd128__
+/* With a white multiplier each channel is floor(c * 255 / 256), including alpha.
+ * Truncate both products before adding, exactly as in blendAlphaFast. */
+static inline v128_t blendWhite4(v128_t src, v128_t dst) {
+    v128_t put = wasm_u8x16_sub_sat(src, wasm_i8x16_splat(1));
+    v128_t a = wasm_i8x16_shuffle(put, put, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+    if (!wasm_v128_any_true(a)) {
+        return wasm_u8x16_sub_sat(dst, wasm_i8x16_splat(1));
+    }
+    v128_t inv = wasm_v128_not(a);
+    v128_t lo = wasm_i16x8_add(
+        wasm_u16x8_shr(wasm_u16x8_extmul_low_u8x16(put, a), 8),
+        wasm_u16x8_shr(wasm_u16x8_extmul_low_u8x16(dst, inv), 8));
+    v128_t hi = wasm_i16x8_add(
+        wasm_u16x8_shr(wasm_u16x8_extmul_high_u8x16(put, a), 8),
+        wasm_u16x8_shr(wasm_u16x8_extmul_high_u8x16(dst, inv), 8));
+    return wasm_u8x16_narrow_i16x8(lo, hi);
+}
+
+/* The title screen stretches a translucent sprite over the entire viewport.
+ * Reuse the source columns down each strip. Keep the four independent float
+ * accumulators and the final scalar division of the original sampling loop. */
+static void drawStretchedWhite(const Sprite *sprite, int left, int top, int width, int height,
+                               int firstColumn, int firstRow, float perSource, float perSourceRow) {
+    enum { STRIP = 256 };
+    int columns[STRIP];
+    float step = 1.0f / perSource;
+    float held[4] = {0.0f, step, step * 2.0f, step * 3.0f};
+    for (int base = 0; base < width; base += STRIP) {
+        int count = width - base < STRIP ? width - base : STRIP;
+        int end = count & ~3;
+        for (int x = 0; x < count; x++) {
+            int col = firstColumn + (int) (x < end ? held[x & 3] : (float) (base + x) / perSource);
+            columns[x] = col < 0 ? 0 : col < sprite->width ? col : sprite->width - 1;
+            held[x & 3] += step * 4.0f;
+        }
+        float sourceRow = 0.0f;
+        for (int y = 0; y < height; y++, sourceRow += 1.0f / perSourceRow) {
+            int row = firstRow + (int) sourceRow;
+            if (row < 0) row = 0;
+            if (row >= sprite->height) row = sprite->height - 1;
+            const uint32_t *src = sprite->pixels + (size_t) row * sprite->width;
+            uint32_t *dst = raster.pixels + (size_t) (top + y) * raster.width + left + base;
+            for (int x = 0; x < end; x += 4) {
+                v128_t p = wasm_i32x4_make(src[columns[x]], src[columns[x + 1]],
+                                           src[columns[x + 2]], src[columns[x + 3]]);
+                wasm_v128_store(dst + x, blendWhite4(p, wasm_v128_load(dst + x)));
+            }
+            for (int x = end; x < count; x++) {
+                dst[x] = blendAlphaFast(mulPixelFast(src[columns[x]], 0xffffffffu), dst[x]);
+            }
+        }
+    }
+}
+#endif
+
 static inline __attribute__((always_inline)) void drawStretchedLoop(
     const Sprite *sprite, int left, int top, int width, int height,
     int firstColumn, int firstRow, float perSource, float perSourceRow,
@@ -518,6 +574,14 @@ static void drawStretched(const Sprite *sprite, int x, int y, int wantedWidth, i
 
     int firstColumn = (int) ((float) lostLeft / perSource);
     int firstRow = (int) ((float) lostTop / perSourceRow);
+
+#ifdef __wasm_simd128__
+    if (op == OP_MULTIPLY && mode == BLEND_ALPHA && colour == -1 && width >= 4
+            && height >= 4 && sprite->pixels != raster.pixels) {
+        drawStretchedWhite(sprite, left, top, width, height, firstColumn, firstRow, perSource, perSourceRow);
+        return;
+    }
+#endif
 
     uint32_t colU = (uint32_t) colour;
     Mixture mixture = mixtureOf(colU);

@@ -9,6 +9,33 @@ export interface ClientVertexRange {
     end: number;
 }
 
+// Client arrays can change between draws. Keep the last uploaded range in CPU memory
+// for comparison. Reading a MAP_WRITE page byte by byte can stall on every load.
+export class ClientVertexSnapshot {
+    private bytes = new Uint8Array(0);
+    private start = 0;
+    private length = 0;
+
+    capture(source: Uint8Array): void {
+        this.start = source.byteOffset;
+        this.length = source.byteLength;
+        if (this.bytes.length < this.length) {
+            this.bytes = new Uint8Array(Math.max(this.length, this.bytes.length * 2));
+        }
+        this.bytes.set(source);
+    }
+
+    /** Byte offset in the previous upload, or -1 when a fresh GPU slice is needed. */
+    offsetOf(source: Uint8Array, range: ClientVertexRange): number {
+        const offset = source.byteOffset + range.start - this.start;
+        if (offset < 0 || (offset & 3) !== 0 || offset + range.end - range.start > this.length) return -1;
+        for (let i = range.start, j = offset; i < range.end; i++, j++) {
+            if (source[i] !== this.bytes[j]) return -1;
+        }
+        return offset;
+    }
+}
+
 interface DrawRange extends ClientVertexRange {
     source?: Buffer;
     gpu?: GPUBuffer;

@@ -323,7 +323,9 @@ void groundTileCornerFloat(const void *held, const void *drawTile, const void *o
                            int corner, int tileSize, int x, int z,
                            float *into, float *localX, float *localZ, uint32_t *colour);
 void groundTileLocalUV(const void *tile, int corner, float *across, float *along);
-int groundTileSize(const void *held);
+float groundDepthOffset(const void *held);
+float depthOffset583(void);
+void biasGround583(float groundOffset, float *constant, float *reciprocal);
 
 /**
  * Draws one tile of the ground through the eye. With a distance of nought or more it draws the

@@ -312,17 +312,21 @@ function parseDesc(d: string): { params: string[]; ret: string } {
     return { params, ret: d.slice(i + 1) };
 }
 
-/** A native that uses one range of an array, by its parameters: the array, offset and length (and whether it writes). */
-function jniArrayRange(owner: string, name: string, desc: string): { array: number; off: number; len: number; write: boolean } | null {
+/** Array and offset argument indices, length expression and copy-back direction. No offset argument means array index zero. */
+function jniArrayRange(owner: string, name: string, desc: string): { array: number; off?: number; len: string; write: boolean } | null {
     const { params } = parseDesc(desc);
     // jaclib/jagdx buffers: (array, arrayOffset, bufferOffset, length), after any handle
     const buffers = ['jaclib/memory/heap/NativeHeap', 'jaclib/memory/NativeBuffer', 'jagdx/GeometryBuffer', 'jagdx/PixelBuffer'];
     if (buffers.includes(owner) && /^(put|get)(ub|i)?$/.test(name)) {
         const a = params.findIndex(isPrimArray);
-        if (a >= 0 && params.length === a + 4 && params.slice(a + 1).every((p) => p === 'I')) return { array: a, off: a + 1, len: a + 3, write: name.startsWith('get') };
+        if (a >= 0 && params.length === a + 4 && params.slice(a + 1).every((p) => p === 'I')) return { array: a, off: a + 1, len: `a${a + 3}`, write: name.startsWith('get') };
     }
-    if (owner === 'jaggl/OpenGL' && name === 'glBufferDataARBub' && desc === '(II[BII)V') return { array: 2, off: 3, len: 1, write: false };
-    if (owner === 'jaggl/OpenGL' && name === 'glBufferSubDataARBub' && desc === '(III[BI)V') return { array: 3, off: 4, len: 2, write: false };
+    // NativeHeap's offset is in the heap. Both directions start at the beginning of the Java byte array.
+    if (owner === 'jaggl/memory/NativeHeap' && (name === 'put' || name === 'get') && desc === '(I[BII)V') return { array: 1, len: 'a3', write: name === 'get' };
+    if (owner === 'jaggl/OpenGL' && name === 'glBufferDataARBub' && desc === '(II[BII)V') return { array: 2, off: 3, len: 'a1', write: false };
+    if (owner === 'jaggl/OpenGL' && name === 'glBufferSubDataARBub' && desc === '(III[BI)V') return { array: 3, off: 4, len: 'a2', write: false };
+    // Each ARB local parameter is a single vec4, often selected from a large animation table.
+    if (owner === 'jaggl/OpenGL' && name === 'glProgramLocalParameter4fvARB' && desc === '(II[FI)V') return { array: 2, off: 3, len: '4', write: false };
     return null;
 }
 
@@ -517,9 +521,10 @@ for (const e of ir.externals) {
             if (e.symbol === 'jaggl/opengl' && param === 'Ljava/lang/Object;') return `legacyGLIn(a${i}, ${readOnly})`;
             return `jniIn(a${i}, ${JSON.stringify(param)})`;
         });
-        if (range) conv[range.off] = 'arrayOffset';
+        const off = range?.off === undefined ? '0' : `a${range.off}`;
+        if (range?.off !== undefined) conv[range.off] = 'arrayOffset';
         const rangePre = range
-            ? `const [v${range.array}, arrayOffset] = rangeView(a${range.array}, '${e.params[range.array]}', a${range.off}, a${range.len}); `
+            ? `const [v${range.array}, arrayOffset] = rangeView(a${range.array}, '${e.params[range.array]}', ${off}, ${range.len}); `
             : '';
         const viewed = readOnly ? e.params.map((d, i) => (isPrimArray(d) && !(range && i === range.array) ? i : -1)).filter((i) => i >= 0) : [];
         const viewPre =
@@ -528,7 +533,7 @@ for (const e of ir.externals) {
                 : viewed.length
                   ? `const [${viewed.map((i) => `v${i}`).join(', ')}] = viewsIn([${viewed.map((i) => `[a${i}, '${e.params[i]}', 0, -1]`).join(', ')}]); `
                   : '';
-        const rangeBack = range && range.write ? `rangeBack(a${range.array}, v${range.array}, '${e.params[range.array]}', a${range.off}, a${range.len});` : '';
+        const rangeBack = range && range.write ? `rangeBack(a${range.array}, v${range.array}, '${e.params[range.array]}', ${off}, ${range.len});` : '';
         // a static native's receiver, its class's mirror: looked up once
         if (e.kind === 'jnistatic') jniMethods.push(`const ${jm}s = ${e.module ? `MIRROR_BY_CLASS[${JSON.stringify(e.module)}] ?? null` : 'null'};`);
         const self = e.kind === 'jni' ? 'toJs(r)' : `${jm}s`;
@@ -1029,20 +1034,37 @@ export function arrToJs(a: any, d: string, off = 0, len?: number): any {
     return t;
 }
 
-/** Small read-only native arguments (e.g. GL matrices) reuse a JS array of the same kind. */
-const view1Cache = new WeakMap<object, any>();
+/** Small read-only native arguments (e.g. GL matrices) have fixed length. Keep both byte
+ * views across calls so each draw only copies the values which may have changed. */
+interface ArgumentView {
+    descriptor: string;
+    array: any;
+    bytes: Uint8Array;
+    page: Uint8Array;
+    copy: (a: any, first: number, length: number, address: number) => void;
+}
+const view1Cache = new WeakMap<object, ArgumentView>();
 export function view1(a: any, d: string): any {
     if (a === null || a === undefined) return null;
-    const n = ex.$arrLen(a);
-    if (n >= 256) return arrToJs(a, d, 0, n);
-    const C = KINDS[d][1];
     let t = view1Cache.get(a);
-    if (!(t instanceof C)) {
-        t = new C(n);
+    if (t === undefined || t.descriptor !== d) {
+        const n = ex.$arrLen(a);
+        if (n >= 256) return arrToJs(a, d, 0, n);
+        const [kind, C] = KINDS[d];
+        const array = new C(n);
+        const bytes = new Uint8Array(array.buffer);
+        const page = new Uint8Array(ex.memory.buffer, transferBase, bytes.length);
+        t = { descriptor: d, array, bytes, page, copy: TO_MEM[kind] };
         view1Cache.set(a, t);
+    } else if (t.page.buffer !== ex.memory.buffer) {
+        // Growth detaches the page, but the JS argument must survive a native allocation.
+        t.page = new Uint8Array(ex.memory.buffer, transferBase, t.bytes.length);
     }
-    arrInto(a, t, d);
-    return t;
+    if (t.bytes.length !== 0) {
+        t.copy(a, 0, t.array.length, transferBase);
+        t.bytes.set(t.page);
+    }
+    return t.array;
 }
 /** JS owns the argument views so a native allocation can grow memory during the call. */
 export function viewsIn(specs: Array<[any, string, number, number]>): any[] {

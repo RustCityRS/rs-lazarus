@@ -1757,36 +1757,41 @@ static __attribute__((noinline)) void fillSpanTexScalar(
     }
 }
 
-static __attribute__((noinline)) void fillSpanTexOpaqueScalarRun(
-    uint32_t *row, float *held, int x, int endX, int lane,
+/* A partial quad at either end of a span contains at most three pixels.
+ * Keep the four colour channels and their steps in registers, even though
+ * the depth test and texture lookup still run one pixel at a time. */
+static inline __attribute__((always_inline)) void fillSpanTexOpaqueScalarRun(
+    uint32_t *row, float *held, int x, int endX, int first,
     const float depthLane[GROUP], const float uLane[GROUP],
     const float vLane[GROUP], const float wLane[GROUP],
-    uint16_t colour[CHANNELS], const int16_t colourStep[CHANNELS],
-    uint16_t water[CHANNELS], const int16_t waterStep[CHANNELS],
+    v128_t colour, v128_t colourStep, v128_t water, v128_t waterStep,
     const uint32_t *tex, int hasWater
 ) {
-    for (; x < endX; x++, lane++) {
+    /* Constant lane indices let LLVM extract from the input vectors directly. */
+#pragma clang loop unroll(full)
+    for (int lane = 0; lane < GROUP; lane++) {
+        if (lane < first || x >= endX) continue;
         float d = depthLane[lane];
         if (d <= held[x]) {
             held[x] = d;
             float away = approximateReciprocal(wLane[lane]);
             int across = ((int) (uLane[lane] * away)) & TEXTURE_EDGE;
             int down = ((int) (vLane[lane] * away)) & TEXTURE_EDGE;
-            uint32_t written = shadeTexScalar(tex[(down << 8) | across], colour);
+            v128_t t = wasm_v128_load32_splat(tex + ((down << 8) | across));
+            v128_t product = wasm_u32x4_extmul_low_u16x8(wasm_u16x8_extend_low_u8x16(t), colour);
+            /* The high byte of each 8 by 16 bit product is the shaded channel. */
+            v128_t written = wasm_i8x16_shuffle(product, product,
+                2, 6, 10, 14, 2, 6, 10, 14, 2, 6, 10, 14, 2, 6, 10, 14);
             if (hasWater) {
-                written = addWaterSatScalar(written, water);
+                v128_t tint = wasm_u16x8_shr(water, 8);
+                written = wasm_u8x16_add_sat(written, wasm_u8x16_narrow_i16x8(tint, tint));
             }
-            row[x] = written;
+            wasm_v128_store32_lane(row + x, written, 0);
         }
-        colour[0] = (uint16_t) (colour[0] + colourStep[0]);
-        colour[1] = (uint16_t) (colour[1] + colourStep[1]);
-        colour[2] = (uint16_t) (colour[2] + colourStep[2]);
-        colour[3] = (uint16_t) (colour[3] + colourStep[3]);
+        x++;
+        colour = wasm_i16x8_add(colour, colourStep);
         if (hasWater) {
-            water[0] = (uint16_t) (water[0] + waterStep[0]);
-            water[1] = (uint16_t) (water[1] + waterStep[1]);
-            water[2] = (uint16_t) (water[2] + waterStep[2]);
-            water[3] = (uint16_t) (water[3] + waterStep[3]);
+            water = wasm_i16x8_add(water, waterStep);
         }
     }
 }
@@ -1801,6 +1806,15 @@ static inline __attribute__((always_inline)) void texScalarRunFast(
 ) {
     float dLane[GROUP];
     wasm_v128_store(dLane, vDepth);
+    float uLane[GROUP], vLane[GROUP], wLane[GROUP];
+    if (texMode == TEX_MODE_OPAQUE && !hasShadow && fastUV) {
+        wasm_v128_store(uLane, vU);
+        wasm_v128_store(vLane, vV);
+        wasm_v128_store(wLane, vW);
+        fillSpanTexOpaqueScalarRun(row, held, x, endX, lane,
+            dLane, uLane, vLane, wLane, cCur, cStep, wCur, wStep, tex, hasWater);
+        return;
+    }
     int firstHit = x;
     int hitLane = lane;
     while (firstHit < endX && !(dLane[hitLane] <= held[firstHit])) {
@@ -1831,20 +1845,14 @@ static inline __attribute__((always_inline)) void texScalarRunFast(
         wasm_v128_store64_lane(waterStep, wStep, 0);
     }
 
-    float uLane[GROUP], vLane[GROUP], wLane[GROUP];
     wasm_v128_store(uLane, vU);
     wasm_v128_store(vLane, vV);
     wasm_v128_store(wLane, vW);
 
-    if (texMode == TEX_MODE_OPAQUE && !hasShadow && fastUV) {
-        fillSpanTexOpaqueScalarRun(row, held, firstHit, endX, hitLane,
-            dLane, uLane, vLane, wLane, colour, colourStep, water, waterStep, tex, hasWater);
-    } else {
-        fillSpanTexScalar(row, held, firstHit, endX, hitLane,
-            dLane, uLane, vLane, wLane, colour, colourStep, water, waterStep,
-            tex, shTex, fastUV ? 1 : plain, 1, wider0, fromAc0, fromDn0,
-            texMode, hasShadow, hasWater);
-    }
+    fillSpanTexScalar(row, held, firstHit, endX, hitLane,
+        dLane, uLane, vLane, wLane, colour, colourStep, water, waterStep,
+        tex, shTex, fastUV ? 1 : plain, 1, wider0, fromAc0, fromDn0,
+        texMode, hasShadow, hasWater);
 }
 
 static __attribute__((noinline)) void fillHalfTexSlowUV(
@@ -5343,6 +5351,9 @@ void renderGroundTile(const void *ground, int x, int z, int smaller) {
     }
 
     Transform projector = pictureOf(smaller);
+    if (smaller == THROUGH_THE_EYE) {
+        biasGround583(groundDepthOffset(ground), &projector.row[2][2], &projector.row[3][2]);
+    }
     Transform onto = after(matrixRows(camera), &projector);
     const Projection *view = projection();
     float acrossFromClip = view->centreX - (float) raster.clipLeft;
